@@ -119,30 +119,30 @@ details.tech[open] summary{color:var(--acc)}
 </table></div>
 <div class="box note"><p><span class="lbl">À savoir</span> Le Power-Score est une <strong>estimation</strong>, pas une mesure de ce que la puce graphique sait faire. Il sert à la constellation pour choisir à quelle station confier un calcul.</p></div>
 <h2>Pas à pas</h2>
-<h3>1. Installer les outils</h3>
+<h3 id="m1">1. Installer les outils</h3>
 <div class="code"><pre><code>xcode-select --install                    # compilateur C (SQLite et libwebp sont compilés depuis leurs sources)
 brew install rustup ffmpeg pkg-config     # ffmpeg sert au traitement des photos et vidéos
 rustup default stable                     # installe le compilateur Rust
 </code></pre></div>
 <p>Ces commandes demandent <a href="https://brew.sh">Homebrew</a>, le gestionnaire de logiciels le plus courant sur Mac.</p>
-<h3>2. Compiler la station</h3>
+<h3 id="m2">2. Compiler la station</h3>
 <p>Depuis le dossier du code source d'astroportd :</p>
 <div class="code"><pre><code>cargo build --release --features onnx     # avec la reconnaissance des visages sur la station
 # ou : cargo build --release              # sans : les visages sont confiés à un service externe (Brain HTTP)
 </code></pre></div>
 <p>Le programme se trouve ensuite dans <code>./target/release/astroportd</code>.</p>
 <div class="box note"><p><span class="lbl">À savoir</span> <code>./build-all.sh --targets aarch64-apple-darwin</code> produit une archive prête à distribuer : <code>dist/astroportd-&lt;version&gt;-aarch64-apple-darwin.tar.gz</code>. Une archive Mac ne se construit que <strong>sur</strong> un Mac.</p></div>
-<h3>3. Préparer la station</h3>
+<h3 id="m3">3. Préparer la station</h3>
 <div class="code"><pre><code>./target/release/astroportd init          # Y-Level, puis choix ORIGIN ou ẐEN
 </code></pre></div>
 <p><code>init</code> lie la clé de votre Mac à l'identité de la station (Y-Level, voir l'<a href="guide.html#etape-2">étape 3 du guide</a>) et vous fait choisir votre constellation (voir <a href="CONSTELLATIONS.html">Constellations</a>).</p>
-<h3>4. (Facultatif) Reconnaissance des visages sur la station</h3>
+<h3 id="m4">4. (Facultatif) Reconnaissance des visages sur la station</h3>
 <div class="code"><pre><code>brew install onnxruntime
 export ORT_DYLIB_PATH=/opt/homebrew/lib/libonnxruntime.dylib   # seulement si la station ne la trouve pas
 astroportd face-check                                          # dit ce qui manque, et comment l'obtenir
 </code></pre></div>
 <p>La station cherche la bibliothèque <code>libonnxruntime.dylib</code> dans cet ordre : <code>ORT_DYLIB_PATH</code>, puis <code>~/.zen/astroportd/lib</code>, un onnxruntime installé par pip (<code>~/.astro/lib/python*/site-packages/onnxruntime/capi</code>), <code>/usr/local/lib</code>, <code>/usr/lib…</code>, et <code>/opt/homebrew/lib</code> en dernier (d'où l'intérêt d'<code>ORT_DYLIB_PATH</code> avec Homebrew).</p>
-<h3>5. Partager Ollama et ComfyUI</h3>
+<h3 id="m5">5. Partager Ollama et ComfyUI</h3>
 <div class="code"><pre><code>brew install ollama &amp;&amp; ollama serve &amp;          # Ollama, port 11434
 # ComfyUI : installation PyTorch/MPS, port 8188
 ./target/release/astroportd serve --db ~/.zen/astroportd/uplanet.db --blobs ~/.zen/astroportd/blobs \
@@ -150,7 +150,7 @@ astroportd face-check                                          # dit ce qui manq
 </code></pre></div>
 <p>La station offre au maillage Ollama (<code>127.0.0.1:11434</code>), ComfyUI (<code>127.0.0.1:8188</code>) et SSH (<code>127.0.0.1:22</code>). <strong>C'est vous qui décidez qui peut les ouvrir</strong>, dans <em>Ma station › Réseau › Partages</em>. Au départ, Ollama et ComfyUI sont ouverts à vos Capitaines amis ; le SSH est fermé en ẐEN et ouvert à vos Capitaines amis en ORIGIN. Détails dans <a href="CONSTELLATIONS.html">Constellations</a> et, dans le guide, à <a href="guide.html#etape-9">Relier sa station aux autres Capitaines</a>.</p>
 <p>Pour que le SSH existe sur le Mac, activez <em>Réglages Système › Partage › Session à distance</em>.</p>
-<h3>6. Démarrer la station à l'ouverture de session (launchd)</h3>
+<h3 id="m6">6. Démarrer la station à l'ouverture de session (launchd)</h3>
 <p>launchd est le service de macOS qui lance des programmes au démarrage. Créez le fichier <code>~/Library/LaunchAgents/org.uplanet.astroportd.plist</code> (remplacez <code>VOTRE_USER</code> par votre nom d'utilisateur) :</p>
 <div class="code"><pre><code>&lt;?xml version=&quot;1.0&quot; encoding=&quot;UTF-8&quot;?&gt;
 &lt;!DOCTYPE plist PUBLIC &quot;-//Apple//DTD PLIST 1.0//EN&quot; &quot;http://www.apple.com/DTDs/PropertyList-1.0.dtd&quot;&gt;
@@ -170,7 +170,7 @@ astroportd face-check                                          # dit ce qui manq
 <p>Puis chargez-le :</p>
 <div class="code"><pre><code>launchctl load ~/Library/LaunchAgents/org.uplanet.astroportd.plist
 </code></pre></div>
-<h3>7. Empêcher le Mac de s'endormir</h3>
+<h3 id="m7">7. Empêcher le Mac de s'endormir</h3>
 <p>Une station endormie ne rend plus service à ses membres.</p>
 <div class="code"><pre><code>sudo pmset -a sleep 0
 </code></pre></div>

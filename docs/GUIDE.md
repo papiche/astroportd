@@ -15,7 +15,7 @@
 
 Neuf étapes, à suivre dans l'ordre. À la fin, votre station tourne, vous avez votre compte de Capitaine, et le cockpit vous dit d'un regard ce qui demande votre attention.
 
-![Roman-photo : Fred ouvre sa station, de l'installation à l'accueil de ses membres.](img/roman-capitaine.webp)
+> **Préférez les gestes aux explications ?** Les [modes d'emploi pas à pas](PAS_A_PAS.md) (avec captures) couvrent : [mettre la station en ligne](PAS_A_PAS.md#m15), [rejoindre la constellation d'un ami](PAS_A_PAS.md#m16), [placer la station sur la carte](PAS_A_PAS.md#m17), [vérifier la visio](PAS_A_PAS.md#m18), [gérer les membres](PAS_A_PAS.md#m19) et [ajouter des plugins](PAS_A_PAS.md#m20).
 
 **Terminal puis navigateur.** Les étapes 1 à 5 se font au terminal : elles manipulent une clé secrète, qui ne doit jamais passer par un navigateur. Le navigateur prend le relais à l'étape 6 (page `/welcome`).
 
@@ -459,7 +459,7 @@ Le bouton **Ma station** ouvre l'espace du Capitaine : **Santé**, **Membres**, 
 
 Lisez seulement les fonctions dont vos membres ont besoin. Les photos et l'invitation viennent d'abord : c'est par elles que la plupart des gens arrivent.
 
-![Roman-photo : Alice rejoint une station, nomme les visages, et Léa reçoit ses photos par un lien.](img/roman-membre.webp)
+> **Modes d'emploi pas à pas, avec captures, à donner à vos membres** : [créer son compte](PAS_A_PAS.md#m1), [nommer les visages et partager des photos](PAS_A_PAS.md#m4), [recevoir des photos d'un ami](PAS_A_PAS.md#m6), [déposer](PAS_A_PAS.md#m2) et [retrouver](PAS_A_PAS.md#m3) ses fichiers, [les partager par lien sécurisé](PAS_A_PAS.md#m5), [écrire à un ami](PAS_A_PAS.md#m7), [payer et recevoir des Ẑen](PAS_A_PAS.md#m8), [écrire sur son blog](PAS_A_PAS.md#m9), [reconnaître une plante](PAS_A_PAS.md#m10), [brancher un appareil](PAS_A_PAS.md#m11), [choisir ses gardiens](PAS_A_PAS.md#m12) et [vérifier sa sauvegarde](PAS_A_PAS.md#m13).
 
 <a id="etape-8"></a>
 
@@ -700,7 +700,7 @@ La **clé de secours** est découpée en **trois parts, dont deux suffisent** :
 - **Part 2** : gardée par votre station.
 - **Part 3** : confiée **automatiquement** aux amis qui hébergent votre sauvegarde.
 
-![Roman-photo : j'appelle un ami ; Alice scanne sa carte, Léa la reconnaît au téléphone, le compte renaît.](img/roman-secours.webp)
+> **Pas à pas, avec captures** (côté membre et côté ami gardien) : [retrouver mon compte après une panne](PAS_A_PAS.md#m14).
 
 **Pas à pas, tel que le membre le lit** (*Moi › Sauvegarde › Si je perds tout*) :
 

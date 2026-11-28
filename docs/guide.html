@@ -74,7 +74,7 @@ details.tech[open] summary{color:var(--acc)}
 <a class="skip" href="#contenu">Aller au contenu</a>
 <header class="top">
 <p class="crumbs"><a href="index.html">Accueil</a></p>
-<p><span class="badge">Préversion 2.3.0</span> <span class="badge">AGPL-3.0</span></p>
+<p><span class="badge">Préversion 2.4.1</span> <span class="badge">AGPL-3.0</span></p>
 <h1>Guide du Capitaine</h1>
 <p class="lead">Vous ouvrez une station pour votre famille, votre association ou votre village. La partie 1 vous mène, en neuf étapes, jusqu'à une station qui tourne. Les suivantes se lisent selon vos besoins : ce que vous offrez à vos membres, où va l'argent, comment vous relier aux autres Capitaines.</p>
 <p class="lead2">Chaque étape se fait au <strong>terminal</strong> ou, quand c'est possible, au <strong>navigateur</strong>. Les détails techniques sont repliés : dépliez-les quand vous en avez besoin.</p>
@@ -83,7 +83,7 @@ details.tech[open] summary{color:var(--acc)}
 <main id="contenu" tabindex="-1">
 <section id="partie-1" class="part" aria-labelledby="h-0"><h2 id="h-0"><span class="pn">Partie 1</span> Mettre la station en service</h2>
 <p>Neuf étapes, à suivre dans l'ordre. À la fin, votre station tourne, vous avez votre compte de Capitaine, et le cockpit vous dit d'un regard ce qui demande votre attention.</p>
-<figure><img src="img/roman-capitaine.webp" alt="Roman-photo : Fred ouvre sa station, de l'installation à l'accueil de ses membres." loading="lazy" decoding="async"><figcaption>Roman-photo : Fred ouvre sa station, de l'installation à l'accueil de ses membres.</figcaption></figure>
+<div class="box note"><p><span class="lbl">Préférez les gestes aux explications ?</span> Les <a href="PAS_A_PAS.html">modes d'emploi pas à pas</a> (avec captures) couvrent : <a href="PAS_A_PAS.html#m15">mettre la station en ligne</a>, <a href="PAS_A_PAS.html#m16">rejoindre la constellation d'un ami</a>, <a href="PAS_A_PAS.html#m17">placer la station sur la carte</a>, <a href="PAS_A_PAS.html#m18">vérifier la visio</a>, <a href="PAS_A_PAS.html#m19">gérer les membres</a> et <a href="PAS_A_PAS.html#m20">ajouter des plugins</a>.</p></div>
 <p><strong>Terminal puis navigateur.</strong> Les étapes 1 à 5 se font au terminal : elles manipulent une clé secrète, qui ne doit jamais passer par un navigateur. Le navigateur prend le relais à l'étape 6 (page <code>/welcome</code>).</p>
 <p><strong>Où est quoi.</strong></p>
 <div class="tw"><table>
@@ -757,7 +757,7 @@ curl http://127.0.0.1:8090/health
 </section>
 <section id="partie-2" class="part" aria-labelledby="h-10"><h2 id="h-10"><span class="pn">Partie 2</span> Ce que la station offre à vos membres</h2>
 <p>Lisez seulement les fonctions dont vos membres ont besoin. Les photos et l'invitation viennent d'abord : c'est par elles que la plupart des gens arrivent.</p>
-<figure><img src="img/roman-membre.webp" alt="Roman-photo : Alice rejoint une station, nomme les visages, et Léa reçoit ses photos par un lien." loading="lazy" decoding="async"><figcaption>Roman-photo : Alice rejoint une station, nomme les visages, et Léa reçoit ses photos par un lien.</figcaption></figure>
+<div class="box note"><p><span class="lbl">Modes d'emploi pas à pas, avec captures, à donner à vos membres</span> : <a href="PAS_A_PAS.html#m1">créer son compte</a>, <a href="PAS_A_PAS.html#m4">nommer les visages et partager des photos</a>, <a href="PAS_A_PAS.html#m6">recevoir des photos d'un ami</a>, <a href="PAS_A_PAS.html#m2">déposer</a> et <a href="PAS_A_PAS.html#m3">retrouver</a> ses fichiers, <a href="PAS_A_PAS.html#m5">les partager par lien sécurisé</a>, <a href="PAS_A_PAS.html#m7">écrire à un ami</a>, <a href="PAS_A_PAS.html#m8">payer et recevoir des Ẑen</a>, <a href="PAS_A_PAS.html#m9">écrire sur son blog</a>, <a href="PAS_A_PAS.html#m10">reconnaître une plante</a>, <a href="PAS_A_PAS.html#m11">brancher un appareil</a>, <a href="PAS_A_PAS.html#m12">choisir ses gardiens</a> et <a href="PAS_A_PAS.html#m13">vérifier sa sauvegarde</a>.</p></div>
 </section>
 <section id="etape-8" aria-labelledby="h-11">
 <h2 id="h-11">FaceCloud : retrouver et partager les photos entre amis</h2>
@@ -1008,7 +1008,7 @@ astroportd serve ... --ai-index friends    # prête la lecture aux Capitaines am
 <li><strong>Part 2</strong> : gardée par votre station.</li>
 <li><strong>Part 3</strong> : confiée <strong>automatiquement</strong> aux amis qui hébergent votre sauvegarde.</li>
 </ul>
-<figure><img src="img/roman-secours.webp" alt="Roman-photo : j'appelle un ami ; Alice scanne sa carte, Léa la reconnaît au téléphone, le compte renaît." loading="lazy" decoding="async"><figcaption>Roman-photo : j'appelle un ami ; Alice scanne sa carte, Léa la reconnaît au téléphone, le compte renaît.</figcaption></figure>
+<div class="box note"><p><span class="lbl">Pas à pas, avec captures</span> (côté membre et côté ami gardien) : <a href="PAS_A_PAS.html#m14">retrouver mon compte après une panne</a>.</p></div>
 <p><strong>Pas à pas, tel que le membre le lit</strong> (<em>Moi › Sauvegarde › Si je perds tout</em>) :</p>
 <div class="tw"><table>
 <thead>

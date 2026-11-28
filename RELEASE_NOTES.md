@@ -1,3 +1,11 @@
+## 2.4.1 — modes d'emploi pas à pas
+
+- **`docs/PAS_A_PAS.md`** : vingt modes d'emploi avec de vraies captures de l'interface (le geste à faire entouré et numéroté), qui remplacent les romans-photos. Chacun dit à quoi ça sert, pour qui, ce qu'il faut, les étapes, ce qu'on doit voir et que faire si ça ne marche pas. Membres : créer son compte, déposer et retrouver ses fichiers, nommer les visages, partager par lien sécurisé, écrire à un ami, payer et recevoir par QR, tenir son blog, reconnaître une plante (Pl@ntNet), brancher un appareil, choisir ses gardiens, vérifier sa sauvegarde, retrouver son compte. Capitaines : mettre en ligne, rejoindre une constellation, placer la station, visio, membres, plugins.
+- **Captures reproductibles** : `docs/pas/capture.py` et `docs/pas/scenes.py` (station simulée des tests) ; `docs/pas/` remplace `docs/roman/`.
+- **Guide** : ancres `#mN` vers les modes d'emploi, ids des titres numérotés dans les pages annexes (`build_guide.py`).
+- **Plugins** : pages de présentation publiées sur papiche.github.io/astroportd-plugins (media, energy, dnslink) ; `media-add` sans option pose les questions comme `ajouter_media.sh` (plugin media 0.4.0) ; le message de dnslink indique le bon écran (*Ma station › Économie › Régie*).
+- Tests navigateur (`smoke_ui.py`) remis en phase avec l'interface (replis ouverts, style hors ORIGIN, champ d'adresse de l'IA).
+
 ## 2.4.0 — un seul régime de synchro, position de la station
 
 - **Plus de modes de station** (Forteresse, Village, Place publique) ni d'écran *Écluses* : le N² est toujours synchronisé (kinds publics de découverte), le cercle du relai est hébergés + N¹ + N², les écritures publiques de la Place sont supprimées. Le vrai choix reste ORIGIN ou ẐEN seul. La balise ne porte plus `station:mode` ; le relai ORIGIN continue de refuser une balise qui se dit encore « forteresse ».

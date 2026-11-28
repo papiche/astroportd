@@ -1,0 +1,571 @@
+# Modes d'emploi pas à pas
+
+Des gestes courts, dans l'ordre, pour réussir une tâche. Chaque mode d'emploi dit **à quoi ça sert**, **pour qui** il est, **ce qu'il faut avoir** avant de commencer, les **étapes**, **ce que vous devez voir** à la fin, et **quoi faire si ça ne marche pas**. Les captures sont de vraies captures de l'interface ; le cadre rouge numéroté montre où toucher, dans l'ordre des étapes.
+
+Pour comprendre le « pourquoi » (constellations, Ẑen, sauvegarde), lisez le [Guide du Capitaine](GUIDE.md) ; pour installer sur un appareil précis, [APPAREILS](APPAREILS.md) et [MACOS](MACOS.md).
+
+| Pour les membres | Pour les Capitaines |
+|---|---|
+| [1. Créer mon compte (MULTIPASS)](#m1) | [15. Mettre la station en ligne](#m15) |
+| [2. Déposer mes fichiers](#m2) | [16. Rejoindre la constellation d'un Capitaine ami](#m16) |
+| [3. Retrouver un fichier](#m3) | [17. Placer la station sur la carte](#m17) |
+| [4. Nommer les visages et partager des photos](#m4) | [18. Vérifier que la visio passe](#m18) |
+| [5. Partager un fichier par lien sécurisé](#m5) | [19. Gérer les membres de la station](#m19) |
+| [6. Recevoir des photos d'un ami](#m6) | [20. Ajouter des plugins : films, énergie, DNSLink](#m20) |
+| [7. Écrire à un ami](#m7) |  |
+| [8. Payer et recevoir des Ẑen, face à face](#m8) |  |
+| [9. Écrire sur mon blog](#m9) |  |
+| [10. Reconnaître une plante et garder sa fiche](#m10) |  |
+| [11. Brancher mon téléphone ou mon ordinateur](#m11) |  |
+| [12. Choisir mes gardiens](#m12) |  |
+| [13. Vérifier que je suis à l'abri](#m13) |  |
+| [14. Retrouver mon compte après une panne](#m14) |  |
+
+---
+
+## Pour les membres
+
+<a id="m1"></a>
+
+### 1. Créer mon compte (MULTIPASS)
+
+**À quoi ça sert.** Un espace à vous (photos, proches, messages, Ẑen) chez un Capitaine que vous connaissez, plutôt que chez une grande entreprise : personne d'autre ne lit vos fichiers.
+**Pour qui.** Une personne qui n'a pas encore d'espace sur une station.
+**Il faut.** Une adresse email (ou la case « Je préfère ne pas donner mon email »), et un téléphone ou un ordinateur avec un navigateur.
+
+1. Ouvrez la page **Trouver ma station** (l'adresse `/stations` de n'importe quelle station) et touchez **🌱 Je suis nouveau**.
+
+   ![Trouver ma station : le bouton « Je suis nouveau » est entouré](img/pas/pas-creer-compte-1.webp)
+
+2. Choisissez la station proposée près de chez vous : touchez **Créer mon MULTIPASS ici**.
+
+   ![La station la plus proche, et son bouton « Créer mon MULTIPASS ici »](img/pas/pas-creer-compte-2.webp)
+
+3. Tapez votre adresse email **(1)**, puis touchez **Créer mon MULTIPASS (2)**.
+
+   ![Le formulaire : le champ email, puis le bouton de création](img/pas/pas-creer-compte-3.webp)
+
+4. Votre compte existe. **Notez tout de suite votre code PASS** et imprimez ou gardez votre **carte de secours** : ils ne s'affichent qu'une fois.
+
+   ![Le compte est créé : code PASS et carte de secours](img/pas/pas-creer-compte-4.webp)
+
+**Ce que vous devez voir.** Une page « compte créé » avec votre code PASS et votre carte de secours (un QR). Ensuite, l'accueil de votre espace s'ouvre avec la liste **Bien démarrer**.
+**Si ça ne marche pas.**
+
+- *La station dit qu'elle est complète ou fermée.* Revenez à l'étape 1 et choisissez une autre station dans la liste.
+- *Vous n'avez pas noté le code PASS.* Il ne peut pas être retrouvé. Après une perte, un nouveau code est créé quand on rétablit le compte : voir le [mode d'emploi 14](#m14).
+
+<a id="m2"></a>
+
+### 2. Déposer mes fichiers
+
+**Pour qui.** Tout membre qui veut mettre des documents, des photos ou un dossier entier dans son espace.
+**Il faut.** Être connecté. Vos fichiers sont chiffrés sur la station : seul votre compte les lit.
+
+1. Ouvrez **Fichiers › Dossiers** et touchez **＋ Ajouter (1)**, puis choisissez : **⬆ Téléverser des fichiers (2)** pour des fichiers isolés, **Un dossier** pour un dossier entier, ou **Prendre une photo** (sur téléphone).
+
+   ![Fichiers : « Ajouter », puis « Téléverser des fichiers »](img/pas/pas-deposer-fichiers-1.webp)
+
+2. Pour ranger, tapez un nom dans **Nom du nouveau dossier**, puis **＋ Nouveau dossier**.
+3. Sur chaque fichier ou dossier, le bouton **⋯ (1)** ouvre **Renommer**, **Déplacer…** et **Supprimer**.
+
+   ![Le bouton « ⋯ » d'un dossier](img/pas/pas-deposer-fichiers-2.webp)
+
+**Ce que vous devez voir.** Les fichiers apparaissent dans la liste, avec leur nom ; une photo peut ensuite être analysée (visages, texte) si votre station le propose.
+**Si ça ne marche pas.** Un envoi très gros ou une connexion qui coupe : recommencez avec moins de fichiers à la fois. Pour envoyer automatiquement les photos d'un téléphone, voir le [mode d'emploi 11](#m11).
+
+<a id="m3"></a>
+
+### 3. Retrouver un fichier
+
+**À quoi ça sert.** Recevoir les photos d'un ami sans rien installer ni rien comprendre : un lien, un email, c'est fait.
+**Pour qui.** Tout membre qui cherche un document ou une photo.
+**Il faut.** Que l'analyse des documents et photos soit active (réglage **Moi › Appareils › Documents et photos cherchables**) : sans elle, seuls les noms sont cherchés.
+
+1. Dans **Fichiers**, tapez votre recherche dans la case **(1)** : un nom, un mot du document, une personne, une ville, un mois, une année : « Léa plage 2024 » trouve les photos de Léa, prises en 2024, qui montrent une plage. Touchez **🔍 (2)**.
+
+   ![La case de recherche de Fichiers](img/pas/pas-retrouver-fichier-1.webp)
+
+2. Les résultats sont rangés : les plus proches d'abord, puis *Documents*, *Photos et vidéos*, *Films et musique*. La station dit ce qu'elle a compris de votre phrase. **Affiner** permet de choisir un type et une période.
+
+**Ce que vous devez voir.** Une liste classée, avec la phrase comprise par la station.
+**Si ça ne marche pas.** Quand rien n'est sûr, la station propose **Peut-être**. Aucun résultat sur une photo récente : l'analyse n'est peut-être pas encore passée dessus (elle tourne en tâche de fond) ; réessayez plus tard.
+
+<a id="m4"></a>
+
+### 4. Nommer les visages et partager des photos
+
+**À quoi ça sert.** Vos fichiers sont chiffrés, gardés chez vous et accessibles depuis tous vos appareils.
+**Pour qui.** Un membre qui a déposé des photos et veut les retrouver par personne, ou les envoyer à un proche.
+**Il faut.** Des photos déjà déposées dans *Fichiers*, et que votre station reconnaisse les visages (sinon l'écran vous le dit).
+
+1. Allez dans **Proches › Carnet**, puis touchez **Ranger les visages**. La **Table de tri** s'ouvre : chaque visage trouvé y attend un nom.
+2. Quand la station pense reconnaître quelqu'un, elle demande « Est-ce Marie ? ». Si oui, touchez **Oui, c'est Marie (1)**. Sinon, **Non, quelqu'un d'autre**.
+
+   ![La question « Est-ce Marie ? » et le bouton « Oui, c'est Marie »](img/pas/pas-nommer-visages-1.webp)
+
+3. Pour une personne que la station ne connaît pas encore, touchez **＋ Nouvelle personne (1)** et donnez-lui un nom : toutes ses photos suivent d'un coup.
+
+   ![Le bouton « Nouvelle personne » de la Table de tri](img/pas/pas-nommer-visages-2.webp)
+
+4. Pour envoyer à Léa les photos où elle figure, touchez **Partager avec Léa en 1 clic (1)**. La case au-dessus règle l'envoi automatique : il ne part qu'aux amis qui sont seuls avec vous sur la photo ; sinon, la station demande votre accord.
+
+   ![« Partager avec Léa en 1 clic »](img/pas/pas-nommer-visages-3.webp)
+
+**Ce que vous devez voir.** Le compteur « à ranger » baisse ; la personne apparaît dans la liste avec son nombre de photos ; l'ami reçoit un partage.
+**Si ça ne marche pas.**
+
+- *Aucun visage proposé.* La reconnaissance est peut-être en pause ou pas installée sur cette station : demandez à votre Capitaine (voir *Ma station › Santé*).
+- *Vous vous êtes trompé de nom.* Rouvrez la personne dans la Table de tri et corrigez ou retirez ses photos ; rien n'est envoyé à un ami sans le partage.
+
+<a id="m5"></a>
+
+### 5. Partager un fichier par lien sécurisé
+
+**À quoi ça sert.** Envoyer un fichier à quelqu'un qui n'a pas de compte, sans que personne d'autre que lui puisse le lire : le lien porte la clé de déchiffrement, et elle ne quitte jamais votre navigateur ni celui du destinataire.
+**Pour qui.** Tout membre.
+**Il faut.** Un ou plusieurs fichiers dans votre espace ([mode d'emploi 2](#m2)).
+
+1. Dans **Fichiers › Dossiers**, cochez la case de chaque fichier à envoyer **(1)**, puis touchez **Partager la sélection (2)**. (Dans la visionneuse d'une photo, le bouton **Partager** envoie la photo ouverte.)
+
+   ![Fichiers : un fichier coché, puis « Partager la sélection »](img/pas/pas-partager-lien-1.webp)
+
+2. Le **lien magique** s'affiche **(1)**. Touchez **Copier**, ou faites scanner le QR à la personne à côté de vous.
+
+   ![Le lien magique, valable 72 heures, et son QR](img/pas/pas-partager-lien-2.webp)
+
+3. Envoyez le lien par le moyen de votre choix (message, email). La personne l'ouvre dans son navigateur et télécharge le fichier : elle n'a rien à installer.
+
+**Ce que vous devez voir.** Un lien qui contient un `#` suivi d'une longue clé, et la date de fin de validité (72 heures après la création).
+**Si ça ne marche pas.**
+
+- *Le lien ne s'ouvre plus.* Il a expiré : refaites les étapes 1 et 2.
+- *Le lien a été envoyé à la mauvaise personne.* Toute personne qui possède le lien **entier** (avec le `#…`) peut lire les fichiers jusqu'à l'expiration : n'envoyez ce lien que par un canal privé. Pour un ami qui a un compte, préférez **Envoyer à des proches** (même écran), qui range le fichier directement chez lui.
+
+---
+
+<a id="m6"></a>
+
+### 6. Recevoir des photos d'un ami
+
+**À quoi ça sert.** Retrouver une photo ou un document en tapant ce dont vous vous souvenez (« Léa plage 2024 »), pas l'endroit où vous l'avez rangé.
+**Pour qui.** Quelqu'un qui n'a pas encore de compte et reçoit un lien d'invitation.
+**Il faut.** Le lien reçu (il commence par `/i/`), un email (ou la case « sans email »).
+
+1. Ouvrez le lien. La page dit **qui** vous envoie des photos.
+2. Tapez votre email, puis touchez **Recevoir mes photos**.
+
+   ![La page d'invitation : le champ email et le bouton « Recevoir mes photos »](img/pas/pas-recevoir-invitation-1.webp)
+
+3. Notez votre code PASS et gardez votre carte de secours, comme au [mode d'emploi 1](#m1).
+
+**Ce que vous devez voir.** Votre espace s'ouvre et les photos de votre ami y sont.
+**Si ça ne marche pas.** Un lien d'invitation ne sert qu'une fois et finit par expirer (la page le dit : « ce lien a expiré ») : demandez-en un nouveau à votre ami.
+
+<a id="m7"></a>
+
+### 7. Écrire à un ami
+
+**À quoi ça sert.** Un message privé entre vous et votre ami, sans plateforme au milieu.
+**Pour qui.** Tout membre qui veut échanger un message privé avec un proche déjà sur Astroport.
+**Il faut.** Que votre proche ait un compte, et son nom ou son email.
+
+1. Ouvrez **Proches › Conversations** et touchez **✏️ (1)**.
+
+   ![Conversations : le bouton « Nouvelle conversation »](img/pas/pas-ecrire-ami-1.webp)
+
+2. Tapez le nom ou l'email dans **Nom ou email… (1)**, puis touchez la personne **(2)**. Les proches que vous suivez réciproquement sont signalés « Vous vous suivez ». **👥 Nouveau groupe** crée une conversation à plusieurs.
+
+   ![Choisir qui recevra le message](img/pas/pas-ecrire-ami-2.webp)
+
+3. Écrivez votre message et envoyez-le.
+
+**Ce que vous devez voir.** La conversation s'ouvre ; la réponse arrive en quelques secondes.
+**Si ça ne marche pas.** Une personne introuvable : vérifiez l'orthographe de son email, ou invitez-la ([mode d'emploi 6](#m6)).
+
+<a id="m8"></a>
+
+### 8. Payer et recevoir des Ẑen, face à face
+
+**À quoi ça sert.** Régler un ami, un voisin ou un petit commerçant en Ẑen en un geste, sans taper d'adresse, et savoir tout de suite que l'argent est arrivé. Le Ẑen est une unité de compte de la coopérative : il n'est pas fait pour spéculer.
+**Pour qui.** Deux membres côte à côte : l'un reçoit, l'autre paie.
+**Il faut.** Un téléphone avec appareil photo pour celui qui paie (sans caméra, on choisit la personne dans ses proches), et des Ẑen sur son compte (**Moi › Mes Ẑen**).
+
+**Pour recevoir**
+
+1. Ouvrez **Moi › Mes Ẑen** puis **Recevoir**. Un **QR en grand** s'affiche, avec votre adresse en dessous. Il suffit : la personne choisira le montant.
+2. Pour demander une somme précise, tapez le **Montant précis (Ẑen) (1)** puis touchez **Demander (2)** : le QR change.
+
+   ![Recevoir : le QR, le montant précis et « Demander »](img/pas/pas-payer-recevoir-1.webp)
+
+3. **Montrez le code** à la personne qui vous paie. L'écran vous le dit quand l'argent arrive : « Paiement reçu : +5 Ẑen ».
+
+**Pour payer**
+
+4. Ouvrez **Moi › Mes Ẑen** puis **Payer**, et **visez le code** de la personne avec l'appareil photo. Sans caméra, ou si vous l'avez refusée, touchez **Choisir dans mes proches (1)**.
+
+   ![Payer : viser un code, ou choisir dans mes proches](img/pas/pas-payer-recevoir-2.webp)
+
+5. Un récapitulatif s'ouvre, avec le **nom que votre station connaît** : « Léa, votre proche », ou « Cette personne n'est pas dans vos proches : vérifiez son nom ». **Lisez ce nom**, puis confirmez : il faut deux touches.
+
+**Ce que vous devez voir.** Chez celui qui reçoit : « Paiement reçu : +N Ẑen ». Chez celui qui paie : le solde baisse du même montant.
+**Si ça ne marche pas.**
+
+- *« La caméra est refusée ».* Autorisez la caméra pour ce site dans les réglages du navigateur, ou choisissez la personne dans vos proches.
+- *Le nom affiché n'est pas celui de la personne en face de vous.* **Ne payez pas** : le code est peut-être collé sur un autre. Le QR ne contient jamais de nom, justement pour que personne ne puisse se faire passer pour quelqu'un d'autre.
+- *« Promesse reçue : N Ẑen, réglée en Ğ1 au retour du réseau ».* Le réseau Ğ1 est coupé : le paiement est une promesse, réglée dès son retour.
+- Pour devenir proches avant de payer (et pouvoir se retrouver ensuite), voir **Proches › Se rencontrer** : chacun montre son code, ou cherche l'autre par son nom.
+
+---
+
+<a id="m9"></a>
+
+### 9. Écrire sur mon blog
+
+**À quoi ça sert.** Avoir votre propre site, publié depuis votre téléphone, sur votre station : vous gardez vos textes, vous choisissez qui lit (tout le monde, ou seulement vos amis), et vos amis voient vos articles dans leur propre application.
+**Pour qui.** Tout membre.
+**Il faut.** Rien d'autre qu'un compte.
+
+1. Ouvrez **Moi › Mon blog**. Quatre choix en haut : **✏️ Note** (un message court, par défaut), **📰 Article (1)**, **🗂 Mes articles (2)**, **🤝 Chez mes amis (3)**.
+
+   ![Mon blog : Note, Article, Mes articles, Chez mes amis](img/pas/pas-blog-2.webp)
+
+2. **Une note.** Écrivez dans « Quoi de neuf ? », ajoutez des **📷 Images** si vous voulez, puis touchez **Publier la note (1)**. Elle apparaît sur votre site.
+
+   ![La note : le texte, les images, « Publier la note »](img/pas/pas-blog-1.webp)
+
+3. **Un article.** Touchez **📰 Article**. Donnez un titre et un chapeau (une ou deux phrases qui donnent envie de lire), puis le texte : `**gras**`, `*italique*`, `## intertitre`, `> citation`, `- liste`. L'aperçu montre l'article tel que vos lecteurs le verront. **Enregistrer le brouillon** le garde ; **Publier** le met en ligne ; une date de publication future le programme.
+4. **Pour qui ?** Un article peut être réservé à vos amis ou à un groupe : seuls eux le lisent, dans leur application, et il n'apparaît jamais sur votre site public.
+5. **Le look du site** se choisit en haut (Aurore, Sobre, Kraft). **Voir mon site ↗** l'ouvre tel qu'un visiteur le voit.
+6. **🤝 Chez mes amis** rassemble ce que vos amis réciproques ont publié, publiquement ou pour vous.
+
+**Ce que vous devez voir.** « Article publié » (ou « Réponse publiée »), puis le texte sur votre site et dans **Mes articles**.
+**Si ça ne marche pas.**
+
+- *Vous avez fermé la page en cours d'écriture.* Rien n'est perdu : votre texte est gardé sur cet appareil jusqu'à la publication.
+- *Vous voulez retirer un article.* **Mes articles** permet de le retirer. Les copies déjà reçues par d'autres relais peuvent subsister : ne publiez pas ce que vous ne voulez pas voir circuler.
+- *Vous partagez une page depuis le téléphone.* L'application demande ce qu'il faut en faire : la ranger en privé (seul vous la voyez, chiffrée dans votre espace), la publier en note, naviguer avec un ami, ou vous faire aider sur cette page.
+
+---
+
+<a id="m10"></a>
+
+### 10. Reconnaître une plante et garder sa fiche
+
+**À quoi ça sert.** Photographier une plante, savoir ce que c'est, garder sa fiche (comestible ? médicinale ? dangereuse ?) retrouvable dans votre recherche, et la partager avec vos proches, sans jamais révéler l'endroit exact où vous l'avez trouvée.
+**Pour qui.** Tout membre qui prend des plantes en photo.
+**Il faut.** Une photo de la plante dans **Fichiers**. Pour la reconnaissance automatique, que le Capitaine ait réglé une clé Pl@ntNet (voir plus bas) ; sans elle, vous écrivez vous-même le nom.
+
+1. Dans **Fichiers › Photos**, ouvrez la photo dans la visionneuse et touchez **🌿 Fiche plante**.
+2. Dans **Quelle plante ?**, touchez **Reconnaître la plante (1)**. La station envoie à Pl@ntNet une copie réduite de la photo, **sans lieu ni date**, et n'envoie rien tant que vous ne le demandez pas.
+
+   ![La fiche d'une plante : « Reconnaître la plante »](img/pas/pas-plantes-2.webp)
+
+3. Pl@ntNet propose des espèces, la plus probable en tête : choisissez la bonne. Sans clé, écrivez le **nom latin** (ou celui que vous connaissez).
+4. **Compléter depuis Wikipédia** remplit les rubriques vides : *Comestible ?*, *Préparation*, *Propriétés médicinales*, *Dangers*. Relisez et corrigez : c'est votre fiche. Ajoutez vos notes.
+5. Touchez **Enregistrer la fiche**. Elle est chiffrée dans votre espace et entre dans votre recherche (« plante », le nom, « comestible »…).
+6. Toutes vos fiches sont dans **Fichiers › Plantes** (la liste de **Mes plantes**), avec l'**Atlas du cercle** qui montre les plantes partagées par vos proches, à un kilomètre près.
+
+   ![Mes plantes : une fiche par photo](img/pas/pas-plantes-1.webp)
+
+7. Pour partager : **Publier dans le commun** (un prix suggéré en Ẑen, 0 = libre, et la part du photographe). Vos notes personnelles et votre position GPS exacte ne sont **jamais** publiées.
+
+**Ce que vous devez voir.** La plante dans **Mes plantes**, avec son nom et ses pastilles (🍽 Comestible, 💊 Médicinale, ☠ Toxique).
+**Si ça ne marche pas.**
+
+- *Le bouton « Reconnaître la plante » n'existe pas.* La reconnaissance automatique n'est pas activée sur cette station : écrivez le nom vous-même, ou demandez à votre Capitaine.
+- *« Quota épuisé ».* La clé gratuite compte 500 reconnaissances par jour pour toute la constellation : réessayez demain.
+- ⚠ **Une reconnaissance peut se tromper. Ne consommez jamais une plante sur la seule foi d'une fiche.** Certaines plantes très toxiques ressemblent à des comestibles : la station vous le signale quand elle les connaît.
+
+**Pour le Capitaine : activer la reconnaissance.** Créez un compte sur **my.plantnet.org**, copiez votre clé (*Your API key*) et déposez-la dans la configuration de la coopérative (`PLANTNET_API_KEY`, [détails dans CONFIG_COOP](CONFIG_COOP.md#plantnet)). Une clé propre à votre station passe avant celle de la coopérative et n'est jamais publiée.
+
+---
+
+<a id="m11"></a>
+
+### 11. Brancher mon téléphone ou mon ordinateur
+
+**Pour qui.** Un membre qui veut envoyer ses photos automatiquement, ou voir ses fichiers dans l'explorateur de son ordinateur.
+**Il faut.** Un téléphone ou un ordinateur, et l'application correspondante (le [guide par appareil](APPAREILS.md) donne les réglages pour Android, iPhone, Windows, macOS et Linux).
+
+1. Ouvrez **Moi › Appareils** et dépliez **＋ Ajouter un appareil**.
+2. Donnez-lui un **Nom (1)** (« Mon téléphone »). Le **Dossier du uCloud** se remplit seul et est créé s'il manque.
+3. Choisissez les **Droits (2)** : **⬆ Envoi seul** (le plus sûr pour un téléphone qui envoie ses photos), **⇅ Lecture et écriture**, ou **⬇ Lecture**.
+4. Touchez **Ajouter cet appareil (3)**. Le **jeton de l'appareil** s'affiche **une seule fois** : copiez-le tout de suite dans l'application de l'appareil.
+
+   ![Ajouter un appareil : nom, droits, bouton](img/pas/pas-brancher-appareil-1.webp)
+
+5. Dans l'application, saisissez l'**adresse** et l'**identifiant** de la carte **Accès complet (WebDAV)** (boutons **Copier**), et le jeton à la place du mot de passe. Le lien **📖 Guide pas à pas** détaille chaque système.
+
+**Ce que vous devez voir.** L'appareil figure dans la liste, et ses envois arrivent dans son dossier.
+**Si ça ne marche pas.** Jeton perdu : il ne se réaffiche jamais, ajoutez un nouvel appareil. Un appareil ne voit ni ne touche rien d'autre que son dossier.
+
+<a id="m12"></a>
+
+### 12. Choisir mes gardiens
+
+**À quoi ça sert.** Ne pas tout perdre si votre station tombe : votre clé est découpée en trois parts, dont deux suffisent à tout retrouver : la **carte de secours** imprimée chez vous, la **station**, et un **ami gardien**, qui héberge aussi votre sauvegarde chiffrée. Sans gardien, un compte perdu est perdu.
+**Pour qui.** Tout membre, dès le premier jour.
+**Il faut.** Un proche **réciproque** (vous vous suivez l'un l'autre), de préférence sur une autre station.
+
+1. Ouvrez **Moi › Sauvegarde**. La carte **Mes gardiens** dit où vous en êtes : « Aucun gardien : si votre station tombe, votre compte est perdu » est un signal à traiter.
+2. Dans **Demander à un proche de devenir gardien**, choisissez un proche. La liste commence par vos proches sur une autre station, du cercle le plus proche au plus lointain (voir **Proches › Mes cercles**).
+3. Touchez **Lui demander (1)**.
+
+   ![Mes gardiens : choisir un proche, puis « Lui demander »](img/pas/pas-choisir-gardien-1.webp)
+
+4. Prévenez votre ami. La part de clé qu'il garde **ne lui révèle rien** à elle seule.
+5. Plus vous avez de gardiens, plus vous êtes sûr : *aucun* = compte perdu en cas de panne ; *un seul* = fragile ; *deux* = bien ; *trois ou plus* = solide. La carte dit aussi vos chances d'être retrouvé, en pourcentage, quand elle a assez de recul pour le chiffrer.
+
+**Ce que vous devez voir.** Le nom de votre ami dans la liste des gardiens, et la ligne **Mon compte** de « Suis-je à l'abri ? » ([mode d'emploi 13](#m13)) qui s'améliore.
+**Si ça ne marche pas.**
+
+- *Un gardien « sur cette même station ».* Il ne vous protège pas d'une panne de cette station : choisissez-en un sur un autre Astroport.
+- *Le choix est vide :* vous n'avez pas encore de proche réciproque. Allez dans **Proches › Se rencontrer** : chacun montre son code à l'autre, ou cherche l'autre par son nom, puis touche **Devenir proches** (les deux doivent le faire).
+
+---
+
+<a id="m13"></a>
+
+### 13. Vérifier que je suis à l'abri
+
+**Pour qui.** Tout membre, une fois par mois ou après un changement important.
+**Il faut.** Rien.
+
+1. Ouvrez **Moi › Sauvegarde**. En haut, la carte **Suis-je à l'abri ?** donne une réponse par ligne : **Mon compte (1)**, **Mes fichiers**, **Mes publications**, **Ma carte de secours (2)**, chacune avec un mot : *Bien*, *À renforcer*, *À faire* ou *Rappel*.
+2. **Touchez une ligne** : elle ouvre la carte qui permet d'agir. *Mon compte* mène à vos gardiens ; *Ma carte de secours* rappelle de ranger la carte imprimée à la création du compte.
+
+   ![« Suis-je à l'abri ? » : une ligne par risque](img/pas/pas-etre-a-labri-1.webp)
+
+3. **Sauvegarde privée › Ma sauvegarde chez un ami** montre qui garde vos fichiers chiffrés, combien, et propose **Suspendre**.
+
+**Ce que vous devez voir.** *Bien* sur les lignes qui comptent, et le nom de l'ami qui vous garde. Aucune ligne ne montre de mot technique : tout est dit en clair.
+**Si ça ne marche pas.** « Aucun ami ne garde encore vos données » : une panne de votre station ferait tout perdre. Demandez à un proche, ou à votre Capitaine, de vous héberger. Pour la marche à suivre si le pire arrive, voir le [mode d'emploi 14](#m14).
+
+<a id="m14"></a>
+
+### 14. Retrouver mon compte après une panne
+
+**À quoi ça sert.** Nommer une personne une fois : toutes ses photos se rangent d'elles-mêmes, et les lui envoyer devient un geste.
+**Pour qui.** Un membre dont la station est en panne ou perdue, ou qui déménage.
+**Il faut.** Votre **carte de secours** (le QR imprimé) et un **ami gardien** qui garde votre sauvegarde, joignable par téléphone. Une station de la **même constellation** que l'ancienne.
+
+**De votre côté**
+
+1. Sur une autre station de la même constellation, ouvrez la page **Rétablir mon compte** (adresse `/restore`).
+2. Scannez votre carte de secours : son texte apparaît dans le champ **(1)**. Touchez **Prévenir mes gardiens (2)**. L'ami qui garde votre sauvegarde reçoit votre demande.
+
+   ![« Rétablir mon compte » : la carte de secours, puis « Prévenir mes gardiens »](img/pas/pas-retrouver-compte-1.webp)
+
+3. **Appelez cet ami** et gardez la page ouverte (ou revenez avec votre carte dans les 24 h).
+
+**Du côté de l'ami gardien**
+
+4. Dans **Moi › Sauvegarde**, un encart « 🆘 *Votre ami* dit avoir perdu sa station » apparaît. **Parlez d'abord à la personne** : reconnaissez sa voix. Cochez **je l'ai reconnu**, puis confirmez : sa part de secours part toute seule.
+
+   ![L'encart du gardien : la case « je l'ai reconnu »](img/pas/pas-retrouver-compte-2.webp)
+
+**De votre côté, pour finir**
+
+5. Votre compte renaît. **Notez votre nouveau code PASS** (l'ancien ne peut pas être retrouvé), puis touchez **Ouvrir mon espace**.
+
+   ![« Votre compte est rétabli » : nouveau code PASS](img/pas/pas-retrouver-compte-3.webp)
+
+**Ce que vous devez voir.** Votre espace s'ouvre tout de suite ; vos amis, contacts et fichiers reviennent au fil des heures. Si un ami est hors ligne, la station le relance chaque jour pendant 30 jours. Le suivi est dans **Moi › Sauvegarde**.
+**Si ça ne marche pas.**
+
+- *L'ami ne reçoit rien.* Vérifiez que la carte scannée est bien la vôtre et que la station est dans la même constellation que l'ancienne ; sinon l'ami peut vous lire sa part et vous la tapez dans le champ de la carte, **une part par ligne**.
+- *Vous n'avez pas votre carte.* Sans elle, la station ne peut pas savoir qui prévenir : retrouvez-la d'abord (elle est imprimée à la création du compte).
+
+## Pour les Capitaines
+
+<a id="m15"></a>
+
+### 15. Mettre la station en ligne
+
+**Pour qui.** Un Capitaine qui installe astroportd sur une machine Linux (PC, serveur, Raspberry Pi).
+**Il faut.** Une machine Linux allumée en continu, un accès au terminal, votre **clé SSH** (`~/.ssh/id_ed25519`, elle sert d'identité), et, pour être joignable de l'extérieur, un **nom de domaine** et la possibilité d'ouvrir des ports sur la box.
+
+1. **Installer.** Dans un terminal :
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/papiche/astroportd/main/install.sh | bash
+   ```
+
+   L'installeur examine la machine, télécharge l'archive, **vérifie son empreinte SHA-256** (il s'arrête si elle ne correspond pas), puis propose les modèles locaux et lance `astroportd init`. Il ne demande jamais les droits administrateur.
+
+2. **Donner une identité.** `astroportd init` pose les questions : constellation (**ORIGIN** pour essayer, **ẐEN** pour une constellation privée), email du Capitaine, domaine. Vous pouvez tout donner d'avance :
+
+   ```bash
+   astroportd init --mode origin --email vous@exemple.org --domain station.exemple.org --topology gite
+   ```
+
+   Le **code PASS** du Capitaine s'affiche une fois : notez-le.
+
+3. **Démarrer** (ou laissez `--systemd` le faire à chaque démarrage de la machine) :
+
+   ```bash
+   astroportd serve
+   ```
+
+4. **Vérifier la mise en ligne.** Cette commande ne modifie rien : elle dit, pour chaque point, le constat, la cause probable et le remède.
+
+   ```bash
+   astroportd setup
+   ```
+
+   Elle contrôle, dans l'ordre : la station, le domaine, la **topologie**, la **position**, la **visio**, puis le diagnostic `doctor`. Sortie type, sur une machine encore sans domaine :
+
+   ```text
+   ✔ [1/7] Station : configurée (origin), démon en marche (socket de contrôle)
+   ⚠ [2/7] Domaine : aucun domaine : la station n'est joignable que depuis cette machine
+         Cause  : sans nom de domaine, pas de HTTPS ni d'invitation hors de chez vous.
+         Remède : `astroportd init --domain votre.domaine` (un nom chez n'importe quel fournisseur, enregistrement A vers votre box).
+   ✔ [3/7] Topologie : maison (réseau local : rien n'est ouvert vers Internet) — déduite
+   ```
+
+   Un ✔ veut dire « rien à faire », un ⚠ « à regarder », un ✘ « à corriger avant de continuer » (la commande répond alors par le code 1).
+
+**Ce que vous devez voir.** Aucun ✘ ; la station répond sur son adresse (`https://votre.domaine`) et vous pouvez ouvrir votre espace avec l'email et le code PASS du Capitaine.
+**Si ça ne marche pas.**
+
+- *La signature de l'archive est refusée.* L'installeur s'arrête : ne contournez pas ; relancez plus tard ou changez de réseau, et signalez-le.
+- *`✘ Diagnostic`.* Lancez `astroportd doctor` : chaque ligne donne son remède.
+- *Pas joignable de l'extérieur.* Voir [le Guide, « Réseau : ce qu'il faut ouvrir »](GUIDE.md) ; derrière une box, c'est presque toujours une redirection de port manquante.
+
+D'autres façons d'installer : un paquet `.deb` (`packaging/build-deb.sh`) ou Docker (`docker compose`), voir le [Guide, étape 2](GUIDE.md).
+
+<a id="m16"></a>
+
+### 16. Rejoindre la constellation d'un Capitaine ami
+
+**À quoi ça sert.** Envoyer vos photos au fil de l'eau, ou voir vos fichiers dans l'explorateur de l'ordinateur, sans passer par un service tiers.
+**Pour qui.** Un Capitaine qui veut que sa station entre dans une constellation existante au lieu d'en fonder une.
+**Il faut.** Le **jeton de parrainage** que le Capitaine qui vous parraine crée sur sa station avec `astroportd parrainer`. Le jeton porte tout : la constellation, la `swarm.key` d'une constellation ẐEN (reçue chiffrée) et le premier contact P2P. Il n'y a rien d'autre à recopier.
+
+1. Installez avec le jeton (il n'est jamais affiché ni consigné) :
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/papiche/astroportd/main/install.sh | bash -s -- --join JETON
+   ```
+
+   Si vous avez déjà installé : `astroportd init --join JETON`.
+2. Lancez `astroportd setup`, comme au [mode d'emploi 15](#m15).
+
+**Ce que vous devez voir.** Votre station apparaît dans **Ma station › Réseau** chez votre parrain, et vous voyez la sienne.
+**Si ça ne marche pas.** Demandez un nouveau jeton à votre parrain, et vérifiez qu'il a bien lancé `astroportd parrainer` sur une station joignable. Si votre parrain vous a plutôt envoyé un fichier `swarm.key`, utilisez `--mode zen --swarm-key ./swarm.key` à la place de `--join`.
+
+<a id="m17"></a>
+
+### 17. Placer la station sur la carte
+
+**Pour qui.** Un Capitaine dont la station doit être trouvée et tenir son « quartier » (une case de la carte d'environ 1 km, appelée **UMAP**).
+**Il faut.** Une idée de l'endroit : une ville, ou mieux, les coordonnées GPS (votre téléphone les donne).
+
+1. Ouvrez **Ma station › Réseau** et descendez à la carte **Position de la station**.
+2. Pré-remplissez la position, au choix : tapez une ville dans **Chercher une ville (1)** (la liste est dans la station : rien n'est envoyé à un tiers) ; ou **Ma position (navigateur)** ; ou **Deviner d'après mon IP** (la station envoie alors son adresse IP à `ipapi.co`, à votre demande seulement). Ajustez ensuite la latitude et la longitude : le champ **Case** se recalcule à la frappe.
+3. Répondez à **Où est la machine ? (2)** : **Ici, chez moi** (maison ou gîte), ou **Chez un hébergeur, loin d'ici** (hôtel). Dans ce second cas, une machine réellement sur place dans la case garde le quartier.
+4. Touchez **Enregistrer (3)**.
+
+   ![La carte « Position de la station » : recherche d'une ville, « Où est la machine ? », « Enregistrer »](img/pas/pas-position-1.webp)
+
+**Ce que vous devez voir.** « Inscrite dans la case UMAP `_43.61_1.44` », avec « la machine y est » ou « machine hébergée ailleurs », et le nombre de cases tenues. La station apparaît sur la carte publique (`map.astroport.one`), avec la mention « inscrite ici, hébergée ailleurs » si vous êtes à l'hôtel.
+**Si ça ne marche pas.**
+
+- *« N case(s) tenue(s) par une autre station ».* Une seule station tient une case. Celle qui est vraiment dans la case la garde ; à défaut, la plus proche, puis la plus ancienne. Déplacez la vôtre ou entendez-vous avec l'autre Capitaine.
+- *Une ville donne une case trop large.* Une ville ne fait que pré-remplir le centre-ville : affinez avec le GPS ou la saisie.
+- *Vous voulez retirer la position.* **Effacer la position** (deux touches : la seconde confirme).
+
+<a id="m18"></a>
+
+### 18. Vérifier que la visio passe
+
+**À quoi ça sert.** Savoir en dix secondes si une panne, un vol ou un incendie vous ferait perdre quelque chose, et quoi faire pour que non.
+**Pour qui.** Un Capitaine dont les membres appellent d'un réseau à l'autre (domicile, 4G).
+**Il faut.** Une station en ligne. Le serveur d'appel (STUN et relais TURN) est **déjà intégré** : il utilise le **même numéro de port que l'interface web, en UDP**.
+
+1. Ouvrez **Ma station › Santé › Réglages** et dépliez **Visio : STUN et TURN**.
+2. Touchez **Diagnostiquer la station (1)**. La case **Interroger un STUN public (2)** est facultative : elle permet de connaître l'adresse vue d'Internet, mais ce STUN voit l'adresse IP de la station.
+
+   ![La carte « Visio : STUN et TURN » : le diagnostic, étape par étape](img/pas/pas-visio-1.webp)
+
+3. Lisez la liste : chaque étape porte ✔ ou ✘, et, quand ça coince, une **cause probable** et un **« À faire »**.
+4. Pour tester côté appelant, touchez **Tester depuis ce navigateur** avec un téléphone en 4G : si l'appel passe là, il passera chez vos membres.
+
+**Ce que vous devez voir.** Les étapes « Serveur STUN de la station » et « Adresse vue d'Internet » en ✔.
+**Si ça ne marche pas.**
+
+- *« ne répond pas sur udp/… ».* Le port UDP est pris par un autre programme ou bloqué par le pare-feu : `ufw allow <port>/udp`, et cherchez « relais d'appel » dans le journal (`journalctl -u astroportd`).
+- *« espace CGNAT de l'opérateur ».* Aucun port ne peut s'ouvrir derrière un CGNAT : utilisez un relais TURN hébergé ailleurs (option `--ice-server turn:hôte:3478|utilisateur|secret`).
+- *Le diagnostic est ✔ mais l'appel échoue entre deux réseaux.* Ouvrez, sur la box, la redirection du port **UDP** (la seule étape que la station ne peut pas vérifier d'elle-même : un test depuis l'extérieur est nécessaire, par exemple le téléphone en 4G ci-dessus).
+
+<a id="m19"></a>
+
+### 19. Gérer les membres de la station
+
+**À quoi ça sert.** Retrouver tout (amis, contacts, fichiers) après la perte de votre station, avec votre carte de secours et un coup de téléphone.
+**Pour qui.** Le Capitaine, pour savoir qui est actif, ajuster la place accordée ou retirer un compte.
+**Il faut.** Être Capitaine de la station (l'espace **Ma station** est visible dans l'en-tête).
+
+1. Ouvrez **Ma station › Membres**. Le titre donne le nombre de comptes. Les boutons **Tous**, **Actifs (1)**, **Inactifs +30 j**, **Retirés**, **En grâce**, **Suspendus**, **PASS verrouillé** filtrent la liste ; **Chercher une adresse (2)** retrouve un membre.
+
+   ![La liste des membres : filtres et recherche](img/pas/pas-membres-1.webp)
+
+2. Chaque carte montre l'**activité**, l'**espace disque** utilisé, l'**hébergement** (Go accordés et participation en ẑ par semaine), l'**IA** permise, et les **Actions** :
+
+   - **Jeton** : un nouveau jeton de connexion, à remettre au membre qui a perdu le sien.
+   - **Retirer le compte (1)** : réversible pendant 30 jours. Ses Ğ1 reviennent au portefeuille primal, ses clés sont mises de côté, il n'est plus hébergé ici ; ses fichiers restent.
+   - **Supprimer… (2)** : **sans retour**. La boîte dit ce qui sera perdu et demande de **retaper l'adresse** du compte.
+
+   ![Les actions d'un membre : « Retirer le compte » et « Supprimer… »](img/pas/pas-membres-2.webp)
+
+**Ce que vous devez voir.** Le compte change de filtre (par exemple « Retirés ») et le nombre en tête se met à jour.
+**Si ça ne marche pas.** Un membre dit avoir perdu son accès : donnez-lui un **Jeton**. Un retrait fait par erreur se défait dans les 30 jours (voir le [Guide, étape 6](GUIDE.md)). Pour inviter de nouveaux membres : [Guide, étape 6, « Les membres ensuite »](GUIDE.md).
+
+<a id="m20"></a>
+
+### 20. Ajouter des plugins : films, énergie, DNSLink
+
+**À quoi ça sert.** Donner à votre station ce qu'elle ne fait pas seule parce qu'il faut des droits ou des outils lourds : des **films, séries et musiques** déposés dans l'espace des membres avec leur fiche (`media`), la **consommation électrique** et la **production solaire** de la station (`energy`), la publication de **sites et d'adresses** par DNSLink (`dnslink`). Le catalogue est publié sur [papiche.github.io/astroportd-plugins](https://papiche.github.io/astroportd-plugins/).
+**Pour qui.** Le Capitaine.
+**Il faut.** Une station installée ([mode d'emploi 15](#m15)) et un terminal sur la machine. L'installation d'un plugin peut demander `sudo` **une fois** : chaque commande est affichée avant d'être lancée.
+
+1. Voyez ce qui existe, et ce qui est déjà installé (rien n'est installé par cette commande) :
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/papiche/astroportd-plugins/main/install-plugins.sh | bash -s -- --list
+   ```
+
+2. Installez ceux que vous voulez, en les nommant :
+
+   ```bash
+   ~/.zen/astroportd-plugins/install-plugins.sh media energy
+   ```
+
+3. Réglez-les, chacun à sa façon :
+
+   | Plugin | Réglage | Usage |
+   |---|---|---|
+   | `media` | `media/setup.sh --station https://ma-station.exemple.org --email vous@exemple.org` (le jeton WebDAV du membre est demandé, jamais affiché) | `media-add` tout seul **pose les questions** (nature, fichier, titre, année, bande sonore, qui voit) ; ou, d'un coup : `media-add film.mkv --title "Le Voyage de Chihiro" --year 2001 --level circle` dépose le film dans `/Vidéos/Films` du membre, avec sa fiche ; `--level circle` le montre aux amis N¹, `private` (par défaut) au membre seul. Une adresse YouTube se dépose de la même façon (`--type video`, `--type music`, `--type mix` pour un mix de DJ). [Mode d'emploi complet de `media`](https://papiche.github.io/astroportd-plugins/media.html). |
+   | `energy` | `install.sh --solar` si vous avez un régulateur Victron, puis `setup.sh victron` ; `loginctl enable-linger "$USER"` pour que la collecte continue sans session ouverte | La consommation et la production apparaissent dans le cockpit (*Ma station › Santé › État*) et dans la balise publique de la station. [Mode d'emploi complet de `energy`](https://papiche.github.io/astroportd-plugins/energy.html). |
+   | `dnslink` | Les identifiants OVH se saisissent dans l'interface (*Ma station › Économie › Régie*, [mode d'emploi complet de `dnslink`](https://papiche.github.io/astroportd-plugins/dnslink.html)), pas dans un fichier | Publie un nom DNSLink pour un site IPFS, une station ou un membre. |
+
+4. Vérifiez, et mettez à jour quand une nouvelle version sort :
+
+   ```bash
+   ~/.zen/astroportd-plugins/install-plugins.sh --status
+   ~/.zen/astroportd-plugins/install-plugins.sh --update
+   ```
+
+   `install.sh` d'astroportd lance `--update` à chaque mise à jour de la station.
+
+**Ce que vous devez voir.** `--status` donne une ligne par plugin (installé, disponible, état). Pour `energy`, la consommation apparaît dans le cockpit ; pour `media`, les films déposés apparaissent dans la **Médiathèque** des membres.
+**Si ça ne marche pas.**
+
+- *Un plugin installé n'a aucun effet.* Lancez son `status.sh` (dans son dossier) : il dit ce qui manque (outil, droit, clé d'API).
+- *Vous craignez qu'un plugin fasse n'importe quoi.* La station **n'exécute jamais** le code d'un plugin : elle lit seulement les fichiers qu'il écrit, au format déclaré, et ignore ceux qui ne le respectent pas ou sont périmés.
+- Le plugin facultatif `corpus` (un jeu de photos et de documents d'essai) ne s'installe qu'en le nommant : `install-plugins.sh corpus`.
+
+---
+
+*Ces modes d'emploi sont tenus avec l'interface : leurs captures sont produites par `docs/pas/capture.py` sur la station simulée des tests, et `astroportd setup` ne ment pas sur ce qu'il vérifie. Si un bouton a changé de nom, le mode d'emploi est en retard : signalez-le.*

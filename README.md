@@ -17,7 +17,7 @@ proches**, et tient une **comptabilité coopérative en Ẑen** adossée à la m
 abonnement, sans serveur central. C'est le cœur d'[Astroport.ONE](https://github.com/papiche/Astroport.ONE) et
 d'UPlanet, écrit en Rust.
 
-![Roman-photo : Alice rejoint une station, et ses photos trouvent Léa](docs/img/roman-membre.webp)
+**Pas à pas, avec captures** : [créer son compte, partager un fichier, payer par QR, tenir son blog, reconnaître une plante, choisir ses gardiens…](docs/PAS_A_PAS.md) : vingt modes d'emploi avec captures.
 
 ## Quickstart
 
@@ -36,8 +36,8 @@ Pour la mettre en ligne (HTTPS, nom de domaine, ports, service au démarrage) : 
 
 | Vous êtes… | Lisez |
 |---|---|
-| **Curieux**, sans rien installer | [La page d'accueil](docs/index.html) · [le comparatif](docs/COMPARATIF.md) |
-| **Membre** d'une station | [Bienvenue sur notre station](docs/BIENVENUE.md) (une page) |
+| **Curieux**, sans rien installer | [La carte](https://map.astroport.one) · [le comparatif](docs/COMPARATIF.md) |
+| **Membre** d'une station | [Bienvenue sur notre station](docs/BIENVENUE.md) |
 | **Capitaine** : vous ouvrez une station | [Le guide du Capitaine illustré](docs/guide.html) ([version texte](docs/GUIDE.md)) |
 | **Fondateur** d'une coopérative | [Les constellations](docs/CONSTELLATIONS.md) · [la configuration coopérative](docs/CONFIG_COOP.md) · [le manuel des membres](docs/UPLANET_ManuelDesMembresEtDesContributeurs.md) · [la charte](docs/CHARTE_UPLANET.md) |
 | **Développeur** | [La référence technique](docs/DEVELOPPER.md) : architecture, commandes, extensions, **écrire un client compatible** |
@@ -71,7 +71,7 @@ de partage porte sa clé après le `#`, partie de l'adresse que le navigateur n'
 **3. Vos amis sont votre sauvegarde.** Le secret de votre compte est coupé en trois parts, dont deux suffisent : votre
 carte imprimée, votre station, vos amis. Une part seule ne révèle rien.
 
-![Roman-photo : j'appelle un ami, Alice retrouve son compte](docs/img/roman-secours.webp)
+**Pas à pas** : [retrouver son compte après une panne](docs/PAS_A_PAS.md#m14).
 
 **4. La station appartient à son réseau, pas l'inverse.** La vérité vit dans le réseau (événements Nostr, fichiers
 IPFS), la base locale n'est qu'un cache qu'on peut reconstruire. Les stations se parlent directement, en pair à pair,
@@ -118,7 +118,7 @@ les outils du système (ffmpeg, poppler, Kubo en ORIGIN, démarrage avec la mach
 | `x86_64-unknown-linux-musl` · `aarch64-unknown-linux-musl` | binaires statiques (Termux, NAS) ; visages et mémoire calculés par une autre machine |
 | `aarch64-apple-darwin` · `x86_64-apple-darwin` | macOS, au mieux ([docs/MACOS.md](docs/MACOS.md)) |
 
-Compiler soi-même : `cargo build --release` (Rust ≥ 1.85 et un compilateur C) ; voir [docs/DEVELOPPER.md](docs/DEVELOPPER.md#4-construire-et-tester).
+Compiler soi-même : `cargo build --release` (Rust ≥ 1.85 et un compilateur C) ; voir [docs/DEVELOPPER.md](docs/DEVELOPPER.md#m4).
 
 ## Limites connues
 
@@ -140,7 +140,7 @@ Chaque limite est suivie de ce qu'on peut faire en attendant.
 
 Issues et pull requests bienvenues ([issues](https://github.com/papiche/astroportd/issues)). Avant de proposer un
 changement, les vérifications de la CI doivent passer sans avertissement : voir
-[docs/DEVELOPPER.md](docs/DEVELOPPER.md#4-construire-et-tester). Code et documentation en français ; messages de commit
+[docs/DEVELOPPER.md](docs/DEVELOPPER.md#m4). Code et documentation en français ; messages de commit
 sans mention de co-auteur.
 
 Version 2.3.0 · Licence **AGPL-3.0** · Auteur : Fred (support@qo-op.com). Notes de version : [RELEASE_NOTES.md](RELEASE_NOTES.md).
