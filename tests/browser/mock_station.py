@@ -66,8 +66,8 @@ ADMIN['captains'] = dict(captains=[dict(label='Marie', hex='dd' * 32, friend=Tru
                                    dict(label='Inès', hex='ff' * 32, friend=False, i_follow=True, follows_me=False, peer=None, services=None)])
 ADMIN['assist'] = dict(services=['ssh', 'bureau-vnc'], friends=[dict(hex='dd' * 32, label='Marie')], outgoing=[],
                        incoming=[dict(id='a1', other='dd' * 32, **{'from': 'Marie'}, service='ssh', hours=2, note='mon disque est plein', status='pending', station='12D3KooWAmiLyon')])
-ADMIN['locks'] = dict(mode='village', plane=dict(origin=True, kubo=True, pool_peers=1, p2p=True), gates=dict(register=True, register_cli=True, crawl=True, n2=True, mutual_only=False, photos_auto=True, open_writes=[]), people=dict(hosted=4, n1=9, n1_mutual=5, n2=37, n2_known=37), faces=dict(auto_off_members=1), public=dict(files=12, unserved=0, sensitive=3, members=1))
 # Essaim (m-mesh.js, m-swarm.js) : cette station, Marie (en ligne, Capitaine ami) et une station vue sans Capitaine connu.
+ADMIN['geo'] = dict(declared=True, umap='_43.61_1.44', lat=43.61, lon=1.44, present=False, source='ville', since=1)
 ADMIN['mesh'] = dict(active=True, plane='ORIGIN', peer_id='12D3KooWMaStation', connected=['12D3KooWAmiLyon'], addrs=['/ip4/203.0.113.7/tcp/4101/p2p/12D3KooWMaStation'], relays=[], relay_server=False, bootstrap=[])
 CONSTELLATION = dict(origin=dict(lat=43.6, lon=1.44), nodes=[
     dict(node_id='12D3KooWMaStation', self=True, power_score=30.7, tier='Standard', distance_km=0.0, status='local', services=['ai-index', 'ollama'], name='station.example', storage_free_gb=812, storage_total_gb=1000),
@@ -570,10 +570,20 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/station/restart': return self.send(200, dict(restarting=True))
         if p == '/api/v1/station/update': STATE.setdefault('update_posts', []).append(1); STATE['update'] = {**STATE.get('update', {}), 'running': True, 'log': ['▶ Téléchargement et vérification', '  ✔ empreinte SHA-256 vérifiée']}; return self.send(200, dict(started=True, version='v1.8.0'))
         if p == '/api/v1/station/planes/service': STATE['unit'] = 'planes'; return self.send(200, dict(state='switched', unit='/h/u', command='x', backup='/h/u.bak-1', carried=[], carried_to=None, to_carry=[], unreadable=False))
+        if p == '/api/v1/station/admin/visio':  # comme VisioDiag::run
+            STATE['visio_post'] = body
+            return self.send(200, dict(udp_port=8443, turn=True, servers=[], domain=None, worst='fail', steps=[
+                dict(title='Serveur STUN de la station', level='ok', found='répond sur udp/8443', cause='', remedy=''),
+                dict(title='Adresse vue d\'Internet', level='fail', found='100.64.3.2 : espace CGNAT de l\'opérateur', cause='aucun port ne peut s\'ouvrir derrière un CGNAT', remedy='utilisez un TURN hébergé ailleurs')]))
+        if p == '/api/v1/station/admin/geo':  # comme GeoSource::act : locate (suggestion), clear, ou déclaration arrondie à la case UMAP
+            if body.get('action') == 'city': return self.send(200, dict(cities=[dict(name='Toulouse', country='FR', lat=43.6, lon=1.44, umap='_43.60_1.44')]))
+            if body.get('action') == 'locate': return self.send(200, dict(suggestion=dict(lat=43.6, lon=1.44, umap='_43.60_1.44', source='ip', city='Toulouse', approximate=True)))
+            STATE['geo_post'] = body
+            if 'lat' in body: ADMIN['geo'] = dict(declared=True, umap='_%.2f_%.2f' % (body['lat'], body['lon']), lat=round(body['lat'], 2), lon=round(body['lon'], 2), present=body['present'], source=body['source'], since=2)
+            return self.send(200, ADMIN['geo'])
         if p == '/api/v1/station/admin/captains':  # suivre / ne plus suivre (Captains::act) : la vue revient
             hx = body.get('follow') or body.get('unfollow'); c = next(x for x in ADMIN['captains']['captains'] if x['hex'] == hx)
             c['i_follow'] = 'follow' in body; c['friend'] = c['i_follow'] and c['follows_me']; STATE['followed'] = body; return self.send(200, ADMIN['captains'])
-        if p == '/api/v1/station/admin/locks': ADMIN['locks']['mode'] = body['mode']; return self.send(200, ADMIN['locks'])
         if p == '/api/v1/station/admin/tunnels':  # comme TunnelPolicy::set : share, unshare, mode, grant, revoke, reset
             sv = {s['name']: s for s in TUNNELS['services']}
             if 'share' in body:

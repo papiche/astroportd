@@ -19,7 +19,7 @@ async function iceServers(extra) {
   try { r = await K.api('/api/v1/call/ice'); } catch { /* sans station joignable : adresses directes seulement */ }
   const at = `${location.hostname}:${r.stun_port}`;
   return [...(r.stun_port ? [{ urls: `stun:${at}` }] : []), ...(r.stun_port && r.turn ? [{ urls: `turn:${at}?transport=udp`, username: r.turn.username, credential: r.turn.credential }] : []),
-    ...r.servers.map(u => ({ urls: u })), ...(extra ? [extra] : [])];
+    ...r.servers.map(u => (typeof u === 'string' ? { urls: u } : u)), ...(extra ? [extra] : [])];
 }
 const gathered = pc => new Promise(ok => {
   if (pc.iceGatheringState === 'complete') return ok();

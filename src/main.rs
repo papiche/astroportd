@@ -87,6 +87,9 @@ enum Command {
     PoolStatus(Box<PoolStatusArgs>),
     /// Diagnostic : permissions 0600, base WAL, certificats ACME, horloge solaire. Code 1 si une vérification échoue.
     Doctor(doctor::DoctorArgs),
+    /// Mise en ligne guidée : station, domaine, ports 80/443, diagnostic, puis l'adresse, le QR et le texte à donner à vos
+    /// proches. Lecture seule, sans service tiers ; chaque blocage est dit en constat, cause et remède. Code 1 s'il en reste un.
+    Setup(astroportd::setup::SetupArgs),
     /// Station marraine : prépare un jeton à usage unique qui fait rejoindre la constellation de cette station à une
     /// nouvelle (`astroportd init --join <jeton>`) : amorçage P2P, relai et, en ẐEN, la swarm.key chiffrée.
     Parrainer {
@@ -937,6 +940,7 @@ async fn run(cli: Cli) -> Result<(), Failure> {
     match cli.command {
         Command::Serve(args) => serve::run(*args).await,
         Command::Doctor(args) => doctor::run(args),
+        Command::Setup(args) => astroportd::setup::run(args).await,
         Command::Init(mut args) => {
             // Parrainage : l'offre se retire (réseau) avant l'assistant, qui reste synchrone.
             if let Some(token) = args.join.clone() {

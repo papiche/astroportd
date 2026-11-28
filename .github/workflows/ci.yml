@@ -40,7 +40,8 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends shellcheck
           bash -n install.sh install_sudo.sh build-all.sh
-          shellcheck install.sh install_sudo.sh build-all.sh
+          shellcheck install.sh install_sudo.sh build-all.sh packaging/build-deb.sh tests/install_join.sh
+          bash tests/install_join.sh
 
   macos:
     name: macOS (Apple Silicon)

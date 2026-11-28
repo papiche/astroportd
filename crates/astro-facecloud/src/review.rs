@@ -121,12 +121,11 @@ pub struct PendingBatch {
 /// Réglage « partage automatique avec mes amis » de chaque membre (`kv`, clé = son hex ; `0` = coupé, absent = actif).
 pub const AUTO_SHARE_SCOPE: &str = "facecloud_auto_share";
 
-/// Le membre laisse-t-il partir seules les photos de ses amis ? Oui par défaut ; sinon tout attend son accord. Une station
-/// en **Forteresse** fait tout attendre, quel que soit le réglage du membre.
+/// Le membre laisse-t-il partir seules les photos de ses amis ? Oui par défaut ; sinon tout attend son accord.
 pub async fn auto_share(db: &Db, owner: &str) -> Result<bool, FaceError> {
     let o = owner.to_owned();
-    let sql = format!("SELECT NOT {} AND COALESCE((SELECT value FROM kv WHERE scope = ?1 AND key = ?2), '1') <> '0'", astro_db::station_mode::FORTRESS_SQL);
-    Ok(db.readers().read(move |c| Ok(c.query_row(&sql, rusqlite::params![AUTO_SHARE_SCOPE, o], |r| r.get::<_, bool>(0))?)).await?)
+    let sql = "SELECT COALESCE((SELECT value FROM kv WHERE scope = ?1 AND key = ?2), '1') <> '0'";
+    Ok(db.readers().read(move |c| Ok(c.query_row(sql, rusqlite::params![AUTO_SHARE_SCOPE, o], |r| r.get::<_, bool>(0))?)).await?)
 }
 
 /// Règle l'envoi automatique du membre (`false` : chaque photo attend un clic).

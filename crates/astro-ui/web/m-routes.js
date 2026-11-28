@@ -48,14 +48,13 @@ const R = [
   ['/cockpit', 'm-cockpit.js', 'station', 'health', 'État', null, 'Santé'],
   ['/alerts', 'm-alerts.js', 'station', 'health', null, '/cockpit', 'Alertes'],
   ['/machine', 'm-machine.js', 'station', 'health', null, '/cockpit', 'Détails techniques'],
-  // Réglages de la machine (moteur des visages, file de tâches, matrice du relai) : avec la santé, pas avec le réseau.
+  // Réglages de la machine (moteur des visages, file de tâches) : avec la santé, pas avec le réseau.
   ['/options', 'm-options.js', 'station', 'health', 'Réglages', null, 'Réglages'],
   ['/members', 'm-members.js', 'station', 'members', null, null, 'Membres'],
   ['/mesh', 'm-mesh.js', 'station', 'net', 'Essaim', null, 'Essaim et pairs'],
   // Tous les services entre stations, dans les deux sens, et l'entraide : un seul écran.
   ['/services', 'm-services.js', 'station', 'net', 'Partages', null, 'Partages'],
   ['/planes', 'm-planes.js', 'station', 'net', 'Constellations', null, 'Constellations'],
-  ['/locks', 'm-locks.js', 'station', 'net', 'Écluses', null, 'Écluses'],
   ['/coop', 'm-coop.js', 'station', 'eco', 'Régie', null, 'Régie'],
   ['/ile', 'm-island.js', 'station', 'eco', 'Île', null, 'Île Ğ1'],
 ];

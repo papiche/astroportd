@@ -113,37 +113,18 @@ with sync_playwright() as pw:
     page.click('button:has-text("Confirmer la publication")'); page.wait_for_timeout(600)
     sent = [b for p_, b in STATE['posts'] if p_ == '/api/v1/station/coop']
     check(sent and sent[-1] == dict(values=dict(OCSLUG='autre')), 'seule la clé modifiée est envoyée : ' + str(sent[-1:]))
-    # Options : moteur FaceID et matrice des kinds ; seules les lignes modifiées partent.
+    # Options : moteur FaceID (plus de matrice des kinds : les règles de synchro suffisent).
     page.goto(f'http://127.0.0.1:{port}/#/options'); page.wait_for_selector('details.fold', state='attached'); page.evaluate("document.querySelectorAll('details.fold').forEach(d => d.open = true)"); page.wait_for_selector('input[name=fo-mode]'); page.wait_for_timeout(200)
     check('Aucun moteur en service' in page.inner_text('main') and '3 photo(s) en attente' in page.inner_text('main'), 'l\'état du moteur FaceID et la file en attente sont visibles')
     page.check('input[name=fo-mode][value=remote]'); page.fill('#fo-url', 'http://brain.local:8190/faces'); page.click('button:text-is("Appliquer")'); page.wait_for_timeout(500)
     sent = [b for p_, b in STATE['posts'] if p_ == '/api/v1/station/admin/face']
     check(sent and sent[-1] == dict(mode='remote', url='http://brain.local:8190/faces'), 'la bascule du moteur part avec son adresse : ' + str(sent[-1:]))
-    page.goto(f'http://127.0.0.1:{port}/#/options'); page.wait_for_selector('details.fold', state='attached'); page.evaluate("document.querySelectorAll('details.fold').forEach(d => d.open = true)"); page.wait_for_selector('table select'); page.wait_for_timeout(200)
-    page.locator('table tbody tr').nth(1).locator('select').nth(1).select_option('deny')
-    page.click('button:has-text("Appliquer la matrice")'); page.wait_for_timeout(500)
-    sent = [b for p_, b in STATE['posts'] if p_ == '/api/v1/station/admin/kinds']
-    check(sent and sent[-1] == dict(rules={'7': 'read=circle write=deny project=on'}), 'seule la ligne modifiée de la matrice est envoyée : ' + str(sent[-1:]))
-    # Écluses : le canal suit le mode montré ; l'aperçu ne change rien tant qu'on n'a pas appliqué.
-    page.set_viewport_size(dict(width=1100, height=900)); page.goto(f'http://127.0.0.1:{port}/#/locks'); page.wait_for_selector('svg.lk-canal'); page.wait_for_timeout(400)
-    canal = lambda: page.evaluate("[document.querySelector('.lk-canal').dataset.mode, document.querySelector('.lk-canal').dataset.reach, [...document.querySelectorAll('.lk-gate')].map(g => g.getAttribute('class').split(' ')[1])]")
-    check(canal() == ['village', '5', ['lk-shut', 'lk-open', 'lk-open', 'lk-open', 'lk-filter']], 'Village : les bateaux vont jusqu\'au public, coffre fermé : ' + str(canal()))
-    check('5 ami(s) qui suivent en retour' in page.inner_text('main') and 'Kubo branché' in page.inner_text('main'), 'les chiffres et l\'état de la station sont affichés')
-    page.screenshot(path=str(OUT / 'locks-village.png'), full_page=True)
-    page.click('button.lk-mode[data-mode=forteresse]'); page.wait_for_timeout(900)
-    check(canal() == ['forteresse', '2', ['lk-shut', 'lk-filter', 'lk-shut', 'lk-filter', 'lk-filter']] and 'Aperçu' in page.inner_text('.lk-apply'), 'aperçu Forteresse : les portes bougent, rien n\'est envoyé : ' + str(canal()))
-    check(not [b for p_, b in STATE['posts'] if p_ == '/api/v1/station/admin/locks'], 'l\'aperçu n\'appelle pas la station')
-    page.screenshot(path=str(OUT / 'locks-forteresse-apercu.png'), full_page=True)
-    page.click('button:has-text("Appliquer ce mode")'); page.wait_for_timeout(500)
-    sent = [b for p_, b in STATE['posts'] if p_ == '/api/v1/station/admin/locks']
-    check(sent == [dict(mode='forteresse')] and page.locator('.lk-mode.lk-now[data-mode=forteresse]').count() == 1, 'appliquer envoie le mode choisi : ' + str(sent))
-    page.emulate_media(color_scheme='dark'); page.click('button.lk-mode[data-mode=place]'); page.wait_for_timeout(900)
-    page.screenshot(path=str(OUT / 'locks-place-sombre.png'), full_page=True)
-    page.emulate_media(color_scheme='light')
-    page.set_viewport_size(dict(width=400, height=900)); page.wait_for_timeout(400)
-    check(page.evaluate("document.querySelector('main').scrollWidth") <= 400, 'Écluses à 400 px : aucun débordement horizontal de l\'écran')
-    page.screenshot(path=str(OUT / 'locks-400.png'), full_page=True)
-    page.set_viewport_size(dict(width=1100, height=800))
+    page.goto(f'http://127.0.0.1:{port}/#/options'); page.wait_for_selector('details.fold', state='attached'); page.evaluate("document.querySelectorAll('details.fold').forEach(d => d.open = true)"); page.wait_for_timeout(200)
+    # Visio : le diagnostic liste les étapes avec cause et remède ; l'option « STUN public » part avec la demande.
+    page.goto(f'http://127.0.0.1:{port}/#/options'); page.wait_for_selector('details.fold', state='attached'); page.evaluate("document.querySelectorAll('details.fold').forEach(d => d.open = true)")
+    page.check('#vi-pub'); page.click('button:has-text("Diagnostiquer la station")'); page.wait_for_selector('.vi-steps li'); page.wait_for_timeout(200)
+    vt = page.inner_text('.vi-steps')
+    check(STATE.get('visio_post') == dict(public=True) and 'CGNAT' in vt and 'À faire : utilisez un TURN hébergé ailleurs' in vt and page.locator('.vi-steps li').count() == 2, 'le diagnostic de visio part avec « STUN public » et montre cause et remède : ' + vt[:80])
     # Connexion en deux temps : l'identifiant d'abord ; un membre d'une autre station y est mené sans jamais taper son PASS ici.
     cl = br.new_context(viewport=dict(width=1100, height=800), service_workers='block'); pl = cl.new_page()
     pl.on('console', lambda m: errors.append(m.text) if m.type == 'error' and '401' not in m.text and 'ERR_NAME_NOT_RESOLVED' not in m.text else None)  # station « éteinte » fictive : son nom ne se résout pas
@@ -197,7 +178,9 @@ with sync_playwright() as pw:
     page.wait_for_selector('text=NOUVEAU-JETON'); page.wait_for_timeout(100)
     import base64 as b64
     page.wait_for_function("localStorage.getItem('basic') !== btoa('alice@example.org:jeton')", timeout=3000); got = b64.b64decode(page.evaluate("localStorage.getItem('basic')")).decode(); check(got == 'alice@example.org:NOUVEAU-JETON', 'la session suit le nouveau jeton : ' + got)
-    page.goto(f'http://127.0.0.1:{port}/#/backup'); page.wait_for_selector('#bk-keys'); page.click('#bk-keys summary'); page.check('#ac-ok'); page.click('button:text-is("Exporter mes clés")'); page.wait_for_selector('textarea[aria-label=nsec]')
+    page.goto(f'http://127.0.0.1:{port}/#/backup'); page.wait_for_selector('#bk-keys'); page.wait_for_timeout(800)
+    if not page.evaluate("document.querySelector('#bk-keys').open"): page.click('#bk-keys summary')  # le pli peut déjà être ouvert (état gardé)
+    page.wait_for_selector('#bk-keys[open]'); page.check('#ac-ok'); page.click('button:text-is("Exporter mes clés")'); page.wait_for_selector('textarea[aria-label=nsec]')
     check(page.input_value('textarea[aria-label=nsec]') == 'nsec1secret', 'les clés exportées s\'affichent après confirmation')
     check('[object' not in page.inner_text('main') and page.input_value('textarea[aria-label=dunikey]') == 'sec: x', 'la clé Ğ1 exportée est un champ, pas du texte « [object HTMLLabelElement] »')
     page.goto(f'http://127.0.0.1:{port}/#/account'); page.wait_for_selector('#ac-name'); page.fill('#ac-name', 'Alice B'); page.click('button:text-is("Enregistrer")'); page.wait_for_timeout(400)
@@ -212,7 +195,7 @@ with sync_playwright() as pw:
     check('Display name' in p2.inner_text('main'), 'l\'écran Mon compte est traduit')
     p2.goto(f'http://127.0.0.1:{port}/#/backup'); p2.wait_for_selector('#bk-keys'); p2.click('#bk-keys summary'); p2.wait_for_timeout(100)
     check('Export my keys' in p2.inner_text('main') and 'Am I safe?' in p2.inner_text('main'), 'Sauvegarde est traduite')
-    p2.goto(f'http://127.0.0.1:{port}/#/devices'); p2.wait_for_selector('#ai-url'); p2.wait_for_timeout(200)
+    p2.goto(f'http://127.0.0.1:{port}/#/devices'); p2.wait_for_selector('#ai-url', state='attached'); p2.wait_for_timeout(200)
     check('Send only' in p2.inner_text('main') and 'Envoi seul' not in p2.inner_text('main'), 'Appareils est traduit')
     check(p2.get_attribute('html', 'lang') == 'en', 'l\'attribut lang du document suit')
     ctx2.close()
@@ -230,7 +213,7 @@ with sync_playwright() as pw:
     check(ph and str(ph[-1]['uri']).startswith('data:image/jpeg;base64,') and ph[-1]['path'] == '/Contacts/Lea.vcf', 'un visage reconnu devient la photo de la fiche')
     page.click('.ab-head button:has-text("Photo…")'); page.click('button:has-text("Retirer la photo")'); page.wait_for_timeout(400)
     check([b for p_, b in STATE['posts'] if p_ == '/api/v1/book/photo'][-1]['uri'] is None, 'la photo se retire')
-    page.click('main .ab-more summary'); page.click('.ab-menu button:has-text("Sélectionner")'); page.locator('.ab-chk >> nth=1').check(); page.wait_for_timeout(200)
+    page.evaluate("document.querySelector('main .ab-more').open = true"); page.click('.ab-menu button:has-text("Sélectionner")'); page.locator('.ab-chk >> nth=1').check(); page.wait_for_timeout(200)
     check('1 sélectionnée(s)' in page.inner_text('main'), 'une fiche cochée : le compte est affiché')
     page.click('button:has-text("Tout sélectionner")'); page.click('button:has-text("Supprimer la sélection")'); page.wait_for_timeout(400)
     dm = [b for p_, b in STATE['posts'] if p_ == '/api/v1/book/delete-many']
@@ -250,12 +233,12 @@ with sync_playwright() as pw:
     page.click('button:has-text("Nouvelle fiche")'); page.wait_for_selector('#f-name'); page.fill('#f-name', 'Nouvelle Amie'); page.click('.ab-actions button:has-text("Enregistrer")'); page.wait_for_timeout(400)
     created = [b for p_, b in STATE['posts'] if p_ == '/api/v1/book/card']
     check(created and created[-1]['path'] is None and created[-1]['fields']['name'] == 'Nouvelle Amie', 'une nouvelle fiche se crée avec son nom : ' + str(created[-1:])[:120])
-    page.click('main .ab-more summary'); page.click('.ab-menu button:has-text("Doublons")'); page.wait_for_selector('button:has-text("Garder celle-ci")'); page.wait_for_timeout(200)
+    page.evaluate("document.querySelector('main .ab-more').open = true"); page.click('.ab-menu button:has-text("Doublons")'); page.wait_for_selector('button:has-text("Garder celle-ci")'); page.wait_for_timeout(200)
     check('même téléphone' in page.inner_text('.ab-detail'), 'les doublons probables sont proposés avec leur raison')
     page.screenshot(path=str(OUT / 'contacts-book.png'))
     # Contacts : l'annuaire de synchronisation (onglet « Synchroniser et inviter »), la liaison manuelle et la création d'une fiche depuis une personne.
     def open_sync():
-        page.goto(f'http://127.0.0.1:{port}/#/account'); page.wait_for_timeout(100); page.goto(f'http://127.0.0.1:{port}/#/contacts'); page.wait_for_selector('main .ab-more summary'); page.click('main .ab-more summary'); page.click('.ab-menu button:has-text("Synchroniser et inviter")'); page.wait_for_selector('table')
+        page.goto(f'http://127.0.0.1:{port}/#/account'); page.wait_for_timeout(100); page.goto(f'http://127.0.0.1:{port}/#/contacts'); page.wait_for_selector('main .ab-more summary'); page.evaluate("document.querySelector('main .ab-more').open = true"); page.click('.ab-menu button:has-text("Synchroniser et inviter")'); page.wait_for_selector('table')
     open_sync(); page.wait_for_timeout(200)
     txt = page.inner_text('main')
     check('Léa Martin' in txt and 'Proches réciproques' in txt and 'sans lien' in txt and 'https://s.example/dav/' in txt, 'l\'annuaire montre les fiches, leur lien MULTIPASS et l\'adresse CardDAV')
@@ -297,7 +280,7 @@ with sync_playwright() as pw:
             p3.screenshot(path=str(OUT / 'invite-page.png'))
         c3.close()
     # Envoi par la messagerie de l'expéditeur : liens mailto / sms / WhatsApp préremplis (la station n'envoie jamais de courrier).
-    page.goto(f'http://127.0.0.1:{port}/#/contacts'); page.wait_for_selector('main .ab-more summary'); page.click('main .ab-more summary'); page.click('.ab-menu button:has-text("Synchroniser et inviter")'); page.wait_for_selector('table')
+    page.goto(f'http://127.0.0.1:{port}/#/contacts'); page.wait_for_selector('main .ab-more summary'); page.evaluate("document.querySelector('main .ab-more').open = true"); page.click('.ab-menu button:has-text("Synchroniser et inviter")'); page.wait_for_selector('table')
     page.locator('table tbody tr:has-text("Paul") button:text-is("Inviter")').click(); page.wait_for_selector('main a.btn:text-is("WhatsApp")')
     page.wait_for_timeout(600)  # la liste se redessine une seconde fois (rechargement des invitations) : on attend qu'elle se stabilise
     page.wait_for_function("document.querySelectorAll('main a.btn').length >= 3")
@@ -518,11 +501,11 @@ with sync_playwright() as pw:
     check(any(p_ == '/api/v1/station/restart' for p_, _ in STATE['posts']), 'planes : le second clic demande le redémarrage')
     # BRO : masqué tant que le MULTIPASS n'a déclaré ni Ollama ni clé d'API ; la déclaration (Mon compte) le fait apparaître.
     STATE['ai'] = False
-    page.goto(f'http://127.0.0.1:{port}/#/devices'); page.reload(); page.wait_for_selector('#ai-url'); page.wait_for_timeout(300)
+    page.goto(f'http://127.0.0.1:{port}/#/devices'); page.reload(); page.wait_for_selector('#ai-url', state='attached'); page.wait_for_timeout(300)
     check(page.locator('nav a[data-r=bro]').is_hidden(), "sans IA déclarée, l'onglet BRO n'apparaît pas")
-    page.goto(f'http://127.0.0.1:{port}/#/bro'); page.wait_for_selector('#ai-url'); page.wait_for_timeout(300)
+    page.goto(f'http://127.0.0.1:{port}/#/bro'); page.wait_for_selector('#ai-url', state='attached'); page.wait_for_timeout(300)
     check(page.evaluate('location.hash') == '#/devices?card=ai', "ouvrir #/bro sans IA renvoie vers Moi › Appareils, carte de l'IA")
-    page.fill('#ai-url', 'http://127.0.0.1:11434'); page.click('section:has(#ai-url) button:has-text("Enregistrer")'); page.wait_for_selector('#ai-url'); page.wait_for_timeout(500)
+    page.select_option('#ai-offer', '*'); page.fill('#ai-url', 'http://127.0.0.1:11434'); page.click('section:has(#ai-url) button:has-text("Enregistrer")'); page.wait_for_selector('#ai-url', state='attached'); page.wait_for_timeout(500)
     saved = [b for p_, b in STATE['posts'] if p_ == '/api/v1/me/ai']
     check(saved and saved[-1]['ollama_url'] == 'http://127.0.0.1:11434' and 'api_key' not in saved[-1], "l'adresse d'Ollama est enregistrée, sans clé inventée")
     check(page.locator('a.fab[href="#/bro"]').is_visible(), "une fois l'IA déclarée, le bouton ✨ de l'assistant apparaît")
@@ -574,12 +557,14 @@ with sync_playwright() as pw:
     check(len(signed) >= 2 and len(nonces) == len(signed) and len(set(nonces)) == len(nonces) and all(len(n) >= 16 for n in nonces), f"chaque événement signé par l'extension porte un nonce unique ({len(signed)} événements)")
     ext.close()
     # Style (Aurore par défaut, Sobre, Kraft) et mode clair/sombre : choisis dans l'en-tête, retenus par l'appareil.
-    page.emulate_media(color_scheme='light'); page.goto(f'http://127.0.0.1:{port}/#/account'); page.wait_for_selector('#ac-name'); page.wait_for_selector('#style')
+    # Les styles Aurore et Sobre n'existent que hors ORIGIN (Kraft y est imposé) : la station simulée se dit « UPlanet ».
+    STATE['look'] = dict(origin=False, name='UPlanet', currency='Ẑen', symbol='Ẑ', style='aurore'); page.evaluate("localStorage.removeItem('look'); localStorage.removeItem('style')")
+    page.emulate_media(color_scheme='light'); page.goto(f'http://127.0.0.1:{port}/#/account'); page.reload(); page.wait_for_selector('#ac-name'); page.wait_for_selector('#style')
     check(page.evaluate("document.documentElement.dataset.style") == 'aurore', 'le style par défaut est Aurore')
-    page.select_option('#style', 'kraft')
-    check(page.evaluate("[document.documentElement.dataset.style, localStorage.getItem('style')]") == ['kraft', 'kraft'], 'le style choisi est appliqué et retenu')
+    page.select_option('#style', 'sobre')
+    check(page.evaluate("[document.documentElement.dataset.style, localStorage.getItem('style')]") == ['sobre', 'sobre'], 'le style choisi est appliqué et retenu')
     page.reload(); page.wait_for_selector('#style'); page.wait_for_timeout(200)
-    check(page.evaluate("document.documentElement.dataset.style") == 'kraft' and page.input_value('#style') == 'kraft', 'le style survit au rechargement')
+    check(page.evaluate("document.documentElement.dataset.style") == 'sobre' and page.input_value('#style') == 'sobre', 'le style survit au rechargement')
     page.click('#mode')
     check(page.evaluate("document.documentElement.dataset.mode") == 'light', 'le bouton de mode passe de automatique à clair')
     page.click('#mode')

@@ -1,0 +1,15 @@
+# Une station astroportd. Première fois : `docker compose run --rm station init --proxy --topology gite`
+# (ou --topology hotel pour une machine louée), puis `docker compose up -d`.
+services:
+  station:
+    build: .
+    image: astroportd:local
+    restart: unless-stopped
+    ports:
+      - "8090:8090/tcp"
+      - "8090:8090/udp"   # STUN/TURN de la visio
+      - "4101:4101/tcp"   # maillage P2P
+    volumes:
+      - station-data:/data
+volumes:
+  station-data:

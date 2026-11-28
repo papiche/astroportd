@@ -55,7 +55,7 @@ Pour la mettre en ligne (HTTPS, nom de domaine, ports, service au démarrage) : 
 | **Faire entrer quelqu'un** | un lien ou un QR d'invitation : la personne crée son compte en un geste, ses photos arrivent. |
 | **Ne rien perdre si ma machine tombe** | un ami choisi héberge une copie chiffrée qu'il ne peut pas lire ; avec votre carte de secours et son aide, tout revient sur n'importe quelle station. |
 | **Parler entre amis**, sans plateforme | messages privés chiffrés et appels visio de navigateur à navigateur. |
-| **Choisir jusqu'où circulent mes données** | trois modes de station : **Forteresse**, **Village**, **Place publique**. |
+| **Garder la main sur mes données** | coffre chiffré, amis réciproques pour le privé, cercle social pour se retrouver. |
 | **Faire vivre une coopérative** | loyer, partage des revenus, micro-dons et billets papier en Ẑen. |
 | **Avoir un assistant qui me connaît** | BRO, une mémoire personnelle locale, avec **votre** IA (Ollama ou une clé que vous déclarez). |
 
@@ -76,8 +76,6 @@ carte imprimée, votre station, vos amis. Une part seule ne révèle rien.
 **4. La station appartient à son réseau, pas l'inverse.** La vérité vit dans le réseau (événements Nostr, fichiers
 IPFS), la base locale n'est qu'un cache qu'on peut reconstruire. Les stations se parlent directement, en pair à pair,
 sans ouvrir de port sur la box.
-
-![Les écluses : du coffre au public, les portes s'ouvrent selon le mode de la station](docs/img/ecluses.svg)
 
 ## ORIGIN ou ẐEN
 

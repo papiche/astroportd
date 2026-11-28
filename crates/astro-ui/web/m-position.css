@@ -1,0 +1,4 @@
+/* Position de la station : résultats de la recherche de ville. */
+.po-hits { list-style: none; margin: .25rem 0 .5rem; padding: 0; display: flex; flex-direction: column; gap: .25rem; }
+.po-hits button { width: 100%; text-align: left; min-height: 44px; }
+.po-umap { white-space: nowrap; }

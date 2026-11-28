@@ -2,8 +2,16 @@
 //!
 //! Les clés d'une case se dérivent de `UPLANETNAME` et de ses coordonnées : toute station de l'UPlanet peut les calculer.
 //! Le risque n'est donc pas la clé, mais deux stations qui publieraient chacune leur version du même quartier. Règle :
-//! **une seule station écrit par case** — la plus proche du centre de la case parmi celles qui s'y intéressent (un de
-//! leurs membres y habite, ou la station y est), le PeerID départageant deux distances égales.
+//! **une seule station écrit par case** parmi celles qui s'y intéressent (un de leurs membres y habite, ou la station y
+//! est). Ordre de préférence :
+//! 1. la machine **physiquement présente** (une station louée ailleurs, type hôtel, cède à celle qui est sur place) ;
+//! 2. la plus proche du centre de la case — sans objet pour la case UMAP d'une station qui y est inscrite : dans un
+//!    kilomètre la distance ne veut rien dire, et deux stations d'une même UMAP (un Airbnb, un hôtel) n'en font qu'une ;
+//! 3. la plus **ancienne** revendication (`since`) : une arrivante ne chasse pas la station qui tient déjà le quartier ;
+//! 4. le plus petit PeerID.
+//!
+//! Une station ancienne, qui n'envoie ni `present` ni `since`, compte comme présente et la plus ancienne : rien ne change
+//! pour elle.
 //!
 //! Le bail circule par le maillage P2P de l'UPlanet ([`PROTOCOL`]) : chaque station dit sa position et ses cases ; toutes
 //! calculent le même propriétaire avec les mêmes informations. Une station qui ne répond plus depuis [`TTL_SECS`] (36 h,
@@ -20,6 +28,7 @@ use std::time::Duration;
 use astro_core::{ActivityBus, Audience};
 use astro_db::Db;
 use astro_p2p::P2pHandle;
+use crate::station_geo::GeoSource;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
@@ -93,35 +102,48 @@ pub struct Claim {
     pub cells: BTreeSet<String>,
     /// Dernière réponse.
     pub at: i64,
+    /// La machine est réellement à cette position.
+    pub present: bool,
+    /// Instant où la station a déclaré sa case (0 = inconnu, la plus ancienne).
+    pub since: i64,
 }
 
-/// Propriétaire d'une case parmi `claims` : le plus proche de son centre, PeerID le plus petit à distance égale (au mètre).
+/// Distance (au mètre) qui compte pour départager : nulle pour la case UMAP où la station est elle-même inscrite.
+fn rank_distance(k: &Claim, cell: &str, c: (f64, f64)) -> i64 {
+    if cells_of(k.pos.0, k.pos.1)[0] == cell { 0 } else { (km(k.pos, c) * 1000.0).round() as i64 }
+}
+
+/// Propriétaire d'une case parmi `claims` : présente, puis la plus proche, puis la plus ancienne, puis le plus petit PeerID.
 pub fn owner<'a>(cell: &str, claims: impl IntoIterator<Item = &'a Claim>) -> Option<&'a Claim> {
     let c = center(cell)?;
-    claims.into_iter().filter(|k| k.cells.contains(cell)).min_by(|x, y| {
-        let (dx, dy) = ((km(x.pos, c) * 1000.0).round() as i64, (km(y.pos, c) * 1000.0).round() as i64);
-        dx.cmp(&dy).then_with(|| x.peer.cmp(&y.peer))
-    })
+    claims
+        .into_iter()
+        .filter(|k| k.cells.contains(cell))
+        .min_by_key(|k| (!k.present, rank_distance(k, cell, c), k.since, k.peer.clone()))
 }
 
 /// Bail géographique de cette station.
 pub struct GeoLease {
     db: Arc<Db>,
     me: String,
-    pos: Option<(f64, f64)>,
+    geo: Arc<GeoSource>,
     peers: Mutex<HashMap<String, Claim>>,
     answers: Mutex<Option<astro_p2p::ask::Answers>>,
     activity: ActivityBus,
 }
 
 impl GeoLease {
-    /// Bail de la station `me` (PeerID) placée en `pos` (`--lat`/`--lon` ; sans position, elle ne revendique rien).
-    pub fn new(db: Arc<Db>, me: String, pos: Option<(f64, f64)>, activity: ActivityBus) -> Arc<Self> {
-        Arc::new(Self { db, me, pos, peers: Mutex::new(HashMap::new()), answers: Mutex::new(None), activity })
+    /// Bail de la station `me` (PeerID) placée où dit `geo` (relue à chaque usage ; sans position, elle ne revendique rien).
+    pub fn new(db: Arc<Db>, me: String, geo: Arc<GeoSource>, activity: ActivityBus) -> Arc<Self> {
+        Arc::new(Self { db, me, geo, peers: Mutex::new(HashMap::new()), answers: Mutex::new(None), activity })
     }
 
     /// Cases qui intéressent cette station : la sienne et celles de ses membres (position indiquée à l'inscription).
     pub async fn my_cells(&self) -> BTreeSet<String> {
+        self.cells_for(self.geo.get().await.map(|g| (g.lat, g.lon))).await
+    }
+
+    async fn cells_for(&self, pos: Option<(f64, f64)>) -> BTreeSet<String> {
         let rows: Vec<(f64, f64)> = self
             .db
             .readers()
@@ -132,14 +154,15 @@ impl GeoLease {
             .await
             .unwrap_or_default();
         let mut out = BTreeSet::new();
-        for (la, lo) in self.pos.into_iter().chain(rows) {
+        for (la, lo) in pos.into_iter().chain(rows) {
             out.extend(cells_of(la, lo));
         }
         out.into_iter().take(MAX_CELLS).collect()
     }
 
     async fn me_claim(&self) -> Option<Claim> {
-        Some(Claim { peer: self.me.clone(), pos: self.pos?, cells: self.my_cells().await, at: now() })
+        let g = self.geo.get().await?;
+        Some(Claim { peer: self.me.clone(), pos: (g.lat, g.lon), cells: self.cells_for(Some((g.lat, g.lon))).await, at: now(), present: g.present, since: g.since })
     }
 
     fn fresh_peers(&self, at: i64) -> Vec<Claim> {
@@ -165,17 +188,18 @@ impl GeoLease {
         for cell in &me.cells {
             match owner(cell, others.iter().chain(std::iter::once(&me))) {
                 Some(o) if o.peer == self.me => held.push(cell.clone()),
-                Some(o) => yielded.push(json!({ "cell": cell, "to": o.peer, "km": center(cell).map(|c| (km(o.pos, c) * 10.0).round() / 10.0) })),
+                Some(o) => yielded.push(json!({ "cell": cell, "to": o.peer, "km": center(cell).map(|c| (km(o.pos, c) * 10.0).round() / 10.0), "present": o.present })),
                 None => {}
             }
         }
-        json!({ "position": [me.pos.0, me.pos.1], "held": held, "yielded": yielded, "peers": others.len() })
+        json!({ "position": [me.pos.0, me.pos.1], "present": me.present, "held": held, "yielded": yielded, "peers": others.len() })
     }
 
     /// Ce que la station répond à une voisine.
     async fn answer_body(&self) -> Vec<u8> {
-        let cells = self.my_cells().await;
-        json!({ "v": 1, "peer": self.me, "pos": self.pos.map(|p| [p.0, p.1]), "cells": cells }).to_string().into_bytes()
+        let g = self.geo.get().await;
+        let cells = self.cells_for(g.as_ref().map(|g| (g.lat, g.lon))).await;
+        json!({ "v": 2, "peer": self.me, "pos": g.as_ref().map(|g| [g.lat, g.lon]), "present": g.as_ref().map(|g| g.present), "since": g.as_ref().map(|g| g.since), "cells": cells }).to_string().into_bytes()
     }
 
     /// Lit la réponse d'une voisine (bornée, vérifiée).
@@ -187,7 +211,10 @@ impl GeoLease {
             return None;
         }
         let cells = v["cells"].as_array()?.iter().filter_map(Value::as_str).filter(|c| c.len() <= 24 && center(c).is_some()).take(MAX_CELLS).map(str::to_owned).collect();
-        Some(Claim { peer: peer.to_owned(), pos: (lat, lon), cells, at })
+        // Station ancienne (v1) : ni `present` ni `since` — présente et la plus ancienne.
+        let present = v["present"].as_bool().unwrap_or(true);
+        let since = v["since"].as_i64().unwrap_or(0).max(0);
+        Some(Claim { peer: peer.to_owned(), pos: (lat, lon), cells, at, present, since })
     }
 
     /// Répond aux voisines et les interroge toutes les 10 minutes.
@@ -228,7 +255,7 @@ mod tests {
     use super::*;
 
     fn claim(peer: &str, pos: (f64, f64), cells: &[String]) -> Claim {
-        Claim { peer: peer.into(), pos, cells: cells.iter().cloned().collect(), at: 0 }
+        Claim { peer: peer.into(), pos, cells: cells.iter().cloned().collect(), at: 0, present: true, since: 0 }
     }
 
     #[test]
@@ -256,6 +283,24 @@ mod tests {
     }
 
     #[test]
+    fn the_present_machine_wins_then_the_oldest_claim_inside_the_same_umap() {
+        let cells = cells_of(43.61, 1.44);
+        // Hôtel : même case UMAP, mais la machine est louée ailleurs ; l'Airbnb sur place la tient, même plus récente.
+        let hotel = Claim { present: false, since: 10, ..claim("12D3A", (43.61, 1.44), &cells) };
+        let airbnb = Claim { since: 500, ..claim("12D3B", (43.61, 1.44), &cells) };
+        assert_eq!(owner(&cells[0], [&hotel, &airbnb]).unwrap().peer, "12D3B");
+        // Deux machines présentes dans la même UMAP : la distance au centre ne compte pas, la plus ancienne garde le quartier.
+        let veteran = Claim { since: 100, ..claim("12D3Z", (43.614, 1.436), &cells) };
+        let newcomer = Claim { since: 900, ..claim("12D3A", (43.61, 1.44), &cells) };
+        assert_eq!(owner(&cells[0], [&newcomer, &veteran]).unwrap().peer, "12D3Z");
+        assert_eq!(owner(&cells[0], [&veteran, &newcomer]).unwrap().peer, "12D3Z");
+        // Une station sans `since` (ancienne) passe pour la plus ancienne et pour présente.
+        let old = GeoLease::parse_answer("12D3Y", br#"{"v":1,"pos":[43.61,1.44],"cells":["_43.61_1.44"]}"#, 5).unwrap();
+        assert!(old.present && old.since == 0);
+        assert_eq!(owner(&cells[0], [&veteran, &old]).unwrap().peer, "12D3Y");
+    }
+
+    #[test]
     fn a_neighbour_answer_is_bounded_and_checked() {
         let ok = GeoLease::parse_answer("p", br#"{"v":1,"pos":[43.6,1.44],"cells":["_43.61_1.44","../../etc","_999_0"]}"#, 5).unwrap();
         assert_eq!(ok.cells.into_iter().collect::<Vec<_>>(), vec!["_43.61_1.44".to_owned()]);
@@ -269,7 +314,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = Arc::new(Db::open(&dir.join("u.db"), 2).unwrap());
-        let lease = GeoLease::new(db, "12D3MOI".into(), Some((43.70, 1.50)), ActivityBus::new());
+        let lease = GeoLease::new(db.clone(), "12D3MOI".into(), GeoSource::new(db, Some((43.70, 1.50))), ActivityBus::new());
         let cell = cells_of(43.70, 1.50)[0].clone();
         assert!(lease.holds(&cell).await, "seule : elle tient sa case");
         let neighbour = claim("12D3AVOISINE", (43.70, 1.50), &cells_of(43.70, 1.50));

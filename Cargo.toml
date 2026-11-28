@@ -1,6 +1,6 @@
 [package]
 name = "astroportd"
-version = "2.3.0"
+version = "2.4.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -23,6 +23,7 @@ astro-core.workspace = true
 astro-duniter.workspace = true
 astro-index.workspace = true
 serde_json.workspace = true
+qrcode.workspace = true
 serde.workspace = true
 getrandom.workspace = true
 image.workspace = true
@@ -98,7 +99,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.3.0"
+version = "2.4.0"
 edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-only"

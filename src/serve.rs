@@ -96,7 +96,8 @@ pub struct ServeArgs {
     /// Visio : STUN seulement, sans relais d'appel (TURN). Sans relais, un appel entre deux réseaux très fermés échoue.
     #[arg(long)]
     no_turn: bool,
-    /// Visio : serveur STUN ou TURN supplémentaire donné aux navigateurs (`stun:hôte:port`, `turn:hôte:port`), répétable.
+    /// Visio : serveur STUN ou TURN supplémentaire donné aux navigateurs (`stun:hôte:port`, ou `turn:hôte:port|utilisateur|secret`
+    /// s'il demande des identifiants), répétable.
     #[arg(long = "ice-server")]
     ice_servers: Vec<String>,
     /// Reverse proxy : `/préfixe=http://hôte:port` (répétable). Authentification de la station exigée.
@@ -573,6 +574,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     let secrets_dir = a.secrets.clone().or(station.nostr_dir.clone()).ok_or("dossier des comptes introuvable : indiquer --secrets")?;
     let replay = Arc::new(SqliteReplayStore::open(&a.db)?);
     let db = Arc::new(Db::open(&a.db, 4)?);
+    // Position de la station (UMAP) : déclarée par le Capitaine, à défaut `--lat`/`--lon` ; relue à chaud.
+    let geo_source = astroportd::station_geo::GeoSource::new(db.clone(), a.lat.zip(a.lon));
     if let Some(found) = &station.discovered {
         db.writer().batch(astro_lifecycle::store::identity_statements(found)).await?;
     }
@@ -652,9 +655,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     }
     let _refresher = circle.spawn_refresher(db.clone(), Duration::from_secs(15));
     let conf_path = a.db.parent().map_or_else(|| PathBuf::from("station.conf"), |d| d.join("station.conf"));
-    let policy = astroportd::station_admin::KindsControl::initial_policy(&db, &conf_path).await;
+    let policy = astroportd::station_admin::initial_policy(&conf_path);
     let relay = Relay::new(db.clone(), circle.clone(), RelayConfig { projection: Some(Arc::new(Projector::plan_lossy)), policy, ..RelayConfig::default() });
-    let kinds_control = Arc::new(astroportd::station_admin::KindsControl::new(db.clone(), &conf_path, relay.clone()));
     if let Some(handle) = &p2p_handle {
         p2p::offer_relay(&a, handle, &relay, &mut p2p_guards).await?;
     }
@@ -1062,7 +1064,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
             stations: stations.clone(),
             name: public_domain(&a).cloned().unwrap_or_else(astroportd::init::hostname),
             public_url: public_domain(&a).map(|d| format!("https://{d}")),
-            origin: a.lat.zip(a.lon),
+            geo: geo_source.clone(),
             hardware,
             weekly_rent: astro_core::Amount(a.weekly_rent),
             weekly_costs: astro_core::Amount(a.weekly_costs),
@@ -1132,7 +1134,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         .with_directory(stations.clone(), beacon_nudge.clone());
     // Bail géographique : une seule station de l'UPlanet tient chaque quartier (UMAP, SECTOR, REGION), la plus proche.
     if let Some(handle) = &p2p_handle {
-        let geo = astroportd::geo_lease::GeoLease::new(db.clone(), handle.peer_id().to_string(), a.lat.zip(a.lon), activity.clone());
+        let geo = astroportd::geo_lease::GeoLease::new(db.clone(), handle.peer_id().to_string(), geo_source.clone(), activity.clone());
         tokio::spawn(geo.clone().run(handle.clone(), stop_watch.clone()));
         mesh = mesh.with_geo(geo);
     }
@@ -1245,18 +1247,14 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         None => constellation,
     });
     background.push(tokio::spawn(constellation.clone().run(stop_watch.clone())));
-    if let Some(bad) = a.ice_servers.iter().find(|u| !["stun:", "stuns:", "turn:", "turns:"].iter().any(|p| u.starts_with(p)) || u.len() > 200 || u.chars().any(char::is_whitespace)) {
-        return Err(format!("--ice-server « {bad} » : stun:hôte:port ou turn:hôte:port attendu").into());
-    }
-    // Écluses : ce que `serve` sait du plan et des portes réglées en ligne de commande, plus le mode choisi à chaud.
-    let facts = astroportd::locks::Facts { origin, name: station_planes(&a.db).0, uplanet: uplanet_name.to_string(), kubo: a.kubo.is_some(), pool_peers: a.pool_peers.len(), p2p: p2p_handle.is_some(), crawl: !a.no_crawl, register: !a.no_register };
-    let locks = Arc::new(astroportd::locks::Locks::new(db.clone(), kinds_control.clone(), circle.clone(), facts, activity.clone()));
+    let ice_extra = a.ice_servers.iter().map(|u| astroportd::visio_diag::IceServer::parse(u).map_err(|e| format!("--ice-server « {u} » : {e}"))).collect::<Result<Vec<_>, _>>()?;
+    let visio = Arc::new(astroportd::visio_diag::VisioDiag { stun_port, turn: turn.is_some(), servers: ice_extra, domain: public_domain(&a).cloned() });
     // « Lecture de vos documents » : décisions du Capitaine (station, MULTIPASS, prêt aux amis) et accord de chaque membre.
     let reading = Arc::new(astroportd::delegation::Delegation::new(db.clone(), if a.no_index { Vec::new() } else { astro_index::Indexer::tasks(index_local.as_ref()) }, p2p_handle.is_some().then(|| (tunnel_policy.clone(), exposed_names.clone()))));
     // Services ouverts par la constellation : la même porte pour l'écran Réseau et pour `astroportd tunnel …` (control.sock).
     let swarm_route = Arc::new(astroportd::swarm_route::SwarmRoute::new(stations.clone(), p2p_handle.clone(), forwards.clone(), a.lat.zip(a.lon)).with_policy(tunnel_policy.clone()));
     let route_fn = swarm_route.clone().admin();
-    let admin_fn = Arc::new(astroportd::station_admin::Admin { face: face_control, kinds: kinds_control, tunnels: Some((tunnel_policy.clone(), exposed_names.clone())), targets: service_targets(&a), dnslink: Some(dnslink.clone()), assist: Some(assist_admin), tasks: Some(db.clone()), mesh: Some(mesh_admin), captains: Some(captains_admin), locks: Some(locks), index: Some(reading.clone()), route: p2p_handle.is_some().then(|| route_fn.clone()) }).handler();
+    let admin_fn = Arc::new(astroportd::station_admin::Admin { face: face_control, tunnels: Some((tunnel_policy.clone(), exposed_names.clone())), targets: service_targets(&a), dnslink: Some(dnslink.clone()), assist: Some(assist_admin), tasks: Some(db.clone()), geo: Some(geo_source.clone()), visio: Some(visio.clone()), mesh: Some(mesh_admin), captains: Some(captains_admin), index: Some(reading.clone()), route: p2p_handle.is_some().then(|| route_fn.clone()) }).handler();
     // Prise de contrôle locale (`astroportd tunnel …`) : la politique des tunnels et le routage vers les services des autres stations.
     if p2p_handle.is_some() {
         reading.set_route(swarm_route.clone());

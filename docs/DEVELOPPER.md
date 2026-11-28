@@ -96,7 +96,7 @@ Le relai Nostr, l'application web et WebDAV/CardDAV/CalDAV partagent **le même 
 | **`astro-core`** | Formules de crédentiels (`KeyFormula`), dérivations Ğ1/IPFS/Nostr (scrypt, PBKDF2), SS58 préfixe 4450, `Amount`, semaine ISO, horloge solaire 20h12, bus d'activité (SSE). |
 | **`astro-crypto`** | UENC v2, NIP-44 v2, NIP-59 (gift wrap), NIP-98 durci (anti-rejeu, liaison URL/méthode/`payload`). |
 | **`astro-nostr-proto`** | Événements, filtres bornés, messages NIP-01, kinds du projet, Schnorr secp256k1. |
-| **`astro-db`** | Schéma, acteur d'écriture, pool de lecteurs WAL, `sqlite-vec` (mémoire 1024D, visages 512D), événements (remplaçables, NIP-09, NIP-40), FTS5 (NIP-50), `station_mode`. Base en `0600`. |
+| **`astro-db`** | Schéma, acteur d'écriture, pool de lecteurs WAL, `sqlite-vec` (mémoire 1024D, visages 512D), événements (remplaçables, NIP-09, NIP-40), FTS5 (NIP-50). Base en `0600`. |
 | **`astro-relay`** | Relai WebSocket en **pare-feu social** : kinds publics en lecture libre, le reste au cercle authentifié (NIP-42) selon le mode ; NIP-01, 09, 11, 17, 40, 42, 45, 50, 59, 70 ; anti-abus. |
 | **`astro-sync`** | `Projector` (événement → SQL, indépendant de l'ordre), `replay`, crawler N², client WebSocket. |
 | **`astro-dav`** | WebDAV classe 1+2 sur uCloud chiffré, manifeste ancré sur Nostr/IPFS, tiroir `/_/` (coffre, contacts, agenda), liens `/s/<slug>#clé`, invitations `/i/<jeton>`, miniatures WebP, bassin partagé entre plans, jetons par appareil, CardDAV, CalDAV, `sync-collection`. |
@@ -209,8 +209,8 @@ Conception complète, décisions et écarts : [`docs/design/SAUVEGARDE_RS.md`](d
 
 ## 7. Sécurité
 
-- **Pare-feu social** : contenus privés servis aux seuls membres authentifiés du cercle, selon le mode (Forteresse :
-  hébergés et amis réciproques ; Village : + N¹ et N² ; Place publique : kinds 0 et 1 ouverts). Un gift wrap NIP-59
+- **Pare-feu social** : contenus privés servis aux seuls membres authentifiés du cercle, (hébergés, N¹ et N² ; plus de
+  modes de station). Un gift wrap NIP-59
   d'un inconnu n'est accepté que vers un compte hébergé, avec limite de débit.
 - **Authentification** : NIP-98 (anti-rejeu persistant, fenêtre 120 s, liaison URL + méthode + corps), code PASS
   (verrou après 5 échecs) ou jeton `HMAC(secret de station, compte)`. Aucun cookie.
@@ -282,7 +282,7 @@ Le titulaire retrouve tout dans *Fichiers › Médiathèque* (lecture en flux `/
 |---|---|---|
 | Accueil des membres | `web/m-home.js` | [étape 7](GUIDE.md#etape-7) |
 | Cockpit du Capitaine | `web/m-cockpit.js`, `tests/cockpit_rules.mjs` | [étape 7b](GUIDE.md#etape-7b) |
-| Écluses et modes | `src/locks.rs`, `astro_db::station_mode` | [écluses](GUIDE.md#ecluses) |
+| Cercle social et position | `astro-relay::circle`, `src/station_geo.rs`, `src/geo_lease.rs` | [cercle](GUIDE.md#ecluses) |
 | Portail `/stations` | `src/locate.rs`, `web/stations.js` | [annuaire](GUIDE.md#annuaire) |
 | Conversations et visio | `src/chat.rs`, `src/turn.rs`, `src/presence.rs` | [visio](GUIDE.md#visio) |
 | Coffre et agents (MCP), navigateur prêté | `src/agents.rs`, `src/agent_browser/` ([conception](design/SESSION_AGENT.md)) | [étape 8bis-b](GUIDE.md#etape-8bis-b) |

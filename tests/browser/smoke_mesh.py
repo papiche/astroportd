@@ -40,6 +40,19 @@ with sync_playwright() as pw:
         check(small == 0, f'{name} : zones de clic d\'au moins 44 px ({small} trop petites)')
         page.screenshot(path=str(OUT / f'mesh-{name}.png'), full_page=True)
 
+        # Position de la station : la case UMAP reste visible ; l'IP et le navigateur ne font que pré-remplir ; seule la saisie validée part.
+        pos = page.locator('section.card', has=page.locator('h2', has_text='Position de la station'))
+        check('_43.61_1.44' in pos.inner_text(), f'{name} : la case UMAP déclarée est affichée')
+        pos.locator('input[type=search]').fill('toul'); page.wait_for_selector('.po-hits button')
+        pos.locator('.po-hits button').click(); page.wait_for_timeout(200)
+        check(pos.locator('input[type=number]').first.input_value() == '43.6' and 'Centre de Toulouse' in pos.inner_text() and STATE.get('geo_post') is None, f'{name} : une ville pré-remplit sans rien enregistrer')
+        pos.locator('button', has_text='Deviner').click(); page.wait_for_timeout(300)
+        check(pos.locator('input[type=number]').first.input_value() == '43.6' and 'Toulouse' in pos.inner_text() and STATE.get('geo_post') is None, f'{name} : l\'IP pré-remplit sans rien enregistrer')
+        inputs = pos.locator('input[type=number]'); inputs.nth(0).fill('43.6079'); inputs.nth(1).fill('1.4432')
+        check(pos.locator('code.po-umap').inner_text() == '_43.61_1.44', f'{name} : la case se recalcule à la frappe')
+        pos.locator('select#po-present').select_option('here'); pos.locator('button', has_text='Enregistrer').click(); page.wait_for_selector('.ms-stats'); page.wait_for_timeout(300)
+        check(STATE.get('geo_post') == dict(lat=43.6079, lon=1.4432, present=True, source='saisie'), f'{name} : la déclaration part avec « présente » ({STATE.get("geo_post")})')
+        STATE.pop('geo_post', None)
         # Fiche de la station de Marie.
         cards.nth(1).click(); page.wait_for_selector('dialog.ms-sheet[open]')
         sheet = page.inner_text('dialog.ms-sheet')

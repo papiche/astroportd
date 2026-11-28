@@ -89,11 +89,16 @@ pub struct InitArgs {
     /// multimédia de leurs membres qui l'acceptent), `off` le ferme. Inscrit dans station.conf et la commande de démarrage.
     #[arg(long, value_parser = ["off", "friends"])]
     ai_index: Option<String>,
+    /// Où vit la station : `maison` (réseau local, rien d'ouvert), `gite` (chez soi, derrière la box, avec un domaine) ou `hotel`
+    /// (machine louée chez un hébergeur, IP publique). Sert à `setup` et à l'estimation de l'énergie (non mesurable en machine
+    /// virtuelle). Absent : `setup` le déduit.
+    #[arg(long, value_parser = ["maison", "gite", "hotel"])]
+    topology: Option<String>,
     /// Visio entre membres : `relais` (STUN + relais d'appel TURN, recommandé), `stun` (STUN seul) ou `aucune`.
     /// Demandé si absent (terminal) ; défaut : relais.
     #[arg(long, value_parser = ["relais", "stun", "aucune"])]
     visio: Option<String>,
-    /// Visio : serveur STUN ou TURN supplémentaire donné aux navigateurs (`stun:hôte:port`, `turn:hôte:port`), répétable.
+    /// Visio : serveur STUN ou TURN supplémentaire donné aux navigateurs (`stun:hôte:port`, ou `turn:hôte:port|utilisateur|secret` s'il demande des identifiants), répétable.
     #[arg(long = "ice-server")]
     ice_servers: Vec<String>,
     /// Écrit l'unité systemd utilisateur `~/.config/systemd/user/astroportd.service`.
@@ -469,11 +474,11 @@ pub fn init(a: InitArgs) -> Result<InitDone, Box<dyn std::error::Error>> {
     } else if a.yes || visio == "aucune" {
         prev("ice_servers").split_whitespace().map(str::to_owned).collect()
     } else {
-        let given = ask.ask("Serveur STUN/TURN supplémentaire (ex. stun:stun.exemple.org:3478, vide = aucun)", &prev("ice_servers"));
+        let given = ask.ask("Serveur STUN/TURN supplémentaire (ex. stun:stun.exemple.org:3478 ou turn:hôte:3478|utilisateur|secret, vide = aucun)", &prev("ice_servers"));
         given.split_whitespace().map(str::to_owned).collect()
     };
-    if let Some(bad) = ice.iter().find(|u| !(u.starts_with("stun:") || u.starts_with("turn:") || u.starts_with("turns:"))) {
-        return Err(format!("serveur de visio invalide : {bad} (attendu stun:hôte:port ou turn:hôte:port)").into());
+    if let Some(e) = ice.iter().find_map(|u| crate::visio_diag::IceServer::parse(u).err()) {
+        return Err(format!("serveur de visio invalide : {e} (attendu stun:hôte:port, ou turn:hôte:port|utilisateur|secret)").into());
     }
 
     // Réseau : ce que la configuration choisie demande, ou non, sur la box (un résumé par cas, jamais de jargon inutile).
@@ -512,6 +517,8 @@ pub fn init(a: InitArgs) -> Result<InitDone, Box<dyn std::error::Error>> {
         Some(j) => format!("{conf}sponsor = {}\n", j.from),
         None => conf,
     };
+    let topology = a.topology.clone().unwrap_or_else(|| prev("topology"));
+    let conf = if topology.is_empty() { conf } else { format!("{conf}topology = {topology}\n") };
     // PAF de la machine : estimée d'après ce qu'elle apporte (énergie supposée selon son profil, Power-Score), confirmée par le Capitaine.
     let paf_cents = match a.paf.as_deref() {
         Some(t) => Some(crate::paf::cents_of(t).filter(|c| *c <= crate::paf::MAX_PAF_CENTS && c % crate::paf::STEP_CENTS == 0).ok_or("--paf : un montant en Ẑ par semaine par paliers de 3 (ex. 9, 12, 15), 1000 au plus")?),

@@ -52,7 +52,7 @@ assert.equal(resolve('/media', mem).tab, 'files', 'la médiathèque est un sous-
 assert.deepEqual(segments(resolve('/constellation', cap, 'station')).map(s => s.path), ['/constellation', '/coop', '/ile']);
 for (const p of ['/coop', '/ile']) assert.deepEqual(segments(resolve(p, cap, 'station')).map(s => s.path), ['/constellation', '/coop', '/ile'], `${p} : Constellation reste dans le sous-menu Économie`);
 assert.deepEqual(segments(resolve('/cockpit', cap)).map(s => s.path), ['/cockpit', '/options'], 'Santé : état et réglages de la machine');
-assert.deepEqual(segments(resolve('/mesh', cap)).map(s => s.path), ['/mesh', '/services', '/planes', '/locks'], 'Réseau : les partages ont leur sous-onglet');
+assert.deepEqual(segments(resolve('/mesh', cap)).map(s => s.path), ['/mesh', '/services', '/planes'], 'Réseau : les partages ont leur sous-onglet');
 assert.deepEqual(segments(resolve('/backup', mem)).map(s => s.path), ['/account', '/money', '/write', '/devices', '/backup'], 'Moi : une seule rangée, sans onglets dans les onglets');
 assert.equal(resolve('/replication', mem).redirect, '/backup', 'l\'ancienne adresse de la sauvegarde mène à la nouvelle page');
 assert.equal(resolve('/tunnels', cap).redirect, '/services');

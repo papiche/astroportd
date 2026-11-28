@@ -1,40 +1,8 @@
 'use strict';
-// Options de la station (Capitaine) : moteur FaceID commutable à chaud et file de traitement ; la matrice du relai par kind
-// est ici (`relayCard`) mais se montre dans les Écluses (les tunnels et l'entraide sont dans m-services.js). Rien ne redémarre :
-// la station applique le réglage dès qu'il est enregistré, et le conserve.
-const READ = { public: 'Tous', addressed: 'Auteur et destinataires', friends: 'Auteur et ses Proches', circle: 'Cercle social', deny: 'Personne' };
-const WRITE = { circle: 'Cercle social', open: 'Tous (débit limité)', deny: 'Personne' };
+// Options de la station (Capitaine) : moteur FaceID commutable à chaud et file de traitement (les tunnels et l'entraide sont
+// dans m-services.js). Rien ne redémarre : la station applique le réglage dès qu'il est enregistré, et le conserve.
+// Plus de matrice du relai par kind : les règles de synchro de la station suffisent.
 const MODE = { off: 'Arrêté', local: 'ONNX local (cette machine)', remote: 'Brain GPU distant' };
-
-// Matrice du relai par kind (lecture, écriture, projection), montrée dans les Écluses (m-locks.js) : chaque changement
-// s'applique tout de suite ; `redraw` redessine l'écran qui l'accueille.
-export async function relayCard(K, redraw) {
-  const { h, t } = K, post = (p, body) => K.api('/api/v1/station/admin/' + p, { method: 'POST', body });
-  const kinds = await K.api('/api/v1/station/admin/kinds');
-  const sel = (choices, labels, cur) => h('select', {}, choices.map(c => h('option', { value: c, selected: c === cur }, t(labels[c] || c))));
-  const rows = kinds.kinds.map(k => {
-    const read = sel(kinds.choices.read, READ, k.read), write = sel(kinds.choices.write, WRITE, k.write), proj = h('input', { type: 'checkbox', checked: k.project, 'aria-label': t('Projection du kind {0}', k.kind) });
-    const spec = () => `read=${read.value} write=${write.value} project=${proj.checked ? 'on' : 'off'}`;
-    return { k, read, write, proj, spec, changed: () => spec() !== `read=${k.read} write=${k.write} project=${k.project ? 'on' : 'off'}` };
-  });
-  const addNo = h('input', { type: 'number', min: 0, max: 65535, placeholder: 'kind', 'aria-label': t('Ajouter un kind') });
-  const save = h('button', { onclick: async ev => {
-    const rules = {};
-    rows.filter(r => r.changed()).forEach(r => { rules[r.k.kind] = r.spec(); });
-    if (addNo.value) rules[addNo.value] = 'read=circle write=circle project=on';
-    if (!Object.keys(rules).length) return K.toast(t('Aucune modification'));
-    ev.target.disabled = true;
-    try { await post('kinds', { rules }); K.toast(t('Matrice du relai appliquée'), 1); redraw(); } catch (e) { K.toast(e.message); ev.target.disabled = false; }
-  } }, t('Appliquer la matrice'));
-  const kindsCard = h('section', { class: 'card wide' }, h('h2', {}, t('Relai : lecture, écriture, projection par kind')),
-    h('p', { class: 'muted' }, t('Lecture : qui reçoit les événements. Écriture : qui peut en publier. Projection : l\'événement alimente-t-il les tables dérivées (comptes, ledger…) ; il reste stocké et servi. S\'applique tout de suite.')),
-    h('table', {}, h('caption', { class: 'muted' }, t('Un kind sans réglage suit les défauts du relai.')), h('thead', {}, h('tr', {}, [t('Kind'), t('Lecture'), t('Écriture'), t('Projeté'), t('Origine')].map(x => h('th', { scope: 'col' }, x)))),
-      h('tbody', {}, rows.map(r => h('tr', {}, h('td', {}, h('strong', {}, String(r.k.kind)), r.k.label ? ' ' + t(r.k.label) : ''), h('td', {}, r.read), h('td', {}, r.write), h('td', {}, r.proj), h('td', { class: 'muted' }, t(r.k.source),
-        r.k.source === 'capitaine' ? [' ', h('button', { class: 'ghost', onclick: async () => { try { await post('kinds', { reset: [r.k.kind] }); redraw(); } catch (e) { K.toast(e.message); } } }, t('Défaut'))] : null))))),
-    h('p', {}, addNo, ' ', save), h('p', { class: 'muted' }, t('Fixes : 1059 — {0} ; 22242 — {1}.', t(kinds.fixed['1059']), t(kinds.fixed['22242']))));
-  return kindsCard;
-}
-
 export default async function options(root, K) {
   const { h, t } = K, api = p => K.api('/api/v1/station/admin/' + p), post = (p, body) => K.api('/api/v1/station/admin/' + p, { method: 'POST', body });
   root.replaceChildren(h('p', { class: 'muted' }, t('Chargement…')));
@@ -74,6 +42,7 @@ export default async function options(root, K) {
   }
 
   // Les réglages experts sont repliés (avec un résumé de leur état) ; ce qui est ouvert le reste d'un redessin à l'autre.
+  const visioCard = (await K.mod('m-visio.js')).default(K);
   const opened = root._opened ||= new Set();
   const fold = (sec, summary) => {
     if (!sec) return null;
@@ -83,6 +52,5 @@ export default async function options(root, K) {
     return d;
   };
   root.replaceChildren(h('h2', {}, t('Options de la station')), h('p', { class: 'muted' }, t('Les services partagés avec les autres Capitaines et l\'entraide sont dans Réseau ›'), ' ', h('a', { href: '#/services' }, t('Partages')), '.'), h('div', { class: 'grid' },
-    fold(tasksCard, tasksSummary), fold(faceCard, t(MODE[face.mode] || ''))),
-    h('p', { class: 'muted' }, t('Relai : lecture, écriture, projection par kind'), ' — ', h('a', { href: '#/locks' }, t('réglages avancés du relai')), '.'));
+    fold(tasksCard, tasksSummary), fold(faceCard, t(MODE[face.mode] || '')), fold(visioCard, t('STUN, TURN, essai d\'appel'))));
 }

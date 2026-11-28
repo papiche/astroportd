@@ -1,3 +1,15 @@
+## 2.4.0 — un seul régime de synchro, position de la station
+
+- **Plus de modes de station** (Forteresse, Village, Place publique) ni d'écran *Écluses* : le N² est toujours synchronisé (kinds publics de découverte), le cercle du relai est hébergés + N¹ + N², les écritures publiques de la Place sont supprimées. Le vrai choix reste ORIGIN ou ẐEN seul. La balise ne porte plus `station:mode` ; le relai ORIGIN continue de refuser une balise qui se dit encore « forteresse ».
+- **Plus de matrice des kinds dans l'interface** (réglages avancés du relai) : défauts du relai + lignes `kind.<n>` de `station.conf` (`station_admin::initial_policy`).
+- **Position de la station** (`src/station_geo.rs`) : UMAP déclarée (`kv station/geo`, à chaud), « la machine y est vraiment » (`present`), ancienneté de la revendication. L'estimation par IP est un appel HTTPS à la demande, sans base geoip (`geoip.sh` supprimé).
+- **Visio : diagnostic et assistance STUN/TURN** (`src/visio_diag.rs`, *Réglages › Visio*) : sonde le service intégré, les serveurs `--ice-server` et l'adresse vue d'Internet (CGNAT détecté), avec cause et remède ; « Tester depuis ce navigateur » éprouve l'ICE réel. `--ice-server 'turn:hôte:3478|utilisateur|secret'` accepte enfin un TURN à identifiants.
+- **Topologies et `astroportd setup`** : *maison*, *gîte*, *hôtel* (`init --topology`, déduite sinon) ; `setup` vérifie en plus la position (accordée à la topologie) et la visio, sans jamais bloquer pour elles. Recherche de ville dans la liste GeoNames `cities5000` embarquée (`src/cities.rs`, CC BY 4.0, pré-remplissage seulement).
+- **Installer autrement** : `install.sh --topology maison|gite|hotel` ; image `Dockerfile` + `docker-compose.yml` (volume `/data`) ; paquet `.deb` (`packaging/build-deb.sh`, unité `astroportd@.service`) ; test du parcours filleul `tests/install_join.sh` (`--join`, `--topology`, jeton jamais affiché).
+- **Carte `map.astroport.one`** : lit `geo:present` ; une station hébergée ailleurs s'affiche « inscrite ici, hébergée ailleurs » ; plus de mode dans la fiche.
+- **Écran Position** : une seule question, « Où est la machine ? » (ici / chez un hébergeur), à la place de la case à cocher.
+- **Bail géographique** : la machine présente d'abord, puis la distance, puis la revendication la plus ancienne, puis le PeerID ; dans une même UMAP une seule station tient le quartier. La balise porte `geo:present`.
+
 ## astroportd 2.3.0 — Embarquement des Capitaines sans DNS, UPlanet reconnaissable, domaines et HTTPS des constellations
 
 - **Deux stations sans nom de domaine se trouvent et leurs Capitaines peuvent devenir amis.** Les machines se découvrent seules ; les personnes ne se suivent que d'un clic.

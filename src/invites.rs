@@ -539,7 +539,7 @@ impl<B: BlobStore> Invites<B> {
                 // La création a échoué : le lien reste valable, la personne peut corriger son adresse.
                 let _ = self.db.writer().execute("UPDATE invites SET claimed_at = NULL WHERE token = ?1 AND claimed_by IS NULL", vec![token.to_owned().into()]).await;
                 return Err(match e {
-                    RegisterError::Closed | RegisterError::Full | RegisterError::NoCaptain | RegisterError::Fortress => InviteError::Unavailable(e.to_string()),
+                    RegisterError::Closed | RegisterError::Full | RegisterError::NoCaptain => InviteError::Unavailable(e.to_string()),
                     RegisterError::RateLimited(_) => InviteError::RateLimited(e.to_string()),
                     RegisterError::Invalid(m) => InviteError::Invalid(m),
                     RegisterError::Conflict(_) => InviteError::EmailTaken,

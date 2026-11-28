@@ -71,5 +71,7 @@ export default async function mesh(root, K) {
   // ── Essaim : stations vues et leurs Capitaines, un seul encart ; chaque station s'ouvre en fiche (m-swarm.js) ──
   const swarm = (await K.mod('m-swarm.js')).default(K, cs, c, () => mesh(root, K));
 
-  root.replaceChildren(...[first, swarm, stations, h('section', { class: 'card wide' }, h('h2', {}, t('Ma station')), me)].filter(Boolean));
+  const where = await (await K.mod('m-position.js')).default(K, m.geo, () => mesh(root, K));
+
+  root.replaceChildren(...[first, swarm, stations, where, h('section', { class: 'card wide' }, h('h2', {}, t('Ma station')), me)].filter(Boolean));
 }

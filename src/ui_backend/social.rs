@@ -462,7 +462,9 @@ impl<B: BlobStore> SocialApi for SocialBackend<B> {
         // dans l'offre d'appel.
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let turn = self.ice.1.as_ref().map(|s| crate::turn::credentials(s, &who.hex[..16.min(who.hex.len())], now, crate::turn::CREDENTIAL_TTL)).map(|(u, c)| json!({ "username": u, "credential": c }));
-        Ok(json!({ "stun_port": self.ice.0, "turn": turn, "servers": self.ice.2 }))
+        // Serveurs supplémentaires : `{ urls, username?, credential? }`, prêts pour `iceServers` du navigateur.
+        let servers: Vec<Value> = self.ice.2.iter().filter_map(|s| crate::visio_diag::IceServer::parse(s).ok()).map(|s| s.to_json()).collect();
+        Ok(json!({ "stun_port": self.ice.0, "turn": turn, "servers": servers }))
     }
     async fn chat(&self, who: &Principal, op: ChatOp) -> Result<Value, ApiError> {
         let chat = self.chat.as_ref().ok_or_else(|| ApiError::unavailable("le chat privé n'est pas disponible sur cette station"))?;

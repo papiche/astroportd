@@ -81,7 +81,7 @@ astroportd multipass create ami@exemple.org                   # les suivants sui
 astroportd multipass list
 ```
 
-Vos membres peuvent aussi s'inscrire eux-mêmes dans leur navigateur, sur la page **`/register`** de votre station. L'inscription est **ouverte par défaut** ; vous la réglez avec `--max-accounts` (nombre maximal de comptes) et `--register-per-hour` (inscriptions par heure et par adresse), ou vous la fermez avec `--no-register`. Le mode **Forteresse** (*Ma station › Réseau › Écluses*) la ferme aussi, ainsi que les restaurations ; les invitations d'un membre restent possibles.
+Vos membres peuvent aussi s'inscrire eux-mêmes dans leur navigateur, sur la page **`/register`** de votre station. L'inscription est **ouverte par défaut** ; vous la réglez avec `--max-accounts` (nombre maximal de comptes) et `--register-per-hour` (inscriptions par heure et par adresse), ou vous la fermez avec `--no-register` ; les invitations d'un membre restent possibles.
 
 > ⚠️ **Attention.** Les secrets d'un compte (SALT, PEPPER, nsec, code PASS, jeton web) ne sont affichés **qu'une seule fois**. Le membre doit les noter tout de suite. Détails à l'[étape 6 du guide](GUIDE.md#etape-5).
 
@@ -178,7 +178,7 @@ Réglages de départ : Ollama et ComfyUI sont sur `friends`. Le SSH est **fermé
 FaceCloud reconnaît les visages sur vos photos et les partage avec les personnes concernées, dans le cercle de confiance :
 
 - **N¹**, ce sont vos amis réciproques : les personnes que vous suivez *et* qui vous suivent. **N²**, ce sont les amis de vos amis.
-- Quand FaceCloud reconnaît un ami N¹ **seul avec vous** sur une photo, il la **lui partage automatiquement** : copie dans son dossier `/Partages/De_<nom>/` s'il est sur la même station, sinon message chiffré vers sa station. Dès qu'une autre personne y paraît nettement, la photo attend votre accord ; chaque membre peut couper l'envoi automatique, et en mode Forteresse tout attend un accord.
+- Quand FaceCloud reconnaît un ami N¹ **seul avec vous** sur une photo, il la **lui partage automatiquement** : copie dans son dossier `/Partages/De_<nom>/` s'il est sur la même station, sinon message chiffré vers sa station. Dès qu'une autre personne y paraît nettement, la photo attend votre accord ; chaque membre peut couper l'envoi automatique.
 - Pour quelqu'un hors du cercle, vous créez un **lien secret** `/s/<slug>#clé`. La clé est après le `#` : le navigateur ne l'envoie jamais au serveur, la station ne peut donc pas lire le fichier.
 - Les **vidéos** ne sont livrées qu'à leur auteur et à ses amis N¹, jamais à tout le cercle N².
 - Le relai Nostr de la station réserve les contenus privés aux membres authentifiés du cercle N¹/N².

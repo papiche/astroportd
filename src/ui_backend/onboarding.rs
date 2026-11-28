@@ -133,12 +133,10 @@ impl<B: BlobStore> OnboardApi for OnboardBackend<B> {
     }
     async fn register(&self, ip: Option<std::net::IpAddr>, email: String, lang: String) -> Result<Value, ApiError> {
         let r = self.registrar.as_ref().ok_or_else(|| ApiError::unavailable("inscription non disponible sur cette station"))?;
-        r.open_to_strangers().await.map_err(register_error)?;
         r.register(ip, &email, &lang).await.map(|reg| registered_json(&reg)).map_err(register_error)
     }
     async fn register_guest(&self, ip: Option<std::net::IpAddr>, alias: Option<String>, lang: String) -> Result<Value, ApiError> {
         let r = self.registrar.as_ref().ok_or_else(|| ApiError::unavailable("inscription non disponible sur cette station"))?;
-        r.open_to_strangers().await.map_err(register_error)?;
         r.register_guest(ip, alias.as_deref(), &lang).await.map(|reg| registered_json(&reg)).map_err(register_error)
     }
     async fn invite_create(&self, who: &Principal, body: Value) -> Result<Value, ApiError> {
@@ -243,7 +241,6 @@ impl<B: BlobStore> OnboardApi for OnboardBackend<B> {
         };
         let card = astro_lifecycle::share::Recovery::parse(&text).map_err(|e| ApiError::bad_request(e.to_string()))?;
         let lang = if lang.is_empty() { "fr".to_owned() } else { lang };
-        r.open_to_strangers().await.map_err(register_error)?;
         let reg = r.recover(ip, &card, &lang).await.map_err(register_error)?;
         if let (Some(_), Some(b)) = (&rescued, &self.backup) {
             (b.rescue_share)(card.card.hex.clone(), true).await;

@@ -203,7 +203,7 @@ impl<B: BlobStore> CoopApi for CoopBackend<B> {
                 "status": if is_self { "local" } else if connected.iter().any(|c| c == node_id) { "connected" } else { "known" },
                 "services": services,
             });
-            for k in ["name", "url", "mode", "uplanet", "health", "used", "total", "open", "cpu_cores", "ram_gb", "gpu_gb", "storage_free_gb", "storage_total_gb", "software", "at"] {
+            for k in ["name", "url", "uplanet", "health", "used", "total", "open", "cpu_cores", "ram_gb", "gpu_gb", "storage_free_gb", "storage_total_gb", "software", "at"] {
                 if let Some(x) = row.get(k).filter(|x| !x.is_null()) {
                     v[k] = x.clone();
                 }

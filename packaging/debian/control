@@ -1,0 +1,14 @@
+Package: astroportd
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Fred <support@qo-op.com>
+Section: net
+Priority: optional
+Depends: ca-certificates
+Recommends: ffmpeg
+Homepage: https://github.com/papiche/astroportd
+Description: Station Astroport.ONE / UPlanet en un seul binaire
+ Relai Nostr, uCloud chiffré (WebDAV, CardDAV, CalDAV), reconnaissance de
+ visages locale, économie en Ẑen et maillage P2P. Après l'installation, lancez
+ « astroportd init » puis « astroportd setup » avec le compte qui hébergera la
+ station.

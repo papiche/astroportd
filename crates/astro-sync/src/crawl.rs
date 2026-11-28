@@ -236,20 +236,19 @@ impl<C: RelayClient> Crawler<C> {
         all
     }
 
-    /// Clés à synchroniser : MULTIPASS hébergés ∪ N1 ∪ N2 ∪ clés demandées non expirées ([`WANTED_SCOPE`]), triées. En
-    /// Forteresse (mode de la station), pas de N².
+    /// Clés à synchroniser : MULTIPASS hébergés ∪ N1 ∪ N2 ∪ clés demandées non expirées ([`WANTED_SCOPE`]), triées. Le N²
+    /// est toujours suivi : il ne réplique que des kinds publics de découverte.
     pub async fn targets(&self) -> Result<Vec<String>, SyncError> {
         Ok(self
             .db
             .readers()
             .read(|c| {
-                let mut stmt = c.prepare(&format!(
+                let mut stmt = c.prepare(
                     "SELECT hex FROM identities WHERE hosted = 1 \
-                     UNION SELECT pubkey FROM social_graph WHERE level = 1 OR (level = 2 AND NOT {}) \
+                     UNION SELECT pubkey FROM social_graph WHERE level IN (1, 2) \
                      UNION SELECT key FROM kv WHERE scope = 'crawl_wanted' AND length(key) = 64 AND CAST(value AS INTEGER) > CAST(strftime('%s','now') AS INTEGER) \
                      ORDER BY 1",
-                    astro_db::station_mode::FORTRESS_SQL
-                ))?;
+                )?;
                 Ok(stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?)
             })
             .await?)
@@ -261,13 +260,12 @@ impl<C: RelayClient> Crawler<C> {
             .db
             .readers()
             .read(|c| {
-                let mut stmt = c.prepare(&format!(
+                let mut stmt = c.prepare(
                     "SELECT hex, 0 FROM identities WHERE hosted = 1 \
                      UNION ALL SELECT pubkey, 1 FROM social_graph WHERE level = 1 \
                      UNION ALL SELECT key, 1 FROM kv WHERE scope = 'crawl_wanted' AND length(key) = 64 AND CAST(value AS INTEGER) > CAST(strftime('%s','now') AS INTEGER) \
-                     UNION ALL SELECT pubkey, 2 FROM social_graph WHERE level = 2 AND NOT {}",
-                    astro_db::station_mode::FORTRESS_SQL
-                ))?;
+                     UNION ALL SELECT pubkey, 2 FROM social_graph WHERE level = 2",
+                )?;
                 let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
                 // Le cercle le plus proche l'emporte (hébergé, puis N1, puis N2).
                 let mut best: HashMap<String, i64> = HashMap::new();

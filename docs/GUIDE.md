@@ -7,7 +7,7 @@
 - [**Partie 1 — Mettre la station en service**](#partie-1) : [1. Avant de commencer](#etape-0) · [2. Installer astroportd](#etape-1) · [3. Donner une identité à la station (Y-Level)](#etape-2) · [4. Choisir sa constellation](#etape-3) · [5. Démarrer la station](#etape-4) · [6. Créer votre compte de Capitaine, puis ceux des membres](#etape-5) · [7. Vérifier que tout va bien](#etape-6) · [8. Entrer dans l'interface web](#etape-7) · [9. Le cockpit du Capitaine](#etape-7b)
 - [**Partie 2 — Ce que la station offre à vos membres**](#partie-2) : [FaceCloud](#etape-8) · [Chercher dans ses documents, ses photos et ses vidéos](#chercher-dans-ses-documents-ses-photos-et-ses-vidos) · [Inviter quelqu'un à recevoir des photos](#etape-8quater) · [La clé de secours](#secours) · [Contacts, agenda et l'espace Moi](#etape-8b) · [Messages privés, et une personne dans plusieurs UPlanet](#etape-8bis-j) · [Appeler en visio](#visio) · [Naviguer ensemble](#cosurf) · [Le coffre de mots de passe (KeePass)](#etape-8bis-b) · [Le site public](#etape-8bis-m) · [Un jeton par appareil (téléphones, tablettes, ordinateurs)](#etape-8bis-f) · [Reprendre ses fichiers d'un autre serveur (Nextcloud, ownCloud…)](#etape-8bis-d) · [Ranger son uCloud par type](#etape-8bis-e) · [Connexion par PASS, compte sans email, signature déléguée](#etape-8quinquies) · [Sur un smartphone](#sur-un-smartphone)
 - [**Partie 3 — Les Ẑen de la station**](#partie-3) : [Hébergement facturé et partage de la semaine](#etape-8bis-g) · [Ma UPlanet](#etape-8c) · [Les Ẑen](#etape-8bis-l) · [La PAF de la machine et les nouvelles machines](#la-paf-de-la-machine-et-les-nouvelles-machines) · [Relier une UPlanet à OpenCollective](#relier-une-uplanet-opencollective) · [Ğ1Billet](#1billet-des-billets-papier-en-en)
-- [**Partie 4 — Relier, ouvrir, administrer**](#partie-4) : [Être trouvé](#annuaire) · [Relier sa station aux autres Capitaines](#etape-9) · [Les écluses de la station](#ecluses) · [Partages et réglages du Capitaine](#etape-8ter) · [Une adresse pour chaque station et chaque MULTIPASS (DNSLink)](#etape-9b) · [Les anciens clients (zelkova, coracle) sur astroportd](#etape-8bis-h) · [Plusieurs astroportd sur une machine](#plusieurs-astroportd-sur-une-machine-un-seul-bassin-de-fichiers) · [Plusieurs UPlanet dans un seul processus](#etape-8bis-i) · [En cas de problème](#etape-10)
+- [**Partie 4 — Relier, ouvrir, administrer**](#partie-4) : [Être trouvé](#annuaire) · [Relier sa station aux autres Capitaines](#etape-9) · [Ce qui entre, ce qui sort](#ecluses) · [Partages et réglages du Capitaine](#etape-8ter) · [Une adresse pour chaque station et chaque MULTIPASS (DNSLink)](#etape-9b) · [Les anciens clients (zelkova, coracle) sur astroportd](#etape-8bis-h) · [Plusieurs astroportd sur une machine](#plusieurs-astroportd-sur-une-machine-un-seul-bassin-de-fichiers) · [Plusieurs UPlanet dans un seul processus](#etape-8bis-i) · [En cas de problème](#etape-10)
 
 <a id="partie-1"></a>
 
@@ -96,6 +96,8 @@ astroportd --version
 Si la commande est introuvable : `export PATH="$HOME/.local/bin:$PATH"`. **Pour mettre à jour**, relancez le même `install.sh` : vos réglages et l'identité de la station sont gardés.
 
 > **À savoir.** L'installeur ne fonctionne que sous **Linux** (Android sous Termux compris, voir la fin du guide). Sur un **Mac**, téléchargez l'archive à la main (colonne Navigateur ci-contre, et [MACOS.md](MACOS.md)).
+
+**Autres façons d'installer.** Sur Debian ou Ubuntu, `packaging/build-deb.sh` fabrique un paquet `.deb` (le binaire, plus une unité `astroportd@.service` : `sudo systemctl enable --now astroportd@votrecompte`). Avec Docker, `docker compose run --rm station init --proxy --topology gite` puis `docker compose up -d` : les données vivent dans le volume `/data`, à sauvegarder comme `~/.zen/astroportd`. Dans les deux cas, `astroportd init` puis `astroportd setup` restent la suite.
 
 **L'installeur examine votre machine et recommande un profil** :
 
@@ -366,7 +368,7 @@ Les **membres** s'inscrivent depuis le navigateur, une fois la station démarré
 
 L'inscription web est **ouverte par défaut**.
 
-> **À savoir.** Sur une station publique, fermez l'inscription quand vos membres sont inscrits : `--no-register`, ou le mode **Forteresse** (*Ma station › Réseau › Écluses*, [voir plus bas](#ecluses)), qui ferme aussi les restaurations ; les invitations d'un membre restent possibles.
+> **À savoir.** Sur une station publique, fermez l'inscription quand vos membres sont inscrits : `--no-register`, les invitations d'un membre restent possibles ([cercle social](#ecluses)).
 
 **Pour vos membres.** Remettez à chaque nouveau membre la [fiche de bienvenue](BIENVENUE.md) avec son lien d'invitation.
 
@@ -471,7 +473,7 @@ C'est ce que vos membres utiliseront le plus. La station repère les **visages**
 
 ![Parcours FaceCloud : photos, visages, album, amis N¹, lien secret.](img/facecloud-partage.svg)
 
-> **Détails techniques.** Les photos sont chiffrées avant de quitter l'appareil. Amis N¹ : ceux que vous suivez *et* qui vous suivent. Une photo attend votre accord dès qu'une autre personne y paraît nettement (un inconnu, ou un autre ami) ; l'Accueil le signale dans *Pour vous*, bouton *Décider*. Un passant flou à l'arrière-plan ne compte pas. Tant que votre propre visage n'est pas nommé, la station ne vous reconnaît pas : vos photos à deux attendent alors aussi un clic. La même règle vaut quand vous **reliez une personne à sa clé** : ses anciennes photos de groupe ne partent pas d'un coup. Chaque membre peut couper l'envoi automatique (case « Envoi auto… » de **Trier les visages**) : tout attend alors son accord. En mode **Forteresse** ([écluses](#ecluses)), tout attend l'accord pour tous les membres.
+> **Détails techniques.** Les photos sont chiffrées avant de quitter l'appareil. Amis N¹ : ceux que vous suivez *et* qui vous suivent. Une photo attend votre accord dès qu'une autre personne y paraît nettement (un inconnu, ou un autre ami) ; l'Accueil le signale dans *Pour vous*, bouton *Décider*. Un passant flou à l'arrière-plan ne compte pas. Tant que votre propre visage n'est pas nommé, la station ne vous reconnaît pas : vos photos à deux attendent alors aussi un clic. La même règle vaut quand vous **reliez une personne à sa clé** : ses anciennes photos de groupe ne partent pas d'un coup. Chaque membre peut couper l'envoi automatique (case « Envoi auto… » de **Trier les visages**) : tout attend alors son accord.
 
 ### 🖥️ Terminal (CLI)
 
@@ -829,6 +831,8 @@ Dans **Proches › Conversations**, le bouton 📹 appelle votre proche ; sur sa
 > - **Adresse sécurisée obligatoire** : un navigateur n'ouvre la caméra et le micro que sur une adresse `https` (ou `localhost`). Une station sans nom de domaine ne permet donc la visio que depuis la machine elle-même : `astroportd init --domain votre.domaine`.
 > - **Relais d'appel** : quand deux navigateurs ne peuvent pas se joindre en direct (réseaux mobiles, réseaux d'entreprise), le son et l'image passent par la station de l'appelant. Ce relais est **réservé aux membres de la station et à leurs amis N¹** (amis réciproques) : un membre reçoit ses accès de sa station, un ami ne les reçoit que dans l'appel chiffré qui lui est destiné, pour lui seul. Le relais ne fait passer le trafic qu'entre deux appels de la station : il ne peut servir à joindre ni Internet ni le réseau de la station.
 > - **Pour le Capitaine** : STUN et relais écoutent en **UDP sur le même port** que l'interface (443 quand la station a son certificat, 8090 derrière un reverse proxy) : ouvrez ce port **en UDP** sur la box, en plus du TCP. Sur une machine à plusieurs adresses (box, VPN, conteneurs), la station ouvre une prise par adresse, pour répondre depuis l'adresse que le navigateur a jointe. `--stun-listen ip:port` change ce port, `--no-turn` garde STUN sans relais, `--no-stun` coupe les deux, `--ice-server stun:…|turn:…` (répétable) ajoute des serveurs. Un reverse proxy ne transmet pas l'UDP : la box doit renvoyer ce port UDP directement vers la machine de la station.
+>
+> **Diagnostic et assistance.** *Ma station › Santé › Réglages › Visio : STUN et TURN* : « Diagnostiquer la station » sonde le service intégré (STUN, puis TURN : une demande sans identifiants doit être refusée en 401), chaque serveur `--ice-server` et l'adresse que ces serveurs voient (un **CGNAT** interdit toute ouverture de port : il faut alors un TURN hébergé ailleurs). Chaque étape dit la cause probable et le remède. Le port ouvert **depuis Internet** ne se voit que de l'extérieur : « Tester depuis ce navigateur » fait un vrai essai d'ICE avec la configuration des membres (un candidat `relay` prouve le TURN, `srflx` le STUN) ; lancez-le depuis un téléphone en 4G. Un TURN supplémentaire qui demande des identifiants s'écrit `--ice-server 'turn:hôte:3478|utilisateur|secret'`. « Interroger un STUN public » est optionnel : un tiers y voit l'adresse IP de la station.
 > - **Appel de groupe** (4 personnes au plus) : pendant un appel que vous avez lancé, *＋ Ajouter* invite un autre proche. Chacun voit les autres en tuiles ; qui raccroche quitte l'appel, les autres continuent. Les invités n'ont pas besoin d'être amis entre eux : la station de chacun n'admet les autres participants que dans la salle ouverte par un ami, et tout le monde peut passer par le relais de la station de l'hôte.
 > - **Limites** : 4 personnes au plus (chaque navigateur envoie son image à tous les autres) ; si les réseaux bloquent aussi l'UDP vers la station, l'appel échoue et l'écran le dit.
 
@@ -1268,12 +1272,12 @@ Rien de cette partie n'est nécessaire pour démarrer. Vous y viendrez pour êtr
 
 ## Être trouvé : balise et annuaire des stations
 
-Un futur membre choisit une station sur la carte [map.astroport.one](https://map.astroport.one) (la plus proche qui a encore de la place est proposée). Pour que la vôtre y figure, il suffit d'avoir donné sa position à `astroportd init` ; le reste se fait seul. La carte montre toutes les UPlanet, avec le nom et la charte de chacune ; une station en mode **Forteresse** n'y apparaît pas.
+Un futur membre choisit une station sur la carte [map.astroport.one](https://map.astroport.one) (la plus proche qui a encore de la place est proposée). Pour que la vôtre y figure, il suffit d'avoir donné sa position à `astroportd init` ; le reste se fait seul. La carte montre toutes les UPlanet, avec le nom et la charte de chacune ; une station ẐEN seule (sans relai ORIGIN) n'y apparaît pas.
 
 > **Détails techniques.** Le futur membre arrive sur la page d'inscription de la station choisie. Chaque station publie sa **balise** (événement NOSTR kind 30850, `d = economic-health`, signé par le NODE) : santé économique de la dernière semaine close, **places libres** (`capacity:multipass_used` / `capacity:multipass_total`, `register:open`), **position arrondie à la case UMAP** (0,01°, ≈ 1 km ; seulement si `--lat` / `--lon` sont réglés, ce que demande `astroportd init`), matériel, prix du MULTIPASS, adresse publique, **mode** de la station (`station:mode`) et identité de son UPlanet : nom (`uplanet:name`), charte (`charter:version`, `charter:sha256`) et clé de la coopérative (`coop`), dont la configuration publiée (kind 30800 `d = cooperative-config`) porte le texte de la charte. Les noms de tags sont ceux d'`ECONOMY.broadcast.sh` : la vue **LIVE** d'astroport.one et `heartbox.js` la lisent sans changement.
 >
 > - **Quand** : au démarrage, dès que le nombre de comptes ou l'ouverture des inscriptions change (au plus toutes les 2 minutes), toutes les 6 heures et après la clôture de 20h12.
-> - **Où** : relai local, relais `--relay`, et le **relai commun de la coopérative** `wss://relay.<zone>`, où `<zone>` est le domaine `OVH_ZONE` de la configuration coopérative (configuration coopérative, section « Domaine de la coopérative (OVH) »). Une station **ẐEN** en mode Village ou Place publique l'annonce **aussi sur le relai ORIGIN** (`ORIGIN_RELAY` de la configuration coopérative, section « Stations relais du maillage » : jusqu'à quatre relais, un par ligne, où chaque Capitaine peut ajouter le sien ; `wss://relay.copylaradio.com` par défaut, `none` pour ne rien annoncer hors de la constellation) : c'est là que la carte trouve toutes les UPlanet. Une station **ORIGIN** s'annonce toujours sur `wss://relay.copylaradio.com` : c'est le relai qu'écoute la carte [map.astroport.one](https://map.astroport.one), qui la découvre ainsi sans réglage. Une Forteresse ne s'annonce jamais hors de sa constellation.
+> - **Où** : relai local, relais `--relay`, et le **relai commun de la coopérative** `wss://relay.<zone>`, où `<zone>` est le domaine `OVH_ZONE` de la configuration coopérative (configuration coopérative, section « Domaine de la coopérative (OVH) »). Une station **ẐEN** en mode Village ou Place publique l'annonce **aussi sur le relai ORIGIN** (`ORIGIN_RELAY` de la configuration coopérative, section « Stations relais du maillage » : jusqu'à quatre relais, un par ligne, où chaque Capitaine peut ajouter le sien ; `wss://relay.copylaradio.com` par défaut, `none` pour ne rien annoncer hors de la constellation) : c'est là que la carte trouve toutes les UPlanet. Une station **ORIGIN** s'annonce toujours sur `wss://relay.copylaradio.com` : c'est le relai qu'écoute la carte [map.astroport.one](https://map.astroport.one), qui la découvre ainsi sans réglage. Une station ẐEN seule ne s'annonce jamais hors de sa constellation.
 > - **Annuaire** : la station relit ces relais tous les quarts d'heure et sert les stations de **la même UPlanet** (même `swarm_id`, l'adresse du portefeuille `<UPLANETNAME>`, comme le legacy) vues depuis moins de 8 jours : `GET /api/v1/stations` (public, lisible depuis toute origine) et la page **`/stations`**. Côté **« Je suis nouveau »**, le futur membre clique « Me localiser » : sa position **reste dans son navigateur** et sert seulement au tri ; la station conseillée est revérifiée en direct (`GET <url>/api/v1/register`). Une station complète renvoie vers `/stations` depuis `/register`. Côté **« J'ai déjà un MULTIPASS »**, le portail retrouve la station du membre par `GET /api/v1/locate` (20 recherches par minute et par adresse) et l'y conduit.
 > - **Relai commun** : un relai astroportd accepte la balise d'une station **inconnue** seulement si elle porte le `swarm_id` de son UPlanet et un PeerID (débit limité par adresse) ; le reste du relai ne s'ouvre pas. Un relai **ORIGIN** accepte en plus les balises des stations ouvertes (Village, Place publique) de toutes les UPlanet ; son annuaire `/api/v1/stations` reste limité à ORIGIN.
 > - **Énergie** : avec le plugin système [`energy`](https://github.com/papiche/astroportd-plugins/tree/main/energy) (dépôt `astroportd-plugins` : PowerJoular pour la consommation, régulateurs Victron en Bluetooth pour la production solaire), la balise porte aussi `hw:energy_today_kwh`, `hw:energy_month_kwh`, `hw:energy_total_kwh`, `hw:avg_w_recent` et les `hw:solar_*`, plus le contenu `hardware.energy` / `hardware.solar`, comme le rapport d'Astroport.ONE ; le cockpit affiche la carte « Énergie de la station ». Le plugin dépose `~/.zen/astroportd/plugins/energy/energy.json` (contrat `energy/v1`, schéma JSON et OpenAPI dans le dépôt des plugins) ; la station le lit et ne l'exécute jamais. Un fichier de plus d'une heure (collecteur arrêté) ou hors contrat est ignoré, et le cockpit le signale à l'étage Machine.
@@ -1403,31 +1407,29 @@ Le territoire se lit sur la carte UPlanet : chaque dalle de 0,01° (environ 1 km
 
 <a id="ecluses"></a>
 
-## Les écluses de la station : ce qui entre, ce qui sort
+## Ce qui entre, ce qui sort : le cercle social
 
-L'écran **Ma station › Réseau › Écluses** dessine ce canal.
+Il n'y a **plus de mode** à choisir (Forteresse, Village, Place publique ont disparu) : toutes les stations suivent la même règle, et c'est elle qui relie les humains quel que soit leur « chez-soi » (maison, Airbnb, hôtel).
 
-![Les écluses de la station : six bassins du coffre au public, et les portes qui s'ouvrent ou se ferment selon le mode (Forteresse, Village, Place publique).](img/ecluses.svg)
-
-**Trois modes, un geste.** Choisissez un mode pour en voir l'**aperçu**, puis « Appliquer ce mode » (sans redémarrage).
-
-| | 🏰 Forteresse | 🏡 Village (défaut) | 🎪 Place publique |
-|---|---|---|---|
-| Cercle du relai | hébergés + amis **réciproques** | + suivis et amis d'amis | comme Village |
-| Copie (crawl) | amis seulement | + amis d'amis | + amis d'amis |
-| Inscriptions libres, restaurations | fermées (les invitations d'un membre restent possibles) | selon la station | selon la station |
-| Photos (FaceCloud) | toutes attendent un accord | envoyées seules quand l'ami est seul avec le membre | comme Village |
-| Profil et notes publiques sur le relai | cercle | cercle | **tout le monde** peut publier |
+| Règle | Ce qui se passe |
+|---|---|
+| Cercle du relai | hébergés + suivis (N¹) + amis d'amis (N²) : eux seuls écrivent sur le relai. |
+| Synchro N² | **toujours active** : profils, listes d'amis, registre et annonces des amis d'amis sont copiés. Ce sont des kinds publics de découverte. |
+| Photos (FaceCloud) | envoyées seules quand l'ami est seul avec le membre ; chaque membre peut tout mettre en attente. |
+| Inscriptions libres | un interrupteur de la station (`--no-register` pour fermer). Les invitations d'un membre restent possibles. |
+| Constellation | ORIGIN (raccordée au réseau ouvert) ou ẐEN seul (privée, par `swarm.key`) : c'est le seul vrai choix, et il se lit sur la carte. |
 
 **Comprendre « Suivre ».** Suivre quelqu'un le fait entrer dans le **cercle**, sans rien lui envoyer de privé. Seuls les **amis réciproques** (qui se suivent l'un l'autre) reçoivent photos, sauvegarde et clé de secours.
 
-> **Détails techniques.** Le chiffre sous un bassin compte ce qu'il contient chez vous. Le coffre, les contacts et l'agenda sont rangés dans `/_/`, à l'écart des photos. Choisir un mode montre l'aperçu sur le canal (les portes bougent) ; seul « Appliquer ce mode » change la station. Les portes fermées en ligne de commande (`--no-register`, `--no-crawl`) le restent quel que soit le mode, et l'écran le dit. Les réglages fins (service par service dans **Réseau › Partages**, kind par kind dans la matrice du relai) gardent le dernier mot sur le mode. Un membre du cercle peut écrire sur le relai et ses publications sont copiées ici. Un **ami d'ami** (N²) peut écrire sur le relai, sauf en Forteresse, et ne reçoit jamais rien de privé.
->
-> Le mode est une valeur `kv` (`scope = 'station'`, `key = 'mode'`, voir `astro_db::station_mode`) lue **en SQL** là où chaque écluse se décide : le cercle du relai (`astro-relay::circle`, rafraîchi aussitôt), les cibles du crawl (`astro-sync::crawl`), le partage automatique (`astro_facecloud::review::auto_share`), les entrées libres (`Registrar::open_to_strangers`). La Place publique ajoute une couche `write=open` aux kinds 0 et 1, entre `station.conf` et les réglages du Capitaine. API : `GET/POST /api/v1/station/admin/locks` (`{ "mode": "forteresse" | "village" | "place" }`). Entre plans d'une même machine, le bassin de blobs commun ne laisse sortir par un plan que les blobs que **sa** base référence, et `bridge-copy` refuse le passage d'un plan privé vers ORIGIN (`--cross-swarm` entre deux plans privés).
+**Position de la station.** *Ma station › Réseau › Essaim › Position de la station* : la case UMAP où la station est inscrite (0,01°, environ 1 km), et la case « la machine est vraiment dans cette case » (à décocher pour un serveur loué ailleurs). La recherche d'une ville (liste GeoNames `cities5000` embarquée, licence CC BY 4.0, aucun appel réseau), le GPS du navigateur et l'estimation d'après l'IP (un appel à ipapi.co, à la demande) ne font que pré-remplir : la case UMAP reste ce qui est enregistré. Une seule station tient une UMAP : la machine présente d'abord, puis la plus ancienne.
+
+**Trois façons d'héberger une station.** *Maison* : réseau local, rien n'est ouvert vers Internet. *Gîte* : chez vous, derrière la box, avec un nom de domaine et des ports redirigés. *Hôtel* : une machine louée chez un hébergeur (adresse publique, pare-feu ; l'énergie n'est pas mesurable dans une machine virtuelle, et la machine n'est pas dans la case de ses membres : décochez « présente »). `astroportd init --topology maison|gite|hotel` la fixe ; sinon `astroportd setup` la déduit (sans domaine : maison ; adresse publique sur la machine : hôtel ; sinon gîte). **`astroportd setup`** déroule la mise en ligne guidée : station, domaine et ports, topologie, position, visio (STUN/TURN), `doctor`, puis l'invitation à envoyer ; chaque point à corriger dit sa cause et son remède, et seuls les points marqués ✘ bloquent.
+
+> **Détails techniques.** Le cercle du relai (`astro-relay::circle`) et les cibles du crawl (`astro-sync::crawl`) lisent le graphe social en SQL (niveaux 1 et 2). Les règles de lecture et d'écriture par kind viennent des défauts du relai et des lignes `kind.<n> = …` de `station.conf` (`station_admin::initial_policy`) : l'interface n'en propose plus le réglage.
 
 <a id="etape-8ter"></a>
 
-## Partages et réglages du Capitaine : services, entraide, visages, règles du relai
+## Partages et réglages du Capitaine : services, entraide, visages
 
 L'écran **Ma station › Réseau › Partages** réunit tout ce qui circule entre stations amies, rangé par tâche :
 
@@ -1439,7 +1441,7 @@ L'écran **Ma station › Santé › Réglages** change sans redémarrer :
 
 - **File de traitement** : les tâches en attente, en cours ou abandonnées, avec relance.
 - **Reconnaissance des visages** : *ONNX local*, *Brain GPU distant* ou *Arrêté*.
-- **Relai : lecture, écriture, projection par kind**, réglable aussi dans `station.conf` :
+- **Relai : lecture, écriture, projection par kind**, réglable seulement dans `station.conf` (plus d'écran) :
 
 ```ini
 kind.30078 = write=open project=off
@@ -1451,7 +1453,7 @@ kind.7     = read=circle write=circle project=on
 > - **Qui peut utiliser un service** : pour chaque service offert (SSH, ComfyUI, Ollama, plus ceux de `--p2p-expose`), les modes `off`, `listed`, `friends`, `swarm` de la politique des tunnels, et la liste nominative avec une durée. Un service qui ne répond pas sur la machine n'a pas de carte : une ligne *Non détectés* le nomme, jusqu'à ce qu'il démarre. Un réglage s'applique tout de suite, sessions ouvertes comprises.
 > - **Ports qui écoutent** : la station lit `/proc/net/tcp` et `/proc/net/tcp6` (sockets à l'état LISTEN) et, quand c'est lisible, le programme qui tient chaque socket ; rien n'est sondé. Sont écartés les ports de la station elle-même — dont les accès ouverts chez un ami, qu'on ne doit pas repartager (tunnel → tunnel) — et les adresses publiques ; 64 ports au plus. Hors Linux, la liste est vide et la saisie à la main reste. Un service ajouté est fermé à tous tant que le Capitaine ne nomme personne ; *Ne plus partager* coupe aussi les sessions ouvertes. La cible est cette machine ou le réseau local privé, jamais une adresse publique. L'ami s'y connecte d'un clic (*Chez mes amis*), avec `astroportd tunnel connect` ou `--p2p-forward`.
 > - **Reconnaissance des visages** : *ONNX local* (modèles `det_10g.onnx` + `w600k_r50.onnx`), *Brain GPU distant* (adresse `http://hôte:port/chemin`, testée avant d'être appliquée) ou *Arrêté* (les photos attendent, aucune tentative n'est consommée). L'écran montre ce qui manque (fonction `onnx` compilée, modèles, `libonnxruntime`). Le choix est conservé ; une option `--face-engine` / `--face-models` sur la ligne de commande l'impose et fige le réglage.
-> - **Relai : lecture, écriture, projection par kind.** Lecture : *Tous*, *Auteur et destinataires*, *Auteur et ses Proches*, *Cercle social*, *Personne*. Écriture : *Cercle social*, *Tous (débit limité)*, *Personne*. Projection : l'événement alimente-t-il les tables dérivées (comptes, ledger…) ; il reste stocké et servi. Couches, de la plus faible à la plus forte : défauts du relai, `station.conf`, réglages du Capitaine. Dans `station.conf` :
+> - **Relai : lecture, écriture, projection par kind.** Lecture : *Tous*, *Auteur et destinataires*, *Auteur et ses Proches*, *Cercle social*, *Personne*. Écriture : *Cercle social*, *Tous (débit limité)*, *Personne*. Projection : l'événement alimente-t-il les tables dérivées (comptes, ledger…) ; il reste stocké et servi. Couches, de la plus faible à la plus forte : défauts du relai, puis lignes `kind.<n>` de `station.conf` (relues au démarrage).
 >
 > Une règle invalide est refusée avant d'être enregistrée (ou signalée au démarrage, la politique par défaut s'applique). Le kind 22242 (authentification) n'a pas de règle ; le kind 1059 garde sa règle d'amorçage.
 >

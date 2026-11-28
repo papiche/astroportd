@@ -126,15 +126,9 @@ impl DbCircle {
             .read(|c| {
                 let hosted: HashSet<String> =
                     c.prepare("SELECT hex FROM identities WHERE hosted = 1")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
-                // Forteresse (mode de la station) : pas de N², et un N¹ n'entre que s'il suit le membre en retour.
-                let fortress = astro_db::station_mode::FORTRESS_SQL;
+                // Cercle social : N¹ et N² des membres hébergés, quel que soit leur « chez-soi ».
                 let others: HashSet<String> = c
-                    .prepare(&format!(
-                        "SELECT DISTINCT g.pubkey FROM social_graph g WHERE g.owner_hex IN (SELECT hex FROM identities WHERE hosted = 1) \
-                         AND ((g.level = 2 AND NOT {fortress}) OR (g.level = 1 AND (NOT {fortress} OR EXISTS ( \
-                           SELECT 1 FROM nostr_events e JOIN nostr_tags t ON t.event_id = e.seq \
-                           WHERE e.kind = 3 AND e.pubkey = g.pubkey AND t.name = 'p' AND t.value = g.owner_hex))))",
-                    ))?
+                    .prepare("SELECT DISTINCT g.pubkey FROM social_graph g WHERE g.owner_hex IN (SELECT hex FROM identities WHERE hosted = 1) AND g.level IN (1, 2)")?
                     .query_map([], |r| r.get(0))?
                     .collect::<Result<_, _>>()?;
                 let mut n1: HashMap<String, HashSet<String>> = HashMap::new();
@@ -196,11 +190,11 @@ impl CircleProvider for DbCircle {
     }
 }
 
-/// Le 30850 `e` est-il la balise d'une station **ouverte** (Village, Place publique) d'une UPlanet quelconque ? Ce que le
-/// relai ORIGIN accepte : une Forteresse, ou une balise sans mode (ancienne version), n'y entre pas.
+/// Le 30850 `e` est-il la balise d'une station d'une UPlanet quelconque ? Ce que le relai ORIGIN accepte : toute balise
+/// bien formée (`swarm_id`, PeerID), sauf celle d'une station qui se dit encore « forteresse » (ancienne version).
 pub fn is_open_beacon(e: &astro_nostr_proto::Event) -> bool {
     let swarm = e.tag_value("swarm_id").filter(|s| !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric()));
-    swarm.is_some() && matches!(e.tag_value("station:mode"), Some("village" | "place")) && is_beacon_of(e, swarm)
+    swarm.is_some() && e.tag_value("station:mode") != Some("forteresse") && is_beacon_of(e, swarm)
 }
 
 /// Le 30850 `e` est-il la balise d'une station de l'UPlanet `swarm` (même `swarm_id`, un PeerID libp2p) ?

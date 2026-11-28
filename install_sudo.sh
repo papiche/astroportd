@@ -6,16 +6,18 @@
 #   sudo bash install_sudo.sh [--user NOM] [--kubo | --no-kubo] [--chromium] [--no-linger] [--yes] [--dry-run]
 #
 # Ce qu'il fait, seulement pour ce qui manque :
-#   1. paquets : ffmpeg (images des vidéos pour la recherche, Médiathèque), poppler (lecture des PDF), python3-pip et venv
+#   1. paquets de base : ffmpeg (images des vidéos pour la recherche, Médiathèque), poppler (lecture des PDF), python3-pip et venv
 #      (ONNX Runtime : visages et recherche ; plugins), git (plugins), curl ;
-#   2. kubo (ORIGIN : publication des fichiers, en miroir du disque, sur le **réseau IPFS des stations ORIGIN** — swarm.key à
+#   2. paquets IA (Agents) : w3m (lecture web rapide), ripgrep & fd (recherche instantanée), yq & sqlite3 (parsing de données) ;
+#   3. paquets Capitaine : tmux & mosh (session P2P/roaming), iperf3 (diag réseau), rclone & syncthing (uCloud P2P) ;
+#   4. kubo (ORIGIN : publication des fichiers, en miroir du disque, sur le **réseau IPFS des stations ORIGIN** — swarm.key à
 #      zéros, jamais l'IPFS mondial) : archive officielle de GitHub vérifiée par une empreinte SHA-512 figée ici, dépôt créé pour
 #      l'utilisateur avec la swarm.key d'ORIGIN et l'amorçage sur les stations ORIGIN, *filestore* activé (Kubo publie par
 #      référence aux fichiers du disque : aucune place en plus), service systemd sous l'utilisateur. Un kubo déjà installé (par
 #      Astroport.ONE, par exemple) est gardé tel quel : seul le filestore est activé. Jamais en ẐEN (--no-kubo) ;
-#   3. « linger » : le service utilisateur d'astroportd démarre avec la machine, sans session ouverte.
-#   4. plafond du journal systemd (SystemMaxUse=500M), s'il n'y en a aucun ;
-#   5. Chromium, sur demande (--chromium) : le navigateur jetable qu'un membre prête à un agent (Mes agents). Aucun
+#   5. « linger » : le service utilisateur d'astroportd démarre avec la machine, sans session ouverte.
+#   6. plafond du journal systemd (SystemMaxUse=500M), s'il n'y en a aucun ;
+#   7. Chromium, sur demande (--chromium) : le navigateur jetable qu'un membre prête à un agent (Mes agents). Aucun
 #      réglage d'écran n'est nécessaire : sans écran, le membre voit ce navigateur dans l'application.
 #
 # Il ne touche jamais au pare-feu, aux ports, ni à astroportd lui-même.
@@ -47,7 +49,7 @@ warn() { printf '⚠  %s\n' "$*" >&2; }
 die()  { printf '✘ %s\n' "$*" >&2; exit 1; }
 run()  { if [ "$DRY" = 1 ]; then say "  \$ $*"; else "$@"; fi; }
 
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -66,6 +68,11 @@ done
 
 [ "$(uname -s)" = Linux ] || die "Linux seulement."
 [ "$DRY" = 1 ] || [ "$(id -u)" = 0 ] || die "à lancer avec sudo : sudo bash $0 --user $(id -un)"
+# Un seul install_sudo.sh à la fois : deux apt-get concurrents se disputent le verrou dpkg.
+if [ "$DRY" = 0 ] && command -v flock >/dev/null 2>&1; then
+  exec 9>/var/lock/astroportd-install.lock
+  flock -w 300 9 || die "un autre install_sudo.sh tourne déjà (verrou /var/lock/astroportd-install.lock)."
+fi
 [ -n "$TARGET" ] || die "pour quel utilisateur ? --user NOM (celui qui fait tourner astroportd)"
 [ "$TARGET" != root ] || die "astroportd ne tourne pas sous root : --user NOM"
 id "$TARGET" >/dev/null 2>&1 || die "utilisateur inconnu : $TARGET"
@@ -105,29 +112,50 @@ pkg() { # besoin → nom du paquet pour ce système
     apt:pip) echo "python3-pip python3-venv" ;;
     pacman:pip) echo python-pip ;;
     *:pip) echo python3-pip ;;
-    *:git) echo git ;;
-    *:curl) echo curl ;;
+    apt:fd) echo fd-find ;;
+    pacman:fd) echo fd ;;
+    *:fd) echo fd-find ;;
+    dnf:sqlite3) echo sqlite ;;
+    *) echo "$1" ;; # Repli générique naturel (w3m, ripgrep, tmux, rclone, mosh, curl, git...)
   esac
 }
 
 missing=()
+# Base
 { command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; } || missing+=(ffmpeg)
 command -v pdftoppm >/dev/null 2>&1 || missing+=(poppler)
 { command -v python3 >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1; } || missing+=(pip)
 command -v git >/dev/null 2>&1 || missing+=(git)
 command -v curl >/dev/null 2>&1 || missing+=(curl)
 
+# Outils pour les Agents IA (RAG rapide, Parsing & Database)
+command -v w3m >/dev/null 2>&1 || missing+=(w3m)
+command -v rg >/dev/null 2>&1 || missing+=(ripgrep)
+{ command -v fd >/dev/null 2>&1 || command -v fdfind >/dev/null 2>&1; } || missing+=(fd)
+command -v yq >/dev/null 2>&1 || missing+=(yq)
+command -v sqlite3 >/dev/null 2>&1 || missing+=(sqlite3)
+
+# Outils pour le Capitaine (Tunnels P2P, Reseaux, Synchronisation uCloud)
+command -v tmux >/dev/null 2>&1 || missing+=(tmux)
+command -v mosh >/dev/null 2>&1 || missing+=(mosh)
+command -v iperf3 >/dev/null 2>&1 || missing+=(iperf3)
+command -v rclone >/dev/null 2>&1 || missing+=(rclone)
+command -v syncthing >/dev/null 2>&1 || missing+=(syncthing)
+
 say ""
 say "▶ Paquets"
 if [ ${#missing[@]} = 0 ]; then
-  say "  ✔ ffmpeg, poppler, python3-pip, git et curl sont là"
+  say "  ✔ paquets de base, outils IA (w3m, ripgrep...) et outils Capitaine (tmux, rclone...) sont là"
 elif [ -z "$PM" ]; then
   warn "gestionnaire de paquets inconnu : installez vous-même ${missing[*]}"
 else
   names=(); for m in "${missing[@]}"; do read -r -a n <<< "$(pkg "$m")"; names+=("${n[@]}"); done
   say "  à installer : ${names[*]}"
+  # --no-install-recommends : sur une Debian fraîche, les recommandations tirent des centaines de Mo inutiles.
+  # DPkg::Lock::Timeout : attendre unattended-upgrades au lieu d'échouer sur « dpkg was interrupted ».
+  APT_OPTS=(-y --no-install-recommends -o DPkg::Lock::Timeout=120)
   case "$PM" in
-    apt)    run apt-get update -qq; run env DEBIAN_FRONTEND=noninteractive apt-get install -y "${names[@]}" || warn "installation incomplète : ${names[*]}" ;;
+    apt)    run apt-get update -qq; run env DEBIAN_FRONTEND=noninteractive apt-get install "${APT_OPTS[@]}" "${names[@]}" || warn "installation incomplète : ${names[*]}" ;;
     dnf)    run dnf install -y "${names[@]}" || warn "installation incomplète : ${names[*]} (ffmpeg demande le dépôt RPM Fusion sous Fedora)" ;;
     pacman) run pacman -S --noconfirm --needed "${names[@]}" || warn "installation incomplète : ${names[*]}" ;;
   esac
@@ -296,9 +324,9 @@ if [ "$CHROMIUM" = 1 ]; then
     say "  ✔ déjà installé"
   elif [ -z "$PM" ]; then
     warn "gestionnaire de paquets inconnu : installez Chromium vous-même"
-  elif confirm "  Installer Chromium (environ 300 Mo) ?" o; then
+  elif confirm "  Installer Chromium (environ 300 Mo) ?" n; then
     case "$PM" in
-      apt)    run env DEBIAN_FRONTEND=noninteractive apt-get install -y chromium || run env DEBIAN_FRONTEND=noninteractive apt-get install -y chromium-browser || warn "Chromium non installé" ;;
+      apt)    run env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=120 chromium || run env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=120 chromium-browser || warn "Chromium non installé" ;;
       dnf)    run dnf install -y chromium || warn "Chromium non installé" ;;
       pacman) run pacman -S --noconfirm --needed chromium || warn "Chromium non installé" ;;
     esac

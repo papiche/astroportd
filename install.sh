@@ -17,6 +17,9 @@
 
 set -euo pipefail
 
+# Arguments d'origine : ils resservent si l'installateur, lancé en root avec --user, repasse sous le compte visé.
+ORIG_ARGS=("$@")
+
 REPO="papiche/astroportd"
 BIN="astroportd"
 PREFIX="${HOME}/.local"
@@ -41,6 +44,13 @@ DRY=0
 LOG=""
 UPDATE=0
 STEP=0
+# Transmis tels quels à « astroportd init » (le parrainage est la seule boucle virale : elle doit être joignable ici).
+SYSTEMD=auto     # auto : service utilisateur en --yes, rien à l'interactif ; yes ; no
+JOIN=""; SWARM_KEY=""; FOUND=0; PROXY=0; PAF=""; VISIO=""; TOPOLOGY=""
+RUN_USER=""
+UNINSTALL=0; PURGE=0; CHECK_NET=0; QUIET=0; JSON=0
+# Empreinte publiée d'install_sudo.sh : si elle est vide, le script est signalé comme NON vérifié.
+SUDO_SHA256="${ASTRO_SUDO_SHA256:-}"
 
 usage() {
   cat <<'USAGE'
@@ -57,6 +67,17 @@ Usage : install.sh [options]
   --search / --no-search impose ou refuse la recherche multimédia locale (texte des images, recherche d'images, parole)
   --check-hardware   affiche le diagnostic de la machine et le profil recommandé, sans rien installer
   --no-init          n'appelle pas `astroportd init` à la fin
+  --systemd          installe la station en service utilisateur, démarrée avec la machine (implicite avec --yes)
+  --no-systemd       ne crée pas d'unité systemd (la station se lance à la main)
+  --join JETON       rejoint la constellation d'un Capitaine ami (jeton de parrainage, comme `init --join`)
+  --swarm-key FICHIER  constellation ẐEN : la swarm.key reçue d'un Capitaine
+  --found-constellation  fonde sa propre constellation ẐEN (génère une swarm.key neuve)
+  --proxy            un proxy (Nginx Proxy Manager, autre machine) gère déjà 80/443 devant la station
+  --paf SPEC         participation aux frais, transmise à `init --paf` (sinon estimée d'après la machine)
+  --visio MODE       relais | stun | aucune, transmis à `init --visio`
+  --topology T       maison (réseau local, sans domaine) | gite (derrière la box, domaine et ports ouverts) |
+                     hotel (machine louée à IP publique), transmis à `init --topology` ; sans lui, `astroportd setup` le déduit
+  --user NOM         en root : installe pour ce compte (l'installateur repasse sous NOM)
   --force            réinstalle même si la version en place est déjà la dernière
                      (sans --force, une station à jour est quand même vérifiée : modèles de recherche mis à jour,
                      nouveaux modèles et nouveaux plugins proposés, plugins installés mis à jour)
@@ -66,8 +87,13 @@ Usage : install.sh [options]
   --domain NOM       domaine public : HTTPS Let's Encrypt géré par astroportd si les ports 80/443 sont libres
                      (s'ils sont pris par Nginx Proxy Manager, astroportd reste local sur 127.0.0.1:8090)
   --lat X --lon Y    position de la station (20h12 solaire vrai), transmise à `astroportd init`
-  --locate           devine la position d'après l'adresse IP publique (interroge ip-api.com, à la ville près) ;
+  --locate           devine la position d'après l'adresse IP publique (requête HTTPS à ipapi.co, à la ville près) ;
                      sans --lat/--lon, l'assistant interactif la propose de lui-même
+  --uninstall        arrête le service, supprime l'unité et le binaire (jamais ~/.zen/game) ; avec --purge, aussi ~/.zen/astroportd
+  --purge            avec --uninstall : supprime aussi les données de la station (confirmation tapée, sauf --yes)
+  --check-network    diagnostic réseau en lecture seule : IP publique, NAT/CGNAT, domaine, ports 80/443 (rien n'est installé)
+  --quiet, -q        n'affiche que les avertissements et les erreurs
+  --json             n'écrit sur la sortie standard qu'un résumé JSON en fin de parcours (implique --quiet)
   --dry-run          montre ce qui serait fait (machine, version, fichiers, profil) sans rien installer ni écrire
   --help, -h         cette aide
 
@@ -88,15 +114,19 @@ USAGE
 }
 
 # Journal : les messages de l'installeur sont aussi consignés dans ~/.zen/astroportd/install.log (dernière exécution ;
-# jamais de secret : les codes affichés par « init » n'y figurent pas).
-_log() { [ -z "$LOG" ] || printf '%s\n' "$*" >> "$LOG" 2>/dev/null || true; }
+# jamais de secret : les codes affichés par « init » n'y figurent pas, et l'adresse email est masquée).
+_log() {
+  local line="$*"
+  [ -n "${EMAIL:-}" ] && line="${line//"$EMAIL"/<adresse>}"
+  [ -z "$LOG" ] || { printf '%s\n' "$line" >> "$LOG"; } 2>/dev/null || true
+}
 # Couleurs : seulement sur un terminal, et jamais si NO_COLOR est défini (no-color.org). Le journal reste sans couleur.
 C_OUT_G=''; C_OUT_R=''; C_OUT_OFF=''; C_ERR_Y=''; C_ERR_R=''; C_ERR_OFF=''
 if [ -z "${NO_COLOR:-}" ]; then
   if [ -t 1 ]; then C_OUT_G=$'\033[32m'; C_OUT_R=$'\033[31m'; C_OUT_OFF=$'\033[0m'; fi
   if [ -t 2 ]; then C_ERR_Y=$'\033[33m'; C_ERR_R=$'\033[31m'; C_ERR_OFF=$'\033[0m'; fi
 fi
-say()  { local m="$*"; _log "$m"; m="${m//✔/${C_OUT_G}✔${C_OUT_OFF}}"; m="${m//✘/${C_OUT_R}✘${C_OUT_OFF}}"; printf '%s\n' "$m"; }
+say()  { local m="$*"; _log "$m"; [ "$QUIET" = 1 ] && return 0; m="${m//✔/${C_OUT_G}✔${C_OUT_OFF}}"; m="${m//✘/${C_OUT_R}✘${C_OUT_OFF}}"; printf '%s\n' "$m"; }
 warn() { printf '%s⚠  %s%s\n' "$C_ERR_Y" "$*" "$C_ERR_OFF" >&2; _log "⚠  $*"; }
 die()  { printf '%s✘ %s%s\n' "$C_ERR_R" "$*" "$C_ERR_OFF" >&2; _log "✘ $*"; exit 1; }
 # Échec expliqué : constat, cause probable, remède (les deux derniers facultatifs).
@@ -119,6 +149,16 @@ while [ $# -gt 0 ]; do
     --prefix)  shift; PREFIX="${1:?--prefix attend un dossier}" ;;
     --static)  STATIC=1 ;;
     --no-init) RUN_INIT=0 ;;
+    --systemd) SYSTEMD=yes ;;
+    --no-systemd) SYSTEMD=no ;;
+    --join)    shift; JOIN="${1:?--join attend un jeton de parrainage}" ;;
+    --swarm-key) shift; SWARM_KEY="${1:?--swarm-key attend un fichier swarm.key}" ;;
+    --found-constellation) FOUND=1 ;;
+    --proxy)   PROXY=1 ;;
+    --paf)     shift; PAF="${1:?--paf attend une valeur (ex. 0,50)}" ;;
+    --visio)   shift; VISIO="${1:?--visio attend relais, stun ou aucune}" ;;
+    --topology) shift; TOPOLOGY="${1:?--topology attend maison, gite ou hotel}" ;;
+    --user)    shift; RUN_USER="${1:?--user attend un nom}" ;;
     --force)   FORCE=1 ;;
     --no-face) NO_FACE=1 ;;
     --embed)    EMBED=yes ;;
@@ -135,11 +175,59 @@ while [ $# -gt 0 ]; do
     --lon)     shift; LON="${1:?--lon attend une longitude (ex. 1.44)}" ;;
     --locate)  LOCATE=1 ;;
     --dry-run) DRY=1 ;;
+    --uninstall) UNINSTALL=1 ;;
+    --purge)   PURGE=1 ;;
+    --check-network) CHECK_NET=1 ;;
+    --quiet|-q) QUIET=1 ;;
+    --json)    JSON=1; QUIET=1 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "option inconnue : $1" ;;
   esac
   shift
 done
+
+# --json : la sortie standard est réservée au résumé final (descripteur 3) ; tout le reste passe par l'erreur standard.
+if [ "$JSON" = 1 ]; then exec 3>&1 1>&2; fi
+
+# --- Jamais en root ---------------------------------------------------------------------------------------------
+# « curl … | sudo bash » installerait dans /root/.local : la station appartiendrait à root, que « astroportd » refuse
+# ensuite d'utiliser, et « install_sudo.sh » rejetterait aussi. On s'arrête, ou on repasse sous le compte visé.
+if [ "$(id -u)" = 0 ]; then
+  if [ -z "$RUN_USER" ]; then
+    # « curl … | sudo bash » installe dans /root/.local : la station appartiendrait à root, qui est refusé plus loin.
+    # On ne peut pas se ré-exécuter sous le compte appelant avec « curl | bash » (l'entrée standard est le script) :
+    # la seule consigne sûre est de relancer sans sudo.
+    fail "ne lancez pas cet installateur en root : la station appartiendrait à root." \
+         "« curl … | sudo bash » écrit dans /root/.local, hors de portée de votre compte ; astroportd ne tourne pas sous root." \
+         "relancez sans sudo :  curl -fsSL …/install.sh | bash"
+  fi
+  # --user NOM : le mode d'administration (provisionner la station d'un autre compte). Il faut un script sur disque.
+  [ "$RUN_USER" != root ] || die "--user root n'a pas de sens : astroportd ne tourne pas sous root, et sa station n'est jamais /root."
+  id "$RUN_USER" >/dev/null 2>&1 || die "utilisateur inconnu : $RUN_USER"
+  command -v runuser >/dev/null 2>&1 || die "--user demande runuser (paquet util-linux)."
+  _self="${BASH_SOURCE[0]:-}"
+  case "$_self" in
+    ""|bash|sh|-bash|-sh|*/bash|*/sh)
+      fail "impossible de repasser sous « $RUN_USER » : le script n'est pas sur le disque." \
+           "en « curl | bash », l'entrée standard est le script lui-même, il ne peut pas être relu par un autre compte." \
+           "téléchargez-le puis lancez-le :  curl -fsSL …/install.sh -o install.sh && sudo bash install.sh --user $RUN_USER" ;;
+  esac
+  # Chemin absolu : le compte visé n'a pas forcément le même dossier courant.
+  _self="$(cd "$(dirname "$_self")" && pwd)/$(basename "$_self")"
+  _uhome="$(getent passwd "$RUN_USER" | cut -d: -f6)"
+  _args=(); _skip=0
+  for _a in ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}; do
+    if [ "$_skip" = 1 ]; then _skip=0; continue; fi
+    case "$_a" in
+      --user) _skip=1 ;;
+      --user=*) ;;
+      *) _args+=("$_a") ;;
+    esac
+  done
+  say "Root détecté : l'installation continue sous « $RUN_USER » (HOME=$_uhome)."
+  exec runuser -u "$RUN_USER" -- env HOME="$_uhome" USER="$RUN_USER" LOGNAME="$RUN_USER" \
+       bash "$_self" ${_args[@]+"${_args[@]}"}
+fi
 
 [ -z "$LAT" ] && [ -z "$LON" ] || { [ -n "$LAT" ] && [ -n "$LON" ]; } || die "--lat et --lon vont ensemble."
 for _c in "$LAT" "$LON"; do
@@ -151,24 +239,49 @@ case "$PROFILE" in
   comfort) PROFILE=confort ;;
 esac
 case "$PROFILE" in auto|leger|standard|confort|cerveau) ;; *) die "--profile doit valoir auto, leger, standard, confort ou cerveau (reçu : $PROFILE)" ;; esac
+# ẐEN sans terminal : « init » exigerait une swarm.key, un jeton de parrainage ou --found-constellation. Vérifié ici,
+# avant tout téléchargement : un jeu d'options impossible doit échouer en une seconde, pas après 1,5 Go.
+if [ "$YES" = 1 ] && [ "$MODE" = zen ] && [ -z "$JOIN" ] && [ -z "$SWARM_KEY" ] && [ "$FOUND" = 0 ]; then
+  fail "mode ẐEN en non interactif : précisez --join <jeton>, --swarm-key <fichier> ou --found-constellation." \
+      "une constellation ẐEN ne s'ouvre pas sans clé partagée : « init » demanderait cette clé au terminal." \
+      "exemple : install.sh --yes --mode zen --join 'astro-join:v1|…'"
+fi
+# Une seule façon d'entrer en ẐEN à la fois (mêmes contraintes que « init »).
+_zen_ways=0
+[ -n "$JOIN" ] && _zen_ways=$((_zen_ways + 1))
+[ -n "$SWARM_KEY" ] && _zen_ways=$((_zen_ways + 1))
+[ "$FOUND" = 1 ] && _zen_ways=$((_zen_ways + 1))
+[ "$_zen_ways" -le 1 ] || die "--join, --swarm-key et --found-constellation s'excluent : choisissez une seule façon d'entrer en ẐEN."
+case "$VISIO" in ""|relais|stun|aucune) ;; *) die "--visio doit valoir relais, stun ou aucune (reçu : $VISIO)" ;; esac
+case "$TOPOLOGY" in ""|maison|gite|hotel) ;; *) die "--topology doit valoir maison, gite ou hotel (reçu : $TOPOLOGY)" ;; esac
+if [ -n "$SWARM_KEY" ] && [ ! -r "$SWARM_KEY" ]; then die "--swarm-key : fichier illisible : $SWARM_KEY"; fi
+if [ "$PROXY" = 1 ] && [ -n "$DOMAIN" ]; then
+  warn "--proxy et --domain ensemble : astroportd n'obtiendra pas de certificat lui-même, votre proxy s'en charge."
+fi
 
 # --- Journal et présentation ------------------------------------------------------------------------------------
-if [ "$CHECK_ONLY" = 0 ] && [ "$DRY" = 0 ]; then
+if [ "$CHECK_ONLY" = 0 ] && [ "$DRY" = 0 ] && [ "$CHECK_NET" = 0 ] && [ "$UNINSTALL" = 0 ]; then
   LOG="${HOME}/.zen/astroportd/install.log"
-  if mkdir -p "$(dirname "$LOG")" 2>/dev/null && : > "$LOG" 2>/dev/null; then chmod 600 "$LOG" 2>/dev/null || true; else LOG=""; fi
+  if mkdir -p "$(dirname "$LOG")" 2>/dev/null; then
+    # Append, jamais d'écrasement : une mise à jour ratée se comprend en comparant avec la précédente. Rotation à 3.
+    [ -f "$LOG" ] && [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 262144 ] && { mv -f "$LOG.2" "$LOG.3" 2>/dev/null || true; mv -f "$LOG.1" "$LOG.2" 2>/dev/null || true; mv -f "$LOG" "$LOG.1" 2>/dev/null || true; }
+    if printf '\n' >> "$LOG" 2>/dev/null; then chmod 600 "$LOG" 2>/dev/null || true; else LOG=""; fi
+  else LOG=""; fi
   _log "install.sh d'astroportd — $(date '+%Y-%m-%d %H:%M:%S') — $(uname -sm)"
 fi
-if [ "$CHECK_ONLY" = 0 ]; then
+if [ "$CHECK_ONLY" = 0 ] && [ "$CHECK_NET" = 0 ] && [ "$UNINSTALL" = 0 ]; then
   say ""
   say "════════════════════════════════════════════════════════════════════"
   say "  astroportd — $([ "$DRY" = 1 ] && printf 'simulation (--dry-run), rien ne sera écrit' || printf 'installation')"
   say "════════════════════════════════════════════════════════════════════"
   say "  Parcours : [1/5] examen de la machine   [2/5] téléchargement et empreinte"
   say "             [3/5] modèles locaux         [4/5] configuration de la station"
-  say "             [5/5] plugins (facultatif)       durée ≈ 2 à 3 minutes"
+  say "             [5/5] plugins (facultatif)"
+  # Ce qui est téléchargé, dit honnêtement : « 2 à 3 minutes » ne vaut que pour le profil léger sur une bonne ligne.
+  say "  À télécharger selon le profil : léger ≈ 40 Mo · standard ≈ 250 Mo · confort/cerveau ≈ 1,5 Go"
   say "  Écrit dans : ${PREFIX}/bin et ~/.zen — aucun sudo. Les outils du système qui manquent (ffmpeg, kubo…)"
   say "               vous sont proposés à part, avec install_sudo.sh."
-  say "  Désinstaller : arrêter le service, supprimer ${PREFIX}/bin/${BIN} et ~/.zen/astroportd."
+  say "  Désinstaller : install.sh --uninstall (service et binaire ; --purge pour les données de ~/.zen/astroportd)."
   say "                 Vos clés (~/.zen/game) ne sont jamais supprimées par ce script."
   say "  Relançable sans risque : une station existante est conservée ; binaire, modèles de recherche et"
   say "                          plugins sont mis à jour, les nouveaux modèles et plugins vous sont proposés."
@@ -216,7 +329,7 @@ case "$TARGET" in
       case "$TARGET" in
         x86_64-*) say "  ✔ glibc ${glibc} (< 2.35) → binaire statique choisi automatiquement (sans visages ni embeddings locaux)."; TARGET="x86_64-unknown-linux-musl" ;;
         aarch64-*) say "  ✔ glibc ${glibc} (< 2.35) → binaire statique choisi automatiquement (sans visages ni embeddings locaux)."; TARGET="aarch64-unknown-linux-musl" ;;
-        *) fail "glibc ${glibc} trop ancienne pour ce binaire (2.35 requise)." "pas de binaire statique pour ${machine}." "mettez le système à jour (Raspberry Pi OS / Debian récents)." ;;
+        *) fail "glibc ${glibc} trop ancienne pour ce binaire (2.35 requise)." "pas de binaire statique pour ${machine}." "mettez le système à jour (Raspberry Pi OS / Debian récents), ou confiez les visages et la mémoire à une station amie (init --face-engine http://…, --ollama http://…)." ;;
       esac
     fi ;;
 esac
@@ -238,9 +351,95 @@ MODELS="${DATA}/models"
 # Binaire présent ET station initialisée (station.conf) : on met à jour, on ne refait jamais « init » (il redériverait
 # l'identité de la station). Le profil est déduit des modèles déjà là : ce qui avait été refusé n'est pas installé.
 UNIT="${HOME}/.config/systemd/user/${BIN}.service"
+
+# --- Désinstallation ---------------------------------------------------------------------------------------------
+# Service et binaire d'abord ; les données de la station (~/.zen/astroportd) seulement avec --purge et une confirmation
+# tapée. Les clés et identités (~/.zen/game) ne sont JAMAIS touchées : elles sont la station.
+if [ "$UNINSTALL" = 1 ]; then
+  say ""; say "▶ Désinstallation d'${BIN}"
+  say "  Seront supprimés : le service systemd utilisateur, ${PREFIX}/bin/${BIN}$([ "$PURGE" = 1 ] && printf ', et le dossier %s' "$DATA")."
+  say "  Ne sera jamais supprimé : ~/.zen/game (clés et identités)."
+  if [ "$DRY" = 1 ]; then say ""; say "Simulation (--dry-run) : rien n'a été supprimé."; exit 0; fi
+  if [ "$YES" = 0 ]; then
+    [ -r /dev/tty ] || fail "confirmation impossible : pas de terminal." "la désinstallation demande une réponse tapée." "relancez avec --yes pour confirmer d'avance."
+    printf '  Tapez « supprimer » pour confirmer : ' > /dev/tty
+    read -r _ok < /dev/tty || _ok=""
+    [ "$_ok" = supprimer ] || { say "Abandon : rien n'a été supprimé."; exit 0; }
+  fi
+  if command -v systemctl >/dev/null 2>&1 && [ -f "$UNIT" ]; then
+    systemctl --user disable --now "$BIN" >/dev/null 2>&1 || warn "service non arrêté proprement : systemctl --user status ${BIN}"
+    rm -f "$UNIT"; systemctl --user daemon-reload >/dev/null 2>&1 || true
+    say "  ✔ service supprimé"
+  elif pgrep -x "$BIN" >/dev/null 2>&1; then
+    warn "${BIN} tourne hors systemd (PID $(pgrep -x "$BIN" | head -n 1)) : arrêtez-le vous-même."
+  fi
+  rm -f "${PREFIX}/bin/${BIN}" "${PREFIX}/bin/.${BIN}".new.* && say "  ✔ binaire supprimé : ${PREFIX}/bin/${BIN}"
+  if [ "$PURGE" = 1 ]; then
+    if [ "$YES" = 0 ]; then
+      printf '  Les données de %s (%s) seront PERDUES. Tapez « effacer » pour les supprimer : ' "$DATA" "$(du -sh "$DATA" 2>/dev/null | cut -f1)" > /dev/tty
+      read -r _ok < /dev/tty || _ok=""
+    else _ok=effacer; fi
+    if [ "$_ok" = effacer ] && [ -d "$DATA" ]; then rm -rf "$DATA" && say "  ✔ données supprimées : ${DATA}"
+    else say "  Données conservées : ${DATA}"; fi
+  else
+    say "  Données conservées : ${DATA} (--purge pour les supprimer)"
+  fi
+  say ""; say "Terminé. Vos clés (~/.zen/game) sont intactes."
+  exit 0
+fi
+
+# --- Diagnostic réseau -------------------------------------------------------------------------------------------
+# Le chemin critique d'une mise en ligne : adresse publique, NAT/CGNAT, domaine, ports. Lecture seule ; une requête
+# HTTPS à api.ipify.org (adresse publique seulement), faite uniquement avec --check-network ou --domain.
+net_verdict=""
+check_network() {
+  local pub="" loc="" ip="" dom_ip="" cg=0 p busy=""
+  say ""; say "▶ Réseau"
+  pub="$(curl -fsS --proto '=https' --tlsv1.2 --max-time 6 https://api.ipify.org 2>/dev/null | grep -Eo '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' || true)"
+  loc="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$' | tr '\n' ' ' || true)"
+  if [ -z "$pub" ]; then
+    warn "adresse publique introuvable : pas de sortie HTTPS vers Internet ?"; net_verdict="hors ligne"; return 0
+  fi
+  say "  Adresse publique : ${pub}"
+  say "  Adresses locales : ${loc:-inconnues}"
+  for ip in $loc; do
+    case "$ip" in 100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) cg=1 ;; esac
+  done
+  if [ "$cg" = 1 ]; then
+    warn "CGNAT détecté (adresse locale en 100.64.0.0/10) : votre opérateur partage une adresse publique, aucun port ne peut être ouvert."
+    warn "  Remède : demandez une IP publique à l'opérateur, ou passez par un VPS/proxy relais (init --proxy)."
+    net_verdict="CGNAT"
+  elif ! printf '%s\n' $loc | grep -qx "$pub"; then
+    say "  ⚠ Derrière un routeur (NAT) : redirigez les ports 80 et 443 vers cette machine pour un domaine public."
+    net_verdict="NAT"
+  else say "  ✔ cette machine porte son adresse publique"; net_verdict="directe"; fi
+  if [ -n "$DOMAIN" ]; then
+    dom_ip="$(getent ahostsv4 "$DOMAIN" 2>/dev/null | awk 'NR==1 {print $1}' || true)"
+    if [ -z "$dom_ip" ]; then
+      warn "${DOMAIN} ne se résout pas : créez un enregistrement A vers ${pub} chez votre fournisseur de domaine."; net_verdict="${net_verdict}, domaine non résolu"
+    elif [ "$dom_ip" != "$pub" ]; then
+      warn "${DOMAIN} pointe vers ${dom_ip}, pas vers ${pub} : Let's Encrypt échouera tant que l'enregistrement A ne correspond pas."; net_verdict="${net_verdict}, domaine mal pointé"
+    else say "  ✔ ${DOMAIN} pointe bien vers ${pub}"; fi
+  fi
+  if command -v ss >/dev/null 2>&1; then
+    for p in 80 443; do ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${p}$" && busy="${busy} ${p}"; done
+    [ -z "$busy" ] || say "  ⚠ ports déjà occupés ici :${busy} (un proxy ? astroportd restera alors sur 127.0.0.1:8090)"
+  fi
+  say "  (la joignabilité de 80/443 depuis Internet ne peut être prouvée que par une machine extérieure.)"
+}
+if [ "$CHECK_NET" = 1 ]; then
+  check_network
+  say ""; say "Diagnostic seul (--check-network) : rien n'a été installé."
+  exit 0
+fi
 INSTALLED=""
 if [ -x "${PREFIX}/bin/${BIN}" ]; then
   INSTALLED="$("${PREFIX}/bin/${BIN}" --version 2>/dev/null | awk '{print $2}' || true)"
+fi
+# Double installation : un autre « astroportd » dans le PATH n'est pas celui que ce script met à jour.
+_other="$(command -v "$BIN" 2>/dev/null || true)"
+if [ -n "$_other" ] && [ "$_other" != "${PREFIX}/bin/${BIN}" ] && [ "$CHECK_ONLY" = 0 ]; then
+  warn "un autre ${BIN} existe dans votre PATH : ${_other} (ce script installe ${PREFIX}/bin/${BIN}). Gardez-en un seul."
 fi
 conf_get() { sed -n "s/^${1}[[:space:]]*=[[:space:]]*//p" "${DATA}/station.conf" 2>/dev/null | head -n 1; }
 service_state() {
@@ -351,6 +550,15 @@ recommend() {
   REC_NOTES=(); REC_FACE=1; REC_EMBED=1; REC_SEARCH=1
   case "$TARGET" in
     *-musl) REC_FACE=0; REC_EMBED=0; REC_SEARCH=0; REC_NOTES+=("binaire statique (musl) : pas d'ONNX Runtime, donc ni visages ni embeddings locaux (--face-engine et --ollama vers une autre machine)") ;;
+    armv7-*)
+      # onnxruntime n'est publié sur PyPI que pour x86_64 et aarch64 : un Pi 2/3 en 32 bits, ou un Pi 4 en Pi OS 32 bits,
+      # ne peut pas calculer localement, quelle que soit sa mémoire. Le dire avant d'annoncer un profil, pas après coup.
+      if [ "${ASTRO_ARM_ONNX:-0}" = 1 ]; then
+        REC_NOTES+=("armv7 : ONNX Runtime n'est pas publié sur PyPI — tentative forcée (ASTRO_ARM_ONNX=1) : échec probable")
+      else
+        REC_FACE=0; REC_EMBED=0; REC_SEARCH=0
+        REC_NOTES+=("armv7 : ONNX Runtime n'existe pas pour cette architecture — cette machine relaie, elle ne calcule pas (visages et mémoire sur une station amie : --face-engine http://…, --ollama http://…)")
+      fi ;;
   esac
   if [ "$HW_RAM_MB" -le 0 ]; then
     REC_FACE=0; REC_EMBED=0; REC_NOTES+=("mémoire non détectée : profil léger par prudence")
@@ -463,15 +671,27 @@ choose_profile() {
 
 detect_hardware
 # Version à installer (« latest » : la dernière release, préversions comprises).
+# Trois sources, de la plus légère à la plus fragile : la redirection de /releases/latest (aucun quota d'API), l'API
+# GitHub (60 requêtes par heure et par IP — partagée derrière un CGNAT ou un VPN), puis la version vue au dernier
+# passage. En mise à jour, un réseau injoignable ne fait jamais échouer : le binaire en place reste en service.
 resolve_version() {
-  if [ "$VERSION" = "latest" ]; then
-    # Une préversion n'est jamais « latest » pour GitHub : on interroge alors la liste des releases.
-    local api="https://api.github.com/repos/${REPO}/releases?per_page=1" tag
-    tag="$(curl -fsSL "$api" 2>/dev/null | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1 || true)"
-    [ -n "$tag" ] || fail "impossible de lire la dernière release." "pas de réseau, GitHub injoignable ou limite de requêtes atteinte (${api})." "vérifiez la connexion, ou imposez la version : install.sh --version vX.Y.Z"
-    VERSION="$tag"
+  [ "$VERSION" = "latest" ] || { case "$VERSION" in v*) ;; *) VERSION="v${VERSION}" ;; esac; return 0; }
+  local tag="" cache="${DATA}/.latest" api="https://api.github.com/repos/${REPO}/releases?per_page=1"
+  tag="$(curl -fsSLI -m 10 -o /dev/null -w '%{url_effective}' \
+         "https://github.com/${REPO}/releases/latest" 2>/dev/null | sed -n 's#.*/tag/\([^/]*\)$#\1#p' || true)"
+  if [ -z "$tag" ]; then
+    tag="$(curl -fsSL -m 10 ${ASTRO_GITHUB_TOKEN:+-H "Authorization: Bearer ${ASTRO_GITHUB_TOKEN}"} "$api" 2>/dev/null \
+           | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1 || true)"
   fi
-  case "$VERSION" in v*) ;; *) VERSION="v${VERSION}" ;; esac
+  if [ -z "$tag" ] && [ -s "$cache" ]; then
+    tag="$(head -n 1 "$cache")"; warn "GitHub injoignable : version ${tag} retenue (dernière vue)."
+  fi
+  if [ -z "$tag" ]; then
+    [ "$UPDATE" = 1 ] && { warn "version introuvable (réseau ?) : binaire en place conservé."; SKIP_BIN=1; return 0; }
+    fail "impossible de lire la dernière release." "pas de réseau, GitHub injoignable ou limite de requêtes atteinte (${api})." "vérifiez la connexion, ou imposez la version : install.sh --version vX.Y.Z"
+  fi
+  case "$tag" in v*) VERSION="$tag" ;; *) VERSION="v${tag}" ;; esac
+  mkdir -p "$DATA" 2>/dev/null && printf '%s\n' "$VERSION" > "$cache" 2>/dev/null || true
 }
 
 # Oui/non au terminal (oui par défaut ; --yes répond oui ; sans terminal : non).
@@ -481,6 +701,13 @@ confirm() {
   printf '%s [O/n] ' "$1" > /dev/tty
   local a; read -r a < /dev/tty || a="n"
   case "${a:-o}" in n|N|non|Non) return 1 ;; *) return 0 ;; esac
+}
+
+# Service utilisateur de la station : explicitement demandé (--systemd), implicite en --yes (sinon rien ne démarre et
+# « ça ne marche pas »), jamais à l'interactif (la carte finale le propose). --no-systemd pour s'en passer.
+want_systemd() {
+  case "$SYSTEMD" in yes) return 0 ;; no) return 1 ;; esac
+  [ "$YES" = 1 ]
 }
 
 # Binaire déjà à jour : on ne le retélécharge pas, mais modèles et plugins sont quand même revus (un plugin ou un modèle
@@ -519,6 +746,9 @@ else
 fi
 say ""; say "▶ Profil retenu : $(pname "$PROFILE_CHOSEN") (visages locaux : $([ "$WANT_FACE" = 1 ] && printf oui || printf non), embeddings locaux : $([ "$WANT_EMBED" = 1 ] && printf oui || printf non), recherche multimédia : $([ "$WANT_SEARCH" = 1 ] && printf locale || printf 'confiée à un ami')$([ "$AI_INDEX" = friends ] && printf ', cerveau partagé ouvert aux amis'))"
 
+# Avec un domaine, le message d'erreur le plus utile est ici, avant tout téléchargement de 1,5 Go.
+[ -z "$DOMAIN" ] || [ "$UPDATE" = 1 ] || [ "$PROXY" = 1 ] || check_network
+
 # --- Simulation : ce qui serait fait, sans rien écrire ----------------------------------------------------------
 if [ "$DRY" = 1 ]; then
   resolve_version
@@ -531,7 +761,19 @@ if [ "$DRY" = 1 ]; then
   [ "$AI_INDEX" = friends ] && say "  • ouvrir le cerveau partagé (ai-index) aux Capitaines amis (init --ai-index friends)"
   { [ "$WANT_FACE" = 1 ] || [ "$WANT_EMBED" = 1 ] || [ "$WANT_SEARCH" = 1 ]; } || say "  • aucun modèle local (profil sans calcul local)"
   if [ "$UPDATE" = 1 ]; then say "  • mettre à jour les modèles installés, proposer ceux que le catalogue a ajoutés, puis les plugins (install-plugins.sh --update)"; say "  • proposer de redémarrer le service (station et données conservées)"
-  elif [ "$RUN_INIT" = 1 ]; then say "  • lancer « ${BIN} init » (clés Y-Level, ORIGIN/ẐEN, réseau), puis proposer les plugins"
+  elif [ "$RUN_INIT" = 1 ]; then
+    say "  • lancer « ${BIN} init » (clés Y-Level, ORIGIN/ẐEN, réseau), puis proposer les plugins"
+    # Les options transmises : la simulation doit montrer ce qui sera réellement demandé, pas un sous-ensemble.
+    [ -n "$JOIN" ] && say "  • rejoindre la constellation du Capitaine qui vous parraine (--join, jeton non affiché)"
+    [ -n "$SWARM_KEY" ] && say "  • entrer en ẐEN avec la swarm.key ${SWARM_KEY}"
+    [ "$FOUND" = 1 ] && say "  • fonder une constellation ẐEN (nouvelle swarm.key, à confier à vos Capitaines)"
+    [ "$PROXY" = 1 ] && say "  • réglage derrière un proxy (init --proxy : 80/443 restent à votre proxy)"
+    [ -n "$DOMAIN" ] && say "  • domaine public ${DOMAIN}$([ "$PROXY" = 1 ] && printf ' (HTTPS assuré par votre proxy)' || printf ', HTTPS Let'"'"'s Encrypt si 80/443 sont libres')"
+    [ -n "$PAF" ] && say "  • participation aux frais : ${PAF} (init --paf)"
+    [ -n "$VISIO" ] && say "  • visio : ${VISIO} (init --visio)"
+    [ -n "$TOPOLOGY" ] && say "  • topologie : ${TOPOLOGY} (init --topology)"
+    if want_systemd; then say "  • installer la station en service utilisateur (init --systemd), puis l'activer et la démarrer"
+    else say "  • pas de service (--no-systemd) : la station se lançera à la main"; fi
   else say "  • s'arrêter avant « init » (--no-init)"; fi
   say ""; say "Simulation terminée : rien n'a été installé ni écrit."
   exit 0
@@ -543,7 +785,7 @@ BASE="https://github.com/${REPO}/releases/download/${VERSION}"
 NUM="${VERSION#v}"
 
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp"; rm -f "${PREFIX}/bin/.${BIN}.new.$$" 2>/dev/null || true' EXIT
 
 # Télécharge l'archive de ${TARGET}, vérifie son empreinte, l'installe, et dit si le binaire démarre (code retour).
 fetch_and_install() {
@@ -551,7 +793,7 @@ fetch_and_install() {
   say "  astroportd ${VERSION} pour ${TARGET}"
   say "  Téléchargement de ${archive}…"
   [ -t 2 ] && prog=(-#)
-  curl -fL "${prog[@]}" --proto '=https' --tlsv1.2 -o "${tmp}/${archive}" "${BASE}/${archive}" \
+  curl -fL "${prog[@]}" --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 --retry-all-errors -C - -m 900 -o "${tmp}/${archive}" "${BASE}/${archive}" \
     || fail "téléchargement impossible : ${archive}" "réseau coupé, ou cette cible n'existe pas dans la release ${VERSION} (${BASE})." "vérifiez la connexion, puis relancez ; autre version : install.sh --version vX.Y.Z"
   curl -fsSL --proto '=https' --tlsv1.2 -o "${tmp}/SHA256SUMS" "${BASE}/SHA256SUMS" \
     || fail "téléchargement impossible : SHA256SUMS" "la release ${VERSION} n'a pas de fichier d'empreintes." "relancez plus tard ou choisissez une autre version (--version)."
@@ -570,10 +812,21 @@ fetch_and_install() {
   tar -C "$tmp" -xzf "${tmp}/${archive}" || die "archive illisible : ${archive}"
   [ -f "${tmp}/${name}/${BIN}" ] || die "l'archive ne contient pas ${name}/${BIN}"
   mkdir -p "${PREFIX}/bin"
-  install -m 0755 "${tmp}/${name}/${BIN}" "${PREFIX}/bin/${BIN}"
-  say "  ✔ installé : ${PREFIX}/bin/${BIN}"
-  "${PREFIX}/bin/${BIN}" --version 2>/dev/null
+  # Jamais d'écriture DANS le binaire en cours d'exécution : à la mise à jour, l'ancienne station tourne encore et
+  # « install » échouerait en ETXTBSY. Copie sous un nom neuf, empreinte du fichier INSTALLÉ, renommage atomique.
+  local dest="${PREFIX}/bin/${BIN}" new="${PREFIX}/bin/.${BIN}.new.$$" src_sha new_sha
+  src_sha="$(sha256sum "${tmp}/${name}/${BIN}" | awk '{print $1}')"
+  install -m 0755 "${tmp}/${name}/${BIN}" "$new" || die "écriture impossible : $new"
+  new_sha="$(sha256sum "$new" | awk '{print $1}')"
+  [ "$src_sha" = "$new_sha" ] || { rm -f "$new"; die "copie altérée : $new ne correspond pas à l'archive."; }
+  sync
+  mv -f "$new" "$dest" || { rm -f "$new"; die "remplacement impossible : $dest"; }
+  say "  ✔ installé : ${dest} (SHA-256 du binaire vérifié)"
+  "${dest}" --version 2>/dev/null
 }
+
+# Résidus d'une installation interrompue (.astroportd.new.PID) : jamais exécutés, on les efface.
+rm -f "${PREFIX}/bin/.${BIN}".new.* 2>/dev/null || true
 
 step "Téléchargement et vérification"
 if [ "$SKIP_BIN" = 1 ]; then
@@ -614,6 +867,13 @@ have_ort() {
 
 install_ort() {
   have_ort && { say "  ✔ libonnxruntime déjà présente"; return 0; }
+  # Inutile d'aller au bout d'un pip qui ne peut pas réussir : aucune roue linux_armv7l n'est publiée.
+  case "$machine" in
+    armv7l|armv6l)
+      if [ "${ASTRO_ARM_ONNX:-0}" != 1 ]; then
+        warn "libonnxruntime : aucune roue publiée pour ${machine} — pas de visages ni d'embeddings locaux (--face-engine http://…)"; return 1
+      fi ;;
+  esac
   if ! { command -v python3 >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1; }; then
     warn "libonnxruntime : python3/pip absents (sudo apt install python3-pip), ou définissez ORT_DYLIB_PATH"; return 1
   fi
@@ -787,7 +1047,8 @@ fi
 
 # --- Outils du système : ce script n'utilise jamais sudo ; ce qui manque est proposé à part (install_sudo.sh) ---------
 SUDO_SCRIPT="${ASTRO_SUDO_SCRIPT:-https://raw.githubusercontent.com/${REPO}/main/install_sudo.sh}"
-SYS_NEEDS=()
+SYS_NEEDS=()      # requis pour le profil retenu
+SYS_COMFORT=()    # facultatif, jamais coché par défaut
 SUDO_ARGS=(--user "$(id -un)")
 { command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; } || SYS_NEEDS+=("ffmpeg : images des vidéos pour la recherche, Médiathèque")
 [ "$WANT_SEARCH" = 1 ] && ! command -v pdftoppm >/dev/null 2>&1 && SYS_NEEDS+=("poppler : lecture des PDF")
@@ -795,9 +1056,10 @@ if { [ "$WANT_FACE" = 1 ] || [ "$WANT_EMBED" = 1 ] || [ "$WANT_SEARCH" = 1 ]; } 
   SYS_NEEDS+=("python3-pip : ONNX Runtime (visages, recherche)")
 fi
 command -v git >/dev/null 2>&1 || SYS_NEEDS+=("git : plugins (films, énergie, DNS)")
-# Navigateur prêté aux agents (Mes agents) : facultatif ; ASTRO_CHROMIUM peut désigner un autre binaire.
+# Navigateur prêté aux agents (Mes agents) : ~300 Mo, donc rangé à part et jamais coché par défaut (--yes n'y touche pas).
+# ASTRO_CHROMIUM peut désigner un autre binaire.
 if [ -z "${ASTRO_CHROMIUM:-}" ] && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1 && ! command -v google-chrome >/dev/null 2>&1; then
-  SYS_NEEDS+=("chromium : navigateur jetable prêté aux agents, dans Mes agents (facultatif)"); SUDO_ARGS+=(--chromium)
+  SYS_COMFORT+=("chromium : navigateur jetable prêté aux agents, dans Mes agents (≈ 300 Mo, facultatif)")
 fi
 # ORIGIN publie ses fichiers par Kubo, en miroir du disque, sur le réseau IPFS des stations ORIGIN (swarm.key à zéros) ; une station ẐEN n'a jamais de Kubo.
 if [ "$MODE" = zen ] || conf_get mode 2>/dev/null | grep -qx zen; then
@@ -820,6 +1082,9 @@ if [ ${#SYS_NEEDS[@]} = 0 ]; then
   say "  ✔ tout est en place (ffmpeg, poppler, git, kubo et démarrage avec la machine, selon la station)"
 else
   for n in "${SYS_NEEDS[@]}"; do say "  • manque ${n}"; done
+fi
+for n in ${SYS_COMFORT[@]+"${SYS_COMFORT[@]}"}; do say "  • confort, à votre demande : ${n}"; done
+if [ ${#SYS_NEEDS[@]} != 0 ]; then
   sudo_cmd="curl -fsSL ${SUDO_SCRIPT} -o install_sudo.sh && sudo bash install_sudo.sh ${SUDO_ARGS[*]}"
   if [ "$DRY" = 1 ] || [ "$YES" = 1 ] || [ ! -r /dev/tty ]; then
     say "  Pour les installer (droits administrateur) :"
@@ -831,12 +1096,29 @@ else
       o|O|oui|Oui|y|Y)
         # Lancé depuis un dépôt cloné : son install_sudo.sh ; sinon celui du dépôt, téléchargé (et gardé pour le relire).
         _here=""; if _d="$(dirname "${BASH_SOURCE[0]:-$0}")" && [ -d "$_d" ]; then _here="$(cd "$_d" && pwd)"; fi
-        if [ -n "$_here" ] && [ -f "${_here}/install_sudo.sh" ]; then _sudo_sh="${_here}/install_sudo.sh"
+        _sudo_ok=0
+        if [ -n "$_here" ] && [ -f "${_here}/install_sudo.sh" ]; then _sudo_sh="${_here}/install_sudo.sh"; _sudo_ok=1
         else
           _sudo_sh="${DATA}/install_sudo.sh"; mkdir -p "$DATA"
-          curl -fsSL --proto '=https' --tlsv1.2 -o "$_sudo_sh" "$SUDO_SCRIPT" || { warn "install_sudo.sh introuvable : ${SUDO_SCRIPT}"; _sudo_sh=""; }
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 --retry-all-errors -o "$_sudo_sh" "$SUDO_SCRIPT" \
+            || { warn "install_sudo.sh introuvable : ${SUDO_SCRIPT}"; _sudo_sh=""; }
         fi
+        # Le seul script lancé en root : s'il vient du réseau, il est vérifié contre l'empreinte publiée. Sans empreinte
+        # connue, on le dit franchement au lieu de laisser croire à une lecture qui n'aura pas lieu.
         if [ -n "$_sudo_sh" ]; then
+          if [ -n "$SUDO_SHA256" ]; then
+            _got="$(sha256sum "$_sudo_sh" | awk '{print $1}')"
+            if [ "$_got" != "$SUDO_SHA256" ]; then
+              rm -f "$_sudo_sh"
+              fail "install_sudo.sh ne correspond pas à l'empreinte publiée : exécution refusée." \
+                   "empreinte calculée ${_got}, attendue ${SUDO_SHA256}." \
+                   "réessayez plus tard ; ou lisez le script et lancez-le vous-même : curl -fsSL ${SUDO_SCRIPT} -o install_sudo.sh"
+            fi
+            say "  ✔ install_sudo.sh vérifié (SHA-256)"
+          elif [ "$_sudo_ok" = 0 ]; then
+            warn "install_sudo.sh sans empreinte connue : il vient du réseau et sera lancé en root."
+            warn "  Vous pouvez l'interrompre et le lire d'abord : ${_sudo_sh}"
+          fi
           say "  ${_sudo_sh} (lisible avant de l'accepter)"
           # Le terminal sert aux questions du script (et au mot de passe de sudo) ; la redirection est voulue côté utilisateur.
           # shellcheck disable=SC2024
@@ -869,7 +1151,19 @@ fi
 
 case ":${PATH}:" in
   *":${PREFIX}/bin:"*) ;;
-  *) warn "${PREFIX}/bin n'est pas dans votre PATH. Ajoutez à ~/.bashrc :  export PATH=\"${PREFIX}/bin:\$PATH\"" ;;
+  *)
+    _rc="${HOME}/.profile"; case "${SHELL:-}" in */zsh) _rc="${HOME}/.zshrc" ;; */bash) _rc="${HOME}/.bashrc" ;; esac
+    _line="export PATH=\"${PREFIX}/bin:\$PATH\""
+    if [ "$YES" = 0 ] && [ -r /dev/tty ] && ! grep -qsF "${PREFIX}/bin" "$_rc"; then
+      printf '  %s/bin n'\''est pas dans votre PATH. L'\''ajouter à %s ? [O/n] ' "$PREFIX" "$_rc" > /dev/tty
+      read -r _a < /dev/tty || _a="n"
+      case "${_a:-o}" in
+        n|N|non|Non) warn "${PREFIX}/bin n'est pas dans votre PATH. Ajoutez à ${_rc} :  ${_line}" ;;
+        *) printf '\n# astroportd\n%s\n' "$_line" >> "$_rc" && say "  ✔ PATH complété dans ${_rc} (rouvrez le terminal)" ;;
+      esac
+    else
+      warn "${PREFIX}/bin n'est pas dans votre PATH. Ajoutez à ${_rc} :  ${_line}"
+    fi ;;
 esac
 
 # --- Plugins : présentation et « git clone » par install-plugins.sh (media, energy, dnslink…) --------------------------
@@ -906,6 +1200,7 @@ if [ "$UPDATE" = 1 ]; then
   say ""
   if [ "$SKIP_BIN" = 1 ] && [ "$MODELS_CHANGED" = 0 ]; then
     say "Vérification terminée : binaire, modèles et plugins à jour. Vérifier : ${BIN} doctor"
+    emit_json a_jour
     exit 0
   fi
   why="passer à la nouvelle version"; [ "$SKIP_BIN" = 1 ] && why="charger les modèles mis à jour"
@@ -930,8 +1225,20 @@ if [ "$UPDATE" = 1 ]; then
   esac
   say ""
   say "Mise à jour terminée. Station, comptes et données conservés. Vérifier : ${BIN} doctor"
+  emit_json mis_a_jour
   exit 0
 fi
+
+# Résumé machine (--json) : une ligne stable sur la sortie standard, pour provisionner plusieurs stations.
+json_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+emit_json() { # état
+  [ "$JSON" = 1 ] || return 0
+  local dom; dom="$(conf_get domain)"
+  printf '{"version":"%s","profil":"%s","mode":"%s","url":"%s","service":"%s","etat":"%s"}\n' \
+    "$("${PREFIX}/bin/${BIN}" --version 2>/dev/null | awk '{print $2}')" "$(json_esc "${PROFILE_CHOSEN:-}")" \
+    "$([ "$(conf_get mode)" = zen ] && printf zen || printf origin)" \
+    "$(json_esc "$([ -n "$dom" ] && printf 'https://%s/' "$dom" || printf 'http://127.0.0.1:8090/')")" "$(service_state)" "$1" >&3
+}
 
 # Carte finale : où aller maintenant (l'adresse est lue dans station.conf, écrit par « init »).
 show_final() {
@@ -963,6 +1270,7 @@ show_final() {
   else say "  2. Créez le Capitaine d'abord (l'inscription web n'ouvre qu'après lui) :
        $ ${BIN} multipass create votre@email --captain"; fi
   say "  3. Sauvegardez vos clés : ~/.zen/game"
+  say "  4. Mise en ligne guidée (domaine, ports, diagnostic, invitation pour vos proches) :  ${BIN} setup"
   # « init » écrit l'unité systemd sans la lancer : on propose de la démarrer ici (et à chaque démarrage de la machine).
   if [ "$(service_state)" != active ] && [ -f "$UNIT" ] && command -v systemctl >/dev/null 2>&1 \
      && confirm "Démarrer la station maintenant (et à chaque démarrage de la machine) ?"; then
@@ -972,7 +1280,7 @@ show_final() {
     else warn "la station ne tourne pas : journalctl --user -u ${BIN} -n 50"; fi
   fi
   if [ "$(service_state)" != active ]; then
-    say "  4. La station n'est pas encore démarrée : lancez la commande « Démarrer » affichée plus haut,"
+    say "  5. La station n'est pas encore démarrée : lancez la commande « Démarrer » affichée plus haut,"
     say "     ou installez-la en service : $ ${BIN} init --systemd"
   fi
   say "  ─────────────────────────────────────────────────────────────────"
@@ -994,21 +1302,34 @@ init_args=()
 [ -n "$MODE" ] && init_args+=(--mode "$MODE")
 [ -n "$EMAIL" ] && init_args+=(--email "$EMAIL")
 [ -n "$DOMAIN" ] && init_args+=(--domain "$DOMAIN")
+# Parrainage et constellation : sans ces options, rejoindre une constellation ẐEN demandait de retaper « init » à la main.
+[ -n "$JOIN" ] && init_args+=(--join "$JOIN")
+[ -n "$SWARM_KEY" ] && init_args+=(--swarm-key "$SWARM_KEY")
+[ "$FOUND" = 1 ] && init_args+=(--found-constellation)
+[ "$PROXY" = 1 ] && init_args+=(--proxy)
+[ -n "$PAF" ] && init_args+=(--paf "$PAF")
+[ -n "$VISIO" ] && init_args+=(--visio "$VISIO")
+[ -n "$TOPOLOGY" ] && init_args+=(--topology "$TOPOLOGY")
+want_systemd && init_args+=(--systemd)
 
-# Interactif et sans position donnée : on propose de la deviner (un seul appel à ip-api.com, refusé par défaut).
+# Interactif et sans position donnée : on propose de la deviner (un seul appel, HTTPS, refusé par défaut).
 if [ -z "$LAT" ] && [ "$LOCATE" != 1 ] && [ "$YES" != 1 ] && [ -r /dev/tty ] && [ ! -f "${DATA}/station.conf" ]; then
-  printf '  Deviner la position de la station d'\''après votre IP (une requête à ip-api.com) ? Sinon, l'\''assistant la demandera. [o/N] ' > /dev/tty
+  printf '  Deviner la position de la station d'\''après votre IP (une requête à ipapi.co) ? Sinon, l'\''assistant la demandera. [o/N] ' > /dev/tty
   read -r _loc < /dev/tty || _loc="n"
   case "${_loc:-n}" in o|O|oui|Oui) LOCATE=1 ;; esac
 fi
 # Position : donnée par --lat/--lon, ou devinée d'après l'IP avec --locate (rien n'est envoyé sans ce choix explicite).
 if [ -z "$LAT" ] && [ "$LOCATE" = 1 ]; then
   if command -v curl >/dev/null 2>&1; then
-    geo="$(curl -fsS --max-time 5 'http://ip-api.com/json/?fields=status,country,city,lat,lon' 2>/dev/null || true)"
-    if printf '%s' "$geo" | grep -q '"status":"success"'; then
-      LAT="$(printf '%s' "$geo" | sed -n 's/.*"lat":\(-\?[0-9]*\.\?[0-9]\{0,2\}\)[0-9]*.*/\1/p')"
-      LON="$(printf '%s' "$geo" | sed -n 's/.*"lon":\(-\?[0-9]*\.\?[0-9]\{0,2\}\)[0-9]*.*/\1/p')"
-      place="$(printf '%s' "$geo" | sed -n 's/.*"city":"\([^"]*\)".*/\1/p')"
+    # HTTPS : la position ne doit pas transiter en clair sur le réseau du FAI.
+    geo="$(curl -fsS --proto '=https' --tlsv1.2 --max-time 6 'https://ipapi.co/json/' 2>/dev/null || true)"
+    if [ -n "$geo" ]; then
+      LAT="$(printf '%s' "$geo" | sed -n 's/.*"latitude": *\(-\{0,1\}[0-9][0-9.]*\).*/\1/p' | head -n 1)"
+      LON="$(printf '%s' "$geo" | sed -n 's/.*"longitude": *\(-\{0,1\}[0-9][0-9.]*\).*/\1/p' | head -n 1)"
+      place="$(printf '%s' "$geo" | sed -n 's/.*"city": *"\([^"]*\)".*/\1/p' | head -n 1)"
+      # Deux décimales suffisent (à la ville près) ; le reste est du bruit.
+      LAT="$(printf '%s' "$LAT" | awk '{if ($0 != "") printf "%.2f", $0}')"
+      LON="$(printf '%s' "$LON" | awk '{if ($0 != "") printf "%.2f", $0}')"
       if [ -n "$LAT" ] && [ -n "$LON" ]; then
         say "▶ Position devinée d'après l'IP : ${place:-?} (${LAT}, ${LON}) — modifiable dans station.conf"
       else
@@ -1033,9 +1354,20 @@ if [ "$YES" = 1 ]; then
   init_args+=(--yes)
   step "Configuration de la station"
   say "  ${BIN} init ${init_args[*]}"
-  "${PREFIX}/bin/${BIN}" init "${init_args[@]}"
+  if [ "$JSON" = 1 ]; then "${PREFIX}/bin/${BIN}" init "${init_args[@]}" >&2; else "${PREFIX}/bin/${BIN}" init "${init_args[@]}"; fi
+  # « init » écrit l'unité sans la lancer : en non interactif, personne ne le fera ensuite.
+  if want_systemd && command -v systemctl >/dev/null 2>&1 && [ -f "$UNIT" ]; then
+    if systemctl --user enable --now "$BIN" >/dev/null 2>&1; then say "  ✔ service ${BIN} activé (démarrage avec la machine)"
+    else warn "service non démarré : journalctl --user -u ${BIN} -n 50"; fi
+  fi
   show_final
-  exit 0
+  # Verdict final, une ligne, code retour propagé : « a-t-on le droit de dire que c'est installé ? ».
+  if "${PREFIX}/bin/${BIN}" doctor >/dev/null 2>&1; then say ""; say "  ✔ doctor : tout est vert."; emit_json ok; exit 0
+  else
+    warn "doctor signale un point à régler : ${PREFIX}/bin/${BIN} doctor"
+    emit_json doctor_avertit
+    exit 3   # installée, mais pas verte : un script de provisionnement doit pouvoir le voir
+  fi
 fi
 
 # Lancé par « curl | bash », l'entrée standard est le script : on interroge le terminal s'il existe.
