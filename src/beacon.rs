@@ -222,7 +222,7 @@ pub fn station_row(summary: &Value, swarm: &str, me: Option<&str>, updated: i64)
         None => total == 0 || used < total,
     };
     let url = tag("url").or_else(|| tag("station:url")).filter(|u| u.starts_with("https://") || u.starts_with("http://")).map(|u| u.trim_end_matches('/').to_owned());
-    let join = url.as_ref().map(|u| format!("{u}{}", if astroportd { "/register" } else { "/g1" }));
+    let join = url.as_ref().map(|u| format!("{u}/register"));
     Some(json!({
         "station": station,
         "name": tag("station:name").map_or_else(|| format!("…{}", &station[station.len().saturating_sub(8)..]), str::to_owned),
@@ -568,7 +568,7 @@ mod tests {
         let s = summary(&[("station", "12D3KooWlibra"), ("station:name", "libra"), ("swarm_id", "g1X"), ("geo:lat", "46.16"), ("geo:lon", "-1.14"), ("capacity:multipass_used", "5"), ("capacity:multipass_total", "0"), ("station:url", "https://u.exemple.org/"), ("hw:tier", "standard")], 100);
         let row = station_row(&s, "g1X", Some("12D3KooWme"), 90).unwrap();
         assert_eq!((row["name"].as_str(), row["open"].as_bool(), row["self"].as_bool()), (Some("libra"), Some(true), Some(false)), "0 place annoncée = sans limite");
-        assert_eq!((row["join"].as_str(), row["lat"].as_f64(), row["astroportd"].as_bool()), (Some("https://u.exemple.org/g1"), Some(46.16), Some(false)));
+        assert_eq!((row["join"].as_str(), row["lat"].as_f64(), row["astroportd"].as_bool()), (Some("https://u.exemple.org/register"), Some(46.16), Some(false)));
         assert!(station_row(&s, "g1Autre", None, 90).is_none(), "une autre UPlanet n'apparaît pas");
     }
 
