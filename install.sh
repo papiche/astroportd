@@ -409,7 +409,7 @@ check_network() {
     warn "CGNAT détecté (adresse locale en 100.64.0.0/10) : votre opérateur partage une adresse publique, aucun port ne peut être ouvert."
     warn "  Remède : demandez une IP publique à l'opérateur, ou passez par un VPS/proxy relais (init --proxy)."
     net_verdict="CGNAT"
-  elif ! printf '%s\n' $loc | grep -qx "$pub"; then
+  elif ! printf '%s\n' "$loc" | tr -s '[:space:]' '\n' | grep -qx "$pub"; then
     say "  ⚠ Derrière un routeur (NAT) : redirigez les ports 80 et 443 vers cette machine pour un domaine public."
     net_verdict="NAT"
   else say "  ✔ cette machine porte son adresse publique"; net_verdict="directe"; fi
@@ -702,7 +702,7 @@ resolve_version() {
     fail "impossible de lire la dernière release." "pas de réseau, GitHub injoignable ou limite de requêtes atteinte (${api})." "vérifiez la connexion, ou imposez la version : install.sh --version vX.Y.Z"
   fi
   case "$tag" in v*) VERSION="$tag" ;; *) VERSION="v${tag}" ;; esac
-  mkdir -p "$DATA" 2>/dev/null && printf '%s\n' "$VERSION" > "$cache" 2>/dev/null || true
+  if mkdir -p "$DATA" 2>/dev/null; then printf '%s\n' "$VERSION" > "$cache" 2>/dev/null || true; fi
 }
 
 # Oui/non au terminal (oui par défaut ; --yes répond oui ; sans terminal : non).
