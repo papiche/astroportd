@@ -446,6 +446,17 @@ service_state() {
   if command -v systemctl >/dev/null 2>&1 && [ -f "$UNIT" ]; then systemctl --user is-active "$BIN" 2>/dev/null || true
   else printf 'absent'; fi
 }
+
+# Résumé machine (--json) : une ligne stable sur la sortie standard, pour provisionner plusieurs stations.
+json_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+emit_json() { # état
+  [ "$JSON" = 1 ] || return 0
+  local dom; dom="$(conf_get domain)"
+  printf '{"version":"%s","profil":"%s","mode":"%s","url":"%s","service":"%s","etat":"%s"}\n' \
+    "$("${PREFIX}/bin/${BIN}" --version 2>/dev/null | awk '{print $2}')" "$(json_esc "${PROFILE_CHOSEN:-}")" \
+    "$([ "$(conf_get mode)" = zen ] && printf zen || printf origin)" \
+    "$(json_esc "$([ -n "$dom" ] && printf 'https://%s/' "$dom" || printf 'http://127.0.0.1:8090/')")" "$(service_state)" "$1" >&3
+}
 if [ -n "$INSTALLED" ] && [ -f "${DATA}/station.conf" ]; then
   UPDATE=1
   RUN_INIT=0
@@ -1228,17 +1239,6 @@ if [ "$UPDATE" = 1 ]; then
   emit_json mis_a_jour
   exit 0
 fi
-
-# Résumé machine (--json) : une ligne stable sur la sortie standard, pour provisionner plusieurs stations.
-json_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
-emit_json() { # état
-  [ "$JSON" = 1 ] || return 0
-  local dom; dom="$(conf_get domain)"
-  printf '{"version":"%s","profil":"%s","mode":"%s","url":"%s","service":"%s","etat":"%s"}\n' \
-    "$("${PREFIX}/bin/${BIN}" --version 2>/dev/null | awk '{print $2}')" "$(json_esc "${PROFILE_CHOSEN:-}")" \
-    "$([ "$(conf_get mode)" = zen ] && printf zen || printf origin)" \
-    "$(json_esc "$([ -n "$dom" ] && printf 'https://%s/' "$dom" || printf 'http://127.0.0.1:8090/')")" "$(service_state)" "$1" >&3
-}
 
 # Carte finale : où aller maintenant (l'adresse est lue dans station.conf, écrit par « init »).
 show_final() {
