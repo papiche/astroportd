@@ -9,7 +9,8 @@
 #   1. paquets de base : ffmpeg (images des vidéos pour la recherche, Médiathèque), poppler (lecture des PDF), python3-pip et venv
 #      (ONNX Runtime : visages et recherche ; plugins), git (plugins), curl ;
 #   2. paquets IA (Agents) : w3m (lecture web rapide), ripgrep & fd (recherche instantanée), yq & sqlite3 (parsing de données) ;
-#   3. paquets Capitaine : tmux & mosh (session P2P/roaming), iperf3 (diag réseau), rclone & syncthing (uCloud P2P) ;
+#   3. paquets Capitaine : tmux & mosh (session P2P/roaming), iperf3 (diag réseau), rclone & syncthing (uCloud P2P),
+#      iftop, nethogs, vnstat, mtr & tcpdump (surveiller le réseau : qui parle, combien, où ça coince) ;
 #   4. kubo (ORIGIN : publication des fichiers, en miroir du disque, sur le **réseau IPFS des stations ORIGIN** — swarm.key à
 #      zéros, jamais l'IPFS mondial) : archive officielle de GitHub vérifiée par une empreinte SHA-512 figée ici, dépôt créé pour
 #      l'utilisateur avec la swarm.key d'ORIGIN et l'amorçage sur les stations ORIGIN, *filestore* activé (Kubo publie par
@@ -20,7 +21,7 @@
 #   7. Chromium, sur demande (--chromium) : le navigateur jetable qu'un membre prête à un agent (Mes agents). Aucun
 #      réglage d'écran n'est nécessaire : sans écran, le membre voit ce navigateur dans l'application.
 #
-# Il ne touche jamais au pare-feu, aux ports, ni à astroportd lui-même.
+# Il ne touche jamais au pare-feu, aux ports, ni à astroportd lui-même : pour ufw et fail2ban, voir setup_firewall.sh.
 
 set -euo pipefail
 
@@ -32,8 +33,9 @@ KUBO_SHA512_arm64="717a1fbe34312068e3c63e96f2e95404ee3f49b07a16a4ddcce23e0d08a55
 # présent sur la machine, c'est lui qui est lu).
 ORIGIN_SWARM_KEY=$'/key/swarm/psk/1.0.0/\n/base16/\n0000000000000000000000000000000000000000000000000000000000000000'
 ORIGIN_BOOTSTRAP=(
-  /ip4/149.102.158.67/tcp/4101/p2p/12D3KooWMbbWfSd8vq4eUKkhpnLh3ZMzgTghnH1fJ7bxfqmyNCkv
-  /dnsaddr/ipfs.sagittarius.copylaradio.com/p2p/12D3KooWAvWWWtscBjFwybk8WSr2tmiwDtvNzJEh8vwyFntbpxPX
+  /ip4/149.102.158.67/tcp/4001/p2p/12D3KooWMbbWfSd8vq4eUKkhpnLh3ZMzgTghnH1fJ7bxfqmyNCkv
+  /ip4/149.102.158.67/udp/4001/quic-v1/p2p/12D3KooWMbbWfSd8vq4eUKkhpnLh3ZMzgTghnH1fJ7bxfqmyNCkv
+  /dnsaddr/scorpio.copylaradio.com/p2p/12D3KooWHmnfMLF1YPjKsNnRgrGiwPGijnxxvNJucQZM19838Rg5
   /dnsaddr/astroport.guenoel.fr/p2p/12D3KooWLi29E5ZmQs4Rqu3p1ajKnhtn1nScQyM25xnRs6WSqSMS
 )
 
@@ -49,7 +51,7 @@ warn() { printf '⚠  %s\n' "$*" >&2; }
 die()  { printf '✘ %s\n' "$*" >&2; exit 1; }
 run()  { if [ "$DRY" = 1 ]; then say "  \$ $*"; else "$@"; fi; }
 
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -115,6 +117,7 @@ pkg() { # besoin → nom du paquet pour ce système
     apt:fd) echo fd-find ;;
     pacman:fd) echo fd ;;
     *:fd) echo fd-find ;;
+    apt:mtr) echo mtr-tiny ;;
     dnf:sqlite3) echo sqlite ;;
     *) echo "$1" ;; # Repli générique naturel (w3m, ripgrep, tmux, rclone, mosh, curl, git...)
   esac
@@ -141,6 +144,12 @@ command -v mosh >/dev/null 2>&1 || missing+=(mosh)
 command -v iperf3 >/dev/null 2>&1 || missing+=(iperf3)
 command -v rclone >/dev/null 2>&1 || missing+=(rclone)
 command -v syncthing >/dev/null 2>&1 || missing+=(syncthing)
+# Surveillance du réseau (qui parle, combien, où ça coince)
+command -v iftop >/dev/null 2>&1 || missing+=(iftop)
+command -v nethogs >/dev/null 2>&1 || missing+=(nethogs)
+command -v vnstat >/dev/null 2>&1 || missing+=(vnstat)
+command -v mtr >/dev/null 2>&1 || missing+=(mtr)
+command -v tcpdump >/dev/null 2>&1 || missing+=(tcpdump)
 
 say ""
 say "▶ Paquets"
@@ -155,7 +164,13 @@ else
   # DPkg::Lock::Timeout : attendre unattended-upgrades au lieu d'échouer sur « dpkg was interrupted ».
   APT_OPTS=(-y --no-install-recommends -o DPkg::Lock::Timeout=120)
   case "$PM" in
-    apt)    run apt-get update -qq; run env DEBIAN_FRONTEND=noninteractive apt-get install "${APT_OPTS[@]}" "${names[@]}" || warn "installation incomplète : ${names[*]}" ;;
+    apt)    run apt-get update -qq
+            # Un paquet introuvable (yq, absent de Debian) ferait échouer tout le lot : on retente alors un par un.
+            if ! run env DEBIAN_FRONTEND=noninteractive apt-get install "${APT_OPTS[@]}" "${names[@]}"; then
+              failed=()
+              for n in "${names[@]}"; do run env DEBIAN_FRONTEND=noninteractive apt-get install "${APT_OPTS[@]}" "$n" || failed+=("$n"); done
+              [ ${#failed[@]} = 0 ] || warn "non installé(s) : ${failed[*]} (facultatifs : introuvables dans les dépôts de cette distribution)"
+            fi ;;
     dnf)    run dnf install -y "${names[@]}" || warn "installation incomplète : ${names[*]} (ffmpeg demande le dépôt RPM Fusion sous Fedora)" ;;
     pacman) run pacman -S --noconfirm --needed "${names[@]}" || warn "installation incomplète : ${names[*]}" ;;
   esac
@@ -228,6 +243,9 @@ if [ "$KUBO" = yes ]; then
     as_user ipfs config --json DNS.Resolvers '{}'
     as_user ipfs config --json AutoTLS.Enabled false
     as_user ipfs config --json Swarm.Transports.Network.Websocket false
+    # Client DHT « accéléré » coupé : en réseau privé son recensement initial ne trouve aucun pair (« DHT wan (0 peers) »,
+    # fournisseur « offline »), donc aucun contenu n'est annoncé et les passerelles des stations ne le trouvent pas.
+    as_user ipfs config --json Routing.AcceleratedDHTClient false
     say "  (l'identité de ce kubo sera alignée sur celle de la station par « astroportd init », niveau Y)"
   fi
   # Un kubo déjà là : on ne change pas son réseau, mais on dit s'il n'est pas celui d'ORIGIN.
@@ -239,6 +257,12 @@ if [ "$KUBO" = yes ]; then
     warn "ce kubo est sur un réseau privé (une constellation ẐEN ?) : ORIGIN n'y publie pas. Kubo n'appartient qu'à ORIGIN."
   fi
   restart=0
+  # Un kubo existant avec le client DHT accéléré (réglage d'Astroport.ONE d'avant) n'annonce plus rien en réseau privé.
+  if [ "$DRY" = 0 ] && [ -n "$key" ] && [ "$(as_user ipfs config --json Routing.AcceleratedDHTClient 2>/dev/null)" = true ]; then
+    say "  client DHT accéléré coupé : en réseau privé il ne trouve aucun pair, et rien de ce que vous publiez n'est annoncé"
+    as_user ipfs config --json Routing.AcceleratedDHTClient false
+    restart=1
+  fi
   if [ "$DRY" = 1 ] || [ "$(as_user ipfs config --json Experimental.FilestoreEnabled 2>/dev/null)" != true ]; then
     say "  filestore activé : Kubo publie par référence aux fichiers du disque (aucune place en plus)"
     as_user ipfs config --json Experimental.FilestoreEnabled true
@@ -303,6 +327,12 @@ if [ -d /etc/systemd ]; then
   JLINES=""
   grep -rqs '^[[:space:]]*Storage=' /etc/systemd/journald.conf /etc/systemd/journald.conf.d/ || JLINES="${JLINES}Storage=persistent\n"
   grep -rqs '^[[:space:]]*SystemMaxUse=' /etc/systemd/journald.conf /etc/systemd/journald.conf.d/ || JLINES="${JLINES}SystemMaxUse=500M\n"
+  for k in Storage SystemMaxUse; do
+    cur="$(grep -rhs "^[[:space:]]*${k}=" /etc/systemd/journald.conf /etc/systemd/journald.conf.d/ | tail -n 1)"
+    [ -n "$cur" ] && case "$k:$cur" in
+      Storage:*volatile*|Storage:*none*) say "  ⚠ journal en mémoire seulement par réglage existant (${cur}) : laissé tel quel ; mettez Storage=persistent pour qu'il survive au redémarrage." ;;
+    esac
+  done
   if [ -n "$JLINES" ]; then
     say ""
     say "▶ Journal systemd"
@@ -337,3 +367,4 @@ fi
 
 say ""
 say "Terminé. Rien d'autre n'a été modifié."
+say "Pare-feu et fail2ban, à part : sudo bash setup_firewall.sh   (montre le plan ; --apply pour l'appliquer)"

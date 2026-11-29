@@ -12,7 +12,7 @@ La CI (`.github/workflows/ci.yml`, chaîne figée 1.94.0) exécute exactement ce
 cargo clippy --workspace --all-targets --locked -- -D warnings      # aucun avertissement toléré
 cargo clippy -p astroportd -p astro-facecloud -p astro-index --all-targets --features onnx --locked -- -D warnings
 cargo test --workspace --locked
-bash -n install.sh install_sudo.sh build-all.sh && shellcheck install.sh install_sudo.sh build-all.sh
+bash -n install.sh install_sudo.sh setup_firewall.sh build-all.sh && shellcheck install.sh install_sudo.sh setup_firewall.sh build-all.sh
 for t in crates/astro-ui/tests/*.mjs; do node "$t"; done            # règles de l'interface
 python3 docs/build_guide.py --check                                  # guide HTML à jour
 ```
