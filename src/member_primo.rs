@@ -104,7 +104,7 @@ impl Proofs {
             let r = db
                 .writer()
                 .execute(
-                    "INSERT INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?3) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                    "INSERT INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
                     vec![SEEN_SCOPE.to_owned().into(), hex.into(), at.to_string().into(), at.into()],
                 )
                 .await;
@@ -368,6 +368,9 @@ mod tests {
         assert_eq!(chain.sent.lock().unwrap().clone(), vec![(member, 100)]);
         let ob = db.readers().read({ let h = hex.clone(); move |c| Ok(onboarding(c, &h)?) }).await.unwrap().unwrap();
         assert!(ob.proved_at.is_some() && ob.primo.as_deref() == Some("paid") && !ob.ejectable(i64::MAX / 2));
+        // La dernière connexion est bien notée (régression : 4 valeurs pour 3 paramètres, l'écriture échouait en silence).
+        let seen = db.readers().read(|c| Ok(c.query_row("SELECT COUNT(*) FROM kv WHERE scope = ?1", [SEEN_SCOPE], |r| r.get::<_, i64>(0))?)).await.unwrap();
+        assert_eq!(seen, 2, "member_seen noté pour chaque compte connecté");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,3 +1,10 @@
+## 2.4.2 — recherche par l'image et visages sur toutes les stations
+
+- **ONNX Runtime trop ancienne** : la 1.23.2 refuse SigLIP 2 int8 (`ConvInteger`), donc plus de recherche par l'image. `install.sh` remplace toute bibliothèque inférieure à 1.27.0 et télécharge la roue cp312 (un Python 3.8 à 3.10 ne voit pas au-delà de la 1.23.2) ; les anciennes versions sont retirées de `~/.zen/astroportd/lib`.
+- **Bibliothèque la plus récente** : le démon la choisit par numéro de version (1.9 < 1.27), plus par ordre alphabétique du chemin ; `astroportd doctor` signale une bibliothèque trop ancienne pour l'index par l'image.
+- **Dernière connexion** : la requête de `member_seen` avait 4 valeurs pour 3 paramètres et échouait en silence (« Wrong number of parameters ») ; corrigée, avec un test.
+- `setup_firewall.sh` (ufw, fail2ban, consignes au Capitaine) et outils réseau dans `install_sudo.sh` ; client DHT accéléré de Kubo désactivé en réseau privé.
+
 ## 2.4.1 — modes d'emploi pas à pas
 
 - **`docs/PAS_A_PAS.md`** : vingt modes d'emploi avec de vraies captures de l'interface (le geste à faire entouré et numéroté), qui remplacent les romans-photos. Chacun dit à quoi ça sert, pour qui, ce qu'il faut, les étapes, ce qu'on doit voir et que faire si ça ne marche pas. Membres : créer son compte, déposer et retrouver ses fichiers, nommer les visages, partager par lien sécurisé, écrire à un ami, payer et recevoir par QR, tenir son blog, reconnaître une plante (Pl@ntNet), brancher un appareil, choisir ses gardiens, vérifier sa sauvegarde, retrouver son compte. Capitaines : mettre en ligne, rejoindre une constellation, placer la station, visio, membres, plugins.

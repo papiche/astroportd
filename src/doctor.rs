@@ -278,7 +278,10 @@ fn onnx_checks(out: &mut Vec<Check>) {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let lib = astro_facecloud::onnx::check_library(std::env::var("ORT_DYLIB_PATH").ok().as_deref(), home.as_deref());
     match (lib.path, lib.problem) {
-        (Some(path), None) => out.push(check("onnx", Level::Ok, format!("bibliothèque ONNX Runtime : {}", path.display()))),
+        (Some(path), None) => match astro_facecloud::onnx::outdated_note(&path) {
+            Some(note) => out.push(check("onnx", Level::Warn, format!("bibliothèque ONNX Runtime : {}\n      {note}", path.display()))),
+            None => out.push(check("onnx", Level::Ok, format!("bibliothèque ONNX Runtime : {}", path.display()))),
+        },
         (_, Some(why)) => out.push(check("onnx", Level::Warn, format!("{why}\n      (`astroportd face-check` et `embed-check` détaillent aussi les modèles)"))),
         (None, None) => {}
     }

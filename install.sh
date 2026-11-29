@@ -867,13 +867,24 @@ MODEL_FILES=(
 IPFS_GATEWAY="${ASTRO_IPFS_GATEWAY:-https://ipfs.copylaradio.com}"
 BUFFALO_URL="https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip"
 
+# Version minimale : la 1.23.2 refuse SigLIP 2 int8 (ConvInteger) ; 1.27.0 et 1.32.0 le chargent (vérifié).
+ORT_MIN="1.27.0"
+
+# Une libonnxruntime assez récente est-elle déjà là ? Les versions se lisent dans le nom du fichier (libonnxruntime.so.1.27.0) ;
+# une bibliothèque plus ancienne est remplacée par install_ort (la plus récente est ensuite choisie par le démon).
 have_ort() {
   [ -n "${ORT_DYLIB_PATH:-}" ] && [ -e "$ORT_DYLIB_PATH" ] && return 0
-  compgen -G "${DATA}/lib/libonnxruntime.so*" >/dev/null && return 0
-  compgen -G "${HOME}/.astro/lib/python3*/site-packages/onnxruntime/capi/libonnxruntime.so*" >/dev/null && return 0
-  compgen -G "/usr/local/lib/libonnxruntime.so*" >/dev/null && return 0
-  compgen -G "/usr/lib/libonnxruntime.so*" >/dev/null && return 0
-  compgen -G "/usr/lib/*-linux-gnu/libonnxruntime.so*" >/dev/null
+  local f v best=""
+  for f in "${DATA}"/lib/libonnxruntime.so.* "${HOME}"/.astro/lib/python3*/site-packages/onnxruntime/capi/libonnxruntime.so.* \
+           /usr/local/lib/libonnxruntime.so.* /usr/lib/libonnxruntime.so.* /usr/lib/*-linux-gnu/libonnxruntime.so.*; do
+    [ -e "$f" ] || continue
+    v="${f##*libonnxruntime.so.}"
+    best="$(printf '%s\n%s\n' "$best" "$v" | sed '/^$/d' | sort -V | tail -n 1)"
+  done
+  [ -n "$best" ] || return 1
+  [ "$(printf '%s\n%s\n' "$ORT_MIN" "$best" | sort -V | head -n 1)" = "$ORT_MIN" ] && return 0
+  warn "libonnxruntime ${best} trop ancienne (< ${ORT_MIN} : pas de recherche par l'image) : mise à jour"
+  return 1
 }
 
 install_ort() {
@@ -890,7 +901,14 @@ install_ort() {
   fi
   say "  Installation de libonnxruntime (roue pip, extraite dans ${DATA}/lib)…"
   local whl; whl="$(mktemp -d)"
-  if python3 -m pip download onnxruntime --no-deps -d "$whl" -q 2>/dev/null && python3 - "$whl" "${DATA}/lib" <<'PY'
+  # La bibliothèque .so est la même dans toutes les roues d'une version : on demande la roue cp312 (la plus récente publiée) plutôt que
+  # celle du python de la machine. Un python 3.8 à 3.9 (Ubuntu 20.04, Debian 11) ne voit pas ONNX Runtime au-delà de la 1.23.2,
+  # qui refuse SigLIP int8 ; le repli (roue du python local) reste pour les autres cas.
+  local plat=""
+  case "$machine" in x86_64) plat="manylinux_2_28_x86_64" ;; aarch64|arm64) plat="manylinux_2_28_aarch64" ;; esac
+  if { [ -n "$plat" ] && python3 -m pip download onnxruntime --no-deps --only-binary=:all: --python-version 3.12 --implementation cp --abi cp312 --platform "$plat" -d "$whl" -q 2>/dev/null; } \
+     || python3 -m pip download onnxruntime --no-deps -d "$whl" -q 2>/dev/null; then :; fi
+  if python3 - "$whl" "${DATA}/lib" <<'PY'
 import glob, os, sys, zipfile
 whl = glob.glob(os.path.join(sys.argv[1], "onnxruntime-*.whl"))[0]
 os.makedirs(sys.argv[2], exist_ok=True)
@@ -899,7 +917,11 @@ with zipfile.ZipFile(whl) as z:
         if n.startswith("onnxruntime/capi/libonnxruntime") and ".so" in n:
             open(os.path.join(sys.argv[2], os.path.basename(n)), "wb").write(z.read(n))
 PY
-  then say "  ✔ libonnxruntime installée"; rm -rf "$whl"
+  then
+    say "  ✔ libonnxruntime installée"; rm -rf "$whl"
+    # Les versions plus anciennes laissées dans le dossier ne servent plus (et un démon ancien pourrait encore les préférer).
+    local keep f; keep="$(printf '%s\n' "${DATA}"/lib/libonnxruntime.so.* | sort -V | tail -n 1)"
+    for f in "${DATA}"/lib/libonnxruntime.so.*; do [ "$f" = "$keep" ] || rm -f "$f"; done
   else warn "libonnxruntime non installée (pip a échoué)"; rm -rf "$whl"; return 1
   fi
 }

@@ -49,8 +49,28 @@ pub fn find_library(env: Option<&str>, home: Option<&Path>) -> Option<PathBuf> {
         .flat_map(|rd| rd.flatten().map(|e| e.path()))
         .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| (n.starts_with("libonnxruntime.so") || (n.starts_with("libonnxruntime") && n.ends_with(".dylib"))) && !n.contains("providers")))
         .collect();
-    found.sort();
+    // La plus récente : par numéro de version (1.9 < 1.27 : un tri sur le texte du chemin se tromperait), puis par chemin.
+    found.sort_by(|a, b| library_version(a).cmp(&library_version(b)).then_with(|| a.cmp(b)));
     found.pop()
+}
+
+/// Version minimale d'ONNX Runtime pour les modèles int8 de la recherche multimédia : SigLIP 2 (`ConvInteger` sur des poids signés)
+/// est refusé par la 1.23.2 (« Could not find an implementation for ConvInteger(10) »), accepté par la 1.27.0 et la 1.32.0.
+pub const MIN_ORT_INT8: (u32, u32, u32) = (1, 27, 0);
+
+/// Version d'une bibliothèque d'après son nom : `libonnxruntime.so.1.27.0` ou `libonnxruntime.1.30.0.dylib`.
+pub fn library_version(path: &Path) -> Option<(u32, u32, u32)> {
+    let name = path.file_name()?.to_str()?;
+    let digits = name.strip_prefix("libonnxruntime")?.trim_start_matches(".so").trim_end_matches(".dylib").trim_matches('.');
+    let mut it = digits.split('.').map(str::parse::<u32>);
+    Some((it.next()?.ok()?, it.next()?.ok()?, it.next()?.ok()?))
+}
+
+/// Avertissement si la bibliothèque est plus ancienne que [`MIN_ORT_INT8`] : les visages marchent, pas la recherche par l'image.
+pub fn outdated_note(path: &Path) -> Option<String> {
+    let v = library_version(path).filter(|v| *v < MIN_ORT_INT8)?;
+    let m = MIN_ORT_INT8;
+    Some(format!("ONNX Runtime {}.{}.{} est trop ancienne pour la recherche par l'image (SigLIP int8) : installez la {}.{}.{} ou plus (`astroportd install` met la bibliothèque à jour)", v.0, v.1, v.2, m.0, m.1, m.2))
 }
 
 /// Verdict sur la bibliothèque ONNX Runtime : son chemin s'il y en a un, et ce qui cloche sinon (message destiné à l'administrateur).
@@ -240,6 +260,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn library_versions_are_compared_as_numbers() {
+        assert_eq!(library_version(Path::new("/x/libonnxruntime.so.1.27.0")), Some((1, 27, 0)));
+        assert_eq!(library_version(Path::new("/x/libonnxruntime.1.30.0.dylib")), Some((1, 30, 0)));
+        assert_eq!(library_version(Path::new("/x/libonnxruntime.so")), None);
+        assert!(outdated_note(Path::new("/x/libonnxruntime.so.1.23.2")).is_some());
+        assert!(outdated_note(Path::new("/x/libonnxruntime.so.1.32.0")).is_none());
+        let home = tmp("ver");
+        let d = home.join(".zen/astroportd/lib");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("libonnxruntime.so.1.9.0"), b"").unwrap();
+        std::fs::write(d.join("libonnxruntime.so.1.27.0"), b"").unwrap();
+        assert_eq!(find_library(None, Some(&home)).unwrap().file_name().unwrap(), "libonnxruntime.so.1.27.0", "1.27 l'emporte sur 1.9");
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
