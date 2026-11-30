@@ -26,6 +26,11 @@
 //! - **un virement par cycle**, noté dans `kv('hosting_fee', '<hex>:<début du cycle>')` AVANT l'envoi ; une issue
 //!   inconnue après envoi n'est JAMAIS rejouée (le Capitaine est prévenu de vérifier le solde) ;
 //! - un prix remis à 0 rétablit un compte en grâce ou suspendu.
+//!
+//! **Plusieurs UPlanet sur la station** ([`crate::hosting_payer`]) : un compte dont le Capitaine a confié la facture à un
+//! compte de la même personne dans un plan voisin n'est plus prélevé ici (son cycle avance comme s'il était réglé) ; c'est
+//! le plan payeur qui ajoute son prix à celui de son propre compte, en un seul virement, vers **son** compte technique.
+//! Un compte sociétaire (`cooperative_member`) ne paie rien, pas plus pour son espace voisin que pour le sien.
 
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -64,7 +69,7 @@ pub fn weekly_price(c: &rusqlite::Connection, owner: &str) -> rusqlite::Result<u
 }
 
 /// Prix applicable à `owner` et date (secondes) où il a été fixé.
-fn price_and_since(c: &rusqlite::Connection, owner: &str) -> rusqlite::Result<(u64, u64)> {
+pub(crate) fn price_and_since(c: &rusqlite::Connection, owner: &str) -> rusqlite::Result<(u64, u64)> {
     let own: Option<(String, i64)> = c.query_row("SELECT value, updated_at FROM kv WHERE scope = ?1 AND key = ?2", rusqlite::params![PRICE_SCOPE, owner], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
     let row = match own {
         Some(v) => Some(v),
@@ -120,6 +125,11 @@ struct Member {
     ai_price: u64,
     price_since: u64,
     state: Option<AccountState>,
+    /// Plan voisin qui règle la facture de ce compte (il n'est alors pas prélevé ici), et début du cycle que ce payeur a
+    /// couvert en dernier (son dernier prélèvement, sinon la date du choix).
+    paid_by: Option<(String, u64)>,
+    /// Comptes de plans voisins dont ce compte règle la facture (même personne), déjà comptés dans `price`.
+    sponsored: Vec<crate::hosting_payer::Sponsored>,
 }
 
 /// Prélèvement hebdomadaire de l'hébergement.
@@ -130,12 +140,26 @@ pub struct HostingFees<C: Chain> {
     wallets: Arc<Wallets>,
     activity: ActivityBus,
     notify: Option<Notify>,
+    /// Nom de ce plan et plans voisins de la station (`planes.json`) : payeurs confiés ailleurs, factures reprises d'ailleurs.
+    plane: String,
+    siblings: Vec<crate::person_keys::Sibling>,
+    /// Ce plan est ORIGIN : il ne reprend jamais la facture d'un autre plan.
+    origin: bool,
 }
 
 impl<C: Chain> HostingFees<C> {
     /// `accounts_dir` : dossier des comptes (`~/.zen/game/nostr`), où se trouve le `.secret.dunikey` de chaque MULTIPASS.
     pub fn new(db: Arc<Db>, chain: Arc<C>, accounts_dir: PathBuf, wallets: Arc<Wallets>, activity: ActivityBus, notify: Option<Notify>) -> Self {
-        Self { db, chain, accounts_dir, wallets, activity, notify }
+        Self { db, chain, accounts_dir, wallets, activity, notify, plane: String::new(), siblings: Vec::new(), origin: true }
+    }
+
+    /// Ce plan s'appelle `plane` (ORIGIN si `origin`) et la station sert aussi `siblings` ([`crate::hosting_payer`]).
+    #[must_use]
+    pub fn with_planes(mut self, plane: String, origin: bool, siblings: Vec<crate::person_keys::Sibling>) -> Self {
+        self.plane = plane;
+        self.origin = origin;
+        self.siblings = siblings;
+        self
     }
 
     async fn tell(&self, owner: &str, text: String) {
@@ -171,9 +195,12 @@ impl<C: Chain> HostingFees<C> {
     }
 
     async fn members(&self) -> Result<Vec<Member>, String> {
-        self.db
+        // Seule une UPlanet Ẑen voisine règle la facture d'un compte d'ici.
+        let neighbours: Vec<String> = self.siblings.iter().filter(|s| !s.origin).map(|s| s.name.clone()).collect();
+        let rows = self
+            .db
             .readers()
-            .read(|c| {
+            .read(move |c| {
                 let mut stmt = c.prepare("SELECT hex, email, g1pub_nostr, contract FROM identities WHERE hosted = 1 AND role = 'multipass' AND email IS NOT NULL AND g1pub_nostr IS NOT NULL ORDER BY hex")?;
                 let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?))).collect_rows()?;
                 let mut out = Vec::new();
@@ -188,12 +215,59 @@ impl<C: Chain> HostingFees<C> {
                         .and_then(|raw| serde_json::from_str(&raw).ok())
                         .and_then(|v| AccountState::from_json(&v));
                     let contract = if contract.as_deref() == Some("cooperative_member") { Contract::CooperativeMember } else { Contract::ActiveRental };
-                    out.push(Member { hex, email, wallet, contract, price, ai_price, price_since, state });
+                    // Un payeur dans un plan que la station ne sert plus ne vaut rien : la facture revient ici.
+                    let paid_by = crate::hosting_payer::payer_of(c, &hex)?.filter(|p| neighbours.contains(&p.plane));
+                    out.push((Member { hex, email, wallet, contract, price, ai_price, price_since, state, paid_by: None, sponsored: Vec::new() }, paid_by));
                 }
                 Ok(out)
             })
             .await
-            .map_err(|e| format!("base illisible : {e}"))
+            .map_err(|e| format!("base illisible : {e}"))?;
+        let mut members: Vec<Member> = Vec::with_capacity(rows.len());
+        for (mut m, payer) in rows {
+            if let Some(p) = payer {
+                // Cadence du payeur : son dernier prélèvement, lu en lecture seule dans sa base.
+                let sibling = self.siblings.iter().find(|s| s.name == p.plane).cloned();
+                let payer_hex = p.hex.clone();
+                let last_ok = match sibling {
+                    Some(s) => tokio::task::spawn_blocking(move || crate::hosting_payer::payer_lifecycle(&s, &payer_hex)).await.ok().flatten().and_then(|v| v["last_ok_at"].as_u64()),
+                    None => None,
+                };
+                m.paid_by = Some((p.plane, last_ok.unwrap_or(p.since)));
+            }
+            members.push(m);
+        }
+        self.take_over(&mut members).await;
+        Ok(members)
+    }
+
+    /// Ajoute aux comptes d'ici les factures que des comptes de plans voisins leur ont confiées. Seulement entre comptes de la
+    /// **même personne** (même email) : la base voisine n'est crue que sur ce qui se vérifie ici.
+    async fn take_over(&self, members: &mut [Member]) {
+        if self.plane.is_empty() || self.origin {
+            return;
+        }
+        for sibling in &self.siblings {
+            let (s, plane) = (sibling.clone(), self.plane.clone());
+            let Ok(found) = tokio::task::spawn_blocking(move || crate::hosting_payer::sponsored_in(&s, &plane)).await else { continue };
+            for (payer, sp) in found {
+                let Some(m) = members.iter_mut().find(|m| m.hex == payer) else {
+                    self.alert(format!("Hébergement confié par {} ({}) à un compte que ce plan n'héberge pas : ignoré", sp.email, sp.plane));
+                    continue;
+                };
+                if !m.email.eq_ignore_ascii_case(&sp.email) {
+                    self.alert(format!("Hébergement de {} ({}) confié au compte de {} : refusé, ce n'est pas la même personne", sp.email, sp.plane, m.email));
+                    continue;
+                }
+                if sp.price == 0 {
+                    continue;
+                }
+                m.price = m.price.saturating_add(sp.price).min(MAX_WEEKLY_ZEN);
+                m.ai_price = m.ai_price.saturating_add(sp.ai_price).min(m.price);
+                m.price_since = m.price_since.max(sp.since);
+                m.sponsored.push(sp);
+            }
+        }
     }
 
     /// Signataire du MULTIPASS `m` : sa clé Ğ1 doit correspondre à son portefeuille connu.
@@ -213,6 +287,26 @@ impl<C: Chain> HostingFees<C> {
             }
             let who = m.email.split('@').next().unwrap_or(&m.email).to_owned();
             let mut state = m.state.clone().unwrap_or_else(|| AccountState::new(m.contract, at));
+            if let Some((plane, covered)) = &m.paid_by {
+                // Réglé par un plan voisin : rien n'est prélevé ici, et le cycle suit celui du payeur. Si le lien est retiré,
+                // la facture d'ici reprend à son rythme : jamais deux factures pour la même période.
+                let was_late = matches!(state.status, Status::GracePeriod | Status::Suspended);
+                if was_late {
+                    state.status = Status::good_standing(m.contract);
+                    state.status_since = at;
+                }
+                let next = state.last_ok_at.unwrap_or(state.created_at).max(*covered).min(at);
+                if m.state.is_some() && state.last_ok_at == Some(next) && !was_late {
+                    continue;
+                }
+                state.last_ok_at = Some(next);
+                self.save(&m.hex, &state, at).await;
+                if was_late {
+                    self.tell(&m.hex, format!("✅ Votre hébergement est désormais réglé par votre compte {plane} : votre compte est rétabli.")).await;
+                    report.restored += 1;
+                }
+                continue;
+            }
             if m.price == 0 {
                 if matches!(state.status, Status::GracePeriod | Status::Suspended) {
                     state.status = Status::good_standing(m.contract);
@@ -301,11 +395,13 @@ impl<C: Chain> HostingFees<C> {
         match self.chain.transfer(signer, to, Amount(g1_cents), TransferMode::KeepAlive, Some(&memo)).await {
             Ok(out) => {
                 self.set_marker(&key, "paid").await;
-                let record = json!({ "owner": m.hex, "cycle": cycle_start, "zen": m.price, "hosting_zen": m.price - m.ai_price.min(m.price), "ai_zen": m.ai_price.min(m.price), "g1_cents": g1_cents, "block": hex::encode(out.block_hash) });
+                let on_behalf: Vec<_> = m.sponsored.iter().map(|sp| json!({ "plane": sp.plane, "owner": sp.owner, "zen": sp.price })).collect();
+                let record = json!({ "owner": m.hex, "cycle": cycle_start, "zen": m.price, "hosting_zen": m.price - m.ai_price.min(m.price), "ai_zen": m.ai_price.min(m.price), "g1_cents": g1_cents, "block": hex::encode(out.block_hash), "for": on_behalf });
                 let _ = self.db.writer().execute("INSERT INTO journal(stream, at, data) VALUES ('hosting_fee', ?1, ?2)", vec![now().into(), record.to_string().into()]).await;
                 self.save(&m.hex, next, at).await;
                 let ai = if m.ai_price > 0 { format!(", dont {} ẑ pour l'IA", m.ai_price) } else { String::new() };
-                self.tell(&m.hex, format!("🏠 Hébergement : {} ẑ envoyés{ai} (prochain prélèvement dans 7 jours).", m.price)).await;
+                let elsewhere: String = m.sponsored.iter().map(|sp| format!(", dont {} ẑ pour votre espace {}", sp.price, sp.plane)).collect();
+                self.tell(&m.hex, format!("🏠 Hébergement : {} ẑ envoyés{ai}{elsewhere} (prochain prélèvement dans 7 jours).", m.price)).await;
                 Step::Paid
             }
             Err(ChainError::Connection(_)) => {
@@ -577,5 +673,83 @@ pub(crate) mod tests {
         assert_eq!(r.fees.run_cycles(T0 + 8 * DAY).await.unwrap().paid, 0);
         assert!(r.node.sent.lock().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    fn with_planes(r: Rig, plane: &str, origin: bool, siblings: Vec<crate::person_keys::Sibling>) -> Rig {
+        Rig { fees: r.fees.with_planes(plane.to_owned(), origin, siblings), dir: r.dir, db: r.db, node: r.node, told: r.told, tech: r.tech }
+    }
+
+    fn sibling(r: &Rig, name: &str, origin: bool) -> crate::person_keys::Sibling {
+        crate::person_keys::Sibling { name: name.into(), db: r.dir.join("u.db"), game: None, origin }
+    }
+
+    /// Deux UPlanet sur la station. Alice (ORIGIN) confie sa facture à son compte Ẑen (autre clé, même email) : ORIGIN ne la
+    /// prélève plus, le plan Ẑen la prélève sur SON portefeuille et la compte dans SES loyers, au rythme d'ORIGIN. Une base
+    /// ORIGIN qui confierait la facture de Bob au compte d'Alice n'obtient rien. Lien retiré : ORIGIN reprend à son rythme,
+    /// sans facturer deux fois la même période.
+    #[tokio::test]
+    async fn a_bill_entrusted_to_the_same_person_in_a_zen_plane_is_charged_there_never_twice() {
+        let (o, z) = (rig("payer-origin").await, rig("payer-zen").await);
+        let alice_zen = "a1".repeat(32);
+        let wallet = Ed25519Signer::from_seed([0x11; 32]).account().ss58();
+        z.db.writer().execute("DELETE FROM identities WHERE hex = 'aa'", vec![]).await.unwrap();
+        z.db.writer().execute("INSERT INTO identities(hex, role, email, g1pub_nostr, hosted, contract) VALUES (?1, 'multipass', 'alice@example.org', ?2, 1, 'active_rental')", vec![alice_zen.clone().into(), wallet.into()]).await.unwrap();
+        let (so, sz) = (sibling(&o, "origin", true), sibling(&z, "zen1", false));
+        let (o, z) = (with_planes(o, "origin", true, vec![sz]), with_planes(z, "zen1", false, vec![so]));
+
+        set(&o, PRICE_SCOPE, ALICE, "3", T0).await;
+        set(&o, PRICE_SCOPE, BOB, "0", T0).await;
+        o.fees.run_cycles(T0).await.unwrap(); // le cycle ORIGIN d'Alice commence
+        set(&o, crate::hosting_payer::SCOPE, ALICE, &crate::hosting_payer::encode("zen1", &alice_zen), T0 + 2 * DAY).await;
+        z.fees.run_cycles(T0 + 2 * DAY).await.unwrap(); // le plan Ẑen reprend la facture : rien sur l'instant
+        assert_eq!(o.fees.run_cycles(T0 + 7 * DAY).await.unwrap().paid, 0, "ORIGIN ne prélève plus Alice");
+        assert_eq!(z.fees.run_cycles(T0 + 8 * DAY).await.unwrap().paid, 0, "le choix du payeur ne débite pas sur l'instant");
+        assert_eq!(z.fees.run_cycles(T0 + 9 * DAY).await.unwrap().paid, 1);
+        assert!(o.node.sent.lock().unwrap().is_empty());
+        assert_eq!(z.node.sent.lock().unwrap()[0].1, 30, "3 ẑ prélevés sur le portefeuille Ẑen d'Alice");
+        let (rents, detail): (i64, String) = z.db.readers().read(|c| Ok(c.query_row("SELECT (SELECT SUM(amount_cents) FROM rents), (SELECT data FROM journal WHERE stream = 'hosting_fee')", [], |r| Ok((r.get(0)?, r.get(1)?)))?)).await.unwrap();
+        assert_eq!(rents, 300, "loyer compté dans la clôture du plan Ẑen");
+        assert!(detail.contains("\"plane\":\"origin\"") && detail.contains("\"owner\":\"aa\""), "{detail}");
+        assert!(z.told.lock().unwrap().iter().any(|t| t.contains("dont 3 ẑ pour votre espace origin")));
+
+        // Une base ORIGIN altérée confie la facture de Bob au compte d'Alice : refusé, ce n'est pas la même personne.
+        set(&o, PRICE_SCOPE, BOB, "4", T0 + 10 * DAY).await;
+        set(&o, crate::hosting_payer::SCOPE, BOB, &crate::hosting_payer::encode("zen1", &alice_zen), T0 + 10 * DAY).await;
+        assert_eq!(z.fees.run_cycles(T0 + 16 * DAY).await.unwrap().paid, 1);
+        assert_eq!(z.node.sent.lock().unwrap()[1].1, 30, "Bob n'est pas facturé à Alice");
+        o.db.writer().execute("DELETE FROM kv WHERE scope = ?1 AND key = 'bb'", vec![crate::hosting_payer::SCOPE.to_owned().into()]).await.unwrap();
+
+        // ORIGIN suit la cadence du payeur, puis reprend après le retrait du lien, une période après le dernier prélèvement Ẑen.
+        o.fees.run_cycles(T0 + 16 * DAY + 3_600).await.unwrap();
+        o.db.writer().execute("DELETE FROM kv WHERE scope = ?1 AND key = 'aa'", vec![crate::hosting_payer::SCOPE.to_owned().into()]).await.unwrap();
+        for d in [17, 22] {
+            assert_eq!(o.fees.run_cycles(T0 + d * DAY).await.unwrap().paid, 0, "jour {d} : période déjà réglée par le plan Ẑen");
+        }
+        assert_eq!(o.fees.run_cycles(T0 + 23 * DAY).await.unwrap().paid, 1, "ORIGIN reprend à son rythme");
+        assert_eq!(z.fees.run_cycles(T0 + 23 * DAY).await.unwrap().paid, 0, "le plan Ẑen ne facture plus Alice");
+        assert_eq!(status(&o, ALICE).await.as_deref(), Some("active_rental"));
+        let _ = std::fs::remove_dir_all(&o.dir);
+        let _ = std::fs::remove_dir_all(&z.dir);
+    }
+
+    /// ORIGIN ne règle jamais la facture d'un autre plan, et un payeur dans un plan que la station ne sert plus ne vaut rien.
+    #[tokio::test]
+    async fn origin_never_pays_and_a_vanished_payer_plane_brings_the_bill_back() {
+        let (o, z) = (rig("payer-o2").await, rig("payer-z2").await);
+        let (so, sz) = (sibling(&o, "origin", true), sibling(&z, "zen1", false));
+        // Le plan Ẑen confie (à tort) la facture de Bob à ORIGIN : ORIGIN ne la reprend pas, le plan Ẑen la garde.
+        set(&z, PRICE_SCOPE, BOB, "2", T0).await;
+        set(&z, crate::hosting_payer::SCOPE, BOB, &crate::hosting_payer::encode("origin", &"bb".repeat(32)), T0).await;
+        let (o, z) = (with_planes(o, "origin", true, vec![sz]), with_planes(z, "zen1", false, vec![so]));
+        z.fees.run_cycles(T0).await.unwrap();
+        assert_eq!(z.fees.run_cycles(T0 + 7 * DAY).await.unwrap().paid, 1, "un payeur ORIGIN n'est pas un payeur");
+        assert!(o.fees.run_cycles(T0 + 7 * DAY).await.unwrap().is_empty());
+        // Côté ORIGIN, un payeur dans un plan inconnu de la station : la facture reste ici.
+        set(&o, PRICE_SCOPE, ALICE, "1", T0).await;
+        set(&o, crate::hosting_payer::SCOPE, ALICE, &crate::hosting_payer::encode("zen9", &"a1".repeat(32)), T0).await;
+        o.fees.run_cycles(T0 + 7 * DAY).await.unwrap();
+        assert_eq!(o.fees.run_cycles(T0 + 14 * DAY).await.unwrap().paid, 1);
+        let _ = std::fs::remove_dir_all(&o.dir);
+        let _ = std::fs::remove_dir_all(&z.dir);
     }
 }

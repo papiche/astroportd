@@ -6,11 +6,11 @@ export default {
 "Le Capitaine ne vous a pas autorisé à créer des Ğ1Billets.": "The Captain has not allowed you to create Ğ1Notes.",
 "3 mois": "3 months",
 "Créer la planche": "Create the sheet",
-"Total engagé : {0} ẑ ({1} billet(s) de {2} ẑ). Un dépôt d’activation de 1 Ğ1 par billet est avancé par la coopérative et lui revient à l’encaissement.": "Total committed: {0} ẑ ({1} note(s) of {2} ẑ). A 1 Ğ1 activation deposit per note is advanced by the cooperative and goes back to it when the note is cashed.",
+"Total engagé : {0} {3} ({1} billet(s) de {2} {4}). Un dépôt d’activation de 1 Ğ1 par billet est avancé par la coopérative et lui revient à l’encaissement.": "Total committed: {0} {3} ({1} note(s) of {2} {4}). A 1 Ğ1 activation deposit per note is advanced by the cooperative and goes back to it when the note is cashed.",
 "Nouvelle planche": "New sheet",
 "Chaque billet est une clé Ğ1 jetable. Le porteur l’encaisse avec la caméra sur la page /scan, sans compte.": "Each note is a disposable Ğ1 key. The bearer cashes it with the camera on the /scan page, no account needed.",
 "Nombre de billets": "Number of notes",
-"Valeur de chaque billet (ẑ)": "Value of each note (ẑ)",
+"Valeur de chaque billet ({0})": "Value of each note ({0})",
 "Si le billet n’est pas encaissé à la date de fin, sa valeur revient sur mon portefeuille": "If the note is not cashed by the end date, its value goes back to my wallet",
 "Avec le retour automatique, la station garde deux des trois parts (chiffrées, pour elle seule) : elle peut renvoyer la valeur à la date de fin, mais elle garde le billet en dépôt jusque-là.": "With automatic return, the station keeps two of the three parts (encrypted, for itself only): it can send the value back at the end date, but it holds the note in custody until then.",
 "Financer": "Fund",
@@ -34,5 +34,7 @@ export default {
 "renvoyé à l’émetteur": "sent back to the issuer",
 "Supprimer ce billet de Nostr ? La planche imprimée ne vaudra plus rien.": "Delete this billet from Nostr? The printed sheet will be worthless.",
 "🗑 Supprimé de Nostr": "🗑 Deleted from Nostr",
-"Billet supprimé de Nostr": "Billet deleted from Nostr"
+"Billet supprimé de Nostr": "Billet deleted from Nostr",
+"cette UPlanet": "this UPlanet",
+"Prenez-en la barre dans Constellations": "Take its helm in Constellations",
 };

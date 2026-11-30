@@ -108,6 +108,10 @@ enum Command {
         /// Dossier `~/.zen/game` (défaut : `$ASTRO_GAME_DIR`, sinon `$HOME/.zen/game`).
         #[arg(long)]
         game_dir: Option<PathBuf>,
+        /// `swarm.key` d'un plan Ẑen de cette station (donnée par `--plane <plan>`) : l'offre fait rejoindre CE plan
+        /// (sa clé, ses ports libp2p, son domaine), à ajouter chez la filleule par `plane-setup add --join`.
+        #[arg(long)]
+        swarm_key: Option<PathBuf>,
     },
     /// Affiche le jeton de connexion d'un compte hébergé (interface web et clients WebDAV).
     Token {
@@ -734,6 +738,10 @@ enum PlaneSetupAction {
         /// Rejoint une UPlanet existante avec la `swarm.key` reçue d'un Capitaine.
         #[arg(long, conflicts_with = "found")]
         swarm_key: Option<PathBuf>,
+        /// Rejoint une UPlanet Ẑen avec un **jeton de parrainage** (`astroportd parrainer --plane <plan>` chez la marraine) :
+        /// la swarm.key arrive chiffrée, la marraine devient la station d'amorçage du plan et son relai, son relai Nostr.
+        #[arg(long, conflicts_with_all = ["found", "swarm_key"])]
+        join: Option<String>,
         /// Fonde une UPlanet neuve : crée sa `swarm.key` (à copier ensuite sur chaque station qui la rejoint).
         #[arg(long)]
         found: bool,
@@ -766,7 +774,7 @@ fn ask(question: &str, default: Option<&str>) -> Result<String, Failure> {
     Ok(if line.is_empty() { default.unwrap_or_default().to_owned() } else { line.to_owned() })
 }
 
-fn plane_setup_cmd(args: PlaneSetupArgs) -> Result<(), Failure> {
+async fn plane_setup_cmd(args: PlaneSetupArgs) -> Result<(), Failure> {
     use astroportd::plane;
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("$HOME introuvable")?);
     let path = args.config.unwrap_or_else(|| plane::default_path(&home));
@@ -780,12 +788,22 @@ fn plane_setup_cmd(args: PlaneSetupArgs) -> Result<(), Failure> {
                 println!("{:<12} {:<14} http://{}  base {}{}", p.name, if p.origin { "ORIGIN" } else { "UPlanet privée" }, p.http, p.db, if p.db_exists { "" } else { "  (pas encore créée)" });
             }
         }
-        PlaneSetupAction::Add { name, swarm_key, found, http_listen, p2p_port } => {
+        PlaneSetupAction::Add { name, swarm_key, found, http_listen, p2p_port, join } => {
             let name = match name {
                 Some(n) => n,
                 None => ask("Nom du plan (lettres minuscules, chiffres, tirets ; ex. zen1) :", None)?,
             };
+            // Jeton de parrainage : la swarm.key arrive chiffrée, avec l'amorçage P2P et le relai de la marraine.
+            let offer = match &join {
+                Some(token) => {
+                    let offer = astroportd::sponsor::redeem_zen(token).await?;
+                    println!("offre de {} reçue : {} station(s) d'amorçage", offer.from, offer.bootstrap.len());
+                    Some(offer)
+                }
+                None => None,
+            };
             let key_text = match (&swarm_key, found) {
+                _ if offer.is_some() => offer.as_ref().and_then(|o| o.swarm_key.clone()),
                 (Some(f), _) => Some(std::fs::read_to_string(f).map_err(|e| format!("{} : {e}", f.display()))?),
                 (None, true) => None,
                 (None, false) => {
@@ -799,7 +817,8 @@ fn plane_setup_cmd(args: PlaneSetupArgs) -> Result<(), Failure> {
                     }
                 }
             };
-            let added = plane::add(&mut file, &plane::NewPlane { name: name.clone(), swarm_key: key_text, http_listen, p2p_port }, &home)?;
+            let (bootstrap, relays) = offer.map_or_else(|| (Vec::new(), Vec::new()), |o| (o.bootstrap, o.relay.into_iter().collect()));
+            let added = plane::add(&mut file, &plane::NewPlane { name: name.clone(), swarm_key: key_text, http_listen, p2p_port, bootstrap, relays }, &home)?;
             plane::save(&path, &file)?;
             let planes = plane::plan(&file, &home)?;
             let node_game = file.game_dir.as_deref().map_or_else(|| home.join(".zen/game"), |g| g.strip_prefix("~/").map_or_else(|| PathBuf::from(g), |r| home.join(r)));
@@ -982,7 +1001,7 @@ async fn run(cli: Cli) -> Result<(), Failure> {
             init_captain(done).await
         }
         Command::Ylevel(args) => init::ylevel_cmd(args),
-        Command::Parrainer { url, p2p, hours, home, game_dir } => parrainer(url, p2p, hours, home, game_dir).await,
+        Command::Parrainer { url, p2p, hours, home, game_dir, swarm_key } => parrainer(url, p2p, hours, home, game_dir, swarm_key).await,
         Command::Token { account, game_dir, db } => {
             let station = identity::resolve(game_dir.as_deref(), true)?;
             let found = station.discovered.as_ref().ok_or("identités locales introuvables (--game-dir)")?;
@@ -1017,7 +1036,7 @@ async fn run(cli: Cli) -> Result<(), Failure> {
         Command::BridgeCopy(args) => bridge_copy_cmd(*args).await,
         Command::PoolStatus(args) => pool_status_cmd(*args),
         Command::Planes(args) => planes_cmd(*args).await,
-        Command::PlaneSetup(args) => plane_setup_cmd(*args),
+        Command::PlaneSetup(args) => plane_setup_cmd(*args).await,
         Command::Multipass { action } => multipass_cmd(action).await,
         Command::Captain { action } => captain_cmd(action).await,
         Command::Route { service, mode, socket } => tunnel_cmd(socket, TunnelAction::Route { service, mode }).await,
@@ -1464,28 +1483,49 @@ async fn multipass_cmd(action: MultipassAction) -> Result<(), Failure> {
 }
 
 /// `astroportd parrainer` : offre chiffrée, à usage unique, rangée dans la base de cette station (la marraine).
-async fn parrainer(url: Option<String>, p2p: Vec<String>, hours: u32, home: Option<PathBuf>, game_dir: Option<PathBuf>) -> Result<(), Failure> {
+async fn parrainer(url: Option<String>, p2p: Vec<String>, hours: u32, home: Option<PathBuf>, game_dir: Option<PathBuf>, plane_key: Option<PathBuf>) -> Result<(), Failure> {
     let home = station_home(home)?;
     let conf = init::read_conf(&home.join("station.conf"));
     let domain = conf.iter().find(|(k, _)| k == "domain").map(|(_, v)| v.clone()).filter(|v| !v.is_empty());
     let base_url = url.or_else(|| domain.as_ref().map(|d| format!("https://{d}"))).ok_or("indiquez --url : l'adresse de cette station, joignable par la nouvelle (cette station n'a pas de domaine)")?;
     let station = identity::resolve(game_dir.as_deref(), true)?;
     let peer = station.discovered.as_ref().map(|d| d.node.peer_id.clone()).ok_or("identité de la station introuvable (--game-dir)")?;
+    let given_p2p = !p2p.is_empty();
     let bootstrap = if p2p.is_empty() { domain.iter().map(|d| format!("/dns4/{d}/tcp/4101/p2p/{peer}")).collect() } else { p2p };
     for b in &bootstrap {
         b.parse::<astro_p2p::Multiaddr>().map_err(|e| format!("adresse P2P invalide « {b} » : {e}"))?;
     }
-    let swarm_key = std::fs::read_to_string(home.join("swarm.key")).ok();
-    let fingerprint = match &swarm_key {
+    // `--plane <plan Ẑen>` : l'offre fait rejoindre ce plan (sa clé, ses ports, son domaine), pas ORIGIN.
+    let payload = match &plane_key {
+        Some(key) => {
+            let user_home = PathBuf::from(std::env::var_os("HOME").ok_or("$HOME introuvable")?);
+            let (file, _) = astroportd::plane::load(&astroportd::plane::default_path(&user_home), &user_home)?;
+            let same = |a: &str| std::path::Path::new(a) == key.as_path() || std::fs::canonicalize(a).ok() == std::fs::canonicalize(key).ok();
+            let planes = astroportd::plane::plan(&file, &user_home)?;
+            let plane = planes.iter().find(|p| p.args.windows(2).any(|w| w[0] == "--swarm-key" && same(&w[1]))).ok_or("cette swarm.key n'est celle d'aucun plan de planes.json : utilisez --plane <plan>")?;
+            let mut offer = astroportd::sponsor::offer_for_plane(plane, domain.as_deref(), &peer)?;
+            if given_p2p {
+                offer.bootstrap.clone_from(&bootstrap);
+            }
+            println!("Parrainage dans l'UPlanet du plan « {} » (à ajouter chez la filleule : astroportd plane-setup add --join <jeton>)", plane.name);
+            offer
+        }
+        None => astroportd::sponsor::Payload { from: domain.clone().unwrap_or_else(|| base_url.clone()), swarm_key: std::fs::read_to_string(home.join("swarm.key")).ok(), bootstrap: bootstrap.clone(), relay: domain.as_ref().map(|d| format!("wss://{d}")) },
+    };
+    let bootstrap = payload.bootstrap.clone();
+    let fingerprint = match &payload.swarm_key {
         Some(k) => Some(astro_p2p::fingerprint(&astro_p2p::parse_swarm_key(k).map_err(|e| format!("swarm.key invalide : {e}"))?)),
         None => None,
     };
-    let payload = astroportd::sponsor::Payload { from: domain.clone().unwrap_or_else(|| base_url.clone()), swarm_key, bootstrap: bootstrap.clone(), relay: domain.as_ref().map(|d| format!("wss://{d}")) };
     let db = Arc::new(Db::open(&home.join("uplanet.db"), 1)?);
     let token = astroportd::sponsor::create(&db, &base_url, &payload, hours).await?;
     db.writer().shutdown().await?;
     println!("Jeton de parrainage (usage unique, valable {} h) :\n\n  {token}\n", hours.clamp(1, 24 * 7));
-    println!("Sur la nouvelle station :  astroportd init --join '{token}'\n");
+    if plane_key.is_some() {
+        println!("Sur la station qui rejoint :  astroportd plane-setup add --join '{token}'   (ou Ma station › Constellations › Rejoindre)\n");
+    } else {
+        println!("Sur la nouvelle station :  astroportd init --join '{token}'\n");
+    }
     match &fingerprint {
         Some(fp) => println!("Constellation ẐEN : la swarm.key part chiffrée. Empreinte à comparer après l'installation : {fp}"),
         None => println!("Constellation ORIGIN : pas de swarm.key, seulement l'amorçage P2P et le relai."),

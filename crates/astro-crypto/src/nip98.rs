@@ -166,14 +166,17 @@ pub fn verify_authorization(
     if !signed_method.eq_ignore_ascii_case(req.method) {
         return Err(Nip98Error::MethodMismatch);
     }
-    match (req.body.filter(|b| !b.is_empty()), event.tag_value("payload")) {
+    // `body` absent : corps pas encore lu (téléversement en flux), l'appelant compare `payload` après coup. Corps donné, même
+    // vide : une empreinte signée l'engage. Sinon, qui intercepte la requête avant son arrivée pourrait la rejouer amputée de
+    // son corps (l'identifiant n'a pas encore servi).
+    match (req.body, event.tag_value("payload")) {
         (Some(body), Some(tag)) => {
             if !tag.eq_ignore_ascii_case(&hex::encode(Sha256::digest(body))) {
                 return Err(Nip98Error::PayloadMismatch);
             }
         }
-        (Some(_), None) => return Err(Nip98Error::MissingTag("payload")),
-        (None, Some(_)) | (None, None) => {}
+        (Some(body), None) if !body.is_empty() => return Err(Nip98Error::MissingTag("payload")),
+        (Some(_) | None, _) => {}
     }
 
     let expires_at = event.created_at.saturating_add(2 * MAX_SKEW_SECS);
@@ -281,6 +284,18 @@ mod tests {
         let ok = verify_authorization(&good(Some(body)), &req(Some(body)), NOW, &MemoryReplayStore::new()).unwrap();
         assert_eq!(ok.created_at, NOW);
         assert_eq!(ok.pubkey.len(), 64);
+    }
+
+    #[test]
+    fn a_signed_body_cannot_be_stripped() {
+        let body = b"{\"a\":1}";
+        let h = good(Some(body));
+        assert_eq!(verify_authorization(&h, &req(Some(b"")), NOW, &MemoryReplayStore::new()), Err(Nip98Error::PayloadMismatch), "corps vidé");
+        let empty = good(Some(b""));
+        assert!(verify_authorization(&empty, &req(Some(b"")), NOW, &MemoryReplayStore::new()).is_ok(), "l'empreinte du vide reste acceptée sans corps");
+        // Corps pas encore lu (flux WebDAV) : l'empreinte est rendue, l'appelant la compare après lecture.
+        let streamed = verify_authorization(&h, &req(None), NOW, &MemoryReplayStore::new()).unwrap();
+        assert_eq!(streamed.payload.as_deref(), Some(hex::encode(Sha256::digest(body)).as_str()));
     }
 
     #[test]

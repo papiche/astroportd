@@ -63,6 +63,7 @@ GET /api/v1/me/meet/code anon=401 member=200
 GET /api/v1/me/meet/{hex} anon=401 member=400
 GET /api/v1/me/reading anon=401 member=501
 GET /api/v1/me/reading/offers anon=401 member=501
+GET /api/v1/me/wallets anon=401 member=200
 GET /api/v1/me/wot anon=401 member=200
 GET /api/v1/me/zen/history anon=401 member=501
 GET /api/v1/me/zen/receive anon=401 member=200
@@ -77,6 +78,7 @@ GET /api/v1/station/accounts anon=401 member=403
 GET /api/v1/station/admin/{section} anon=401 member=403
 GET /api/v1/station/ai anon=401 member=403
 GET /api/v1/station/alerts anon=401 member=403
+GET /api/v1/station/candidate anon=401 member=403
 GET /api/v1/station/constellation anon=401 member=403
 GET /api/v1/station/coop anon=401 member=403
 GET /api/v1/station/diagnostic anon=401 member=403
@@ -91,6 +93,7 @@ GET /api/v1/station/oc/peek anon=401 member=403
 GET /api/v1/station/paf anon=401 member=403
 GET /api/v1/station/planes anon=401 member=403
 GET /api/v1/station/update anon=401 member=403
+GET /api/v1/station/wallet-offers anon=401 member=403
 GET /api/v1/station/welcome anon=401 member=403
 GET /api/v1/stations anon=200 member=200
 GET /api/v1/ucloud/duplicates anon=401 member=200
@@ -115,6 +118,7 @@ GET /api/v1/ucloud/search anon=401 member=200
 GET /api/v1/ucloud/text anon=401 member=400
 GET /api/v1/ucloud/timeline anon=401 member=200
 GET /api/v1/ucloud/trips anon=401 member=200
+GET /api/v1/wallet-offer/{token} anon=410 member=410
 GET /api/v1/welcome/{token} anon=404 member=404
 GET /check_balance anon=400 member=400
 GET /health anon=200 member=200
@@ -202,6 +206,8 @@ POST /api/v1/me/circles anon=401 member=422
 POST /api/v1/me/links anon=401 member=200
 POST /api/v1/me/meet/{hex} anon=401 member=400
 POST /api/v1/me/reading anon=401 member=400
+POST /api/v1/me/wallets anon=401 member=422
+POST /api/v1/me/wallets/forget anon=401 member=422
 POST /api/v1/me/zen/preview anon=401 member=501
 POST /api/v1/me/zen/recipients anon=401 member=501
 POST /api/v1/me/zen/send anon=401 member=501
@@ -224,6 +230,7 @@ POST /api/v1/station/accounts/{hex}/captain anon=401 member=403
 POST /api/v1/station/accounts/{hex}/delete anon=401 member=403
 POST /api/v1/station/accounts/{hex}/eject anon=401 member=403
 POST /api/v1/station/accounts/{hex}/hosting anon=401 member=403
+POST /api/v1/station/accounts/{hex}/payer anon=401 member=403
 POST /api/v1/station/accounts/{hex}/quota anon=401 member=403
 POST /api/v1/station/accounts/{hex}/remove anon=401 member=403
 POST /api/v1/station/accounts/{hex}/token anon=401 member=403
@@ -233,6 +240,7 @@ POST /api/v1/station/ai anon=401 member=403
 POST /api/v1/station/alerts/clear anon=401 member=403
 POST /api/v1/station/alerts/{id}/delete anon=401 member=403
 POST /api/v1/station/alerts/{id}/done anon=401 member=403
+POST /api/v1/station/candidate anon=401 member=403
 POST /api/v1/station/coop anon=401 member=403
 POST /api/v1/station/domain anon=401 member=403
 POST /api/v1/station/hosting anon=401 member=403
@@ -247,8 +255,12 @@ POST /api/v1/station/planes/https anon=401 member=403
 POST /api/v1/station/planes/origin anon=401 member=403
 POST /api/v1/station/planes/remove anon=401 member=403
 POST /api/v1/station/planes/service anon=401 member=403
+POST /api/v1/station/planes/sponsor anon=401 member=403
+POST /api/v1/station/planes/captain anon=401 member=403
 POST /api/v1/station/restart anon=401 member=403
 POST /api/v1/station/update anon=401 member=403
+POST /api/v1/station/wallet-offers anon=401 member=403
+POST /api/v1/station/wallet-offers/{token}/revoke anon=401 member=403
 POST /api/v1/station/welcome anon=401 member=403
 POST /api/v1/station/welcome/{token}/revoke anon=401 member=403
 POST /api/v1/station/zen-credit/preview anon=401 member=403
@@ -273,5 +285,6 @@ POST /api/v1/ucloud/plant/fiche anon=401 member=422
 POST /api/v1/ucloud/rotate anon=401 member=422
 POST /api/v1/ucloud/send anon=401 member=422
 POST /api/v1/ucloud/share anon=422 member=422
+POST /api/v1/wallet-offer/{token}/accept anon=401 member=401
 POST /api/v1/welcome/{token} anon=404 member=404
 POST /mcp anon=401 member=401

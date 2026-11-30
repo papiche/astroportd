@@ -101,7 +101,9 @@ export default async function chat(root, K, query) {
   // Visio : l'appel part de l'en-tête de la conversation ; un appel manqué (texte « 📹 … » rangé par la station) propose de rappeler.
   const callBack = () => K.mod('m-call.js').then(m => m.call(K, s.peer, s.label), e => K.toast(e.message));
   // Liens web, et invitations à naviguer ensemble (#/cosurf?…) : celles-ci s'ouvrent dans l'application, sur la station du lecteur.
-  const linkify = text => text.split(/(https?:\/\/[^\s<>"]+|#\/cosurf\?[\w=&%.-]+)/).map((p, i) => (i % 2 ? (p.startsWith('#') ? h('a', { class: 'btn', href: p }, '🧭 ' + t('Rejoindre la navigation')) : h('a', { href: p, target: '_blank', rel: 'noopener noreferrer' }, p)) : p));
+  // Un portefeuille offert (`/wallet/<jeton>`) s'ouvre depuis CETTE station, connecté : un bouton, pas un lien vers l'autre.
+  const walletBtn = p => { try { const u = new URL(p), m = u.pathname.match(/^\/wallet\/([0-9a-fA-F]{32})$/); return m && h('a', { class: 'btn', href: `/claim#origin=${encodeURIComponent(u.origin)}&token=${m[1].toLowerCase()}&kind=wallet` }, '👛 ' + t('Ouvrir ce portefeuille')); } catch { return null; } };
+  const linkify = text => text.split(/(https?:\/\/[^\s<>"]+|#\/cosurf\?[\w=&%.-]+)/).map((p, i) => (i % 2 ? (p.startsWith('#') ? h('a', { class: 'btn', href: p }, '🧭 ' + t('Rejoindre la navigation')) : walletBtn(p) || h('a', { href: p, target: '_blank', rel: 'noopener noreferrer' }, p)) : p));
   // Sans texte, un envoi de fichiers se légende « 📎 nom » ou « 🎤 Message vocal » (ce que voit un autre client Nostr) : la bulle ne
   // répète pas la légende sous la pièce jointe.
   const caption = f => (/^audio\//.test(f.mime) ? '🎤 ' + t('Message vocal') : '📎 ' + f.name.replace(/^\d{8}-\d{6}-/, ''));
@@ -149,7 +151,7 @@ export default async function chat(root, K, query) {
       ...(m.files || []).map(f => media.file(K, f, { audio: a => voice.track(a, m), extra: a => (m.mine || s.station ? null : h('button', { type: 'button', class: 'ghost ch-vr', title: t('Répondre à cet instant'), 'aria-label': t('Répondre à cet instant'), onclick: ev => { ev.stopPropagation(); a.pause(); voiceReply({ m, at: voice.mark(a) }); } }, '↩🎤')) })),
       m.files?.some(f => /^audio\//.test(f.mime)) ? voice.cuts(K, m, s.msgs, r => (r.mine ? t('Vous') : s.group ? who(r.author) : s.label)) : null,
       onlyFiles(m) ? null : h('p', {}, ...(missed ? [t(m.text)] : linkify(m.text))),
-      !s.station && URL_RE.test(m.text) ? media.preview(K, m.text.match(URL_RE)[0]) : null,
+      !s.station && URL_RE.test(m.text) && !walletBtn(m.text.match(URL_RE)[0]) ? media.preview(K, m.text.match(URL_RE)[0]) : null, // un portefeuille offert a son bouton, pas d'aperçu
       missed ? h('p', {}, h('button', { type: 'button', class: 'ghost', onclick: callBack }, t('Rappeler'))) : null,
       m.reactions?.length ? h('div', { class: 'ch-reacts' }, ...m.reactions.map(r => h('button', { type: 'button', class: 'ch-react' + (r.mine ? ' mine' : ''), 'aria-pressed': String(r.mine), title: s.group ? r.by.map(who).join(', ') : '', onclick: ev => { ev.stopPropagation(); if (!s.station) react(m, r.emoji); } }, r.emoji, r.n > 1 ? ' ' + r.n : ''))) : null,
       h('small', { class: 'muted' }, m.edited ? t('modifié') + ' · ' : '', hour(m.at), tick),

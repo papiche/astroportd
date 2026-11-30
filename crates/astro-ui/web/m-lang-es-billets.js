@@ -6,11 +6,11 @@ export default {
 "Le Capitaine ne vous a pas autorisé à créer des Ğ1Billets.": "El Capitán no le ha autorizado a crear Ğ1Billetes.",
 "3 mois": "3 meses",
 "Créer la planche": "Crear la plancha",
-"Total engagé : {0} ẑ ({1} billet(s) de {2} ẑ). Un dépôt d’activation de 1 Ğ1 par billet est avancé par la coopérative et lui revient à l’encaissement.": "Total comprometido: {0} ẑ ({1} billete(s) de {2} ẑ). La cooperativa adelanta un depósito de activación de 1 Ğ1 por billete y le vuelve al cobrarlo.",
+"Total engagé : {0} {3} ({1} billet(s) de {2} {4}). Un dépôt d’activation de 1 Ğ1 par billet est avancé par la coopérative et lui revient à l’encaissement.": "Total comprometido: {0} {3} ({1} billete(s) de {2} {4}). La cooperativa adelanta un depósito de activación de 1 Ğ1 por billete y le vuelve al cobrarlo.",
 "Nouvelle planche": "Nueva plancha",
 "Chaque billet est une clé Ğ1 jetable. Le porteur l’encaisse avec la caméra sur la page /scan, sans compte.": "Cada billete es una clave Ğ1 desechable. El portador lo cobra con la cámara en la página /scan, sin cuenta.",
 "Nombre de billets": "Número de billetes",
-"Valeur de chaque billet (ẑ)": "Valor de cada billete (ẑ)",
+"Valeur de chaque billet ({0})": "Valor de cada billete ({0})",
 "Si le billet n’est pas encaissé à la date de fin, sa valeur revient sur mon portefeuille": "Si el billete no se cobra en la fecha de fin, su valor vuelve a mi cartera",
 "Avec le retour automatique, la station garde deux des trois parts (chiffrées, pour elle seule) : elle peut renvoyer la valeur à la date de fin, mais elle garde le billet en dépôt jusque-là.": "Con la devolución automática, la estación guarda dos de las tres partes (cifradas, solo para ella): puede devolver el valor en la fecha de fin, pero custodia el billete hasta entonces.",
 "Financer": "Financiar",
@@ -34,5 +34,7 @@ export default {
 "renvoyé à l’émetteur": "devuelto al emisor",
 "Supprimer ce billet de Nostr ? La planche imprimée ne vaudra plus rien.": "¿Eliminar este billete de Nostr? La hoja impresa ya no valdrá nada.",
 "🗑 Supprimé de Nostr": "🗑 Eliminado de Nostr",
-"Billet supprimé de Nostr": "Billete eliminado de Nostr"
+"Billet supprimé de Nostr": "Billete eliminado de Nostr",
+"cette UPlanet": "esta UPlanet",
+"Prenez-en la barre dans Constellations": "Tome su timón en Constelaciones",
 };

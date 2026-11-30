@@ -66,8 +66,20 @@ with sync_playwright() as pw:
         check(posts('/api/v1/station/accounts/' + 'bb' * 32 + '/hosting')[-1] == {'quota_bytes': 20 * 2 ** 30, 'weekly_zen': None}, f'{tag} : quota envoyé dès qu’on quitte le champ')
         page.locator(f'label[for=mb-b-{hx}]').click(); page.wait_for_timeout(300)
         check(posts('/api/v1/station/accounts/' + 'bb' * 32 + '/hosting')[-1].get('billet_issuer') is True and page.locator(f'#mb-b-{hx}').is_checked(), f'{tag} : Ğ1Billets autorisés en un geste')
+        # Facture confiée à l'UPlanet Ẑen voisine : son compte est créé (codes rendus une fois), le prélèvement le dit ; retour ici.
+        hc, pay = 'cc' * 6, '/api/v1/station/accounts/' + 'cc' * 32 + '/payer'
+        check(page.locator(f'#mb-p-{hc} option').all_inner_texts() == ['Réglé ici', 'Réglé en Âstro · astroport.one'], f'{tag} : choix du payeur dans la ligne')
+        page.select_option(f'#mb-p-{hc}', 'zen1'); page.wait_for_selector('#share[open]')
+        dlg = page.locator('#share')
+        check(posts(pay)[-1] == {'plane': 'zen1', 'lang': 'fr'} and 'Son compte Âstro · astroport.one, qui règle son hébergement' in dlg.inner_text() and '4711' in dlg.inner_text(), f'{tag} : compte payeur créé, ses codes remis une fois')
+        page.screenshot(path=str(OUT / f'members-payer-created-{tag}.png'))
+        page.keyboard.press('Escape'); page.wait_for_timeout(200)
+        crow = page.locator('tr', has_text='chloe@example.org')
+        check('Prélevé en Âstro · astroport.one : 1 Â / semaine' in crow.inner_text() and page.locator(f'#mb-p-{hc}').input_value() == 'zen1', f'{tag} : la ligne dit qui prélève et combien')
         page.screenshot(path=str(OUT / f'members-{tag}.png'), full_page=True)
         noscroll('Membres')
+        page.select_option(f'#mb-p-{hc}', ''); page.wait_for_timeout(300)
+        check(posts(pay)[-1] == {'plane': None, 'lang': 'fr'} and 'Prélevé : 1 ẑ / semaine' in page.locator('tr', has_text='chloe@example.org').inner_text(), f'{tag} : retour au règlement ici')
 
         # Retrait en deux temps du compte inactif.
         row = page.locator('tr', has_text='dormeur@example.org')

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#0b5fff">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<title>Portefeuille</title>
+<link rel="icon" href="/ui/icon.svg" type="image/svg+xml">
+<script src="/ui/look.js"></script>
+<link rel="stylesheet" href="/ui/app.css">
+<link rel="stylesheet" href="/ui/register.css">
+<link rel="stylesheet" href="/ui/invite.css">
+</head>
+<body>
+<a class="skip" href="#main" data-t="skip">Aller au contenu</a>
+<main id="main">
+  <h1 id="title" data-t="loading">Chargement…</h1>
+  <p id="lead" class="lead" role="status"></p>
+  <p id="note" class="muted" hidden data-t="note">Vous gardez votre station, vos fichiers et vos amis : ce portefeuille s’ajoute simplement à « Mes Ẑen ».</p>
+
+  <section id="choose" hidden>
+    <p class="row"><button id="here" type="button" class="primary" data-t="here">Mon compte est sur cette station</button></p>
+    <p class="row"><button id="away-open" type="button" data-t="away">Mon compte est sur une autre station</button></p>
+  </section>
+
+  <form id="away" hidden>
+    <label for="away-host" data-t="awaylabel">Adresse de votre station</label>
+    <input id="away-host" name="host" type="text" inputmode="url" autocomplete="url" required maxlength="253" placeholder="station.exemple.org">
+    <button class="primary" data-t="go">Continuer</button>
+    <p id="away-e" class="err" role="alert"></p>
+  </form>
+  <p class="muted small"><a href="/" data-t="none">Je n’ai pas encore de MULTIPASS</a></p>
+</main>
+<script src="/ui/wallet.js"></script>
+</body>
+</html>

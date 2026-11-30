@@ -21,4 +21,8 @@ export default {
 "{0} sur {1} accordés": "{0} de {1} concedidos",
 "Vos fichiers par zone, la part copiée chez vos gardiens et ce que vous gardez pour vos amis.": "Tus archivos por zona, la parte copiada en tus guardianes y lo que guardas para tus amigos.",
 "Qui les garde à l’abri": "Quién los guarda a salvo",
+"Votre espace est réglé par votre compte {0} : {1} par semaine.": "Su espacio lo paga su cuenta {0}: {1} por semana.",
+"Votre espace est réglé par votre compte {0}.": "Su espacio lo paga su cuenta {0}.",
+"Règlement en attente : votre service continue, rien n’est coupé.": "Pago pendiente: su servicio continúa, no se corta nada.",
+"🔗 Partagé et 🌍 Public sont aussi servis aux autres stations ; 🔒 Privé ne quitte cette station que chiffré, vers vos gardiens.": "🔗 Compartido y 🌍 Público también se sirven a otras estaciones; 🔒 Privado solo sale de esta estación cifrado, hacia sus guardianes.",
 };

@@ -364,6 +364,10 @@ pub struct NewPlane {
     pub http_listen: Option<String>,
     /// Port libp2p ; défaut : le premier libre à partir de 4101.
     pub p2p_port: Option<u16>,
+    /// Stations à joindre au démarrage du plan (`…/p2p/<PeerID>`), par exemple la marraine d'un jeton de parrainage.
+    pub bootstrap: Vec<String>,
+    /// Relais Nostr du plan (celui de la marraine) : `--relay` de son `serve`.
+    pub relays: Vec<String>,
 }
 
 /// Ce que l'ajout a fait.
@@ -412,7 +416,18 @@ pub fn add(file: &mut PlanesFile, new: &NewPlane, home: &Path) -> Result<Added, 
         }
     };
     astro_p2p::parse_swarm_key(&text).map_err(|e| rule(name, format!("swarm.key illisible : {e}")))?;
-    let spec = PlaneSpec { name: name.to_owned(), dir: None, game: None, swarm_key: Some(key_path.display().to_string()), http_listen: Some(http.clone()), p2p_listen: vec![p2p.clone()], kubo: None, args: Vec::new() };
+    let mut args = Vec::new();
+    for b in &new.bootstrap {
+        b.parse::<astro_p2p::Multiaddr>().map_err(|e| rule(name, format!("adresse d'amorçage invalide « {b} » : {e}")))?;
+        args.extend(["--p2p-bootstrap".to_owned(), b.clone()]);
+    }
+    for r in &new.relays {
+        if !(r.starts_with("wss://") || r.starts_with("ws://")) {
+            return Err(rule(name, format!("relai invalide « {r} » (wss://… attendu)")));
+        }
+        args.extend(["--relay".to_owned(), r.clone()]);
+    }
+    let spec = PlaneSpec { name: name.to_owned(), dir: None, game: None, swarm_key: Some(key_path.display().to_string()), http_listen: Some(http.clone()), p2p_listen: vec![p2p.clone()], kubo: None, args };
     let mut candidate = file.clone();
     candidate.planes.push(spec.clone());
     plan(&candidate, home)?; // mêmes règles qu'au démarrage, avant d'écrire quoi que ce soit
@@ -582,6 +597,15 @@ pub fn front_domains(planes: &[Plane]) -> Result<Vec<(String, String)>, PlaneErr
         }
     }
     Ok(out)
+}
+
+/// `UPLANETNAME` d'un plan : 64 zéros pour ORIGIN, sinon le secret de sa `swarm.key` (`None` : clé illisible).
+pub fn uplanet_name(p: &Plane) -> Option<String> {
+    if p.origin {
+        return Some(crate::init::ORIGIN_UPLANETNAME.to_owned());
+    }
+    let key = p.args.iter().position(|a| a == "--swarm-key").and_then(|i| p.args.get(i + 1))?;
+    crate::init::uplanet_name_of(Some(Path::new(key))).ok()
 }
 
 /// Règle (ou retire, `None`) le domaine public du plan `name` : ligne `domain` de son `station.conf`, prise au redémarrage.
@@ -767,6 +791,21 @@ mod tests {
         assert!(add(&mut file, &NewPlane { name: "Zen 3".into(), ..NewPlane::default() }, &home).unwrap_err().to_string().contains("nom invalide"));
         let bad = add(&mut file, &NewPlane { name: "zen3".into(), swarm_key: Some("pas une clé".into()), ..NewPlane::default() }, &home).unwrap_err().to_string();
         assert!(bad.contains("swarm.key illisible") && !home.join(".zen/game/zen3").exists(), "{bad}");
+        // Rejoindre par un jeton de parrainage : la marraine devient la station d'amorçage du plan et son relai, son relai Nostr.
+        let boot = "/dns4/marraine.example.org/tcp/4102/p2p/12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN".to_owned();
+        let bad_boot = add(&mut file, &NewPlane { name: "zen4".into(), swarm_key: Some(astro_p2p::generate_swarm_key().unwrap()), bootstrap: vec!["pas une adresse".into()], ..NewPlane::default() }, &home).unwrap_err().to_string();
+        assert!(bad_boot.contains("adresse d'amorçage invalide") && !home.join(".zen/game/zen4").exists(), "{bad_boot}");
+        let c = add(&mut file, &NewPlane { name: "zen5".into(), swarm_key: Some(astro_p2p::generate_swarm_key().unwrap()), bootstrap: vec![boot.clone()], relays: vec!["wss://marraine.example.org".into()], ..NewPlane::default() }, &home).unwrap();
+        let spec = file.planes.iter().find(|p| p.name == "zen5").unwrap();
+        assert_eq!(spec.args, ["--p2p-bootstrap", boot.as_str(), "--relay", "wss://marraine.example.org"]);
+        // Le même plan, décrit comme au démarrage, fait une offre de parrainage : sa clé, son port libp2p, le domaine donné.
+        let planes = plan(&file, &home).unwrap();
+        let offer = crate::sponsor::offer_for_plane(planes.iter().find(|p| p.name == "zen5").unwrap(), Some("bons.example.org"), "12D3KooWTest").unwrap();
+        assert_eq!(offer.swarm_key.as_deref().map(str::trim), std::fs::read_to_string(&c.swarm_key_path).ok().as_deref().map(str::trim));
+        assert_eq!(offer.bootstrap, [format!("/dns4/bons.example.org/tcp/{}/p2p/12D3KooWTest", c.p2p_listen.rsplit('/').next().unwrap())]);
+        assert_eq!(offer.relay, None, "sans domaine propre, pas de relai annoncé (ce serait celui d'ORIGIN)");
+        assert!(crate::sponsor::offer_for_plane(&planes[0], Some("bons.example.org"), "12D3KooWTest").is_err(), "ORIGIN n'a pas de clé à donner");
+        remove(&mut file, "zen5").unwrap();
         assert_eq!(file.planes.len(), 3);
         // Enregistrement puis relecture identiques, et description.
         save(&path, &file).unwrap();
@@ -829,15 +868,23 @@ mod tests {
         assert_eq!(public_domain(&planes[2]).as_deref(), Some("zen2.exemple.org"), "--public-domain des arguments, normalisé");
         assert_eq!(public_domain(&planes[1]), None);
         // Réglé depuis l'interface : écrit dans le station.conf du plan, relu par `serve` et par le front.
-        assert_eq!(set_domain(&f, &home(), "zen1", Some("https://zen1.exemple.org/")).unwrap().as_deref(), Some("zen1.exemple.org"));
-        assert_eq!(public_domain(&planes[1]).as_deref(), Some("zen1.exemple.org"));
-        assert_eq!(front_domains(&planes).unwrap(), [("zen1.exemple.org".to_owned(), "zen1".to_owned()), ("zen2.exemple.org".to_owned(), "zen2".to_owned())]);
-        assert!(set_domain(&f, &home(), "origin", Some("zen1.exemple.org")).unwrap_err().to_string().contains("sert déjà le plan « zen1 »"));
+        assert_eq!(set_domain(&f, &home(), "origin", Some("https://origin.exemple.org/")).unwrap().as_deref(), Some("origin.exemple.org"));
+        assert_eq!(public_domain(&planes[0]).as_deref(), Some("origin.exemple.org"));
+        assert_eq!(front_domains(&planes).unwrap(), [("origin.exemple.org".to_owned(), "origin".to_owned()), ("zen2.exemple.org".to_owned(), "zen2".to_owned())]);
+        assert!(set_domain(&f, &home(), "origin", Some("zen2.exemple.org")).unwrap_err().to_string().contains("sert déjà le plan « zen2 »"));
         assert!(set_domain(&f, &home(), "zen2", Some("autre.org")).unwrap_err().to_string().contains("--public-domain"));
-        assert!(set_domain(&f, &home(), "zen1", Some("pas un domaine")).is_err());
+        assert!(set_domain(&f, &home(), "origin", Some("pas un domaine")).is_err());
+        // Une caisse (UPlanet Ẑen qui n'est pas Â) a aussi son domaine d'accès : seul l'hébergement des fichiers lui est refusé.
+        let key = dir.join("k-caisse");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&key, astro_p2p::generate_swarm_key().unwrap()).unwrap();
+        let g = file(&format!(r#"{{ "root": "{}", "planes": [ {{ "name": "origin" }}, {{ "name": "zen1", "swarm_key": "{}" }} ] }}"#, dir.display(), key.display()));
+        assert!(!crate::coop_config::hosts_files(&uplanet_name(&plan(&g, &home()).unwrap()[1]).unwrap()), "une caisse n'héberge pas de fichiers");
+        assert_eq!(set_domain(&g, &home(), "zen1", Some("caisse.exemple.org")).unwrap().as_deref(), Some("caisse.exemple.org"));
+        assert_eq!(set_domain(&g, &home(), "zen1", None).unwrap(), None);
         // Retiré : plus de domaine.
-        assert_eq!(set_domain(&f, &home(), "zen1", None).unwrap(), None);
-        assert_eq!(public_domain(&planes[1]), None);
+        assert_eq!(set_domain(&f, &home(), "origin", None).unwrap(), None);
+        assert_eq!(public_domain(&planes[0]), None);
         // Le bloc `https` de planes.json se relit et se réécrit à l'identique.
         let g = parse(r#"{ "https": { "email": "cap@exemple.org" }, "planes": [ { "name": "origin" } ] }"#).unwrap();
         assert_eq!(g.https, Some(HttpsFront { email: Some("cap@exemple.org".into()), staging: false }));

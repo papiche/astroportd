@@ -98,6 +98,50 @@ def _new_chat(pg):
     pg.wait_for_selector('button:has-text("✏️")'); pg.click('button:has-text("✏️")'); pg.wait_for_selector('input[placeholder^="Nom ou email"]')
 
 
+# Ẑen, portefeuilles et billets (station du Capitaine, avec une UPlanet Âstro ajoutée).
+M.STATE['billet_issuer'] = True
+CARD_OF = lambda title: f'text={title} >> xpath=ancestor::*[contains(concat(" ", @class, " "), " card ")][1]'
+
+
+def _join_token(pg):
+    pg.wait_for_selector('#pl-join', state='attached'); pg.locator('#pl-join').check()
+    pg.fill('textarea[aria-label="Jeton de parrainage ou swarm.key reçu"]', 'astro-join:v1|…')
+
+
+def _helm(pg):
+    M.STATE.pop('zen1_captain', None)
+    pg.wait_for_selector('main button:has-text("Prendre la barre")'); pg.click('main button:has-text("Prendre la barre")'); pg.wait_for_selector('main dl code')
+
+
+def _offer_open(pg):
+    pg.wait_for_selector('table.mb-list'); pg.locator('summary', has_text='Offrir un portefeuille à un ami').click(); pg.wait_for_selector('#mo-plane')
+    pg.fill('#mo-label', 'Bienvenue au marché')
+
+
+def _offer_made(pg):
+    _offer_open(pg); pg.click('button:has-text("Créer l’offre")'); pg.wait_for_selector('img.mo-qr'); pg.fill('.mo-send input', 'Lé'); pg.wait_for_selector('.mo-found button')
+
+
+def _claim_ask(pg):
+    M.WALLETS['taken'] = False
+    pg.wait_for_selector('#choose:not([hidden])'); pg.click('#here'); pg.wait_for_selector('#ask:not([hidden])')
+
+
+def _wallet_money(pg):
+    look = M.PAYERS[0]['look']
+    M.WALLETS['mine'] = [dict(origin='http://127.0.0.1', host='marche.example.org', plane='zen1', hex='a7' * 32, g1pub='5' + 'Ab' * 22, email='alice@example.org', name=look['name'], currency=look['currency'], symbol=look['symbol'], label='Bienvenue au marché', added_at=1790000000, zen_cents=1250)]
+    pg.reload(); pg.wait_for_selector('.mz-wallets li')
+
+
+def _billet_form(pg):
+    pg.wait_for_selector('#bs-plane option[value=zen1]', state='attached'); pg.select_option('#bs-plane', 'zen1'); pg.wait_for_timeout(200)
+    pg.select_option('#bs-count', '2'); pg.fill('#bs-amount', '20'); pg.dispatch_event('#bs-amount', 'input')
+
+
+def _billet_made(pg):
+    _billet_form(pg); pg.click('button:has-text("Créer la planche")'); pg.wait_for_selector('.bs-bill')
+
+
 # Un mode d'emploi = des gestes, dans l'ordre. `marks` : ce qu'on entoure et numérote ; `region` : la carte photographiée.
 PROCEDURES = {
     'creer-compte': [
@@ -162,6 +206,36 @@ PROCEDURES = {
     ],
     'choisir-gardien': [
         dict(url='/#/backup', nohost=True, wait='h2:has-text("Mes gardiens")', region='section.card:has(h2:has-text("Mes gardiens"))', marks=['button:has-text("Lui demander")']),
+    ],
+    'uplanet-barre': [
+        dict(url='/#/planes', server='capitaine', wide=430, height=900, prep=_join_token, region=CARD_OF('Ajouter une constellation'),
+             marks=['label:has(#pl-join)', 'textarea[aria-label="Jeton de parrainage ou swarm.key reçu"]', 'main button:has-text("Ajouter")']),
+        dict(url='/#/planes', server='capitaine', wide=430, height=900, prep=lambda pg: (M.STATE.pop('zen1_captain', None), pg.reload(), pg.wait_for_selector('main button:has-text("Prendre la barre")')),
+             region='main table', marks=['main button:has-text("Prendre la barre")']),
+        dict(url='/#/planes', server='capitaine', wide=430, height=900, prep=_helm, region='main dl >> xpath=..', marks=['main dl', 'main a:has-text("Ouvrir « zen1 »")']),
+    ],
+    'offrir-portefeuille': [
+        dict(url='/#/members', server='capitaine', wide=430, height=900, prep=_offer_open, region='details:has(summary:has-text("Offrir un portefeuille à un ami"))',
+             marks=['#mo-plane', '#mo-label', 'button:has-text("Créer l’offre")']),
+        dict(url='/#/members', server='capitaine', wide=430, height=1100, prep=_offer_made, region='details:has(summary:has-text("Offrir un portefeuille à un ami"))',
+             marks=['img.mo-qr', '.mo-card input[readonly]', '.mo-found button']),
+    ],
+    'accepter-portefeuille': [
+        dict(url=f'/wallet/{M.WTOKEN}', server='capitaine', localhost=True, prep=lambda pg: (M.WALLETS.update(taken=False), pg.reload(), pg.wait_for_selector('#choose:not([hidden])')), marks=['#here']),
+        dict(url=f'/wallet/{M.WTOKEN}', server='capitaine', localhost=True, prep=_claim_ask, marks=['#lead', '#yes']),
+        dict(url='/#/money', server='capitaine', prep=_wallet_money, region='section.card:has(.mz-wallets)', marks=['.mz-wallets li']),
+    ],
+    'imprimer-billets': [
+        dict(url='/#/billets', server='capitaine', wide=430, height=1100, prep=_billet_form, region='section.card:has(h2:has-text("Nouvelle planche"))',
+             marks=['#bs-plane', '#bs-amount', 'button:has-text("Créer la planche")']),
+        dict(url='/#/billets', server='capitaine', wide=430, height=1100, prep=_billet_made, region='section.card:has(h2:has-text("Planche créée"))',
+             marks=['button:has-text("Imprimer la planche")', 'button:has-text("Tout financer")']),
+    ],
+    'encaisser-billet': [
+        dict(url='/scan', login=False, wait='#cam-on', open=['details.sc-manual'], marks=['#cam-on', '#manual']),
+    ],
+    'payeur': [
+        dict(url='/#/members', server='capitaine', wide=430, height=900, wait='table.mb-list', region='tr:has-text("chloe@example.org")', marks=['#mb-p-' + 'cc' * 6]),
     ],
     'plantes': [
         dict(url='/#/plantes', wait='.pl-card', marks=['.pl-card >> nth=0']),

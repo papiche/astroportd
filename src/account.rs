@@ -181,7 +181,7 @@ impl AccountService {
             v.retain(|t| at.saturating_sub(*t) < 900);
             !v.is_empty()
         });
-        let hits = map.entry(ip).or_default();
+        let hits = map.entry(astro_relay::limits::source(ip)).or_default();
         if hits.len() >= UNLOCK_PER_IP {
             return Err(AccountError::Limited("trop de tentatives depuis votre réseau : réessayez dans quelques minutes".into()));
         }

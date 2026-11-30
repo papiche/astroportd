@@ -141,6 +141,40 @@ details.tech[open] summary{color:var(--acc)}
 </tr>
 </tbody>
 </table></div>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Ẑen, portefeuilles et billets</th>
+<th>Pour qui</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#m21">21. Ajouter une UPlanet Ẑen et en prendre la barre</a></td>
+<td>Capitaine</td>
+</tr>
+<tr>
+<td><a href="#m22">22. Offrir un portefeuille à un client ou un ami</a></td>
+<td>Capitaine</td>
+</tr>
+<tr>
+<td><a href="#m23">23. Accepter un portefeuille offert</a></td>
+<td>Membre</td>
+</tr>
+<tr>
+<td><a href="#m24">24. Imprimer des Ğ1Billets dans la monnaie de son choix</a></td>
+<td>Capitaine, membre autorisé</td>
+</tr>
+<tr>
+<td><a href="#m25">25. Encaisser un Ğ1Billet</a></td>
+<td>Tout le monde, sans compte</td>
+</tr>
+<tr>
+<td><a href="#m26">26. Faire régler l'espace d'un membre par son compte Ẑen</a></td>
+<td>Capitaine</td>
+</tr>
+</tbody>
+</table></div>
 <hr />
 <h2>Pour les membres</h2>
 <p>&lt;a id=&quot;m1&quot;&gt;&lt;/a&gt;</p>
@@ -567,22 +601,22 @@ details.tech[open] summary{color:var(--acc)}
 <p>D'autres façons d'installer : un paquet <code>.deb</code> (<code>packaging/build-deb.sh</code>) ou Docker (<code>docker compose</code>), voir le <a href="guide.html">Guide, étape 2</a>.</p>
 <p>&lt;a id=&quot;m16&quot;&gt;&lt;/a&gt;</p>
 <h3 id="m16">16. Rejoindre la constellation d'un Capitaine ami</h3>
-<p><strong>À quoi ça sert.</strong> Envoyer vos photos au fil de l'eau, ou voir vos fichiers dans l'explorateur de l'ordinateur, sans passer par un service tiers.
-<strong>Pour qui.</strong> Un Capitaine qui veut que sa station entre dans une constellation existante au lieu d'en fonder une.
-<strong>Il faut.</strong> Le <strong>jeton de parrainage</strong> que le Capitaine qui vous parraine crée sur sa station avec <code>astroportd parrainer</code>. Le jeton porte tout : la constellation, la <code>swarm.key</code> d'une constellation ẐEN (reçue chiffrée) et le premier contact P2P. Il n'y a rien d'autre à recopier.</p>
-<ol>
+<p><strong>À quoi ça sert.</strong> Faire entrer votre station dans une constellation existante plutôt que d'en fonder une.
+<strong>Pour qui.</strong> Un Capitaine qui a reçu un <strong>jeton de parrainage</strong>. Son parrain le crée sur sa station : <em>Ma station › Réseau › Constellations</em>, bouton <strong>Parrainer une station</strong>, ou <code>astroportd parrainer</code>. Le jeton porte tout : la constellation, sa <code>swarm.key</code> (reçue chiffrée) et le premier contact P2P. Il est à usage unique et valable 24 h.
+<strong>Il faut.</strong> Une station installée (<a href="#m15">mode d'emploi 15</a>), ou une machine à installer.</p>
+<ul>
 <li>
-<p>Installez avec le jeton (il n'est jamais affiché ni consigné) :</p>
+<p><strong>Station déjà en service.</strong> Elle <strong>reste ORIGIN</strong> : ses membres gardent leurs fichiers, leurs amis et leurs partages. La constellation s'<strong>ajoute à côté</strong>, voir le <a href="#m21">mode d'emploi 21</a>.</p>
+</li>
+<li>
+<p><strong>Nouvelle machine.</strong> Installez avec le jeton (il n'est jamais affiché ni consigné) :</p>
 <div class="code"><pre><code>curl -fsSL https://raw.githubusercontent.com/papiche/astroportd/main/install.sh | bash -s -- --join JETON
 </code></pre></div>
-<p>Si vous avez déjà installé : <code>astroportd init --join JETON</code>.</p>
+<p>Puis lancez <code>astroportd setup</code>, comme au <a href="#m15">mode d'emploi 15</a>.</p>
 </li>
-<li>
-<p>Lancez <code>astroportd setup</code>, comme au <a href="#m15">mode d'emploi 15</a>.</p>
-</li>
-</ol>
+</ul>
 <p><strong>Ce que vous devez voir.</strong> Votre station apparaît dans <strong>Ma station › Réseau</strong> chez votre parrain, et vous voyez la sienne.
-<strong>Si ça ne marche pas.</strong> Demandez un nouveau jeton à votre parrain, et vérifiez qu'il a bien lancé <code>astroportd parrainer</code> sur une station joignable. Si votre parrain vous a plutôt envoyé un fichier <code>swarm.key</code>, utilisez <code>--mode zen --swarm-key ./swarm.key</code> à la place de <code>--join</code>.</p>
+<strong>Si ça ne marche pas.</strong> Demandez un nouveau jeton : il ne sert qu'une fois, et seulement 24 h. Si votre parrain vous a envoyé un fichier <code>swarm.key</code> plutôt qu'un jeton, collez son contenu à la place du jeton.</p>
 <p>&lt;a id=&quot;m17&quot;&gt;&lt;/a&gt;</p>
 <h3 id="m17">17. Placer la station sur la carte</h3>
 <p><strong>Pour qui.</strong> Un Capitaine dont la station doit être trouvée et tenir son « quartier » (une case de la carte d'environ 1 km, appelée <strong>UMAP</strong>).
@@ -718,6 +752,125 @@ details.tech[open] summary{color:var(--acc)}
 <li><em>Vous craignez qu'un plugin fasse n'importe quoi.</em> La station <strong>n'exécute jamais</strong> le code d'un plugin : elle lit seulement les fichiers qu'il écrit, au format déclaré, et ignore ceux qui ne le respectent pas ou sont périmés.</li>
 <li>Le plugin facultatif <code>corpus</code> (un jeu de photos et de documents d'essai) ne s'installe qu'en le nommant : <code>install-plugins.sh corpus</code>.</li>
 </ul>
+<hr />
+<h2>Ẑen, portefeuilles et billets</h2>
+<p>Une même station peut tenir plusieurs monnaies. <strong>ORIGIN</strong>, le commun, garde les fichiers, les amis et les partages de chacun. À côté, une ou plusieurs <strong>UPlanet Ẑen</strong> tiennent des comptes : celle de la coopérative (<strong>Â</strong>, « Âstro »), celle d'une association ou celle d'un commerçant (« Bons du marché »…). Le taux est le même partout : <strong>1 Ẑ = 0,1 Ğ1</strong>. Seules ORIGIN et Â hébergent les fichiers des membres ; les autres UPlanet sont des <strong>caisses</strong>, qui peuvent avoir leur propre domaine d'accès.</p>
+<p>&lt;a id=&quot;m21&quot;&gt;&lt;/a&gt;</p>
+<h3 id="m21">21. Ajouter une UPlanet Ẑen et en prendre la barre</h3>
+<p><strong>À quoi ça sert.</strong> Tenir la monnaie d'un collectif ou de votre commerce <strong>sans quitter ORIGIN</strong> : vos membres ne déménagent rien.
+<strong>Pour qui.</strong> Le Capitaine.
+<strong>Il faut.</strong> Un jeton de parrainage reçu d'un Capitaine de cette UPlanet (<a href="#m16">mode d'emploi 16</a>), ou rien du tout pour en <strong>fonder</strong> une.</p>
+<ol>
+<li>
+<p>Ouvrez <strong>Ma station › Réseau › Constellations</strong>. Dans <strong>Ajouter une constellation</strong>, donnez un nom court (<code>zen1</code>), choisissez <strong>Rejoindre une constellation existante (1)</strong>, collez le jeton (2), puis touchez <strong>Ajouter (3)</strong>. Pour fonder votre propre UPlanet, gardez <strong>Fonder une constellation neuve</strong>.</p>
+<figure><img src="img/pas/pas-uplanet-barre-1.webp" alt="Constellations : rejoindre avec le jeton reçu" loading="lazy" decoding="async"><figcaption>Constellations : rejoindre avec le jeton reçu</figcaption></figure>
+</li>
+<li>
+<p>Redémarrez la station quand l'écran le propose : la nouvelle UPlanet apparaît dans la liste, avec son sigle et sa monnaie (« Â Âstro »). Dans sa ligne, touchez <strong>Prendre la barre (1)</strong>.</p>
+<figure><img src="img/pas/pas-uplanet-barre-2.webp" alt="La nouvelle UPlanet attend son Capitaine" loading="lazy" decoding="async"><figcaption>La nouvelle UPlanet attend son Capitaine</figcaption></figure>
+</li>
+<li>
+<p>Vous devenez son Capitaine, <strong>avec la même adresse</strong> : la station vous crée un compte là-bas. Ses codes s'affichent <strong>une seule fois (1)</strong> : notez-les. <strong>Ouvrir « zen1 » (2)</strong> mène à l'interface de cette UPlanet.</p>
+<figure><img src="img/pas/pas-uplanet-barre-3.webp" alt="Les codes du compte, montrés une fois" loading="lazy" decoding="async"><figcaption>Les codes du compte, montrés une fois</figcaption></figure>
+</li>
+</ol>
+<p><strong>Ce que vous devez voir.</strong> Dans la colonne <strong>Capitaine</strong>, « vous » pour ORIGIN et votre adresse pour la nouvelle UPlanet. Depuis ORIGIN, vous émettez ses Ğ1Billets (<a href="#m24">24</a>) et offrez ses portefeuilles (<a href="#m22">22</a>).
+<strong>Si ça ne marche pas.</strong></p>
+<ul>
+<li><em>« Constellation inconnue ou pas encore servie ».</em> La station n'a pas encore redémarré avec la nouvelle UPlanet : redémarrez-la, puis recommencez.</li>
+<li><em>Le bouton n'apparaît pas.</em> L'UPlanet a déjà un Capitaine. Pour confier la barre à quelqu'un d'autre, il passe par la page <code>/welcome</code> de cette UPlanet.</li>
+<li><em>Logo, site et nom.</em> Ils se règlent dans <strong>Ma station › Économie › Configuration coopérative</strong>, sur l'interface de l'UPlanet. Le sigle « Â » est réservé à la coopérative Âstro.</li>
+</ul>
+<p>&lt;a id=&quot;m22&quot;&gt;&lt;/a&gt;</p>
+<h3 id="m22">22. Offrir un portefeuille à un client ou un ami</h3>
+<p><strong>À quoi ça sert.</strong> Ouvrir à quelqu'un un compte dans votre monnaie, comme une carte de fidélité, mais <strong>tenue par vous</strong> et gratuite pour lui. Il garde sa station, ses fichiers et ses amis.
+<strong>Pour qui.</strong> Le Capitaine d'une station qui tient une UPlanet Ẑen (<a href="#m21">21</a>).
+<strong>Il faut.</strong> Rien d'autre.</p>
+<ol>
+<li>
+<p>Ouvrez <strong>Ma station › Membres</strong>, puis <strong>Offrir un portefeuille à un ami</strong>. Choisissez l'<strong>UPlanet (1)</strong>, écrivez un mot si vous voulez (2), puis touchez <strong>Créer l'offre (3)</strong>.</p>
+<figure><img src="img/pas/pas-offrir-portefeuille-1.webp" alt="Créer l'offre d'un portefeuille" loading="lazy" decoding="async"><figcaption>Créer l'offre d'un portefeuille</figcaption></figure>
+</li>
+<li>
+<p>Donnez l'offre de la façon qui convient : faites <strong>scanner le QR (1)</strong>, <strong>copiez le lien (2)</strong>, ou envoyez-la <strong>par message</strong> à quelqu'un de votre constellation, en tapant son nom (3).</p>
+<figure><img src="img/pas/pas-offrir-portefeuille-2.webp" alt="Le QR, le lien, ou un message" loading="lazy" decoding="async"><figcaption>Le QR, le lien, ou un message</figcaption></figure>
+</li>
+</ol>
+<p><strong>Ce que vous devez voir.</strong> L'offre est à usage unique et valable 30 jours. Une fois acceptée, le nouveau compte apparaît dans <strong>Membres</strong>.
+<strong>Si ça ne marche pas.</strong> <em>« Personne de ce nom dans la constellation ».</em> La personne n'est pas encore dans la constellation : donnez-lui plutôt le lien ou le QR. <strong>Retirer</strong> annule une offre encore en attente.</p>
+<p>&lt;a id=&quot;m23&quot;&gt;&lt;/a&gt;</p>
+<h3 id="m23">23. Accepter un portefeuille offert</h3>
+<p><strong>À quoi ça sert.</strong> Ajouter la monnaie d'un commerçant ou d'une association à votre porte-monnaie, sans créer de nouveau compte à retenir.
+<strong>Pour qui.</strong> Un membre qui a reçu une offre : QR, lien, ou bouton <strong>Ouvrir ce portefeuille</strong> dans un message.
+<strong>Il faut.</strong> Votre compte (MULTIPASS), sur n'importe quelle station.</p>
+<ol>
+<li>
+<p>Ouvrez le lien (ou scannez le QR dans <strong>Mes Ẑen › Payer</strong>). La page dit <strong>qui vous offre quoi</strong>. Touchez <strong>Mon compte est sur cette station (1)</strong>, ou <strong>Mon compte est sur une autre station</strong> et donnez son adresse.</p>
+<figure><img src="img/pas/pas-accepter-portefeuille-1.webp" alt="La page du lien : qui offre, et depuis où l'accepter" loading="lazy" decoding="async"><figcaption>La page du lien : qui offre, et depuis où l'accepter</figcaption></figure>
+</li>
+<li>
+<p>Votre station vous dit <strong>quelle adresse sera donnée (1)</strong> : celle de votre MULTIPASS, que l'UPlanet connaîtra donc. Si c'est d'accord, touchez <strong>Ouvrir ce portefeuille (2)</strong>. Les codes de ce compte s'affichent une fois : gardez-les.</p>
+<figure><img src="img/pas/pas-accepter-portefeuille-2.webp" alt="Avant l'accord, l'adresse qui sera donnée" loading="lazy" decoding="async"><figcaption>Avant l'accord, l'adresse qui sera donnée</figcaption></figure>
+</li>
+<li>
+<p>Le portefeuille apparaît dans <strong>Moi › Mes Ẑen › Mes portefeuilles (1)</strong>, avec son solde lu sur la blockchain Ğ1.</p>
+<figure><img src="img/pas/pas-accepter-portefeuille-3.webp" alt="Mes portefeuilles : solde, monnaie, station" loading="lazy" decoding="async"><figcaption>Mes portefeuilles : solde, monnaie, station</figcaption></figure>
+</li>
+</ol>
+<p><strong>Ce que vous devez voir.</strong> Le solde, la monnaie (« 12.50 Â Âstro ») et la station qui tient le compte.
+<strong>Si ça ne marche pas.</strong> <em>« Cette offre ne sert plus ».</em> Elle a déjà été utilisée, ou elle a expiré : demandez-en une autre. <strong>Retirer de ma liste</strong> n'efface pas le compte : il reste sur la station qui l'a ouvert. Pour dépenser, utilisez cette station, ou un Ğ1Billet.</p>
+<p>&lt;a id=&quot;m24&quot;&gt;&lt;/a&gt;</p>
+<h3 id="m24">24. Imprimer des Ğ1Billets dans la monnaie de son choix</h3>
+<p><strong>À quoi ça sert.</strong> Donner de la valeur <strong>de la main à la main</strong>, comme des espèces : des bons, une prime, un cadeau. Celui qui reçoit le billet n'a besoin ni de compte ni d'application. Un virement est traçable sur la blockchain ; le billet garde un <strong>anonymat relatif</strong>.
+<strong>Pour qui.</strong> Le Capitaine, ou un membre qu'il a autorisé (case <strong>Ğ1Billets</strong> dans <em>Membres</em>).
+<strong>Il faut.</strong> Des Ẑen sur le portefeuille de l'UPlanet choisie, et une imprimante.</p>
+<ol>
+<li>
+<p>Ouvrez <strong>Moi › Mes Ẑen › Mes Ğ1Billets</strong>. Choisissez l'<strong>UPlanet (1)</strong> : celle de la station, ou une autre dont vous tenez la barre. La valeur se donne dans <strong>son</strong> sigle (2). Réglez le nombre de billets et la durée, puis touchez <strong>Créer la planche (3)</strong>.</p>
+<figure><img src="img/pas/pas-imprimer-billets-1.webp" alt="Nouvelle planche : UPlanet, valeur, création" loading="lazy" decoding="async"><figcaption>Nouvelle planche : UPlanet, valeur, création</figcaption></figure>
+</li>
+<li>
+<p><strong>Imprimez la planche (1)</strong> tout de suite : les QR ne s'affichent qu'une fois. Puis <strong>financez</strong> chaque billet, ou <strong>Tout financer (2)</strong> : un billet non financé ne vaut rien.</p>
+<figure><img src="img/pas/pas-imprimer-billets-2.webp" alt="Planche créée : imprimer, puis financer" loading="lazy" decoding="async"><figcaption>Planche créée : imprimer, puis financer</figcaption></figure>
+</li>
+</ol>
+<p><strong>Ce que vous devez voir.</strong> Chaque billet porte sa valeur et sa monnaie (« 20 Âstro ») ; <strong>Mes billets créés</strong> les suit jusqu'à leur encaissement.
+<strong>Si ça ne marche pas.</strong> <em>Une UPlanet est grisée dans la liste ?</em> Vous n'en tenez pas encore la barre (<a href="#m21">21</a>). <em>Le financement échoue ?</em> Approvisionnez d'abord le portefeuille de cette UPlanet. Avec une date de fin et le retour automatique, la valeur d'un billet non encaissé revient sur votre portefeuille.</p>
+<p>&lt;a id=&quot;m25&quot;&gt;&lt;/a&gt;</p>
+<h3 id="m25">25. Encaisser un Ğ1Billet</h3>
+<p><strong>À quoi ça sert.</strong> Transformer un billet papier en Ẑen sur un compte, le sien ou celui de quelqu'un d'autre.
+<strong>Pour qui.</strong> Tout le monde, <strong>sans compte</strong> : la page est publique.
+<strong>Il faut.</strong> Le billet et un téléphone. Sans caméra, le texte imprimé sous le QR suffit.</p>
+<ol>
+<li>
+<p>Scannez le QR « vérifier » du billet : il ouvre la page <strong>Encaisser un Ğ1Billet</strong> de la station qui l'a émis. Ou ouvrez <code>/scan</code> sur n'importe quelle station.</p>
+</li>
+<li>
+<p>Touchez <strong>Ouvrir la caméra (1)</strong> et visez les deux QR du billet, l'un après l'autre (celui « sous le pli » compris). Sans caméra : <strong>Saisir le texte à la main (2)</strong>.</p>
+<figure><img src="img/pas/pas-encaisser-billet-1.webp" alt="Encaisser : scanner, ou saisir le texte" loading="lazy" decoding="async"><figcaption>Encaisser : scanner, ou saisir le texte</figcaption></figure>
+</li>
+<li>
+<p>Dites <strong>où envoyer la valeur</strong> : votre compte (après connexion) ou n'importe quelle adresse Ğ1. Puis confirmez.</p>
+</li>
+</ol>
+<p><strong>Ce que vous devez voir.</strong> L'écran confirme l'encaissement et le montant arrivé ; le billet ne vaut plus rien ensuite.
+<strong>Si ça ne marche pas.</strong> <em>« Ce billet a déjà été encaissé ».</em> Quelqu'un l'a encaissé avant vous ; un billet jamais financé est vide, lui aussi : voyez avec la personne qui vous l'a donné. <em>Un billet d'une UPlanet sans adresse publique</em> s'encaisse par l'adresse d'ORIGIN de la même station : le QR y mène tout seul.</p>
+<p>&lt;a id=&quot;m26&quot;&gt;&lt;/a&gt;</p>
+<h3 id="m26">26. Faire régler l'espace d'un membre par son compte Ẑen</h3>
+<p><strong>À quoi ça sert.</strong> Le membre garde ses fichiers sur ORIGIN, mais sa participation hebdomadaire est prélevée sur <strong>son compte dans une UPlanet Ẑen</strong> de la station (« Réglé en Âstro »).
+<strong>Pour qui.</strong> Le Capitaine.
+<strong>Il faut.</strong> Une UPlanet Ẑen servie par la station (<a href="#m21">21</a>). Le compte payeur appartient à la même personne : la station le crée avec <strong>la même adresse</strong> si besoin.</p>
+<ol>
+<li>
+<p>Ouvrez <strong>Ma station › Membres</strong> et trouvez la ligne du membre. Sous <strong>Hébergement</strong>, choisissez <strong>Réglé en … (1)</strong> à la place de <strong>Réglé ici</strong>.</p>
+<figure><img src="img/pas/pas-payeur-1.webp" alt="Le payeur, dans la ligne du membre" loading="lazy" decoding="async"><figcaption>Le payeur, dans la ligne du membre</figcaption></figure>
+</li>
+<li>
+<p>Si le compte n'existait pas, ses codes s'affichent <strong>une seule fois</strong> : transmettez-les au membre.</p>
+</li>
+</ol>
+<p><strong>Ce que vous devez voir.</strong> La ligne dit qui prélève et combien (« Prélevé en Âstro · astroport.one : 1 Â / semaine »). Le membre le voit aussi dans <strong>Mon espace</strong>. Un retard de paiement ne coupe rien.
+<strong>Si ça ne marche pas.</strong> <em>« … n'a pas la même adresse : lien refusé ».</em> Le compte payeur doit être celui de la même personne, avec la même adresse. Pour revenir en arrière, choisissez <strong>Réglé ici</strong>.</p>
 <hr />
 <p><em>Ces modes d'emploi sont tenus avec l'interface : leurs captures sont produites par <code>docs/pas/capture.py</code> sur la station simulée des tests, et <code>astroportd setup</code> ne ment pas sur ce qu'il vérifie. Si un bouton a changé de nom, le mode d'emploi est en retard : signalez-le.</em></p>
 

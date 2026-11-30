@@ -34,7 +34,9 @@ pub struct RateLimiter {
 }
 
 /// La source d'une adresse : l'IPv4 elle-même (y compris sous forme `::ffff:a.b.c.d`), ou le /64 d'une IPv6.
-fn source(ip: IpAddr) -> IpAddr {
+/// À utiliser comme clé de toute limite par adresse : un abonné IPv6 change les 64 bits bas à volonté.
+#[must_use]
+pub fn source(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V4(_) => ip,
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {

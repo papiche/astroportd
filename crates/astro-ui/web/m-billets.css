@@ -4,7 +4,7 @@
 .bs-fund { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: .4rem 0; }
 .bs-list { width: 100%; border-collapse: collapse; }
 .bs-list th, .bs-list td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--panel2); }
-.bs-sheet { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6mm; margin: 1rem 0; }
+.bs-sheet { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6mm; margin: 1rem 0; }
 .bs-bill { display: grid; grid-template-columns: 26mm 1fr; border: 1px dashed #666; border-radius: 3mm; background: #fff; color: #000; min-height: 60mm; break-inside: avoid; }
 .bs-strip { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2mm; border-right: 1px dashed #666; padding: 2mm; font: 600 7pt sans-serif; text-align: center; }
 .bs-main { padding: 3mm; display: grid; gap: 1.5mm; align-content: space-between; }
@@ -15,7 +15,7 @@
 .bs-qr { width: 20mm; height: 20mm; display: block; }
 .bs-qr.big { width: 28mm; height: 28mm; }
 .bs-foot { font: 7pt monospace; }
-@media (max-width: 40rem) { .bs-form { grid-template-columns: 1fr; } .bs-sheet { grid-template-columns: 1fr; } }
+@media (max-width: 40rem) { .bs-form { grid-template-columns: 1fr; } .bs-sheet { grid-template-columns: minmax(0, 1fr); } .bs-bill { grid-template-columns: 20mm minmax(0, 1fr); } .bs-qrs, .bs-head { flex-wrap: wrap; } }
 @media print {
   @page { size: A4 landscape; margin: 8mm; }
   body > header, body > nav, #toasts, .skip, .bs-warn, .bs-form, h2, section.card:not(.bs-keep) { display: none !important; }

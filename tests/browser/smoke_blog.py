@@ -63,13 +63,14 @@ with sync_playwright() as pw:
         head = p.inner_text('.ab-head')
         check(all(x in head for x in ['Écrire', 'Appeler', 'Payer', 'Ses articles']), f'{name} : la fiche mène à tout ce qu’on fait avec la personne')
         p.wait_for_selector('.ab-circle select'); check(p.locator('.ab-circle select').count() == 1, f'{name} : son cercle se règle depuis la fiche')
-        # Bêta : la carte de l'accueil, « Annuler » ferme même vide, un retour part avec les bons champs.
+        # Bêta : la carte de l'accueil, « Annuler » ferme même vide, un retour part avec les bons champs. Le titre de la carte est un
+        # bouton de repli (m-fold.js) : on vise les boutons d'action.
         p.goto(f'http://127.0.0.1:{port}/#/'); p.wait_for_selector('.bt-card button')
         check('Astroport est en bêta' in p.inner_text('.bt-card'), f'{name} : la bêta est annoncée')
-        p.click('.bt-card button >> nth=0'); p.wait_for_selector('dialog.bt-dialog[open]')
+        p.click('.bt-card .bt-acts button >> nth=0'); p.wait_for_selector('dialog.bt-dialog[open]')
         p.click('dialog.bt-dialog button:text-is("Annuler")'); p.wait_for_timeout(200)
         check(p.locator('dialog.bt-dialog').count() == 0, f'{name} : « Annuler » ferme le formulaire vide')
-        p.click('.bt-card button >> nth=0'); p.fill('dialog.bt-dialog input:not([type])', 'Photo à l’envers'); p.fill('dialog.bt-dialog textarea', 'Après le déménagement, une photo est tournée.')
+        p.click('.bt-card .bt-acts button >> nth=0'); p.fill('dialog.bt-dialog input:not([type])', 'Photo à l’envers'); p.fill('dialog.bt-dialog textarea', 'Après le déménagement, une photo est tournée.')
         p.click('dialog.bt-dialog button:text-is("Envoyer")'); p.wait_for_timeout(400)
         fb = [x for u, x in STATE['posts'] if u == '/api/v1/feedback']
         check(fb and fb[-1]['source'] == 'astroportd' and fb[-1]['category'] == 'bug' and fb[-1]['share_identity'] is False, f'{name} : retour envoyé : {fb[-1:]}')

@@ -40,7 +40,7 @@ impl Limiter {
                 self.seen.clear();
             }
         }
-        let e = self.seen.entry(ip).or_insert((now, 0));
+        let e = self.seen.entry(astro_relay::limits::source(ip)).or_insert((now, 0));
         if now.saturating_sub(e.0) >= 60 {
             *e = (now, 0);
         }

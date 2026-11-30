@@ -119,7 +119,7 @@ curl -fsSL https://raw.githubusercontent.com/papiche/astroportd/main/install.sh 
 >
 > - **Options** : `--version v1.6.0`, `--static` (binaire statique, x86_64 et aarch64 : l'installeur le choisit seul si la glibc est plus ancienne que la 2.35, et passe de lui-même au statique si le binaire standard ne démarre pas), `--prefix DIR`, `--no-init`, `--yes`, `--dry-run` (montre ce qui serait fait), `--no-face`. Les réponses de `init` peuvent être données d'avance : `--mode origin|zen`, `--email`, `--domain`, `--lat`/`--lon` (ou `--locate`).
 > - **Outils du système** : `install.sh` n'utilise jamais `sudo`. S'il manque quelque chose, il le dit et propose de lancer **`install_sudo.sh`**, qui demande votre mot de passe et n'installe que ce qui manque : **ffmpeg** (images des vidéos pour la recherche, Médiathèque), **poppler** (lecture des PDF), **python3-pip** (ONNX Runtime), **git** (plugins), **kubo** pour ORIGIN (voir plus bas), et le **démarrage avec la machine** (`loginctl enable-linger` : sans lui, la station s'arrête quand vous fermez votre session). Un kubo déjà installé, par Astroport.ONE par exemple, est gardé tel quel. Pour le relancer seul : `curl -fsSL https://raw.githubusercontent.com/papiche/astroportd/main/install_sudo.sh -o install_sudo.sh && sudo bash install_sudo.sh --user $USER` (`--dry-run` montre ce qu'il ferait).
-> - **ORIGIN et IPFS : le disque d'abord, Kubo en miroir.** Vos fichiers vivent **sur le disque de la station**, toujours, qui reste leur vérité. Une station ORIGIN les **publie aussi** par Kubo (`--kubo http://127.0.0.1:5001`, mis par `init`) sur le **réseau IPFS des stations ORIGIN**, pour qu'elles se les échangent. Ce n'est pas l'IPFS mondial : le Kubo d'ORIGIN porte la `swarm.key` à zéros et ne parle qu'aux nœuds qui ont la même (`install_sudo.sh` la pose sur un kubo neuf, avec les stations d'amorçage d'ORIGIN). Kubo garde seulement une **référence** au fichier du disque (*filestore*), sans en doubler la place. Kubo arrêté ou absent : rien ne devient illisible, seule la publication attend son retour. Une station ẐEN n'a jamais de Kubo.
+> - **ORIGIN et IPFS : le disque d'abord, Kubo en miroir.** Vos fichiers vivent **sur le disque de la station**, toujours, qui reste leur vérité. Une station ORIGIN **publie aussi** par Kubo (`--kubo http://127.0.0.1:5001`, mis par `init`) sur le **réseau IPFS des stations ORIGIN** ce qui est **public ou partagé** ; vos fichiers privés restent sur le disque (et, chiffrés, chez vos gardiens). Ce n'est pas l'IPFS mondial : le Kubo d'ORIGIN porte la `swarm.key` à zéros et ne parle qu'aux nœuds qui ont la même (`install_sudo.sh` la pose sur un kubo neuf, avec les stations d'amorçage d'ORIGIN). Kubo garde seulement une **référence** au fichier du disque (*filestore*), sans en doubler la place. Kubo arrêté ou absent : rien ne devient illisible, seule la publication attend son retour. Une station ẐEN n'a jamais de Kubo.
 > - **Plugins** : à la fin, l'installeur propose de les présenter (`install-plugins.sh` : `git clone` du dépôt `astroportd-plugins`, puis l'`install.sh` de chacun : films et musique, énergie, DNSLink). Pour y revenir : `curl -fsSL https://raw.githubusercontent.com/papiche/astroportd-plugins/main/install-plugins.sh | bash`.
 > - **Mise à jour** : `install.sh` montre l'installation en place (version, constellation, domaine, Capitaine, service), installe la nouvelle version, garde vos modèles et votre station, puis redémarre le service. Il ne relance pas `init`. `--force` réinstalle la même version.
 > - **Profil** : reconnaître les visages et comprendre le sens des textes *dans* astroportd (sans service externe) coûte de la mémoire, du disque et du processeur. Avant de télécharger les modèles, l'installeur examine l'architecture, le nombre de cœurs, la mémoire, la place libre, la **vitesse d'écriture du disque** (carte SD, disque mécanique, SSD, NVMe), la carte graphique et la présence d'Ollama, et vous montre ce qu'il a trouvé. Avec `--yes`, il applique la recommandation. Il vous prévient quand la machine est juste (disque très lent, carte SD, pas d'accélération int8) mais il obéit si vous insistez.
@@ -181,7 +181,7 @@ Une **constellation** est un groupe de stations qui se parlent. **Pas de `swarm.
 
 ![ORIGIN (réseau ouvert, bac à sable) et ẐEN (réseau privé, production).](img/origin-vs-zen.svg)
 
-> **Détails techniques.** ORIGIN : bac à sable ouvert à tous, sans clé secrète (1 Ẑen = 0,1 Ğ1, un jeu). ẐEN : réseau privé de production, avec la clé du réseau, la `swarm.key` (1 Ẑen = 1 € dans la coopérative UPlanet ẐEN). La clé du réseau sert aussi de « nom » à la constellation (`UPLANETNAME`), dont dépend la dérivation des clés des nouveaux MULTIPASS.
+> **Détails techniques.** ORIGIN : bac à sable ouvert à tous, sans clé secrète (1 Ẑen = 0,1 Ğ1, un jeu). ẐEN : réseau privé de production, avec la clé du réseau, la `swarm.key` (1 Ẑ = 0,1 Ğ1 aussi : le taux est le même dans toutes les UPlanet). La clé du réseau sert aussi de « nom » à la constellation (`UPLANETNAME`), dont dépend la dérivation des clés des nouveaux MULTIPASS.
 
 ### 🖥️ Terminal (CLI)
 
@@ -226,7 +226,7 @@ astroportd init --mode zen --swarm-key ./swarm.key
 
 > ⚠️ **Attention.** Sauvegardez `swarm.key` : la perdre, ou en changer, change le nom de la constellation (`UPLANETNAME`) et donc la dérivation des clés des futurs MULTIPASS. Ne la publiez jamais.
 
-> **À savoir.** Fonder sa constellation crée un **réseau privé** dont vous fixez les règles. La valeur « 1 Ẑen = 1 € » est celle de la coopérative UPlanet ẐEN ; elle ne s'applique pas toute seule à une constellation que vous créez.
+> **À savoir.** Fonder sa constellation crée un **réseau privé** dont vous fixez les règles. Le taux, lui, ne change pas : 1 Ẑ = 0,1 Ğ1 dans toutes les UPlanet ; votre charte peut donner au jeton une valeur d'usage (« 1 café »). Seules ORIGIN et l'UPlanet Â hébergent les fichiers des membres : une constellation que vous créez est une caisse. Elle tient des comptes et peut avoir son domaine d'accès.
 
 ### 🌐 Navigateur (Web)
 
@@ -1077,6 +1077,28 @@ Le Capitaine fixe, par MULTIPASS hébergé, un **quota** et un **prix hebdomadai
 >
 > Chaque virement est noté **avant** d'être signé ; une issue inconnue n'est jamais rejouée (alerte au Capitaine : vérifier le solde du compte concerné).
 
+### Faire régler l'hébergement par une UPlanet Ẑen
+
+Quand la station sert aussi une UPlanet Ẑen (`astroportd planes`, par exemple l'UPlanet **Â** de la coopérative), le Capitaine peut confier la facture d'un membre d'ORIGIN à **son compte dans cette UPlanet** : colonne *Hébergement* de *Ma station › Membres*, choix **Réglé en Âstro · …** (ou en créant le compte, à côté de l'adresse). **Rien ne déménage** : le uCloud, les amis, les partages et les accès WebDAV du membre restent dans ORIGIN ; seul le portefeuille qui paie change.
+
+- Si le membre n'a pas encore de compte dans l'UPlanet Ẑen, il est créé avec **la même adresse** ; ses codes s'affichent **une seule fois**, à lui remettre.
+- La première facture tombe là-bas à la date où la suivante serait tombée ici : jamais deux factures pour la même période, au plus quelques jours offerts au changement.
+- Le membre le voit dans *Moi › Compte › Mon espace* (« Votre espace est réglé par votre compte Âstro… »), avec un retard éventuel, qui ne coupe jamais rien.
+- **Réglé ici** remet la facture dans ORIGIN, au même rythme.
+
+> **Détails techniques.** ORIGIN note seulement le lien `kv('hosting_payer', <hex>) = "<plan>:<hex du payeur>"` et cesse de prélever ce compte. Le plan Ẑen lit ce lien **en lecture seule** et prélève avec **sa** clé, vers **son** compte technique : le loyer entre dans **sa** clôture 3×1/3, et l'argent d'une UPlanet ne quitte jamais son plan. Il ne prélève que si les deux comptes ont **le même email** (une base voisine altérée ne peut pas faire payer quelqu'un d'autre). ORIGIN n'est jamais payeur. Le compte payeur est créé par le registre de son propre plan (guichet en mémoire, `src/hosting_payer.rs`), par le Capitaine de ce plan seulement, et seulement si les plans tournent dans le même processus. Un compte sociétaire (`cooperative_member`) ne paie rien, pas plus pour son espace voisin que pour le sien.
+
+### Offrir un portefeuille à un ami
+
+Une station qui sert une UPlanet Ẑen (les bons d'un commerçant, la monnaie d'usage d'une association) peut **offrir un portefeuille** à quelqu'un dont le MULTIPASS vit ailleurs, sur ORIGIN, ici ou sur une autre station. Il garde sa station, ses fichiers et ses amis : le portefeuille s'ajoute à *Moi › Mes Ẑen*, avec son solde.
+
+1. *Ma station › Membres › 👛 Offrir un portefeuille à un ami* : choisir l'UPlanet, écrire un mot si l'on veut, **Créer l'offre**. On obtient un **QR** et un **lien** (`https://<station>/wallet/<jeton>`), à usage unique, valables 30 jours.
+2. Le donner : le faire **scanner** (dans *Payer*, chez lui), le **copier**, le **partager**, ou l'**envoyer par message** à quelqu'un trouvé dans la constellation (proches, amis d'amis, autres stations). Dans la discussion, le lien devient un bouton **Ouvrir ce portefeuille**.
+3. L'ami accepte **depuis sa propre station**, connecté. L'écran lui dit d'abord que son adresse sera donnée à la station qui offre. Le portefeuille est ouvert avec **l'adresse de son MULTIPASS**, et ses codes s'affichent **une seule fois**.
+4. *Offrir un portefeuille à un ami* liste les offres en cours (on peut les **retirer**) et les portefeuilles ouverts.
+
+> **Détails techniques.** La station de l'ami signe l'acceptation (NIP-98) avec la clé de l'ami, qui ne la quitte jamais, et transmet l'email de son MULTIPASS. La station qui offre crée le compte dans le plan Ẑen par le registre de ce plan (`Guichet::open_wallet`) : hébergement à 0, preuve d'usage notée, donc la **primale de 1 Ğ1** part et marque le portefeuille comme émis par cette UPlanet. L'email étant déclaré, il est refusé (409) s'il a déjà un compte sur cette station sous une autre clé que celle qui signe. La même personne (même clé) qui revient retrouve son portefeuille, sans nouveau compte. Le jeton est pris avant la création et rendu si elle échoue. Côté ami, la liste de ses portefeuilles est **un événement kind 30078 (`d = uplanet/wallets`) chiffré pour lui seul**, comme ses cercles : ni les relais ni les autres stations ne savent ce qu'il détient, et elle revient avec son compte s'il doit le rétablir sur une autre station. Le solde se lit sur la chaîne, publique. Routes : `/api/v1/station/wallet-offers` (Capitaine), `/api/v1/wallet-offer/<jeton>` (aperçu public, acceptation signée), `/api/v1/me/wallets` (membre) ; code : `src/wallet_offer.rs`.
+
 <a id="etape-8c"></a>
 
 ## Ma UPlanet : nom, charte et comptes visibles de tous
@@ -1252,6 +1274,10 @@ Le **Capitaine** autorise un MULTIPASS avec la case « Peut créer des Ğ1Billet
 2. **Créer la planche**, puis imprimez-la tout de suite (`Imprimer la planche`) : les parts ne s'affichent **qu'une seule fois**.
 3. **Financer** chaque billet (ou « Tout financer ») depuis votre portefeuille.
 4. **Plier selon le pointillé**.
+
+**Dans chaque devise de la station.** Si la station sert d'autres UPlanet dont vous tenez la barre (voir *Prendre la barre d'une UPlanet ajoutée*), *Mes Ğ1Billets* commence par le choix de l'**UPlanet** : la planche part dans cette devise, chaque billet l'affiche (« 20 Âstro »), et il se finance depuis **votre portefeuille de cette UPlanet**. « Mes billets créés » suit le même choix.
+
+> **Détails techniques.** Le choix ajoute `plane` aux appels `/api/v1/billet/issue|fund|delete` et `?plane=` à `/api/v1/billet/issued`. ORIGIN transmet au guichet du plan, **au nom du compte du Capitaine là-bas** (même adresse, sinon 403 ; pas de Capitaine : 409) : le témoin est signé par la coopérative de ce plan, l'argent part de son portefeuille, rien n'est écrit dans ORIGIN. Un membre n'émet pas dans une autre UPlanet (403). Si ce plan n'a pas d'adresse publique, le QR « vérifier » mène à la page `/scan?g1pub=…&plane=<nom>` d'ORIGIN, qui transmet les lectures et l'encaissement au guichet du plan.
 
 > **À savoir.** Pas de verso personnalisé comme dans UPassport. Avec le retour automatique, un billet expiré revient à l'émetteur à 20h12 : expiré à 9 h, il revient le soir même.
 
@@ -1525,12 +1551,12 @@ astroportd répond, sur **un seul hôte**, aux adresses qu'attendent les clients
 >
 > **CID.** Pour un contenu qui tient dans un seul bloc (jusqu'à 262 144 octets), le CID d'astroportd (CID v1, `raw`, sha2-256) est **identique** à celui de `ipfs add --cid-version=1 --raw-leaves` : un fichier ajouté plus tard dans Kubo garde la même adresse. Au-delà, Kubo nomme le fichier par la racine d'un arbre de blocs (`bafybei…`), qui n'est plus le CID `raw` : les deux ne sont pas interchangeables, et astroportd accepte les deux préfixes en lecture.
 >
-> **Miroir Kubo (ORIGIN).** Toute écriture va sur le disque, sous le CID `raw` du fichier entier : vérifiable par le contrôle de nuit, et échangeable par le maillage entre stations, quelle que soit sa taille. Toutes les 60 s (toutes les 5 s quand il reste du travail, 500 fichiers au plus par passage), le miroir :
-> 1. **rapatrie** sur le disque ce que la base référence mais qui ne vit que dans Kubo (fichiers rangés avant ce choix) : un CID `raw` est vérifié par son empreinte, une racine `bafybei…` en la faisant recalculer par Kubo sur ce qui a été reçu (`only-hash`, rien gardé) ; un contenu qui ne correspond pas est refusé ;
-> 2. **publie** le reste : par référence au fichier (`nocopy`, si `Experimental.FilestoreEnabled` ; `install_sudo.sh` l'active), sinon par copie. Le miroir relit un octet de chaque référence : si Kubo ne peut pas ouvrir le fichier (service `ipfs` sous un autre utilisateur), la référence est retirée, la publication continue par copie, et le Capitaine est prévenu ;
-> 3. **désépingle** ce que plus rien ne référence.
+> **Miroir Kubo (ORIGIN) : seulement le public et les partages.** Toute écriture va sur le disque, sous le CID `raw` du fichier entier : vérifiable par le contrôle de nuit, et échangeable par le maillage entre stations, quelle que soit sa taille. Kubo ne reçoit que ce qui a **quitté son propriétaire** : avatars et bandeaux (`public_blobs`), dossiers `/Public` et `/Partages`, fichiers envoyés à un proche ou partagés par lien (`ucloud_sharing`), partages FaceCloud, fichiers d'une invitation encore valable, avec leur miniature. Un fichier **privé** reste sur le disque ; sa copie de secours est la sauvegarde chez les amis (k-sur-n), qui passe par le maillage et jamais par Kubo. Toutes les 60 s (toutes les 5 s quand il reste du travail, 500 fichiers au plus par passage), le miroir :
+> 1. **publie** les fichiers publics ou partagés : par référence au fichier (`nocopy`, si `Experimental.FilestoreEnabled` ; `install_sudo.sh` l'active), sinon par copie. Le miroir relit un octet de chaque référence : si Kubo ne peut pas ouvrir le fichier (service `ipfs` sous un autre utilisateur), la référence est retirée, la publication continue par copie, et le Capitaine est prévenu. Un fichier qui ne vit que dans Kubo (rangé avant le disque) est d'abord **rapatrié** : un CID `raw` est vérifié par son empreinte, une racine `bafybei…` en la faisant recalculer par Kubo sur ce qui a été reçu (`only-hash`, rien gardé) ; un contenu qui ne correspond pas est refusé ;
+> 2. **retire** du réseau ce qui redevient privé (sorti de `/Public`, invitation révoquée…), après s'être assuré qu'il est sur le disque, et **désépingle** ce que plus rien ne référence ;
+> 3. **parcourt** peu à peu les fichiers privés (2 000 par passage, curseur `kv` `kubo_mirror_sweep`) : un ancien fichier privé qui ne vivait que dans Kubo revient sur le disque, puis quitte Kubo.
 >
-> L'état est dans la table `kubo_mirror` (état local : perdue, elle fait seulement republier). Kubo arrêté : le Capitaine est prévenu une fois, puis à son retour. Les anciens CID `Qm…` (CID v0) ne sont ni lus ni rapatriés. `pull-webdav` range les fichiers repris sur le disque, dans le dossier de blobs du plan (le bassin commun avec `planes`), et le miroir les publie ensuite.
+> L'état est dans la table `kubo_mirror` (état local : perdue, elle fait seulement republier). Kubo arrêté : le Capitaine est prévenu une fois, puis à son retour. Les anciens CID `Qm…` (CID v0) ne sont ni lus ni rapatriés. `pull-webdav` range les fichiers repris sur le disque, dans le dossier de blobs du plan (le bassin commun avec `planes`), et le miroir publie ensuite ceux qui sont publics ou partagés.
 
 ## Plusieurs astroportd sur une machine : un seul bassin de fichiers
 
@@ -1565,8 +1591,22 @@ Un **plan** est une UPlanet vue de cette machine : ORIGIN, ou une UPlanet privé
 ![Une machine, plusieurs UPlanet : chaque plan a sa swarm.key, sa base et ses comptes ; les fichiers chiffrés vont dans un bassin commun ; ORIGIN vers ẐEN permis, ẐEN vers ORIGIN refusé, ẐEN vers ẐEN avec --cross-swarm.](img/plans.svg)
 
 **Configurer, au choix :**
-- **En ligne de commande** : `astroportd plane-setup list` · `plane-setup add` (pose les questions : fonder une UPlanet neuve — la station crée sa `swarm.key` et vous la montre pour la donner aux autres stations — ou rejoindre avec la clé reçue) · `plane-setup add --name zen1 --found` · `plane-setup add --name zen2 --swarm-key reçue.key` · `plane-setup remove zen2`.
-- **Sur le web** : Ma station › Réseau › *Constellations* › *Ajouter une constellation* (Capitaine) : liste, état (servi / au prochain démarrage), ajout (fonder ou coller la `swarm.key` reçue) et retrait.
+- **En ligne de commande** : `astroportd plane-setup list` · `plane-setup add` (pose les questions : fonder une UPlanet neuve — la station crée sa `swarm.key` et vous la montre pour la donner aux autres stations — ou rejoindre avec la clé reçue) · `plane-setup add --name zen1 --found` · `plane-setup add --name zen2 --swarm-key reçue.key` · `plane-setup add --name zen3 --join '<jeton de parrainage>'` · `plane-setup remove zen2`.
+- **Sur le web** : Ma station › Réseau › *Constellations* › *Ajouter une constellation* (Capitaine) : liste, état (servi / au prochain démarrage), ajout (fonder, ou coller le **jeton de parrainage** ou la `swarm.key` reçus) et retrait.
+
+**Rejoindre une UPlanet ẐEN sans convertir sa station.** Une station ORIGIN garde ORIGIN, ses membres et leurs fichiers ; elle **ajoute** l'UPlanet ẐEN à côté :
+
+1. **Se dire candidate** : *Constellations › Rejoindre une UPlanet ẐEN*, cocher « Ma station est candidate », avec un mot (place libre, connexion…). Sa balise l'annonce aussitôt : dans l'**essaim** des autres stations (*Réseau*), sa carte porte « 🙋 Candidate ẐEN » et sa fiche donne son mot et **Écrire au Capitaine**.
+2. **Parrainer** (Capitaine d'une UPlanet ẐEN) : *Constellations*, bouton **Parrainer une station** sur la ligne du plan ẐEN. Le jeton est à usage unique, valable 24 h ; la `swarm.key` y voyage **chiffrée**. Il s'envoie par message (la discussion est chiffrée), avec l'empreinte de la clé à comparer ensuite. En ligne de commande : `astroportd parrainer --plane zen1`.
+3. **Rejoindre** (Capitaine candidat) : *Constellations › Ajouter une constellation › Rejoindre*, coller le jeton (ou `astroportd plane-setup add --name zen1 --join '<jeton>'`). Le plan est ajouté avec la clé reçue, la marraine comme station d'amorçage et son relai ; puis redémarrer la station.
+
+Un jeton d'ORIGIN (`parrainer` sans `--plane`) n'ouvre pas d'UPlanet ẐEN : il sert au premier contact d'une station neuve (`init --join`).
+
+**Prendre la barre d'une UPlanet ajoutée.** Une fois le plan servi (après le redémarrage), sa ligne de *Constellations* dit sa devise (« Â Âstro »…) et, dans la colonne **Capitaine**, propose **Prendre la barre** : le Capitaine de la station devient aussi celui de ce plan, avec **la même adresse**, sans code d'installation. Ses codes pour ce plan (identifiant, code PASS, jeton, clé de secours) s'affichent **une seule fois**, avec un lien vers l'interface du plan. Depuis ORIGIN, il émet ensuite les Ğ1Billets de ce plan (*Mes Ğ1Billets*, choix de l'UPlanet) et offre ses portefeuilles (*Membres*). La page `/welcome` du plan reste possible pour confier la barre à quelqu'un d'autre.
+
+**Un commerçant, une station.** Une seule station suffit pour avoir sa propre monnaie de fidélité, comme une carte de magasin : elle sert ORIGIN (le commun : fichiers, amis, partages) et une UPlanet Ẑen à soi (« Bons du marché »…). Le Capitaine y offre des **portefeuilles** à ses clients, qui gardent leur station, et y émet des **Ğ1Billets** dans cette devise. Cette UPlanet peut avoir son propre domaine d'accès, mais ce n'est pas obligatoire : sans lui, la boutique l'utilise **en maison** (réseau local), et les liens des portefeuilles offerts et le QR « vérifier » des billets passent par l'adresse d'ORIGIN. L'hébergement des fichiers des membres reste l'affaire d'ORIGIN et de l'UPlanet Â de la coopérative.
+
+> **Détails techniques.** `POST /api/v1/station/planes/captain {name}` (Capitaine) : le guichet du plan (`hosting_payer::Guichet`, même processus) crée le compte par **son** registre, dans **sa** base (`Registrar::register_captain`), seulement si le plan n'a pas de Capitaine ; l'adresse est celle du Capitaine qui demande. Plan inconnu ou pas encore servi : 404 ; déjà un Capitaine : 409.
 
 ![Ma station › Réseau › Constellations : une station qui sert ORIGIN et une UPlanet privée (zen1) dans un seul processus, et le formulaire pour en ajouter une.](img/ui-plans.png)
 

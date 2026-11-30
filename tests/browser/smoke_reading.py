@@ -90,10 +90,11 @@ with sync_playwright() as pw:
         card.locator('button', has_text='Reprendre l’analyse').click(); page.wait_for_timeout(300)
         READING.update(paused=False, pack=None)
 
-        # Le Capitaine a désactivé ce compte : le membre sait pourquoi et à qui s'adresser.
+        # Le Capitaine a désactivé ce compte : le membre sait pourquoi et à qui s'adresser. (Le titre de la carte est un bouton de repli,
+        # `.fold-t` de m-fold.js : seuls les boutons d'action comptent.)
         READING.update(state='blocked', blocked='member', progress=dict(read=12, by_friend=0, failed=0, waiting=0, more=False))
         page.reload(); page.wait_for_selector('#reading .pill')
-        check('Capitaine a désactivé' in card.inner_text() and 'Parlez-lui-en' in card.inner_text() and 'reste dans votre recherche' in card.inner_text() and card.locator('button').all_inner_texts() == ['Effacer ce qui a été calculé'], f'{tag} : compte désactivé, la raison et la suite ; seul l’effacement reste possible')
+        check('Capitaine a désactivé' in card.inner_text() and 'Parlez-lui-en' in card.inner_text() and 'reste dans votre recherche' in card.inner_text() and card.locator('button:not(.fold-t)').all_inner_texts() == ['Effacer ce qui a été calculé'], f'{tag} : compte désactivé, la raison et la suite ; seul l’effacement reste possible')
 
         # Capitaine : Membres.
         page.goto(f'http://127.0.0.1:{port}/#/members'); page.wait_for_selector('table.mb-list')

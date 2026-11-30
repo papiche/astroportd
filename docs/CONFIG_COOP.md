@@ -11,6 +11,8 @@ L'écran **Configuration coopérative** (`#/coop`, espace Capitaine) publie un s
 | `UPLANET_NAME` | Le nom affiché de votre UPlanet (48 caractères au plus), choisi en coopérative. |
 | `CHARTER_VERSION` | Un numéro (`1.0`, `1.1`…), à augmenter à chaque changement du texte. |
 | `CHARTER_TEXT` | Le texte que chaque Capitaine signe. **Vide** : la [charte type](CHARTE_UPLANET.md) est proposée. |
+| `UPLANET_LOGO` | Le logo de l'UPlanet : une petite image carrée PNG, WebP ou JPEG (18 Ko au plus), choisie comme un fichier. Elle s'affiche dans l'en-tête de l'application, à côté du nom, et dans la liste des Constellations. |
+| `UPLANET_SITE` | L'adresse du site de l'UPlanet (`https://…`, 200 caractères au plus), en lien dans la liste des Constellations. |
 
 Changer le texte demande une **nouvelle signature** à chaque Capitaine (la signature porte l'empreinte exacte du texte). Détails : guide, [Ma UPlanet](GUIDE.md#etape-8c).
 
@@ -21,10 +23,14 @@ Pour qu'on sache d'un coup d'œil **sur quelle UPlanet** on se trouve. Le nom de
 | Champ | Ce qu'il faut y mettre |
 |---|---|
 | `CURRENCY_NAME` | Le nom de l'unité de compte (16 caractères au plus, sans chiffre), par exemple `Sol` ou `Graine`. **Vide** : « Ẑen ». Il remplace « Ẑen » partout dans l'application. |
-| `CURRENCY_SYMBOL` | Son symbole (3 caractères au plus), par exemple `☉`. **Vide** : « Ẑ ». |
+| `CURRENCY_SYMBOL` | Son symbole (3 caractères au plus), par exemple `☉`. **Vide** : « Ẑ ». Le sigle **« Â » est réservé à l'UPlanet Âstro** (refusé ailleurs). |
 | `UI_STYLE` | Le style proposé par défaut aux membres : Aurore (vide) ou `sobre`. Chacun garde le choix de son appareil. |
 
-Le style **Kraft est réservé à ORIGIN**, le réseau public d'essai : ses membres le voient tout de suite. Sur ORIGIN, ces trois réglages sont **ignorés**, et la monnaie reste « Ẑen ». La configuration d'ORIGIN est signée par une clé que tout le monde peut calculer, donc n'importe qui pourrait la renommer. Seul l'affichage change : les montants, la règle 1 Ẑen = 1 € et la comptabilité restent les mêmes.
+Le style **Kraft est réservé à ORIGIN**, le réseau public d'essai : ses membres le voient tout de suite. Sur ORIGIN, ces trois réglages sont **ignorés**, et la monnaie reste « Ẑen ». La configuration d'ORIGIN est signée par une clé que tout le monde peut calculer, donc n'importe qui pourrait la renommer. Seul l'affichage change : les montants, le taux **1 Ẑ = 0,1 Ğ1** (le même dans toutes les UPlanet) et la comptabilité restent les mêmes.
+
+**Â et les caisses.** L'UPlanet **Â** (« Âstro », la coopérative) se reconnaît à l'empreinte de sa `swarm.key` : le SHA-256 de son secret (`UPLANETNAME`) vaut `b70bc59f…941636` (`coop_config::ASTRO_FINGERPRINT`). Elle s'appelle « Âstro », de sigle « Â », tant que sa configuration ne dit pas autre chose. Avec ORIGIN, c'est la seule UPlanet qui **héberge les fichiers de ses membres** (uCloud, stockage). Toute autre UPlanet Ẑen est une **caisse** (collectif, association, commerçant) : elle tient des comptes et peut avoir son **domaine d'accès** (Constellations › domaine), mais son uCloud est plafonné à 2 Mio par fichier et 64 Mio par compte, de quoi garder le carnet, l'agenda et les petits fichiers des services. Les fichiers des membres vivent sur ORIGIN.
+
+Sans domaine, ses liens publics (portefeuilles offerts, Ğ1Billets) passent par l'adresse d'ORIGIN (`/scan?plane=…`).
 
 ## Domaine de la coopérative (OVH) {#ovh}
 

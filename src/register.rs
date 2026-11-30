@@ -194,7 +194,7 @@ impl Registrar {
     }
 
     /// Capitaine hébergé ici : celui donné au démarrage, sinon celui de la base (créé pendant que la station tourne).
-    async fn current_captain(&self) -> Option<String> {
+    pub(crate) async fn current_captain(&self) -> Option<String> {
         if let Some(hex) = &self.captain_hex {
             return Some(hex.clone());
         }
@@ -391,7 +391,7 @@ impl Registrar {
             v.retain(|t| at.saturating_sub(*t) < 3_600);
             !v.is_empty()
         });
-        let hits = recent.entry(ip).or_default();
+        let hits = recent.entry(astro_relay::limits::source(ip)).or_default();
         if hits.len() >= self.limits.per_ip_per_hour {
             let oldest = hits.iter().min().copied().unwrap_or(at);
             return Err(RegisterError::RateLimited((3_600 - at.saturating_sub(oldest)).div_ceil(60).max(1)));

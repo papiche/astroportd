@@ -5,7 +5,6 @@ export default {
 "Nom (facultatif)": "Name (optional)",
 "Chercher dans mes favoris": "Search my bookmarks",
 "{0} favori(s)": "{0} bookmark(s)",
-"Lien copié": "Link copied",
 "Retirer ce favori ?": "Remove this bookmark?",
 "Aucun favori ne correspond.": "No bookmark matches.",
 "Aucun favori. Ajoutez un lien ci-dessus, ou depuis « Partager » de votre téléphone.": "No bookmarks. Add a link above, or from “Share” on your phone.",

@@ -14,6 +14,7 @@ grep -q "rejoindre la constellation du Capitaine" <<<"$out" || fail "--join abse
 grep -q "topologie : gite" <<<"$out" || fail "--topology absent de la simulation"
 grep -q "JETON-SECRET" <<<"$out" && fail "le jeton de parrainage ne doit jamais être affiché"
 
-for t in maison hotel; do run --topology "$t" | grep -q "topologie : $t" || fail "topologie $t"; done
+# Sortie capturée d'abord : `run … | grep -q` couperait install.sh (SIGPIPE) dès la ligne trouvée, et pipefail ferait échouer le test.
+for t in maison hotel; do grep -q "topologie : $t" <<<"$(run --topology "$t")" || fail "topologie $t"; done
 if run --topology airbnb >/dev/null; then fail "une topologie inconnue doit être refusée"; fi
 echo "install.sh --join : ok"

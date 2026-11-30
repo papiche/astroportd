@@ -361,7 +361,7 @@ fn station_planes(own_db: &std::path::Path) -> (String, Vec<astroportd::person_k
     let Ok(planes) = astroportd::plane::plan(&file, &home) else { return ("origin".into(), Vec::new()) };
     let same = |a: &std::path::Path, b: &std::path::Path| a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y);
     let name = planes.iter().find(|p| same(&p.db, own_db)).map_or_else(|| "origin".to_owned(), |p| p.name.clone());
-    let siblings = planes.iter().filter(|p| !same(&p.db, own_db)).map(|p| astroportd::person_keys::Sibling { name: p.name.clone(), db: p.db.clone(), game: Some(p.game.clone()) }).collect();
+    let siblings = planes.iter().filter(|p| !same(&p.db, own_db)).map(|p| astroportd::person_keys::Sibling { name: p.name.clone(), db: p.db.clone(), game: Some(p.game.clone()), origin: p.origin }).collect();
     (name, siblings)
 }
 
@@ -661,6 +661,12 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         p2p::offer_relay(&a, handle, &relay, &mut p2p_guards).await?;
     }
     let mut dav_config = DavConfig::new(station_secret);
+    // Seules ORIGIN et Â hébergent des fichiers : une autre UPlanet Ẑen est une caisse (collectif, commerçant). Elle peut avoir son domaine d'accès.
+    if !astroportd::coop_config::hosts_files(&uplanet_name) {
+        use astroportd::coop_config::{CASHBOX_MAX_FILE, CASHBOX_QUOTA};
+        (dav_config.max_file_multipass, dav_config.max_file_zencard, dav_config.quota_multipass, dav_config.quota_zencard) = (CASHBOX_MAX_FILE, CASHBOX_MAX_FILE, CASHBOX_QUOTA, CASHBOX_QUOTA);
+        println!("uCloud : UPlanet « caisse » (ni ORIGIN ni Â) : pas d'hébergement de fichiers ({} Mio par fichier, {} Mio par compte) ; les fichiers des membres vivent sur ORIGIN", CASHBOX_MAX_FILE >> 20, CASHBOX_QUOTA >> 20);
+    }
     // Un fichier qui ne se déchiffre plus pendant son envoi (blob altéré ou illisible) est dit au Capitaine, jamais tu.
     let read_bus = activity.clone();
     dav_config.on_read_failure = Some(Arc::new(move |f: &astro_dav::ReadFailure| {
@@ -714,6 +720,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     let cosurf_keys = keys.clone();
     let pull_keys = keys.clone();
     let invites_keys = keys.clone();
+    let wallet_keys = keys.clone();
     let inbox_keys = keys.clone();
     let backup_keys = keys.clone();
     let assist_keys = keys.clone();
@@ -1024,6 +1031,16 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
                 .with_publisher(publish, Some(activity.clone())),
         )
     };
+    // Guichet de ce plan : un plan voisin du même processus peut y faire créer un compte payeur, par ce registre-ci.
+    // Une seule fonction d'appel des billets, partagée par l'interface de ce plan et par son guichet (émission depuis ORIGIN,
+    // encaissement par la page /scan d'un plan voisin).
+    let billet_fn: Option<astroportd::ui_backend::BilletFn> = billets.clone().map(|b| -> astroportd::ui_backend::BilletFn {
+        Arc::new(move |ip, op, body| {
+            let b = b.clone();
+            Box::pin(async move { b.handle(ip, op, &body).await })
+        })
+    });
+    astroportd::hosting_payer::open_guichet(&station_planes(&a.db).0, Arc::new(astroportd::hosting_payer::Guichet::new(registrar.clone(), db.clone()).with_billets(billet_fn.clone())));
     // Station sans Capitaine : un code d'installation, écrit dans le journal seulement, ouvre la page /welcome.
     let setup_code = if registrar.awaiting_captain().await {
         let url = public_domain(&a).map_or_else(|| format!("http://{}", a.http_listen.unwrap_or_else(astroportd::station_domain::local_listen)), |d| format!("https://{d}"));
@@ -1288,7 +1305,9 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         }
         Err(e) => eprintln!("contrôle local indisponible : {e}"),
     }
-    let mut ui = StationUi::new(services.clone(), dav.clone(), memory, ollama, true).with_setup(setup_code).with_conf_path(conf_path.clone()).with_blobs_dir(a.blobs.clone()).with_ice(stun_port, turn.map(|t| t.0), a.ice_servers.clone()).with_presence(presence).with_chat(chat).with_people(people.clone()).with_agents(agents).with_cosurf(cosurf).with_ai(member_ai).with_reading(reading.clone()).with_seer(index_local.clone()).with_pull(pull).with_organize(organize).with_registrar(registrar.clone()).with_stations(stations.clone()).with_invites(invites).with_welcome(welcome).with_contacts(links.clone()).with_account(account_svc).with_book(address_book)
+    // Portefeuilles offerts par les UPlanet Ẑen de la station, et portefeuilles des membres ouverts sur d'autres stations.
+    let wallet_offers = Arc::new(astroportd::wallet_offer::WalletOffers::new(db.clone(), station_planes(&a.db).1, wallet_keys, dav.config.public_base_url.clone()).with_publisher(publish_fn(&event_publisher)));
+    let mut ui = StationUi::new(services.clone(), dav.clone(), memory, ollama, true).with_setup(setup_code).with_conf_path(conf_path.clone()).with_blobs_dir(a.blobs.clone()).with_ice(stun_port, turn.map(|t| t.0), a.ice_servers.clone()).with_presence(presence).with_chat(chat).with_people(people.clone()).with_agents(agents).with_cosurf(cosurf).with_ai(member_ai).with_reading(reading.clone()).with_seer(index_local.clone()).with_pull(pull).with_organize(organize).with_registrar(registrar.clone()).with_stations(stations.clone()).with_invites(invites).with_wallet_offers(wallet_offers).with_beacon_nudge(beacon_nudge.clone()).with_welcome(welcome).with_contacts(links.clone()).with_account(account_svc).with_book(address_book)
         .with_admin(admin_fn.clone());
     ui = ui.with_feedback(Arc::new(astroportd::feedback::Feedback::new(db.clone(), uplanet_name.to_string(), activity.clone()))).with_oc(Arc::new(astroportd::oc_member::OcMember::new(db.clone(), uplanet_name.to_string())));
     if let Some(f) = thumbs_fn {
@@ -1304,11 +1323,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
             Box::pin(async move { isl.handle(op, &hex, &body).await })
         }));
     }
-    if let Some(b) = billets {
-        ui = ui.with_billet(Arc::new(move |ip, op, body| {
-            let b = b.clone();
-            Box::pin(async move { b.handle(ip, op, &body).await })
-        }));
+    if let Some(f) = billet_fn {
+        ui = ui.with_billet(f);
     }
     // Versement de Ẑen par le Capitaine (circuit du `UPLANET.official.sh -l`) : il lui faut la chaîne et les comptes hébergés.
     if let (Some(chain), Some(dir)) = (zen_credit_chain, &station.nostr_dir) {

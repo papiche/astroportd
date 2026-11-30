@@ -51,6 +51,24 @@ pub trait StationApi: Auth {
     fn planes(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("configuration des plans non disponible sur cette station")) }
     }
+    /// Prépare un jeton de parrainage (usage unique) qui fait rejoindre l'UPlanet Ẑen du plan `name` à une autre station :
+    /// sa `swarm.key` y voyage chiffrée (Capitaine).
+    fn plane_sponsor(&self, _who: &Principal, _name: String, _hours: u32) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("parrainage non disponible sur cette station")) }
+    }
+    /// Le Capitaine de cette station devient aussi celui du plan `name`, qui n'en a pas encore : son compte y est créé avec
+    /// la même adresse, et ses codes rendus une seule fois (Capitaine).
+    fn plane_captain(&self, _who: &Principal, _name: String, _lang: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("Capitaine des plans non disponible sur cette station")) }
+    }
+    /// Candidature de la station pour rejoindre une UPlanet Ẑen : `{ on, note }` (Capitaine).
+    fn candidate(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("candidature non disponible sur cette station")) }
+    }
+    /// Pose ou retire la candidature ; elle part dans la balise publique de la station (Capitaine).
+    fn candidate_set(&self, _who: &Principal, _on: bool, _note: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("candidature non disponible sur cette station")) }
+    }
     /// Ajoute un plan : fonde une UPlanet (`swarm_key` absent) ou rejoint celle de la `swarm.key` donnée (Capitaine).
     fn plane_add(&self, _who: &Principal, _name: String, _swarm_key: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("configuration des plans non disponible sur cette station")) }
@@ -104,6 +122,52 @@ pub(super) fn routes<B: StationApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/station/planes/https", post(planes_https::<B>))
         .route("/api/v1/station/planes/service", post(plane_service::<B>))
         .route("/api/v1/station/planes/origin", post(plane_origin::<B>))
+        .route("/api/v1/station/planes/sponsor", post(plane_sponsor::<B>))
+        .route("/api/v1/station/planes/captain", post(plane_captain::<B>))
+        .route("/api/v1/station/candidate", get(candidate::<B>).post(candidate_set::<B>))
+}
+
+#[derive(Deserialize)]
+struct SponsorBody {
+    name: String,
+    #[serde(default)]
+    hours: Option<u32>,
+}
+
+async fn plane_sponsor<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Json(body): Json<SponsorBody>) -> Response {
+    // Le jeton ouvre une UPlanet : il n'est jamais mis en cache.
+    let mut r = reply(st.backend.plane_sponsor(&p, body.name, body.hours.unwrap_or(24).clamp(1, 24 * 7)).await);
+    r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    r
+}
+
+#[derive(Deserialize)]
+struct PlaneCaptainBody {
+    name: String,
+    #[serde(default)]
+    lang: Option<String>,
+}
+
+async fn plane_captain<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Json(body): Json<PlaneCaptainBody>) -> Response {
+    // Les codes du compte ne sont rendus qu'ici : jamais mis en cache.
+    let mut r = reply(st.backend.plane_captain(&p, body.name, body.lang.unwrap_or_else(|| "fr".into())).await);
+    r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    r
+}
+
+async fn candidate<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain) -> Response {
+    reply(st.backend.candidate(&p).await)
+}
+
+#[derive(Deserialize)]
+struct CandidateBody {
+    on: bool,
+    #[serde(default)]
+    note: String,
+}
+
+async fn candidate_set<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Json(body): Json<CandidateBody>) -> Response {
+    reply(st.backend.candidate_set(&p, body.on, body.note).await)
 }
 
 async fn dashboard<B: StationApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {

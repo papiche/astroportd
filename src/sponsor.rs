@@ -120,6 +120,46 @@ pub fn open(token: &Token, sealed: &str) -> Result<Payload, String> {
     serde_json::from_str(&plain).map_err(|e| format!("offre illisible : {e}"))
 }
 
+/// Offre de parrainage pour le plan Ẑen `plane` de cette station (`parrainer --plane`, bouton « Parrainer une station » de
+/// l'écran Constellations) : sa `swarm.key`, ses adresses P2P (le domaine du plan, sinon celui de la station, et les ports
+/// libp2p du plan) et, si le plan a son propre domaine, son relai. `peer` : PeerID du NODE (le même pour tous les plans).
+///
+/// # Errors
+/// ORIGIN, clé illisible, ni domaine ni port P2P (la filleule ne saurait pas joindre le plan).
+pub fn offer_for_plane(plane: &crate::plane::Plane, station_domain: Option<&str>, peer: &str) -> Result<Payload, String> {
+    if plane.origin {
+        return Err("ORIGIN n'a pas de swarm.key : son parrainage se fait sans --plane".into());
+    }
+    let values = |flag: &str| plane.args.windows(2).filter(|w| w[0] == flag).map(|w| w[1].clone()).collect::<Vec<_>>();
+    let key_path = values("--swarm-key").into_iter().next().ok_or_else(|| format!("plan « {} » : swarm.key introuvable dans planes.json", plane.name))?;
+    let key = std::fs::read_to_string(&key_path).map_err(|e| format!("{key_path} : {e}"))?;
+    astro_p2p::parse_swarm_key(&key).map_err(|e| format!("swarm.key du plan « {} » invalide : {e}", plane.name))?;
+    let own = crate::plane::public_domain(plane);
+    let domain = own.clone().or_else(|| station_domain.map(str::to_owned));
+    let ports: Vec<u16> = values("--p2p-listen").iter().filter_map(|a| a.rsplit('/').next().and_then(|p| p.parse().ok())).collect();
+    let bootstrap: Vec<String> = match &domain {
+        Some(d) => ports.iter().map(|p| format!("/dns4/{d}/tcp/{p}/p2p/{peer}")).collect(),
+        None => Vec::new(),
+    };
+    if bootstrap.is_empty() {
+        return Err(format!("plan « {} » : ni domaine ni port libp2p connu, la station filleule ne saurait pas le joindre (réglez le domaine de la station)", plane.name));
+    }
+    Ok(Payload { from: domain.unwrap_or_else(|| plane.name.clone()), swarm_key: Some(key), bootstrap, relay: own.map(|d| format!("wss://{d}")) })
+}
+
+/// Côté station **déjà installée** qui ajoute une UPlanet Ẑen à côté de la sienne (`plane-setup add --join`, écran
+/// Constellations) : l'offre doit porter une `swarm.key`. Un jeton d'ORIGIN n'ouvre aucune UPlanet Ẑen.
+///
+/// # Errors
+/// Jeton illisible, marraine injoignable, offre prise ou expirée, ou offre d'ORIGIN.
+pub async fn redeem_zen(text: &str) -> Result<Payload, String> {
+    let offer = redeem(text).await?;
+    if offer.swarm_key.as_deref().is_none_or(|k| k.trim().is_empty()) {
+        return Err(format!("ce jeton vient d'une station ORIGIN ({}) : il n'ouvre pas d'UPlanet Ẑen. Demandez-en un au Capitaine d'une UPlanet Ẑen (astroportd parrainer --plane <son plan>)", offer.from));
+    }
+    Ok(offer)
+}
+
 /// Côté nouvelle station : demande l'offre à la marraine et la déchiffre.
 pub async fn redeem(text: &str) -> Result<Payload, String> {
     let token = parse_token(text)?;

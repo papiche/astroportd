@@ -12,7 +12,7 @@ export default async function money(root, K, q) {
     hist.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   };
   const draw = async () => {
-    const [d, fp, me, isle] = await Promise.all([api('/api/v1/dashboard'), api('/api/v1/me/footprint'), api('/api/v1/me'), api('/api/v1/island').catch(() => null)]);
+    const [d, fp, me, isle, wl] = await Promise.all([api('/api/v1/dashboard'), api('/api/v1/me/footprint'), api('/api/v1/me'), api('/api/v1/island').catch(() => null), api('/api/v1/me/wallets').catch(() => null)]);
     // Île : réseau Ğ1 coupé, ou des promesses encore à régler. Rien à voir sinon.
     const pending = (isle?.promises || []).filter(p => p.state === 'accepted' && p.settled !== 'paid').length;
     // Une partie absente (station plus ancienne, service coupé) n'éteint pas tout l'écran : sa carte dit « — ».
@@ -41,6 +41,14 @@ export default async function money(root, K, q) {
         card('Dépenses des 28 jours', big(zen(ox.total_28d_cents), 'Ẑen'),
           h('p', { class: 'muted' }, `${t('Loyer')} : ${zen(ox.weekly_rent_cents)} Ẑ / ${t('semaine')} · ${t('payé')} ${zen(ox.rent_28d_cents)} Ẑ`),
           h('p', { class: 'muted' }, t('Elles paient l\'usage de la station.'))),
+        // Portefeuilles ouverts par d'autres UPlanet (bons d'un commerçant, monnaie d'une association) : solde lu sur la chaîne.
+        ...(wl?.wallets?.length ? [card('Mes portefeuilles', h('ul', { class: 'mz-wallets' }, wl.wallets.map(x => h('li', {},
+          h('p', {}, h('strong', {}, `${x.zen_cents == null ? '—' : zen(x.zen_cents)} ${x.symbol || 'Ẑ'}`), ' ', x.currency || 'Ẑen', x.label ? h('small', { class: 'muted' }, ` — ${x.label}`) : ''),
+          h('p', { class: 'muted' }, t('Ouvert sur {0}', `${x.name || x.plane} · ${x.host}`), ' ',
+            h('button', { type: 'button', class: 'ghost', onclick: async ev => {
+              ev.target.disabled = true;
+              try { await api('/api/v1/me/wallets/forget', { method: 'POST', body: { g1pub: x.g1pub } }); K.toast(t('Retiré de votre liste : le portefeuille reste sur {0}.', x.host), 1); await draw(); } catch (e) { K.toast(e.message); ev.target.disabled = false; }
+            } }, t('Retirer de ma liste')))))))] : []),
         card('Mes parts de matériel',
           cx.assets.length ? [big(zen(cx.net_cents), t('Ẑen nets')), h('p', { class: 'muted' }, t('Valeur {0} · amortis {1}', zen(cx.value_cents), zen(cx.amortized_cents))), h('ul', { class: 'muted' }, cx.assets.map(a => h('li', {}, `${a.label || a.id} : ${zen(a.net_cents)} Ẑ`)))]
             : h('p', { class: 'muted' }, cx.zencard ? t('Aucune part à votre nom pour l\'instant.') : t('Une ZenCard fait de vous sociétaire : le matériel financé reste votre capital.')))),

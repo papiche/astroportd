@@ -33,4 +33,9 @@ export default {
 "libres sur {0} ({1} station(s))": "free of {0} ({1} station(s))",
 "stockage libre : pas encore annoncé": "free storage: not announced yet",
 "Autres Capitaines": "Other Captains",
+"Candidature": "Candidacy",
+"prête à rejoindre une UPlanet ẐEN": "ready to join a ẐEN UPlanet",
+"Écrire au Capitaine": "Write to the Captain",
+"Candidate ẐEN": "ẐEN candidate",
+"Il s'est fait connaître par la candidature de sa station.": "They made themselves known through their station's candidacy.",
 };

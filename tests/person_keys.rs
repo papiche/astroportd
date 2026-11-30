@@ -41,7 +41,7 @@ async fn the_email_finds_the_key_in_every_plane_of_the_station() {
     let origin = plane_db(&dir, "origin", &[(&LEA_ORIGIN, "lea@example.org")]).await;
     let _zen = plane_db(&dir, "zen1", &[(&LEA_ZEN, "Lea@Example.org")]).await;
     let keys: Arc<dyn KeySource> = Arc::new(StaticKeySource::new());
-    let pk = PersonKeys::new(origin.clone(), "origin".into(), vec![Sibling { name: "zen1".into(), db: dir.join("zen1/uplanet.db"), game: None }], keys, into_db(&origin));
+    let pk = PersonKeys::new(origin.clone(), "origin".into(), vec![Sibling { name: "zen1".into(), db: dir.join("zen1/uplanet.db"), game: None, origin: false }], keys, into_db(&origin));
     let found = pk.keys_for(&["lea@example.org".to_owned()], None).await;
     let got: Vec<(&str, &str)> = found.iter().map(|k| (k.plane.as_str(), k.hex.as_str())).collect();
     assert_eq!(got, [("origin", hex(&LEA_ORIGIN).as_str()), ("zen1", hex(&LEA_ZEN).as_str())], "ce plan d'abord, puis les voisins : {found:?}");
@@ -91,7 +91,7 @@ async fn announcing_links_the_accounts_the_station_holds_in_other_planes() {
     let nsec = bech32::encode::<bech32::Bech32>(bech32::Hrp::parse("nsec").unwrap(), &LEA_ZEN).unwrap();
     std::fs::write(game.join("nostr/lea@example.org/.secret.nostr"), format!("NSEC={nsec}; NPUB=x; HEX={}\n", hex(&LEA_ZEN))).unwrap();
     let keys: Arc<dyn KeySource> = Arc::new(StaticKeySource::new().with(LEA_ORIGIN));
-    let sibs = vec![Sibling { name: "zen1".into(), db: dir.join("zen1/uplanet.db"), game: Some(game) }, Sibling { name: "zen2".into(), db: dir.join("absent.db"), game: None }];
+    let sibs = vec![Sibling { name: "zen1".into(), db: dir.join("zen1/uplanet.db"), game: Some(game), origin: false }, Sibling { name: "zen2".into(), db: dir.join("absent.db"), game: None, origin: false }];
     let pk = PersonKeys::new(origin.clone(), "origin".into(), sibs, keys, into_db(&origin));
     let r = pk.announce(&hex(&LEA_ORIGIN), "lea@example.org").await.unwrap();
     assert_eq!(r["linked"][0]["plane"], "zen1", "{r}");

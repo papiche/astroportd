@@ -1,0 +1,10 @@
+/* Offrir un portefeuille (m-members-offer.js) : formulaire, puis une carte par offre (QR, lien, envoi, retrait). */
+.mo-form { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: end; margin: .5rem 0 1rem; }
+.mo-form label { display: flex; flex-direction: column; gap: .25rem; flex: 1 1 14rem; }
+.mo-card { display: flex; flex-wrap: wrap; gap: 1rem; padding: .75rem 0; border-top: 1px solid var(--line, #ddd); }
+.mo-qr { background: #fff; padding: .5rem; border-radius: .5rem; width: 200px; height: 200px; max-width: 100%; }
+.mo-body { flex: 1 1 16rem; min-width: 0; }
+.mo-body .row input { flex: 1 1 12rem; min-width: 0; }
+.mo-send label { display: flex; flex-direction: column; gap: .25rem; }
+.mo-found button { min-height: 48px; width: 100%; text-align: start; }
+.mo-open { margin-top: .5rem; }

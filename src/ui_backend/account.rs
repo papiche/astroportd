@@ -16,11 +16,49 @@ pub struct AccountBackend<B: BlobStore> {
     pub(super) registrar: Option<Arc<crate::register::Registrar>>,
     pub(super) feedback: Option<Arc<crate::feedback::Feedback>>,
     pub(super) ai: Option<Arc<crate::member_ai::MemberAi>>,
+    /// Plans voisins de la station (payeur de l'hébergement dans une autre UPlanet).
+    pub(super) people: Option<Arc<crate::person_keys::PersonKeys>>,
+    /// Portefeuilles offerts (Capitaine) et portefeuilles des membres ouverts ailleurs.
+    pub(super) wallets: Option<Arc<crate::wallet_offer::WalletOffers>>,
 }
 
 impl_auth!(AccountBackend);
 
 impl<B: BlobStore> AccountBackend<B> {
+    fn wallet_service(&self) -> Result<&Arc<crate::wallet_offer::WalletOffers>, ApiError> {
+        self.wallets.as_ref().ok_or_else(|| ApiError::unavailable("portefeuilles non disponibles sur cette station"))
+    }
+
+    /// Adresse publique de la station (`https://…`), pour un lien à donner ou à mettre en QR.
+    fn public_base(&self) -> Option<String> {
+        self.dav.config.public_base_url.clone().map(|b| b.trim_end_matches('/').to_owned()).or_else(|| self.services.info.domain.as_ref().map(|d| format!("https://{d}")))
+    }
+
+    /// Plans voisins qui peuvent régler la facture d'un compte d'ici : les UPlanet Ẑen servies par la station.
+    fn payer_siblings(&self) -> Vec<crate::person_keys::Sibling> {
+        self.people.as_ref().map(|p| p.siblings().iter().filter(|s| !s.origin).cloned().collect()).unwrap_or_default()
+    }
+
+    /// Nom, monnaie et symbole d'un plan voisin (par son guichet) ; à défaut, son nom de plan.
+    async fn plane_look(plane: &str) -> Value {
+        match crate::hosting_payer::guichet(plane) {
+            Some(g) => g.look().await,
+            None => json!({ "name": plane, "currency": "Ẑen", "symbol": "Ẑ", "origin": false }),
+        }
+    }
+
+    /// Payeur voisin de `hex` pour l'affichage : `{ plane, hex, since, look, lifecycle }`, ou `null` s'il paie ici.
+    async fn payer_view(&self, hex: &str) -> Value {
+        let h = hex.to_owned();
+        let Ok(Some(p)) = self.services.db.readers().read(move |c| Ok(crate::hosting_payer::payer_of(c, &h)?)).await else { return Value::Null };
+        let Some(sibling) = self.payer_siblings().into_iter().find(|s| s.name == p.plane) else {
+            return json!({ "plane": p.plane, "hex": p.hex, "since": p.since, "missing": true });
+        };
+        let payer = p.hex.clone();
+        let lifecycle = tokio::task::spawn_blocking(move || crate::hosting_payer::payer_lifecycle(&sibling, &payer)).await.ok().flatten();
+        json!({ "plane": p.plane, "hex": p.hex, "since": p.since, "look": Self::plane_look(&p.plane).await, "lifecycle": lifecycle })
+    }
+
     /// Ğ1 éventuelles d'un MULTIPASS (reçues d'un ami, d'un don…) reversées au portefeuille primal UPLANETNAME_G1 avant
     /// qu'il quitte la station (éjection, retrait), comme le « CASH-BACK » de nostr_DESTROY_TW.sh ; elles seront restituées
     /// si le membre revient. Solde illisible = rien ne se fait. Rend les centimes reversés.
@@ -135,7 +173,9 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
         let (opex, capex) = self.opex_capex(&who.hex, &account).await?;
         let hosting = {
             let h = who.hex.clone();
-            svc.db.readers().read(move |c| Ok(json!({ "weekly_zen": crate::hosting_fee::weekly_price(c, &h)?, "lifecycle": crate::hosting_fee::lifecycle_summary(c, &h) }))).await.map_err(db_err)?
+            let mut v = svc.db.readers().read(move |c| Ok(json!({ "weekly_zen": crate::hosting_fee::weekly_price(c, &h)?, "lifecycle": crate::hosting_fee::lifecycle_summary(c, &h) }))).await.map_err(db_err)?;
+            v["payer"] = self.payer_view(&who.hex).await;
+            v
         };
         let (used, files) = svc
             .db
@@ -437,7 +477,7 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
         let reg = r.register_for_captain(&email, &lang).await.map_err(register_error)?;
         self.services.activity.publish_to(astro_core::Audience::Captain, "system", "register", format!("MULTIPASS {} créé par le Capitaine", reg.account.email), None);
         // Seulement ce que le Capitaine doit remettre au titulaire : ni nsec, ni SALT/PEPPER.
-        Ok(json!({ "email": reg.account.email, "pass": reg.account.pass, "token": reg.token, "card": reg.card, "card_svg": astro_ui::qr::svg(&reg.card), "constellation": reg.constellation }))
+        Ok(json!({ "hex": reg.account.hex, "email": reg.account.email, "pass": reg.account.pass, "token": reg.token, "card": reg.card, "card_svg": astro_ui::qr::svg(&reg.card), "constellation": reg.constellation }))
     }
     async fn captain_set(&self, who: &Principal, hex: String) -> Result<Value, ApiError> {
         let r = self.registrar.as_ref().ok_or_else(|| ApiError::unavailable("inscription non disponible sur cette station"))?;
@@ -598,7 +638,9 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
             let profile = profile_card(kind0.as_deref());
             let removable = self.registrar.is_some() && removed_at.is_none() && inactive;
             let deletable = self.registrar.is_some() && role == "multipass" && (removed_at.is_some() || inactive);
+            let payer = if role == "multipass" { self.payer_view(&hex).await } else { Value::Null };
             out.push(json!({
+                "payer": payer,
                 "onboarding": onboarding, "billet_issuer": issuer, "own_quota_bytes": own_quota, "own_weekly_zen": own_price, "weekly_zen": price, "fee": fee,
                 "pass_locked_until": pass_locked_until,
                 "hex": hex, "role": role, "email": email, "contract": contract, "status": status, "tracked": !life.is_null(),
@@ -607,7 +649,140 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
                 "last_activity": last_activity, "since": since, "removable": removable, "deletable": deletable, "removed_at": removed_at, "profile": profile,
             }));
         }
-        Ok(json!({ "accounts": out }))
+        let mut payers = Vec::new();
+        for s in self.payer_siblings() {
+            payers.push(json!({ "plane": s.name, "look": Self::plane_look(&s.name).await, "here": crate::hosting_payer::guichet(&s.name).is_some() }));
+        }
+        Ok(json!({ "accounts": out, "payers": payers }))
+    }
+    async fn account_payer(&self, who: &Principal, hex: String, plane: Option<String>, lang: String) -> Result<Value, ApiError> {
+        let siblings = self.payer_siblings();
+        if siblings.is_empty() {
+            return Err(ApiError::unavailable("cette station ne sert aucune UPlanet Ẑen à côté de celle-ci"));
+        }
+        let h = hex.clone();
+        let email: String = self
+            .services
+            .db
+            .readers()
+            .read(move |c| Ok(rusqlite::OptionalExtension::optional(c.query_row("SELECT email FROM identities WHERE hex = ?1 AND hosted = 1 AND role = 'multipass'", [h], |r| r.get::<_, Option<String>>(0)))?.flatten()))
+            .await
+            .map_err(db_err)?
+            .ok_or_else(|| ApiError::not_found("MULTIPASS hébergé ici introuvable (le Capitaine ne paie pas d'hébergement)"))?;
+        let short = email.split('@').next().unwrap_or(&email).to_owned();
+        let w = self.services.db.writer();
+        let Some(plane) = plane else {
+            w.execute("DELETE FROM kv WHERE scope = ?1 AND key = ?2", vec![crate::hosting_payer::SCOPE.to_owned().into(), hex.clone().into()]).await.map_err(db_err)?;
+            self.services.activity.publish_to(astro_core::Audience::Captain, "quota", "hosting", format!("Hébergement de {short} : de nouveau réglé dans cette UPlanet (premier prélèvement dans une semaine)"), None);
+            return Ok(json!({ "hex": hex, "payer": null }));
+        };
+        let sibling = siblings.into_iter().find(|s| s.name == plane).ok_or_else(|| ApiError::not_found(format!("« {plane} » n'est pas une UPlanet Ẑen servie par cette station")))?;
+        let (s, e) = (sibling.clone(), email.clone());
+        let found = tokio::task::spawn_blocking(move || crate::hosting_payer::hosted_by_email(&s, &e)).await.ok().flatten();
+        let mut created = Value::Null;
+        let payer = match found {
+            Some(h) => h,
+            None => {
+                // Le compte payeur est créé par le registre de SON plan (son écrivain, sa base) et par le même Capitaine.
+                let g = crate::hosting_payer::guichet(&plane).ok_or_else(|| ApiError::unavailable(format!("{short} n'a pas encore de compte dans « {plane} », et ce plan ne tourne pas dans le même processus : démarrez la station avec « astroportd planes », ou créez le compte depuis « {plane} »")))?;
+                let mine = who.email.as_deref().map(str::to_ascii_lowercase);
+                if mine.is_none() || g.captain_email().await.map(|e| e.to_ascii_lowercase()) != mine {
+                    return Err(ApiError::forbidden(format!("seul le Capitaine de « {plane} » peut y créer un compte")));
+                }
+                let reg = g.registrar().register_for_captain(&email, &lang).await.map_err(register_error)?;
+                if !reg.account.email.eq_ignore_ascii_case(&email) {
+                    return Err(ApiError::conflict(format!("le compte créé dans « {plane} » ({}) n'a pas la même adresse : lien refusé", reg.account.email)));
+                }
+                created = json!({ "email": reg.account.email, "pass": reg.account.pass, "token": reg.token, "card": reg.card, "card_svg": astro_ui::qr::svg(&reg.card), "constellation": reg.constellation });
+                reg.account.hex.clone()
+            }
+        };
+        // Choisir de nouveau le même payeur ne repousse pas la première facture.
+        w.execute(
+            "INSERT INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE kv.value IS NOT excluded.value",
+            vec![crate::hosting_payer::SCOPE.to_owned().into(), hex.clone().into(), crate::hosting_payer::encode(&plane, &payer).into(), now_secs().into()],
+        )
+        .await
+        .map_err(db_err)?;
+        let look = Self::plane_look(&plane).await;
+        let name = look["name"].as_str().unwrap_or(&plane).to_owned();
+        self.services.activity.publish_to(astro_core::Audience::Captain, "quota", "hosting", format!("Hébergement de {short} : réglé par son compte {name} (premier prélèvement là-bas dans une semaine)"), None);
+        Ok(json!({ "hex": hex, "payer": { "plane": plane, "hex": payer, "look": look }, "created": created }))
+    }
+    async fn wallet_offers(&self, _who: &Principal) -> Result<Value, ApiError> {
+        let mut v = self.wallet_service()?.list().await.map_err(offer_error)?;
+        let base = self.public_base();
+        if let Some(offers) = v["offers"].as_array_mut() {
+            for o in offers {
+                if let (Some(b), Some(p)) = (&base, o["path"].as_str()) {
+                    let url = format!("{b}{p}");
+                    o["qr_svg"] = json!(astro_ui::qr::svg(&url));
+                    o["url"] = json!(url);
+                }
+            }
+        }
+        let mut looks = Vec::new();
+        for p in self.wallet_service()?.planes() {
+            looks.push(json!({ "plane": p, "look": Self::plane_look(&p).await, "here": crate::hosting_payer::guichet(&p).is_some() }));
+        }
+        v["planes"] = json!(looks);
+        Ok(v)
+    }
+    async fn wallet_offer_create(&self, who: &Principal, plane: String, label: String) -> Result<Value, ApiError> {
+        let mut v = self.wallet_service()?.create(&who.hex, &plane, &label).await.map_err(offer_error)?;
+        match (self.public_base(), v["path"].as_str().map(str::to_owned)) {
+            (Some(b), Some(p)) => {
+                let url = format!("{b}{p}");
+                v["qr_svg"] = json!(astro_ui::qr::svg(&url));
+                v["url"] = json!(url);
+            }
+            _ => v["warning"] = json!("la station n'a pas d'adresse publique : le lien ne servira qu'ici"),
+        }
+        self.services.activity.publish_to(astro_core::Audience::Captain, "quota", "wallet", format!("Portefeuille {} offert (lien valable 30 jours)", v["look"]["currency"].as_str().unwrap_or(&plane)), None);
+        Ok(v)
+    }
+    async fn wallet_offer_revoke(&self, _who: &Principal, token: String) -> Result<Value, ApiError> {
+        self.wallet_service()?.revoke(&token).await.map_err(offer_error)
+    }
+    async fn my_wallets(&self, who: &Principal) -> Result<Value, ApiError> {
+        use astro_duniter::Chain;
+        use std::str::FromStr;
+        let mut list = self.wallet_service()?.mine(&who.hex).await.map_err(offer_error)?;
+        // Le solde se lit sur la chaîne, publique : peu importe la station qui a ouvert le portefeuille.
+        if let Some(chain) = self.services.chain.clone() {
+            for w in &mut list {
+                let Some(account) = w["g1pub"].as_str().and_then(|g| astro_duniter::Account::from_str(g).ok()) else { continue };
+                if let Ok(Ok(b)) = tokio::time::timeout(std::time::Duration::from_secs(4), chain.balance(&account)).await {
+                    w["zen_cents"] = json!(crate::station::zen_of_g1(b.total.0));
+                }
+            }
+        }
+        Ok(json!({ "wallets": list }))
+    }
+    async fn my_wallet_join(&self, who: &Principal, url: String, confirm: bool, lang: String) -> Result<Value, ApiError> {
+        let h = who.hex.clone();
+        let (email, kind0): (Option<String>, Option<String>) = self
+            .services
+            .db
+            .readers()
+            .read(move |c| {
+                let email = rusqlite::OptionalExtension::optional(c.query_row("SELECT email FROM identities WHERE hex = ?1 AND hosted = 1", [&h], |r| r.get::<_, Option<String>>(0)))?.flatten();
+                let kind0 = rusqlite::OptionalExtension::optional(c.query_row("SELECT content FROM nostr_events WHERE kind = 0 AND pubkey = ?1 ORDER BY created_at DESC LIMIT 1", [&h], |r| r.get::<_, String>(0)))?;
+                Ok((email, kind0))
+            })
+            .await
+            .map_err(db_err)?;
+        let email = email.ok_or_else(|| ApiError::bad_request("votre compte n'a pas d'adresse : impossible d'ouvrir un portefeuille ailleurs"))?;
+        let name = kind0.and_then(|k| serde_json::from_str::<Value>(&k).ok()).and_then(|v| v["display_name"].as_str().or_else(|| v["name"].as_str()).map(str::to_owned)).unwrap_or_default();
+        let v = self.wallet_service()?.join(&who.hex, &email, &name, &url, confirm, &lang).await.map_err(offer_error)?;
+        if confirm {
+            let cur = v["wallet"]["currency"].as_str().unwrap_or("Ẑen").to_owned();
+            self.services.activity.publish_to(astro_core::Audience::Owner(who.hex.clone()), "economy", "wallet", format!("Portefeuille {cur} ajouté à Mes Ẑen"), None);
+        }
+        Ok(v)
+    }
+    async fn my_wallet_forget(&self, who: &Principal, g1pub: String) -> Result<Value, ApiError> {
+        self.wallet_service()?.forget(&who.hex, &g1pub).await.map_err(offer_error)
     }
     async fn account_quota(&self, who: &Principal, hex: String, quota_bytes: Option<u64>) -> Result<Value, ApiError> {
         let account = astro_dav::auth::lookup_by_hex(&self.services.db, &hex).await.ok_or_else(|| ApiError::not_found("compte non hébergé ici"))?;

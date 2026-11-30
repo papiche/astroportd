@@ -347,7 +347,9 @@ pub(super) fn funds(p: &Parts<'_>, funds_chain: Option<Arc<RpcPool<SubxtConnecto
                     } else {
                         println!("Transactions primales : coupées (--no-primal-init) : ni les portefeuilles coopératifs ni les nouveaux MULTIPASS ne reçoivent leur 1 Ğ1");
                     }
-                    let fees = Arc::new(astroportd::hosting_fee::HostingFees::new(db.clone(), chain.clone(), secrets_dir.clone(), wallets.clone(), activity.clone(), notify.clone()));
+                    // Plusieurs UPlanet sur la station : un compte peut confier sa facture au compte de la même personne dans un plan voisin.
+                    let (plane_name, siblings) = super::station_planes(&a.db);
+                    let fees = Arc::new(astroportd::hosting_fee::HostingFees::new(db.clone(), chain.clone(), secrets_dir.clone(), wallets.clone(), activity.clone(), notify.clone()).with_planes(plane_name, uplanet_name.as_str() == astroportd::init::ORIGIN_UPLANETNAME, siblings));
                     background.push(tokio::spawn(fees.run(stop_watch.clone())));
                     let settle = Arc::new(astroportd::settlement::Settlement::new(db.clone(), chain.clone(), wallets, activity.clone(), astro_core::Amount(a.weekly_costs)));
                     background.push(tokio::spawn(settle.run(stop_watch.clone())));

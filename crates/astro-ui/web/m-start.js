@@ -30,6 +30,7 @@ function draw(K, el, which, fp) {
       h('h4', {}, t('Où sont vos données')),
       h('div', { class: 'ac-donuts' }, ring(t('Mes données'), parts, ZONES, 'ac-z-'),
         h('ul', { class: 'ac-legend' }, ZONES.filter(([k]) => parts[k]).map(([k, ico, name]) => h('li', {}, h('i', { class: 'ac-z-' + k, 'aria-hidden': 'true' }), `${ico} ${name} `, h('span', { class: 'muted' }, K.bytes(parts[k])))))),
+      h('p', { class: 'muted' }, t('🔗 Partagé et 🌍 Public sont aussi servis aux autres stations ; 🔒 Privé ne quitte cette station que chiffré, vers vos gardiens.')),
       h('h4', {}, t('À l’abri chez vos amis')),
       gauge(t('{0} % de vos données', pc), sp.safe, sp.total, t('{0} sur {1}', K.bytes(sp.safe), K.bytes(sp.total))),
       ...(sp.guardians.length ? sp.guardians.map(g => h('p', { class: 'muted ac-who' }, t('{0} garde {1} pour vous', g.name, K.bytes(g.bytes))))
@@ -37,6 +38,14 @@ function draw(K, el, which, fp) {
       ...(sp.hosted.length ? [h('h4', {}, t('Ce que vous gardez pour vos amis'), ' ', h('small', { class: 'muted' }, K.bytes(sp.hosted_total))),
         ...sp.hosted.map(f => f.quota ? gauge(f.name, f.bytes, f.quota, t('{0} sur {1} accordés', K.bytes(f.bytes), K.bytes(f.quota))) : h('p', { class: 'muted ac-who' }, `${f.name} · ${K.bytes(f.bytes)}`))] : []),
     ];
+  };
+  // Espace réglé par le compte de la même personne dans une autre UPlanet : le dire, avec ce qu'il coûte ; un retard ne coupe rien.
+  const paidBy = ho => {
+    const p = ho?.payer;
+    if (!p?.look || p.missing) return null;
+    const who = p.look.currency || p.look.name || p.plane, late = ['grace_period', 'suspended'].includes(p.lifecycle?.status);
+    return h('p', { class: 'muted' }, ho.weekly_zen > 0 ? t('Votre espace est réglé par votre compte {0} : {1} par semaine.', who, `${ho.weekly_zen} ${p.look.symbol || 'Ẑ'}`) : t('Votre espace est réglé par votre compte {0}.', who),
+      late ? ' ' + t('Règlement en attente : votre service continue, rien n’est coupé.') : '');
   };
   (fp || K.api('/api/v1/me/footprint')).then(fp => {
     if (!fp?.disk) return;
@@ -46,6 +55,7 @@ function draw(K, el, which, fp) {
     el.append(head(t('Mon espace'), t('Ce que vos fichiers occupent, par nature. Le détail est dans Fichiers ; le dossier Public est lisible par tous.')),
       h('p', {}, d.unlimited ? t('{0} utilisés', K.bytes(d.used_bytes)) : t('{0} utilisés sur {1}', K.bytes(d.used_bytes), K.bytes(d.quota_bytes))),
       d.unlimited || !d.quota_bytes ? null : h('meter', { min: 0, max: d.quota_bytes, value: d.used_bytes, high: d.quota_bytes * .9, 'aria-label': t('Espace utilisé'), class: 'ac-meter' }),
+      paidBy(fp.hosting),
       h('div', { class: 'ac-donuts' }, ring(t('Privé'), bk.ucloud), ring(t('Public'), bk.public)),
       h('ul', { class: 'ac-legend' }, KINDS.filter(([k]) => all(k)).map(([k, ico, name]) => h('li', {}, h('i', { class: 'ac-k-' + k, 'aria-hidden': 'true' }), `${ico} ${name} `, h('span', { class: 'muted' }, K.bytes(all(k)))))),
       h('p', {}, h('a', { href: '#/cloud' }, t('Ouvrir mes fichiers') + '\u00a0→'), ' · ', h('a', { href: '#/backup' }, t('Qui les garde à l’abri') + '\u00a0→')));

@@ -86,8 +86,8 @@ pub trait CoopApi: Auth {
     fn billet_delete(&self, _who: &Principal, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("Ğ1Billets non disponibles sur cette station")) }
     }
-    /// Les billets créés par l'appelant, avec leur état.
-    fn billet_issued(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
+    /// Les billets créés par l'appelant, avec leur état (`plane` : dans une autre UPlanet de la station, pour son Capitaine).
+    fn billet_issued(&self, _who: &Principal, _plane: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("Ğ1Billets non disponibles sur cette station")) }
     }
     /// Ğ1Billet (public : le billet est un titre au porteur) : `op` = `check` (adresse), `identify` (deux parts), `destination` ou
@@ -289,15 +289,18 @@ async fn constellation_ledger<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Aut
 #[derive(serde::Deserialize)]
 struct BilletQuery {
     g1pub: String,
+    /// UPlanet de la station dont le billet relève (page `/scan?plane=…`).
+    #[serde(default)]
+    plane: Option<String>,
 }
 
 /// Lectures publiques d'un billet (valeur, origine, validité) et d'un destinataire. Jamais mises en cache.
 async fn billet_check<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Query(q): Query<BilletQuery>, req: axum::extract::Request) -> Response {
-    no_store(reply(st.backend.billet(client_ip(&req), "check", serde_json::json!({ "g1pub": q.g1pub })).await))
+    no_store(reply(st.backend.billet(client_ip(&req), "check", serde_json::json!({ "g1pub": q.g1pub, "plane": q.plane })).await))
 }
 
 async fn billet_destination<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Query(q): Query<BilletQuery>, req: axum::extract::Request) -> Response {
-    no_store(reply(st.backend.billet(client_ip(&req), "destination", serde_json::json!({ "g1pub": q.g1pub })).await))
+    no_store(reply(st.backend.billet(client_ip(&req), "destination", serde_json::json!({ "g1pub": q.g1pub, "plane": q.plane })).await))
 }
 
 /// Deux parts : reconnaître le billet sans y toucher.
@@ -398,8 +401,14 @@ async fn oc_sync<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Capt
     no_store(reply(st.backend.zen_credit(&p, "oc_sync", body).await))
 }
 
-async fn billet_issued<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
-    no_store(reply(st.backend.billet_issued(&p).await))
+#[derive(serde::Deserialize)]
+struct PlaneQuery {
+    #[serde(default)]
+    plane: Option<String>,
+}
+
+async fn billet_issued<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Query(q): Query<PlaneQuery>) -> Response {
+    no_store(reply(st.backend.billet_issued(&p, q.plane).await))
 }
 
 async fn billet_post<B: CoopApi>(st: Arc<UiState<B>>, op: &'static str, req: axum::extract::Request) -> Response {

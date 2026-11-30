@@ -49,26 +49,55 @@ export default async function members(root, K, q) {
   };
   // Créer un MULTIPASS (même inscriptions fermées). Si l'adresse existe déjà sur une autre station, la station propose `+texte` :
   // le champ prend la variante, le Capitaine peut changer ce qui suit le « + » avant de valider.
-  const created = r => {
-    const dlg = document.getElementById('share'), box = document.getElementById('share-b');
-    document.getElementById('share-t').textContent = t('Compte créé');
+  const codes = r => {
     const row = (k, v) => [h('dt', {}, k), h('dd', {}, h('code', {}, v))];
     const qr = h('div', { class: 'qr' });
     const svg = r.card_svg && new DOMParser().parseFromString(r.card_svg, 'image/svg+xml').documentElement;
     if (svg && svg.nodeName === 'svg') qr.append(document.importNode(svg, true));
-    box.replaceChildren(h('p', {}, h('strong', {}, t('À remettre à son titulaire. Ces codes ne seront plus affichés.'))),
-      h('dl', {}, row(t('Identifiant'), r.email), row(t('Code PASS'), r.pass), row(t('Jeton de connexion'), r.token), row(t('Clé de secours'), r.card)), qr);
+    return [h('dl', {}, row(t('Identifiant'), r.email), row(t('Code PASS'), r.pass), row(t('Jeton de connexion'), r.token), row(t('Clé de secours'), r.card)), qr];
+  };
+  // `more` : le compte payeur créé dans une UPlanet Ẑen voisine ({ name, r }), dont les codes ne seront plus affichés non plus.
+  const created = (r, more) => {
+    const dlg = document.getElementById('share'), box = document.getElementById('share-b');
+    document.getElementById('share-t').textContent = t('Compte créé');
+    box.replaceChildren(h('p', {}, h('strong', {}, t('À remettre à son titulaire. Ces codes ne seront plus affichés.'))), ...(r ? codes(r) : []),
+      ...(more ? [h('h3', {}, t('Son compte {0}, qui règle son hébergement', more.name)), ...codes(more.r)] : []));
     if (!dlg.open) dlg.showModal();
+  };
+  // ── Qui règle l'hébergement : cette UPlanet, ou le compte de la même personne dans une UPlanet Ẑen de la station. Ses fichiers,
+  // ses amis et ses accès ne bougent pas ; un compte payeur absent est créé (ses codes s'affichent une fois). ──
+  const lang = () => document.documentElement.lang?.slice(0, 2) || 'fr';
+  const payName = p => `${p.look?.currency || 'Ẑen'} · ${p.look?.name || p.plane}`;
+  const payOptions = sel => [h('option', { value: '' }, t('Réglé ici')), ...(data?.ac?.payers || []).map(p => h('option', { value: p.plane, selected: sel === p.plane }, t('Réglé en {0}', payName(p))))];
+  const setPayer = (hex, plane) => api(`/api/v1/station/accounts/${hex}/payer`, { method: 'POST', body: { plane: plane || null, lang: lang() } });
+  const payerCell = a => {
+    if (!data.ac.payers?.length || a.role !== 'multipass' || a.removed_at) return null;
+    const sel = h('select', { id: 'mb-p-' + a.hex.slice(0, 12), 'aria-label': t('Qui règle l’hébergement de {0}', a.email || a.hex.slice(0, 12)) }, ...payOptions(a.payer?.plane));
+    sel.onchange = () => busy(sel, async () => { const r = await setPayer(a.hex, sel.value); if (r.created) created(null, { name: payName(r.payer), r: r.created }); });
+    return h('label', { class: 'mb-in' }, sel);
+  };
+  const billed = a => {
+    const per = a.weekly_zen > 0 ? `${a.weekly_zen} ${a.payer?.look?.symbol || 'ẑ'} / ${t('semaine')}` : t('gratuit');
+    if (!a.payer) return t('Prélevé : {0}', per);
+    if (a.payer.missing) return t('UPlanet « {0} » absente : prélevé ici', a.payer.plane);
+    const st = a.payer.lifecycle?.status, late = st === 'grace_period' ? ' · ' + t('en grâce') : st === 'suspended' ? ' · ' + t('suspendu') : '';
+    return t('Prélevé en {0} : {1}', payName(a.payer), per) + late;
   };
   const createBox = () => {
     const inp = h('input', { type: 'email', id: 'mb-new', required: true, autocomplete: 'off', maxlength: 254, placeholder: 'membre@exemple.org' }), err = h('p', { class: 'err', role: 'alert' });
     const go = h('button', { type: 'submit', class: 'primary' }, t('Créer le compte'));
+    const pay = data?.ac?.payers?.length ? h('select', { id: 'mb-new-p', 'aria-label': t('Qui règle son hébergement') }, ...payOptions('')) : null;
     return h('form', { class: 'row', onsubmit: async ev => {
       ev.preventDefault(); err.textContent = ''; go.disabled = true;
-      try { created(await api('/api/v1/station/accounts', { method: 'POST', body: { email: inp.value.trim(), lang: document.documentElement.lang?.slice(0, 2) || 'fr' } })); inp.value = ''; await draw(); }
-      catch (e) { err.textContent = e.message; if (e.code === 'email_elsewhere' && e.suggestion) { inp.value = e.suggestion; inp.focus(); } }
+      try {
+        const r = await api('/api/v1/station/accounts', { method: 'POST', body: { email: inp.value.trim(), lang: lang() } });
+        let more = null;
+        // Le compte est créé : un payeur refusé se dit, sans perdre les codes à remettre.
+        if (pay?.value) try { const p = await setPayer(r.hex, pay.value); if (p.created) more = { name: payName(p.payer), r: p.created }; } catch (e) { toast(e.message); }
+        created(r, more); inp.value = ''; await draw();
+      } catch (e) { err.textContent = e.message; if (e.code === 'email_elsewhere' && e.suggestion) { inp.value = e.suggestion; inp.focus(); } }
       finally { go.disabled = false; }
-    } }, h('label', { for: 'mb-new' }, t('Adresse email du membre')), inp, ' ', go, err);
+    } }, h('label', { for: 'mb-new' }, t('Adresse email du membre')), inp, ' ', pay, pay ? ' ' : null, go, err);
   };
   const token = async a => {
     const dlg = document.getElementById('share'), box = document.getElementById('share-b');
@@ -105,7 +134,8 @@ export default async function members(root, K, q) {
     return h('span', { class: 'mb-host' },
       h('label', { class: 'mb-in' }, qi, ' ', t('Go')), h('label', { class: 'mb-in' }, zi, ' ', t('ẑ/sem.')),
       a.role === 'multipass' ? h('label', { for: bi.id, class: 'mb-chk' }, bi, ' 🎫 ', t('Ğ1Billets')) : null,
-      h('small', { class: 'muted' }, t('Prélevé : {0}', a.weekly_zen > 0 ? `${a.weekly_zen} ẑ / ${t('semaine')}` : t('gratuit'))));
+      payerCell(a),
+      h('small', { class: 'muted' }, billed(a)));
   };
 
   // ── Lecture des documents (IA) : interrupteur par compte ; la vue revenue fait foi. ──
@@ -198,7 +228,7 @@ export default async function members(root, K, q) {
     [t('Disque'), [t('Place occupée dans son uCloud chiffré (et ses images publiques), sur son quota.'), t('Le pourcentage sert au tri « Disque le plus rempli ».')], a => h('span', { class: 'mb-disk' },
       h('meter', { min: 0, max: 1, low: .7, high: .9, optimum: 0, value: usage(a), 'aria-label': t('Disque') }),
       h('small', {}, `${K.bytes(a.used_bytes)} / ${a.unlimited ? t('illimité') : K.bytes(a.quota_bytes)}${a.unlimited ? '' : ` · ${Math.round(usage(a) * 100)} %`} · ${t('{0} fichier(s)', a.files)}`))],
-    [t('Hébergement'), [t('Quota en Go et prix en ẑ par semaine propres à ce compte. Vide : le palier par défaut (en gris).'), t('🎫 Ğ1Billets : le membre peut créer des billets ; l’option apparaît dans son interface.'), t('Chaque champ est enregistré dès que vous le quittez.')], hostCell],
+    [t('Hébergement'), [t('Quota en Go et prix en ẑ par semaine propres à ce compte. Vide : le palier par défaut (en gris).'), t('🎫 Ğ1Billets : le membre peut créer des billets ; l’option apparaît dans son interface.'), ...(data.ac.payers?.length ? [t('Réglé ici / Réglé en… : le portefeuille qui paie. Une UPlanet Ẑen de la station peut régler la facture avec le compte de la même personne (créé s’il manque) ; ses fichiers, ses amis et ses accès ne bougent pas. Première facture là-bas à la date de la prochaine d’ici.')] : []), t('Chaque champ est enregistré dès que vous le quittez.')], hostCell],
     ...(data.ix ? [[t('Lecture'), [t('Lecture du texte des images et des PDF du membre, pour sa recherche. « par défaut » : suit le réglage général, plus haut.')], readCell]] : []),
     ...(data.ai ? [[t('IA'), [t('Ce que le membre peut utiliser comme IA (aucune, celle de la station, ou la sienne), son quota de jetons et son prix par semaine.')], a => AA.cell(K, data.ai, a, v => { data.ai = v; paint(); })]] : []),
     [t('Actions'), [t('Jeton : nouveau jeton de connexion, à remettre au membre. Déverrouiller : lève l’attente après des codes PASS faux.'), t('Éjecter : compte jamais ouvert en 24 h. Retirer le compte : plus de 30 jours sans activité ; ses clés restent 30 jours dans la corbeille de la station.'), t('Supprimer… : un compte inactif depuis 30 jours ou déjà retiré, et toutes ses données, sans retour. Il faut retaper son adresse.')], a => h('span', { class: 'acts' }, actions(a))],
@@ -227,6 +257,8 @@ export default async function members(root, K, q) {
       h('p', { class: 'muted' }, `${t('Formule par défaut')} : ${hd.default_quota_bytes == null ? t('celle de leur offre') : K.bytes(hd.default_quota_bytes)} · ${hd.default_weekly_zen > 0 ? `${hd.default_weekly_zen} ẑ / ${t('semaine')}` : t('gratuit')} `, h('button', { class: 'ghost', onclick: defaults }, t('Modifier'))),
       edit,
       fold('➕ ' + t('Créer un compte'), [h('p', { class: 'muted' }, t('Même si les inscriptions sont fermées. Si cette adresse a déjà un compte sur une autre station, la station propose d\'ajouter +quelquechose avant le @ : vous choisissez ce texte.')), createBox()]),
+      // Offrir un portefeuille d'une UPlanet Ẑen de la station : l'écran se charge à l'ouverture du pli.
+      ...(ac.payers?.length ? [(() => { const box = h('div', {}), d = fold('👛 ' + t('Offrir un portefeuille à un ami'), [box]); d.addEventListener('toggle', () => { if (d.open && !box.childElementCount) K.mod('m-members-offer.js').then(m => m.default(K, box), e => toast(e.message)); }); return d; })()] : []),
       ...(data.ix ? [fold('📄 ' + t('Analyse des documents et photos (IA)') + ` · ${data.ix.enabled ? t('Activée') : t('Coupée')}`, indexBody(data.ix))] : []),
       ...(data.ai ? [h('div', { class: 'mb-ai' }, AA.card(K, data.ai, v => { data.ai = v; paint(); }))] : []),
       h('div', { class: 'mb-bar' }, chipsBox, h('span', { class: 'mb-tools' }, search, h('label', { for: 'mb-sort', class: 'muted' }, t('Trier')), sel)),

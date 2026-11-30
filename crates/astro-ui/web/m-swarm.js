@@ -36,7 +36,10 @@ export default function swarm(K, cs, c, reload) {
     body.replaceChildren(
       h('section', { class: 'ms-capbox' }, h('h3', {}, t('Capitaine')),
         cap ? h('div', { class: 'ms-cap' }, h('div', { class: 'ms-who' }, h('span', {}, h('strong', {}, cap.label), ' ', pill(cap)), h('small', { class: 'muted' }, shared(cap))), follow(cap))
-          : h('p', { class: 'muted' }, n.self ? t('C\'est votre station.') : t('Son Capitaine n\'est pas encore connu ici : il apparaît dès que sa station a publié son profil sur un relai commun.'))),
+          : n.contact && !n.self ? h('p', { class: 'muted' }, t('Il s\'est fait connaître par la candidature de sa station.'))
+          : h('p', { class: 'muted' }, n.self ? t('C\'est votre station.') : t('Son Capitaine n\'est pas encore connu ici : il apparaît dès que sa station a publié son profil sur un relai commun.')),
+        // Candidate : écrire à son Capitaine (pour lui envoyer un jeton de parrainage).
+        n.contact && !n.self ? h('p', {}, h('a', { class: 'btn', href: '#/chat?peer=' + n.contact, onclick: () => dlg.close() }, '✉️ ', t('Écrire au Capitaine'))) : null),
       h('dl', { class: 'ms-facts' },
         ...row(t('État'), n.self ? t('cette station') : n.status === 'known' ? t('vue') : t('en ligne'), when ? ` · ${t('dernière balise le {0}', when)}` : ''),
         ...row(t('Puissance'), `${TIER[n.tier] || ''} ${n.tier} · ${n.power_score}`),
@@ -45,6 +48,8 @@ export default function swarm(K, cs, c, reload) {
         ...row(t('Distance'), n.distance_km != null ? `${n.distance_km} km` : ''),
         ...row(t('Membres'), n.used != null ? `${n.used}${n.total ? ' / ' + n.total : ''}${n.open === false ? ' · ' + t('inscriptions fermées') : ''}` : ''),
         ...row(t('Mode'), n.mode || ''),
+        // Candidate ẐEN : son mot (« Écrire au Capitaine » est dans l'encart Capitaine).
+        ...(n.candidate && !n.self ? row(t('Candidature'), t('prête à rejoindre une UPlanet ẐEN'), n.candidate_note ? ` — « ${n.candidate_note} »` : '') : []),
         ...row('UPlanet', n.uplanet || ''),
         ...row(t('Adresse'), n.url ? h('a', { href: n.url, target: '_blank', rel: 'noopener' }, n.url.replace(/^https?:\/\//, '')) : ''),
         ...row(t('Services'), ...(n.services?.filter(x => x !== 'ssh').map(x => h('span', { class: 'ck-chip' }, x)) || [])),
@@ -60,6 +65,7 @@ export default function swarm(K, cs, c, reload) {
       h('span', { class: 'ms-top' }, h('strong', {}, n.name || '…' + (n.node_id || '').slice(-8)), n.self ? h('small', { class: 'muted' }, t('(vous)')) : null,
         h('span', { class: 'ck-st ' + (n.status === 'known' ? 'off' : 'on') }, n.self ? '' : n.status === 'known' ? t('vue') : t('en ligne'))),
       cap ? h('span', { class: 'ms-capl' }, '👤 ', cap.label, ' ', pill(cap)) : null,
+      n.candidate && !n.self ? h('span', { class: 'pill' }, '🙋 ', t('Candidate ẐEN')) : null,
       h('span', {}, `${TIER[n.tier] || ''} ${n.tier} · ${n.power_score}`, n.distance_km == null ? '' : ` · ${n.distance_km} km`, n.storage_free_gb == null ? '' : ` · 💾 ${gb(n.storage_free_gb)}`),
       net.length ? h('span', {}, net.map(x => h('span', { class: 'ck-chip' }, x))) : h('span', { class: 'muted' }, t('aucun service partagé')));
   };

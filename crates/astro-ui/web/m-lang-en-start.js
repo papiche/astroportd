@@ -21,4 +21,8 @@ export default {
 "{0} sur {1} accordés": "{0} of {1} granted",
 "Vos fichiers par zone, la part copiée chez vos gardiens et ce que vous gardez pour vos amis.": "Your files by zone, the share copied to your guardians and what you keep for your friends.",
 "Qui les garde à l’abri": "Who keeps them safe",
+"Votre espace est réglé par votre compte {0} : {1} par semaine.": "Your space is paid by your {0} account: {1} per week.",
+"Votre espace est réglé par votre compte {0}.": "Your space is paid by your {0} account.",
+"Règlement en attente : votre service continue, rien n’est coupé.": "Payment pending: your service continues, nothing is cut off.",
+"🔗 Partagé et 🌍 Public sont aussi servis aux autres stations ; 🔒 Privé ne quitte cette station que chiffré, vers vos gardiens.": "🔗 Shared and 🌍 Public are also served to other stations; 🔒 Private leaves this station only encrypted, to your guardians.",
 };

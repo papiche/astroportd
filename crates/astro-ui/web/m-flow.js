@@ -64,7 +64,7 @@ export function flow(host, { nodes, events }, { reduced = false, onEvent = null 
   host.replaceChildren(svg);
 
   const t0 = events.length ? events[0][0] : 0, t1 = events.length ? events[events.length - 1][0] : 0, span = Math.max(1, t1 - t0);
-  const st = { cur: t0, idx: 0, bal: new Array(nodes.length).fill(0), vol: new Array(nodes.length).fill(0), playing: false, speed: 1, last: 0, pulses: [], raf: 0 };
+  const st = { cur: t0, idx: 0, bal: new Array(nodes.length).fill(0), vol: new Array(nodes.length).fill(0), playing: false, speed: 1, last: 0, pulses: [], raf: 0, seen: true };
   const listeners = new Set();
   const radius = i => nodes[i].kind === 'wallet' ? 7 + 9 * Math.sqrt(Math.max(0, st.bal[i]) / Math.max(1, ...st.bal.filter((_, j) => nodes[j].kind === 'wallet'))) : 9 + 6 * Math.sqrt(st.vol[i] / maxVol);
   const paint = () => { dots.forEach((c, i) => c.setAttribute('r', radius(i).toFixed(1))); listeners.forEach(f => f(st)); };
@@ -93,17 +93,22 @@ export function flow(host, { nodes, events }, { reduced = false, onEvent = null 
       const pt = q.p.getPointAtLength((q.rev ? 1 - k : k) * q.len); q.dot.setAttribute('cx', pt.x.toFixed(1)); q.dot.setAttribute('cy', pt.y.toFixed(1)); return true;
     });
     paint();
-    st.raf = requestAnimationFrame(frame);
+    // La boucle ne tourne que s'il y a quelque chose à animer et que la carte est à l'écran (batterie des téléphones).
+    st.raf = (st.playing || st.pulses.length) && st.seen ? requestAnimationFrame(frame) : 0;
   };
+  const wake = () => { if (!st.raf && st.seen) { st.last = performance.now(); st.raf = requestAnimationFrame(frame); } };
+  const io = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver(es => { st.seen = es.some(e => e.isIntersecting); if (st.seen) wake(); else { cancelAnimationFrame(st.raf); st.raf = 0; } })
+    : null;
+  io?.observe(svg);
   const api = {
     t0, t1, state: st, count: events.length,
-    play() { if (!events.length) return; if (st.cur >= t1) seek(t0); st.playing = true; svg.classList.remove('paused'); },
+    play() { if (!events.length) return; if (st.cur >= t1) seek(t0); st.playing = true; svg.classList.remove('paused'); wake(); },
     pause() { st.playing = false; svg.classList.add('paused'); listeners.forEach(f => f(st)); },
     toggle() { st.playing ? api.pause() : api.play(); },
     seek, speed(v) { st.speed = v; }, on(f) { listeners.add(f); },
-    destroy() { cancelAnimationFrame(st.raf); },
+    destroy() { cancelAnimationFrame(st.raf); st.raf = 0; io?.disconnect(); },
   };
   seek(t1); // à l'arrivée : l'image finale montre les soldes d'aujourd'hui
-  st.last = performance.now(); st.raf = requestAnimationFrame(frame);
   return api;
 }

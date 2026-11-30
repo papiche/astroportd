@@ -166,7 +166,7 @@ async fn one_conversation_per_person_across_planes_and_the_channel_is_the_shared
     // Un message déjà reçu dans zen1 de la Léa de zen1 par l'Alice de zen1 (clé BOB ici : même email qu'Alice).
     zen.writer().execute("INSERT INTO chat_messages(owner_hex, id, peer, mine, at, text, state, read, n) VALUES (?1, 'z1', ?2, 0, 500, 'Coucou depuis zen1', 'ok', 0, 1)", vec![hex(&BOB).into(), hex(&LEA_ZEN).into()]).await.unwrap();
     let keys: Arc<dyn KeySource> = Arc::new(StaticKeySource::new().with(ALICE).with(LEA_ORIGIN));
-    let people = Arc::new(PersonKeys::new(origin.clone(), "origin".into(), vec![Sibling { name: "zen1".into(), db: dir.join("zen1/uplanet.db"), game: None }], keys.clone(), publish_one(&origin)));
+    let people = Arc::new(PersonKeys::new(origin.clone(), "origin".into(), vec![Sibling { name: "zen1".into(), db: dir.join("zen1/uplanet.db"), game: None, origin: false }], keys.clone(), publish_one(&origin)));
     let chat = Chat::new(origin.clone(), keys, into_db(&origin, false), into_db(&origin, false), ActivityBus::default()).with_people(people);
     // Alice écrit à la Léa de zen1 : le canal devient la clé de Léa dans origin (l'UPlanet commune).
     let sent = chat.send(&hex(&ALICE), &hex(&LEA_ZEN), "Salut Léa").await.unwrap();

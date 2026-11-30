@@ -31,7 +31,8 @@ pub struct Sibling {
     /// Sa base `uplanet.db` (lue en lecture seule).
     pub db: PathBuf,
     /// Son dossier `game` (comptes), pour annoncer un lien : la station y détient les clés des comptes qu'elle héberge.
-    pub game: Option<PathBuf>,
+    pub game: Option<PathBuf>,    /// Plan ORIGIN (sans `swarm.key`) : il ne règle jamais la facture d'un autre plan ([`crate::hosting_payer`]).
+    pub origin: bool,
 }
 
 /// Clé d'une personne dans une UPlanet.

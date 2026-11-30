@@ -24,6 +24,8 @@ pub struct StationBackend<B: BlobStore> {
     pub(super) unit_exe: Option<std::path::PathBuf>,
     /// Visio : port STUN de la station (UDP), secret du relais d'appel s'il est actif, serveurs supplémentaires.
     pub(super) ice: (Option<u16>, Option<[u8; 32]>, Vec<String>),
+    /// Réveil de la balise : une candidature posée ou retirée part tout de suite.
+    pub(super) beacon_nudge: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl_auth!(StationBackend);
@@ -140,14 +142,81 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
             "restart": crate::station_domain::restart_available(),
         });
         let origin_paused = !info.iter().any(|p| p.origin);
-        Ok(json!({ "configured": existed, "multi_process": multi, "front": plane::front(), "front_tls": plane::front_tls(), "https": file.https, "planes": info, "origin_paused": origin_paused, "origin_members": origin_members(&file, home), "restart_needed": !pending.is_empty() || !stopping.is_empty(), "pending": pending, "stopping": stopping, "path": path.display().to_string(), "service": service }))
+        // Capitaine et devise de chaque plan servi ici (son guichet) : celui qui n'a pas de Capitaine attend que celui-ci en prenne la barre.
+        let mut rows = Vec::new();
+        for p in &info {
+            let mut v = serde_json::to_value(p).map_err(|e| ApiError::internal(e.to_string()))?;
+            if let Some(g) = crate::hosting_payer::guichet(&p.name) {
+                v["captain"] = json!(g.captain_email().await);
+                v["look"] = g.look().await;
+                v["here"] = json!(g.serves(&self.services.db));
+                v["served"] = json!(true);
+            }
+            rows.push(v);
+        }
+        Ok(json!({ "configured": existed, "multi_process": multi, "front": plane::front(), "front_tls": plane::front_tls(), "https": file.https, "planes": rows, "origin_paused": origin_paused, "origin_members": origin_members(&file, home), "restart_needed": !pending.is_empty() || !stopping.is_empty(), "pending": pending, "stopping": stopping, "path": path.display().to_string(), "service": service }))
+    }
+    async fn plane_sponsor(&self, _who: &Principal, name: String, hours: u32) -> Result<Value, ApiError> {
+        use crate::plane;
+        let home = self.planes_home()?;
+        let (file, _) = plane::load(&plane::default_path(home), home).map_err(|e| ApiError::internal(e.to_string()))?;
+        let planes = plane::plan(&file, home).map_err(|e| ApiError::internal(e.to_string()))?;
+        let p = planes.iter().find(|p| p.name == name).ok_or_else(|| ApiError::not_found(format!("plan « {name} » inconnu")))?;
+        let peer = self.services.info.peer_id.clone().ok_or_else(|| ApiError::unavailable("maillage P2P coupé : la station filleule ne pourrait pas joindre ce plan"))?;
+        let base = self.dav.config.public_base_url.clone().map(|b| b.trim_end_matches('/').to_owned()).or_else(|| self.services.info.domain.as_ref().map(|d| format!("https://{d}"))).ok_or_else(|| ApiError::bad_request("la station n'a pas d'adresse publique : réglez son domaine pour que la filleule puisse retirer l'offre"))?;
+        let offer = crate::sponsor::offer_for_plane(p, self.services.info.domain.as_deref(), &peer).map_err(ApiError::bad_request)?;
+        let fingerprint = offer.swarm_key.as_deref().and_then(|k| astro_p2p::parse_swarm_key(k).ok()).map(|k| astro_p2p::fingerprint(&k));
+        let token = crate::sponsor::create(&self.services.db, &base, &offer, hours).await.map_err(ApiError::internal)?;
+        self.services.activity.publish_to(astro_core::Audience::Captain, "system", "ui:planes", format!("jeton de parrainage pour l'UPlanet du plan « {name} » (valable {hours} h, usage unique)"), None);
+        Ok(json!({ "token": token, "plane": name, "hours": hours, "fingerprint": fingerprint, "bootstrap": offer.bootstrap }))
+    }
+    async fn plane_captain(&self, who: &Principal, name: String, lang: String) -> Result<Value, ApiError> {
+        let g = crate::hosting_payer::guichet(&name).ok_or_else(|| ApiError::not_found(format!("constellation « {name} » inconnue ou pas encore servie (redémarrez la station après l'avoir ajoutée)")))?;
+        if g.serves(&self.services.db) {
+            return Err(ApiError::conflict("vous êtes déjà le Capitaine de cette constellation"));
+        }
+        if let Some(e) = g.captain_email().await {
+            return Err(ApiError::conflict(format!("« {name} » a déjà un Capitaine ({e})")));
+        }
+        let email = who.email.clone().ok_or_else(|| ApiError::bad_request("votre compte n'a pas d'adresse"))?;
+        let lang = if matches!(lang.as_str(), "fr" | "en" | "es") { lang } else { "fr".to_owned() };
+        let reg = g.registrar().register_captain(None, &email, &lang).await.map_err(super::register_error)?;
+        self.services.activity.publish_to(astro_core::Audience::Captain, "system", "ui:planes", format!("{email} prend aussi la barre de la constellation « {name} »"), None);
+        Ok(json!({ "plane": name, "created": super::registered_json(&reg), "look": g.look().await }))
+    }
+    async fn candidate(&self, _who: &Principal) -> Result<Value, ApiError> {
+        let c = crate::beacon::candidate(&self.services.db).await;
+        Ok(json!({ "on": c.is_some(), "note": c.as_ref().map(|x| x.0.clone()), "since": c.map(|x| x.1) }))
+    }
+    async fn candidate_set(&self, who: &Principal, on: bool, note: String) -> Result<Value, ApiError> {
+        let w = self.services.db.writer();
+        if on {
+            let note: String = note.trim().chars().take(crate::beacon::CANDIDATE_NOTE_MAX).collect();
+            w.execute("INSERT OR REPLACE INTO kv(scope, key, value, updated_at) VALUES (?1, 'candidate', ?2, ?3)", vec![crate::beacon::CANDIDATE_SCOPE.to_owned().into(), json!({ "note": note }).to_string().into(), i64::try_from(unix_now()).unwrap_or(0).into()]).await.map_err(db_err)?;
+        } else {
+            w.execute("DELETE FROM kv WHERE scope = ?1 AND key = 'candidate'", vec![crate::beacon::CANDIDATE_SCOPE.to_owned().into()]).await.map_err(db_err)?;
+        }
+        if let Some(n) = &self.beacon_nudge {
+            n.notify_one(); // la balise repart tout de suite
+        }
+        self.services.activity.publish_to(astro_core::Audience::Captain, "system", "ui:planes", if on { "station candidate pour rejoindre une UPlanet Ẑen : annoncée dans sa balise".to_owned() } else { "candidature retirée".to_owned() }, None);
+        self.candidate(who).await
     }
     async fn plane_add(&self, _who: &Principal, name: String, swarm_key: Option<String>) -> Result<Value, ApiError> {
         use crate::plane;
         let home = self.planes_home()?;
         let path = plane::default_path(home);
         let (mut file, _) = plane::load(&path, home).map_err(|e| ApiError::internal(e.to_string()))?;
-        let added = plane::add(&mut file, &plane::NewPlane { name: name.clone(), swarm_key, ..plane::NewPlane::default() }, home).map_err(|e| ApiError::bad_request(e.to_string()))?;
+        // Un jeton de parrainage collé à la place d'une swarm.key : la clé arrive chiffrée, avec l'amorçage P2P et le relai de la
+        // marraine (la clé d'une UPlanet ne circule jamais en clair).
+        let (swarm_key, bootstrap, relays, from) = match swarm_key {
+            Some(t) if t.trim_start().starts_with(crate::sponsor::TOKEN_PREFIX) => {
+                let o = crate::sponsor::redeem_zen(&t).await.map_err(ApiError::bad_request)?;
+                (o.swarm_key, o.bootstrap, o.relay.into_iter().collect(), Some(o.from))
+            }
+            other => (other, Vec::new(), Vec::new(), None),
+        };
+        let added = plane::add(&mut file, &plane::NewPlane { name: name.clone(), swarm_key, bootstrap, relays, ..plane::NewPlane::default() }, home).map_err(|e| ApiError::bad_request(e.to_string()))?;
         plane::save(&path, &file).map_err(|e| ApiError::internal(format!("planes.json non écrit : {e}")))?;
         let node_game = file.game_dir.as_deref().map_or_else(|| home.join(".zen/game"), |g| g.strip_prefix("~/").map_or_else(|| std::path::PathBuf::from(g), |r| home.join(r)));
         if let Ok(planes) = plane::plan(&file, home) {
@@ -162,7 +231,7 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
             Ok(r) => r.to_json(),
             Err(e) => json!({ "state": "error", "error": e }),
         };
-        Ok(json!({ "name": name.trim(), "http": added.http_listen, "p2p": added.p2p_listen, "swarm_key_path": added.swarm_key_path.display().to_string(), "created_key": added.created_key, "service": service }))
+        Ok(json!({ "name": name.trim(), "http": added.http_listen, "p2p": added.p2p_listen, "swarm_key_path": added.swarm_key_path.display().to_string(), "created_key": added.created_key, "service": service, "from": from }))
     }
     async fn plane_service(&self, _who: &Principal) -> Result<Value, ApiError> {
         let home = self.planes_home()?;
@@ -188,6 +257,16 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
             if members > 0 {
                 return Err(ApiError::bad_request(format!("ORIGIN héberge encore {members} MULTIPASS : la station garde les deux constellations tant qu'ils y sont")));
             }
+            // Seule une UPlanet qui héberge les fichiers des membres (Â) reprend l'adresse d'ORIGIN ; une caisse, jamais.
+            let planes = plane::plan(&file, home).map_err(|e| ApiError::internal(e.to_string()))?;
+            let hosts: Vec<&str> = planes.iter().filter(|p| !p.origin && plane::uplanet_name(p).is_some_and(|u| crate::coop_config::hosts_files(&u))).map(|p| p.name.as_str()).collect();
+            let heir = match heir.as_deref() {
+                Some(h) if hosts.contains(&h) => Some(h.to_owned()),
+                Some(h) => return Err(ApiError::bad_request(format!("« {h} » est une caisse : elle n'héberge pas les fichiers des membres et ne peut pas remplacer ORIGIN (seule l'UPlanet Â le peut)"))),
+                None if hosts.len() == 1 => hosts.first().map(|h| (*h).to_owned()),
+                None if hosts.is_empty() => return Err(ApiError::bad_request("seule l'UPlanet Â peut remplacer ORIGIN : aucune UPlanet de cette station n'héberge les fichiers des membres".to_owned())),
+                None => return Err(ApiError::bad_request(format!("plusieurs UPlanet peuvent reprendre l'adresse d'ORIGIN ({}) : choisissez-en une", hosts.join(", ")))),
+            };
             let kept = plane::stop_origin(&mut file, home, heir.as_deref()).map_err(|e| ApiError::bad_request(e.to_string()))?;
             let text = serde_json::to_string_pretty(&kept).map_err(|e| ApiError::internal(e.to_string()))?;
             std::fs::write(&kept_path, text + "\n").map_err(|e| ApiError::internal(format!("{} non écrit : {e}", kept_path.display())))?;

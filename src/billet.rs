@@ -48,6 +48,15 @@ pub const MAX_ZEN_PER_BILLET: u64 = 10_000;
 const READS_PER_MIN: usize = 40;
 const REDEEMS_PER_10_MIN: usize = 6;
 
+/// Émis depuis un plan voisin (ORIGIN) pour un plan **sans adresse publique** : le billet se vérifie sur la page `/scan` de ce
+/// voisin, qui transmet au guichet de ce plan (`&plane=<nom>`). Un plan qui a son adresse garde la sienne.
+fn scan_suffix(public_base: Option<&str>, scan_plane: Option<&str>) -> String {
+    match (public_base, scan_plane) {
+        (None, Some(p)) if !p.is_empty() && p.len() <= 32 && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') => format!("&plane={p}"),
+        _ => String::new(),
+    }
+}
+
 /// Refus d'une demande, rangé par nature pour que l'interface réponde juste.
 #[derive(Debug, thiserror::Error)]
 pub enum BilletError {
@@ -573,6 +582,7 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
         if ret && valid_days.is_none() {
             return Err(BilletError::Invalid("billet_return_needs_days", "le retour automatique demande une durée de validité".into()));
         }
+        let via = scan_suffix(iss.public_base.as_deref(), body.get("scan_plane").and_then(Value::as_str));
         let origin = iss.public_base.clone().or_else(|| body.get("origin").and_then(Value::as_str).filter(|o| (o.starts_with("https://") || o.starts_with("http://")) && !o[o.find("//").unwrap_or(0) + 2..].contains(['/', ' ', '?', '#'])).map(str::to_owned));
         let issuer_wallet = self.wallet_of(issuer_email)?.account();
         let (coop_secret, _) = crate::coop_config::coop_keys(&self.uplanet_name).map_err(|e| BilletError::Unavailable("billet_unavailable", e))?;
@@ -603,12 +613,12 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
             let event = UnsignedEvent { created_at: now(), kind: astro_nostr_proto::kind::APP_PARAMS, tags, content }.sign(&coop_secret).map_err(|e| BilletError::Failed("billet_internal", e.to_string()))?;
             (iss.publish)(event).await.map_err(|e| BilletError::Failed("billet_internal", format!("témoin non publié : {e}")))?;
             let (p1, p2) = (hex::encode(parts[0]), hex::encode(parts[1]));
-            let link = origin.as_ref().map(|o| format!("{o}/scan?g1pub={}", account.ss58()));
+            let link = origin.as_ref().map(|o| format!("{o}/scan?g1pub={}{via}", account.ss58()));
             let qr = |t: &str| astro_ui::qr::svg(t);
             out.push(json!({ "g1pub": account.ss58(), "p1": p1, "p2": p2, "qr_p1": qr(&p1), "qr_p2": qr(&p2), "verify_url": link, "qr_verify": link.as_deref().and_then(qr), "amount_zen": amount_zen, "expires_at": expires, "return_to_issuer": ret }));
             self.audit(json!({ "billet": account.ss58(), "step": "issued", "issuer": issuer_hex, "amount_zen": amount_zen, "expires_at": expires, "return": ret })).await;
         }
-        Ok(json!({ "billets": out, "issuer_wallet": issuer_wallet.ss58(), "plane": self.plane_label(), "style": self.issuer_style(issuer_hex, body.get("style").and_then(Value::as_str).unwrap_or("profile")).await }))
+        Ok(json!({ "billets": out, "issuer_wallet": issuer_wallet.ss58(), "plane": self.plane_label(), "look": crate::coop_config::look(&self.db, &self.uplanet_name).await, "style": self.issuer_style(issuer_hex, body.get("style").and_then(Value::as_str).unwrap_or("profile")).await }))
     }
 
     /// Fond et icône des billets. `style` : `profile` (défaut) = le **bandeau** (`banner`) et l'**image** (`picture`) du profil (kind 0)
@@ -793,7 +803,7 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
             let w = self.witness(&account).await;
             list.push(json!({ "g1pub": account.ss58(), "created_at": created, "amount_zen": w.as_ref().map(|w| w.amount_zen), "return_to_issuer": w.as_ref().is_some_and(|w| w.ret), "expires_at": view["expires_at"], "status": view["status"], "zen_cents": view["zen_cents"] }));
         }
-        Ok(json!({ "billets": list }))
+        Ok(json!({ "billets": list, "look": crate::coop_config::look(&self.db, &self.uplanet_name).await }))
     }
 
     /// Retour automatique : les billets dont la date est passée, choisis « retour à l'émetteur » et non encaissés, sont vidés vers le
@@ -1237,6 +1247,10 @@ mod tests {
         let (p1, p2) = (sheet_part(b, "p1"), sheet_part(b, "p2"));
         assert!(b["qr_p1"].as_str().unwrap().contains("<svg") && b["qr_verify"].as_str().unwrap().contains("<svg"));
         assert!(b["verify_url"].as_str().unwrap().starts_with("https://station.exemple/scan?g1pub=g1"));
+        assert!(!b["verify_url"].as_str().unwrap().contains("plane="), "plan à adresse publique : sa propre page /scan");
+        assert_eq!(super::scan_suffix(None, Some("zen1")), "&plane=zen1", "plan sans adresse : la page /scan d'ORIGIN transmet");
+        assert_eq!(super::scan_suffix(Some("https://zen1.exemple"), Some("zen1")), "");
+        assert_eq!(super::scan_suffix(None, Some("a&b=c")), "", "nom de plan inattendu : rien dans le lien");
         assert!(out["style"]["background"].as_str().unwrap().starts_with("data:image/jpeg;base64,") && out["style"]["icon"].as_str().unwrap().starts_with("data:image/png;base64,"), "pas de profil : le style Eugro sert de fond et de logo");
         assert_eq!(out["plane"], "ẐEN", "constellation privée sans nom de plan");
         assert_eq!(b["return_to_issuer"], false);

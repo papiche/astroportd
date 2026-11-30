@@ -3,6 +3,7 @@
 export default {
 "Naviguer ensemble sur un site": "Navegar juntos en un sitio",
 "Rejoindre la navigation": "Unirse a la navegación",
+"Ouvrir ce portefeuille": "Abrir este monedero",
 "Chercher dans les conversations": "Buscar en las conversaciones",
 "Nouveau message": "Nuevo mensaje",
 "Vous : ": "Usted: ",

@@ -33,6 +33,10 @@ export function parse(text) {
     return HEX.test(to) ? { to, a: amountOf(q.get('a')), m: path === '/rencontre' && PROOF.test(m) ? m : null } : null;
   } catch { return null; }
 }
+/** Lien d'un portefeuille offert (`https://<station>/wallet/<jeton>`) : `{ origin, token }`, sinon null. */
+export function walletLink(text) {
+  try { const u = new URL(String(text || '').trim()), m = u.pathname.match(/^\/wallet\/([0-9a-fA-F]{32})$/); return m && /^https?:$/.test(u.protocol) ? { origin: u.origin, token: m[1].toLowerCase() } : null; } catch { return null; }
+}
 const qrImg = (K, svg, alt) => K.h('img', { alt, width: 256, height: 256, src: 'data:image/svg+xml;base64,' + btoa(svg) });
 
 export default async function pay(root, K, qs) {
@@ -136,6 +140,9 @@ async function face(root, K, qs, me, meet) {
 
   const onText = text => {
     if (off || text === last) return; last = text;
+    // Portefeuille offert par une UPlanet Ẑen (ici ou ailleurs) : on l'accepte depuis cette station, connecté.
+    const w = walletLink(text);
+    if (w) { quiet(); location.href = `/claim#origin=${encodeURIComponent(w.origin)}&token=${w.token}&kind=wallet`; return; }
     const c = parse(text);
     if (!c) { hint.textContent = t('Ce code n\'est pas celui d\'une personne.'); return; }
     if (c.to === me.hex) { hint.textContent = t('C\'est votre propre code : visez celui de l\'autre personne.'); return; }

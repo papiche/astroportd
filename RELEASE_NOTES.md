@@ -1,10 +1,25 @@
+## 2.6.0 — plusieurs monnaies sur une station : ORIGIN garde les fichiers, les UPlanet Ẑen tiennent les comptes
+
+- **ORIGIN reste le commun** : uCloud, amis, partages et accès DAV restent sur ORIGIN. Une UPlanet Ẑen s'**ajoute à côté**, sans convertir la station. **Taux unique : 1 Ẑ = 0,1 Ğ1** dans toutes les UPlanet.
+- **UPlanet Â (« Âstro », la coopérative)** : reconnue à l'empreinte de sa `swarm.key` (`coop_config::ASTRO_FINGERPRINT`, SHA-256 du secret). Avec ORIGIN, seule à héberger les fichiers des membres. Le sigle « Â » lui est réservé. Les autres UPlanet Ẑen sont des **caisses** (collectifs, associations, commerçants) : uCloud plafonné (2 Mio par fichier, 64 Mio par compte), domaine d'accès permis. « Basculer en Â » remplace « Basculer en ẐEN » et n'accepte qu'une UPlanet qui héberge.
+- **Payeur de l'hébergement** (`src/hosting_payer.rs`) : l'espace d'un membre d'ORIGIN peut être réglé par son compte dans une UPlanet Ẑen de la station (même adresse vérifiée), choisi dans *Membres*.
+- **Rejoindre une UPlanet Ẑen sans conversion** : jeton de parrainage d'un plan (`parrainer --plane`, bouton « Parrainer une station »), champ « Rejoindre » de *Constellations* et `plane-setup add --join`. Une station peut se dire **candidate** (balise) ; l'essaim le montre, avec « Écrire au Capitaine ».
+- **Prendre la barre** d'une UPlanet ajoutée (`POST /api/v1/station/planes/captain`) : le Capitaine d'ORIGIN y devient Capitaine avec la même adresse, ses codes montrés une fois.
+- **Portefeuilles offerts** (`src/wallet_offer.rs`) : QR, lien `/wallet/<jeton>` ou message ; l'ami accepte depuis sa propre station, avec l'adresse de son MULTIPASS ; *Mes portefeuilles* (liste chiffrée, kind 30078) affiche le solde lu sur la chaîne.
+- **Ğ1Billets dans chaque devise** : *Mes Ğ1Billets* choisit l'UPlanet ; la valeur se donne dans son sigle, chaque billet affiche sa monnaie ; `/scan?plane=` d'ORIGIN encaisse les billets d'une UPlanet sans adresse publique.
+- **Logo et site de chaque UPlanet** (`UPLANET_LOGO`, `UPLANET_SITE` de la configuration coopérative) : en-tête de l'application et liste des Constellations.
+- **Kubo limité au public et aux partages** (`kubo_mirror::published_set`) : le privé reste sur le disque (sa copie de secours est la sauvegarde k-sur-n entre amis) ; ce qui redevient privé quitte Kubo ; les anciens blobs privés rangés dans Kubo reviennent sur le disque puis sont désépinglés. *Mon espace* le dit.
+- **Corrections de sécurité** (revue de la 2.5.0) et planche de billets qui débordait à 400 px.
+- **Modes d'emploi 21 à 26** (`docs/PAS_A_PAS.md`, avec captures) : ajouter une UPlanet et en prendre la barre, offrir et accepter un portefeuille, imprimer et encaisser des Ğ1Billets, faire régler l'espace d'un membre par son compte Ẑen ; le 16 dit que la station reste ORIGIN.
+- **CI** : `tests/install_join.sh` échouait par intermittence (`run | grep -q` sous `pipefail` : SIGPIPE) ; la sortie est capturée d'abord.
+
 ## 2.5.0 — un même email sur plusieurs stations, changer de Capitaine, créer un compte et diagnostiquer depuis l'interface
 
 - **Sous-adresses `+texte`** : une adresse déjà portée par un MULTIPASS ou un Capitaine d'une autre station n'est plus reprise telle quelle (deux comptes, deux clés, pour une seule adresse). La station refuse avec une proposition `fred+nexus@…` ; le titulaire choisit le texte après le `+` (le nom de la machine n'est que la suggestion). `multipass create --tag`, question interactive en terminal, champ prérempli sur la page d'inscription (409 `email_elsewhere` + `suggestion`).
 - **Changer de Capitaine** : `astroportd captain set <email>` et bouton **Nommer Capitaine** dans *Membres* (`Registrar::set_captain` : `.player`, rôle en base, `.g1pub`, `station.conf`). La station redémarre seule sous systemd ; l'ancien Capitaine reste un MULTIPASS ordinaire.
 - **Créer un compte depuis *Membres*** (`POST /api/v1/station/accounts`), même inscriptions fermées : identifiant, PASS, jeton et clé de secours affichés une seule fois.
 - **Diagnostic dans *Détails techniques*** (`GET /api/v1/station/diagnostic`) : `astroportd doctor` en lecture seule (`doctor::collect`) et mesure du stockage à la demande (blobs, partagés, orphelins).
-- `docs/design/ORIGIN_ZEN.md` : compte rendu et pistes pour une gestion ORIGIN / ẐEN simple (UPlanet d'hébergement, palier gratuit, passage en Ẑen, assistant gîte/hôtel).
+- Compte rendu de conception ORIGIN / ẐEN (retiré en 2.6.0 : ses décisions sont dans le guide).
 
 ## 2.4.2 — recherche par l'image et visages sur toutes les stations
 

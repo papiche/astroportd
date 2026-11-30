@@ -73,7 +73,9 @@ def main():
                 if step.get('login', True):
                     me = S.LEA if step.get('who') == 'lea' else S.ALICE
                     ctx.add_init_script(f"localStorage.setItem('basic', btoa('{me['email'] if step.get('server', 'membre') == 'membre' else 'alice@example.org'}:jeton')); localStorage.setItem('space', JSON.stringify('station'))")
-                pg = ctx.new_page(); pg.goto(servers[step.get('server', 'membre')] + step['url'])
+                # `localhost` : seule origine http que claim.js admet (acceptation d'un portefeuille offert).
+                base = servers[step.get('server', 'membre')]
+                pg = ctx.new_page(); pg.goto((base.replace('127.0.0.1', 'localhost') if step.get('localhost') else base) + step['url'])
                 if step.get('wait'):
                     pg.wait_for_selector(step['wait'])
                 if step.get('prep'):

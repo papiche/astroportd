@@ -92,6 +92,36 @@ pub trait AccountApi: Auth {
     fn account_create(&self, _who: &Principal, _email: String, _lang: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("création de comptes non disponible sur cette station")) }
     }
+    /// Le Capitaine choisit qui règle l'hébergement d'un compte : ce plan (`plane` absent), ou le compte de **la même personne**
+    /// dans une UPlanet voisine servie par la station, créé s'il n'existe pas (la réponse porte alors ses codes, une seule fois).
+    /// Les fichiers, les amis et les accès du compte ne bougent pas : seule la facture change de portefeuille.
+    fn account_payer(&self, _who: &Principal, _hex: String, _plane: Option<String>, _lang: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("cette station ne sert qu'une UPlanet")) }
+    }
+    /// Offres de portefeuille en cours et portefeuilles ouverts (Capitaine).
+    fn wallet_offers(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("portefeuilles offerts non disponibles sur cette station")) }
+    }
+    /// Le Capitaine offre un portefeuille d'une UPlanet Ẑen de la station : un lien et un QR à usage unique.
+    fn wallet_offer_create(&self, _who: &Principal, _plane: String, _label: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("portefeuilles offerts non disponibles sur cette station")) }
+    }
+    /// Le Capitaine retire une offre pas encore prise.
+    fn wallet_offer_revoke(&self, _who: &Principal, _token: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("portefeuilles offerts non disponibles sur cette station")) }
+    }
+    /// Portefeuilles du membre ouverts dans d'autres UPlanet, avec leur solde.
+    fn my_wallets(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("portefeuilles non disponibles sur cette station")) }
+    }
+    /// Le membre regarde (`confirm` faux), puis accepte, le portefeuille offert par un lien `https://<station>/wallet/<jeton>`.
+    fn my_wallet_join(&self, _who: &Principal, _url: String, _confirm: bool, _lang: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("portefeuilles non disponibles sur cette station")) }
+    }
+    /// Le membre retire un portefeuille de sa liste.
+    fn my_wallet_forget(&self, _who: &Principal, _g1pub: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("portefeuilles non disponibles sur cette station")) }
+    }
     /// Le Capitaine désigne un autre MULTIPASS hébergé ici comme Capitaine de la station (l'ancien reste un MULTIPASS ordinaire).
     /// Le démon relit son Capitaine au démarrage : la réponse dit si le redémarrage peut se faire depuis l'interface.
     fn captain_set(&self, _who: &Principal, _hex: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
@@ -174,6 +204,11 @@ pub(super) fn routes<B: AccountApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/station/accounts", get(accounts::<B>).post(account_create::<B>))
         .route("/api/v1/station/accounts/{hex}/token", post(account_token::<B>))
         .route("/api/v1/station/accounts/{hex}/quota", post(account_quota::<B>))
+        .route("/api/v1/station/accounts/{hex}/payer", post(account_payer::<B>))
+        .route("/api/v1/station/wallet-offers", get(wallet_offers::<B>).post(wallet_offer_create::<B>))
+        .route("/api/v1/station/wallet-offers/{token}/revoke", post(wallet_offer_revoke::<B>))
+        .route("/api/v1/me/wallets", get(my_wallets::<B>).post(my_wallet_join::<B>))
+        .route("/api/v1/me/wallets/forget", post(my_wallet_forget::<B>))
 }
 
 async fn footprint<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
@@ -210,6 +245,80 @@ async fn account_quota<B: AccountApi>(State(st): State<Arc<UiState<B>>>, headers
         },
         Err(r) => r,
     }
+}
+
+#[derive(Deserialize)]
+struct PayerBody {
+    /// UPlanet voisine qui règle la facture ; absent ou `null` : ce plan.
+    plane: Option<String>,
+    #[serde(default)]
+    lang: String,
+}
+
+async fn account_payer<B: AccountApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap, method: Method, uri: Uri, Path(hex): Path<String>, Json(body): Json<PayerBody>) -> Response {
+    match who(&st, &headers, &method, &uri).await {
+        Ok(p) => match captain_only(&p) {
+            Ok(()) if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                let lang = if body.lang.is_empty() { "fr".into() } else { body.lang };
+                // Un compte payeur créé ici rend ses codes une seule fois : jamais en cache.
+                let mut r = reply(st.backend.account_payer(&p, hex.to_ascii_lowercase(), body.plane.filter(|s| !s.is_empty()), lang).await);
+                r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+                r
+            }
+            Ok(()) => reply(Err(ApiError::bad_request("clé de compte invalide (64 hexadécimaux)"))),
+            Err(r) => r,
+        },
+        Err(r) => r,
+    }
+}
+
+#[derive(Deserialize)]
+struct OfferBody {
+    plane: String,
+    #[serde(default)]
+    label: String,
+}
+
+async fn wallet_offers<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain) -> Response {
+    reply(st.backend.wallet_offers(&p).await)
+}
+
+async fn wallet_offer_create<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Json(body): Json<OfferBody>) -> Response {
+    reply(st.backend.wallet_offer_create(&p, body.plane, body.label).await)
+}
+
+async fn wallet_offer_revoke<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Path(token): Path<String>) -> Response {
+    reply(st.backend.wallet_offer_revoke(&p, token).await)
+}
+
+async fn my_wallets<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
+    reply(st.backend.my_wallets(&p).await)
+}
+
+#[derive(Deserialize)]
+struct JoinBody {
+    url: String,
+    #[serde(default)]
+    confirm: bool,
+    #[serde(default)]
+    lang: String,
+}
+
+async fn my_wallet_join<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<JoinBody>) -> Response {
+    let lang = if body.lang.is_empty() { "fr".into() } else { body.lang };
+    // Les codes du portefeuille ne sont rendus qu'une fois : jamais en cache.
+    let mut r = reply(st.backend.my_wallet_join(&p, body.url, body.confirm, lang).await);
+    r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    r
+}
+
+#[derive(Deserialize)]
+struct ForgetBody {
+    g1pub: String,
+}
+
+async fn my_wallet_forget<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<ForgetBody>) -> Response {
+    reply(st.backend.my_wallet_forget(&p, body.g1pub).await)
 }
 
 async fn devices_list<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {

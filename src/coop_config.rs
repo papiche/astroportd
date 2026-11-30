@@ -44,6 +44,39 @@ pub struct Section {
 /// Niveaux, dans l'ordre de l'écran.
 pub const LEVELS: &[&str] = &["essential", "money", "rules", "services", "legacy"];
 
+/// Empreinte de l'UPlanet **Â** (« Âstro », la coopérative) : SHA-256 du secret de sa `swarm.key` (son `UPLANETNAME`). Publique :
+/// elle ne permet pas de retrouver la clé. Avec ORIGIN, Â est la seule UPlanet qui **héberge les fichiers** (uCloud, stockage)
+/// pour ses membres ; les autres UPlanet Ẑen sont des caisses (collectifs, associations, commerçants) : elles tiennent des
+/// comptes et peuvent avoir un domaine d'accès, mais les fichiers de leurs membres vivent sur ORIGIN.
+pub const ASTRO_FINGERPRINT: &str = "b70bc59fa4da4991ac2b6051b807a0b87b2f6bc66afffdddc2dbcd215d941636";
+/// Sigle réservé à l'UPlanet Â.
+pub const ASTRO_SYMBOL: &str = "Â";
+/// Taille maximale du logo d'une UPlanet (`UPLANET_LOGO`, image en `data:` base64) : il voyage dans la configuration.
+pub const LOGO_MAX: usize = 24 * 1024;
+
+/// Empreinte publique d'une constellation : SHA-256 (hexadécimal) de son `UPLANETNAME`.
+pub fn fingerprint(uplanet_name: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(uplanet_name.as_bytes()))
+}
+
+/// Cette constellation est-elle l'UPlanet Â ?
+pub fn is_astro(uplanet_name: &str) -> bool {
+    fingerprint(uplanet_name) == ASTRO_FINGERPRINT
+}
+
+/// Cette constellation héberge-t-elle les fichiers de ses membres (uCloud, stockage) ? ORIGIN et Â seulement.
+pub fn hosts_files(uplanet_name: &str) -> bool {
+    crate::init::is_origin(uplanet_name) || is_astro(uplanet_name)
+}
+
+/// Plafonds du uCloud d'une UPlanet « caisse » (ni ORIGIN ni Â) : de quoi garder carnet, agenda et petits fichiers des
+/// services, jamais un uCloud (2 Mio par fichier, 64 Mio par compte).
+pub const CASHBOX_MAX_FILE: u64 = 2 * 1024 * 1024;
+/// Voir [`CASHBOX_MAX_FILE`].
+pub const CASHBOX_QUOTA: u64 = 64 * 1024 * 1024;
+
+
 /// Styles qu'une UPlanet privée peut choisir (`UI_STYLE`). **Kraft est réservé à ORIGIN** : on voit d'un coup d'œil qu'on est
 /// dans le bac à sable public.
 pub const STYLES: &[&str] = &["aurore", "sobre"];
@@ -60,7 +93,7 @@ pub const LOCAL_PREFIX: &str = "station:";
 /// Sections et clés connues. Toute autre clé est refusée à l'écriture (liste blanche, comme côté UPassport). L'`id` est
 /// aussi l'ancre de la section dans `docs/CONFIG_COOP.md` (lien « ? » de l'écran).
 pub const SECTIONS: &[Section] = &[
-    Section { id: "uplanet", title: "Nom et charte de l'UPlanet", keys: &["UPLANET_NAME", "CHARTER_VERSION", "CHARTER_TEXT"], level: "essential" },
+    Section { id: "uplanet", title: "Nom et charte de l'UPlanet", keys: &["UPLANET_NAME", "CHARTER_VERSION", "CHARTER_TEXT", "UPLANET_LOGO", "UPLANET_SITE"], level: "essential" },
     Section { id: "look", title: "Monnaie et apparence", keys: &["CURRENCY_NAME", "CURRENCY_SYMBOL", "UI_STYLE"], level: "essential" },
     Section { id: "ovh", title: "Domaine de la coopérative (OVH)", keys: &["OVH_ZONE", "OVH_APP_KEY", "OVH_APP_SECRET", "OVH_CONSUMER_KEY"], level: "essential" },
     Section { id: "mesh", title: "Stations relais du maillage", keys: &["P2P_RELAYS", "ORIGIN_RELAY"], level: "essential" },
@@ -218,6 +251,7 @@ pub fn validate(key: &str, value: &str) -> Result<(), String> {
     // La charte est un texte : 6000 caractères au plus et des retours à la ligne ; toute autre valeur tient sur une ligne.
     let (max, text) = match key {
         "CHARTER_TEXT" => (6000, true),
+        "UPLANET_LOGO" => (LOGO_MAX, false),
         "P2P_RELAYS" | "ORIGIN_RELAY" => (1024, true),
         _ => (1024, false),
     };
@@ -232,6 +266,19 @@ pub fn validate(key: &str, value: &str) -> Result<(), String> {
     }
     if key == "CURRENCY_SYMBOL" && (value.chars().count() > 3 || value.chars().any(|c| c.is_whitespace() || c.is_ascii_digit())) {
         return Err(format!("{key} : 3 caractères au plus, sans espace ni chiffre (ex. Ẑ, ☉, G)"));
+    }
+    if key == "UPLANET_LOGO" {
+        let ok = ["data:image/png;base64,", "data:image/webp;base64,", "data:image/jpeg;base64,"].iter().find_map(|p| value.strip_prefix(p));
+        match ok {
+            Some(b64) if value.len() <= LOGO_MAX && !b64.is_empty() && b64.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')) => {}
+            _ => return Err(format!("{key} : une image PNG, WebP ou JPEG en data:…;base64, {} Kio au plus", LOGO_MAX / 1024)),
+        }
+    }
+    if key == "UPLANET_SITE" {
+        let host = value.strip_prefix("https://").map(|r| r.split(['/', '?', '#']).next().unwrap_or(""));
+        if value.len() > 200 || value.chars().any(char::is_whitespace) || !host.is_some_and(valid_domain) {
+            return Err(format!("{key} : une adresse https:// de 200 caractères au plus (ex. https://monnaie-libre.fr)"));
+        }
     }
     if key == "UI_STYLE" && !STYLES.contains(&value) {
         return Err(format!("{key} : {} (le style Kraft est réservé à ORIGIN)", STYLES.join(" ou ")));
@@ -324,18 +371,29 @@ pub async fn look(db: &Db, uplanet_name: &str) -> Value {
         Some(hex) => load(db, &hex).await,
         None => None,
     };
-    look_of(origin, stored.as_ref().map(|s| &s.values))
+    look_of(origin, is_astro(uplanet_name), stored.as_ref().map(|s| &s.values))
 }
 
-/// [`look`] sans base de données (testable). Une valeur invalide (publiée par une station legacy, par exemple) est ignorée.
-pub fn look_of(origin: bool, values: Option<&BTreeMap<String, String>>) -> Value {
+/// [`look`] sans base de données (testable). Une valeur invalide (publiée par une station legacy, par exemple) est ignorée,
+/// comme le sigle « Â » ailleurs que sur l'UPlanet Â. `storage` : l'UPlanet héberge-t-elle des fichiers ([`hosts_files`]).
+pub fn look_of(origin: bool, astro: bool, values: Option<&BTreeMap<String, String>>) -> Value {
     let get = |k: &str| if origin { None } else { values.and_then(|v| v.get(k)).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty() && validate(k, v).is_ok()) };
+    let symbol = get("CURRENCY_SYMBOL").filter(|s| astro || !s.contains(['Â', 'â']));
+    let (currency, symbol, name) = if astro {
+        (get("CURRENCY_NAME").unwrap_or_else(|| "Âstro".into()), symbol.unwrap_or_else(|| ASTRO_SYMBOL.into()), get("UPLANET_NAME").or_else(|| Some("Âstro".into())))
+    } else {
+        (get("CURRENCY_NAME").unwrap_or_else(|| "Ẑen".into()), symbol.unwrap_or_else(|| "Ẑ".into()), if origin { Some("ORIGIN".to_owned()) } else { get("UPLANET_NAME") })
+    };
     json!({
         "origin": origin,
-        "name": if origin { Some("ORIGIN".to_owned()) } else { get("UPLANET_NAME") },
-        "currency": get("CURRENCY_NAME").unwrap_or_else(|| "Ẑen".into()),
-        "symbol": get("CURRENCY_SYMBOL").unwrap_or_else(|| "Ẑ".into()),
+        "astro": astro,
+        "storage": origin || astro,
+        "name": name,
+        "currency": currency,
+        "symbol": symbol,
         "style": if origin { Some("kraft".to_owned()) } else { get("UI_STYLE") },
+        "logo": get("UPLANET_LOGO"),
+        "site": get("UPLANET_SITE"),
     })
 }
 
@@ -430,6 +488,9 @@ pub fn build_event(stored: Option<&Stored>, patch: &BTreeMap<String, Option<Stri
             }
             Some(v) => {
                 validate(key, v)?;
+                if key == "CURRENCY_SYMBOL" && v.contains(['Â', 'â']) && !is_astro(uplanet_name) {
+                    return Err(format!("{key} : « {ASTRO_SYMBOL} » est réservé à l'UPlanet Âstro (la coopérative qui héberge les fichiers) ; choisissez un autre sigle"));
+                }
                 let stored_value = if is_secret(key) { coop::encrypt(uplanet_name, v).map_err(|e| format!("aléa indisponible : {e}"))? } else { v.to_owned() };
                 values.insert(key.clone(), stored_value);
             }
@@ -566,7 +627,7 @@ mod tests {
         // Chaque clé connue est dans une seule section (l'écran n'en perd ni n'en double aucune).
         let all: Vec<&str> = SECTIONS.iter().flat_map(|s| s.keys.iter().copied()).collect();
         assert!(all.iter().all(|k| all.iter().filter(|x| *x == k).count() == 1), "clé en double");
-        assert_eq!(all.len(), 43, "les 40 clés de la version précédente de l'écran et les 3 de « Monnaie et apparence », sans perte");
+        assert_eq!(all.len(), 45, "les 40 clés de la version précédente de l'écran, les 3 de « Monnaie et apparence » et le logo et le site de l'UPlanet, sans perte");
         assert!(LEVELS.iter().all(|l| SECTIONS.iter().any(|s| s.level == *l)), "aucun niveau vide");
     }
 
@@ -679,12 +740,27 @@ mod tests {
     #[test]
     fn origin_keeps_kraft_and_zen_a_private_uplanet_names_its_money() {
         let mine: BTreeMap<String, String> = [("UPLANET_NAME", "Pays Basque"), ("CURRENCY_NAME", "Sol"), ("CURRENCY_SYMBOL", "☉"), ("UI_STYLE", "sobre")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-        assert_eq!(look_of(false, Some(&mine)), json!({ "origin": false, "name": "Pays Basque", "currency": "Sol", "symbol": "☉", "style": "sobre" }));
+        assert_eq!(look_of(false, false, Some(&mine)), json!({ "origin": false, "astro": false, "storage": false, "name": "Pays Basque", "currency": "Sol", "symbol": "☉", "style": "sobre", "logo": null, "site": null }));
         // ORIGIN : sa configuration est signable par tous, elle ne change ni la monnaie ni le style.
-        assert_eq!(look_of(true, Some(&mine)), json!({ "origin": true, "name": "ORIGIN", "currency": "Ẑen", "symbol": "Ẑ", "style": "kraft" }));
+        assert_eq!(look_of(true, false, Some(&mine)), json!({ "origin": true, "astro": false, "storage": true, "name": "ORIGIN", "currency": "Ẑen", "symbol": "Ẑ", "style": "kraft", "logo": null, "site": null }));
         // Rien de publié, ou une valeur invalide (Kraft demandé par une UPlanet privée) : les défauts.
         let bad: BTreeMap<String, String> = [("UI_STYLE", "kraft"), ("CURRENCY_SYMBOL", "EURO")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-        assert_eq!(look_of(false, Some(&bad)), json!({ "origin": false, "name": null, "currency": "Ẑen", "symbol": "Ẑ", "style": null }));
+        assert_eq!(look_of(false, false, Some(&bad)), json!({ "origin": false, "astro": false, "storage": false, "name": null, "currency": "Ẑen", "symbol": "Ẑ", "style": null, "logo": null, "site": null }));
+        // Le sigle Â n'appartient qu'à l'UPlanet Â ; elle s'appelle Âstro par défaut et héberge les fichiers.
+        let fake: BTreeMap<String, String> = [("CURRENCY_SYMBOL", "Â"), ("UPLANET_SITE", "https://monnaie-libre.fr"), ("UPLANET_LOGO", "data:image/png;base64,iVBORw0KGgo=")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+        let l = look_of(false, false, Some(&fake));
+        assert_eq!((l["symbol"].as_str(), l["site"].as_str(), l["logo"].as_str()), (Some("Ẑ"), Some("https://monnaie-libre.fr"), Some("data:image/png;base64,iVBORw0KGgo=")));
+        assert!(!is_astro(crate::init::ORIGIN_UPLANETNAME) && hosts_files(crate::init::ORIGIN_UPLANETNAME) && !hosts_files(&"ab".repeat(32)));
+        assert_eq!(fingerprint(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        let caisse = "ab".repeat(32);
+        let patch: BTreeMap<String, Option<String>> = [("CURRENCY_SYMBOL".to_owned(), Some("Â".to_owned()))].into_iter().collect();
+        assert!(build_event(None, &patch, &caisse, 1).unwrap_err().contains("réservé à l'UPlanet Âstro"));
+        assert!(validate("UPLANET_LOGO", "https://exemple.org/logo.png").is_err() && validate("UPLANET_LOGO", "data:image/svg+xml;base64,PHN2Zz4=").is_err());
+        assert!(validate("UPLANET_LOGO", "data:image/png;base64,iVBORw0KGgo=").is_ok());
+        assert!(validate("UPLANET_SITE", "http://exemple.org").is_err() && validate("UPLANET_SITE", "https://exemple.org/a b").is_err());
+        assert!(validate("UPLANET_SITE", "https://monnaie-libre.fr/charte").is_ok());
+        let a = look_of(false, true, None);
+        assert_eq!((a["symbol"].as_str(), a["currency"].as_str(), a["name"].as_str(), a["storage"].as_bool()), (Some("Â"), Some("Âstro"), Some("Âstro"), Some(true)));
         assert!(validate("UI_STYLE", "kraft").unwrap_err().contains("réservé à ORIGIN"));
         assert!(validate("CURRENCY_NAME", "Ẑen").is_ok() && validate("CURRENCY_NAME", "Zen2").is_err());
     }

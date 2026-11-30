@@ -26,8 +26,54 @@ impl_auth!(CoopBackend);
 impl<B: BlobStore> CoopBackend<B> {
     /// Appel d'une opération de billet au nom d'un compte authentifié.
     async fn billet_call(&self, op: &'static str, who: &Principal, body: Value) -> Result<Value, ApiError> {
+        if let Some((name, g)) = self.sibling_plane(&body)? {
+            return Self::billet_elsewhere(&name, &g, op, who, body).await;
+        }
         let f = self.billet.as_ref().ok_or_else(|| ApiError::unavailable("Ğ1Billets non activés sur cette station"))?;
-        f(None, op, who_body(who, body)).await.map_err(billet_api_error)
+        let mut r = f(None, op, who_body(who, body)).await.map_err(billet_api_error)?;
+        // Le Capitaine émet aussi dans les autres UPlanet de la station (même Capitaine là-bas) : leur liste accompagne la sienne.
+        if op == "issued" && who.captain {
+            let mut planes = Vec::new();
+            for (name, g) in crate::hosting_payer::others(&self.services.db) {
+                if g.billets().is_none() {
+                    continue;
+                }
+                let same = match (g.captain().await, who.email.as_deref()) {
+                    (Some((_, e)), Some(mine)) => e.eq_ignore_ascii_case(mine),
+                    _ => false,
+                };
+                planes.push(json!({ "plane": name, "look": g.look().await, "captain": same }));
+            }
+            r["planes"] = json!(planes);
+        }
+        Ok(r)
+    }
+
+    /// Plan voisin nommé par `plane` dans la demande (absent, vide ou ce plan-ci : `None`).
+    fn sibling_plane(&self, body: &Value) -> Result<Option<(String, std::sync::Arc<crate::hosting_payer::Guichet>)>, ApiError> {
+        let Some(name) = body.get("plane").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()) else { return Ok(None) };
+        let g = crate::hosting_payer::guichet(name).ok_or_else(|| ApiError::not_found(format!("l'UPlanet « {name} » n'est pas servie par cette station")))?;
+        Ok((!g.serves(&self.services.db)).then(|| (name.to_owned(), g)))
+    }
+
+    /// Billets d'une autre UPlanet de la station, au nom du **même** Capitaine (même adresse) : l'argent part de son portefeuille
+    /// là-bas, le témoin est signé par la coopérative de là-bas ; rien n'est écrit dans ce plan-ci.
+    async fn billet_elsewhere(name: &str, g: &crate::hosting_payer::Guichet, op: &'static str, who: &Principal, body: Value) -> Result<Value, ApiError> {
+        if !who.captain {
+            return Err(ApiError::forbidden("seul le Capitaine émet des Ğ1Billets dans les autres UPlanet de la station"));
+        }
+        let f = g.billets().ok_or_else(|| ApiError::unavailable(format!("Ğ1Billets non activés dans l'UPlanet « {name} »")))?;
+        let (hex, email) = g.captain().await.ok_or_else(|| ApiError::conflict(format!("l'UPlanet « {name} » n'a pas encore de Capitaine : prenez-en la barre dans Constellations")))?;
+        if !who.email.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(&email)) {
+            return Err(ApiError::forbidden(format!("le Capitaine de l'UPlanet « {name} » est un autre compte")));
+        }
+        let mut body = match body {
+            Value::Object(m) => m,
+            _ => serde_json::Map::new(),
+        };
+        body.insert("scan_plane".into(), json!(name));
+        body.insert("_who".into(), json!({ "hex": hex, "email": email, "captain": true }));
+        f(None, op, Value::Object(body)).await.map_err(billet_api_error)
     }
 }
 
@@ -128,6 +174,11 @@ impl<B: BlobStore> CoopApi for CoopBackend<B> {
         Ok(out)
     }
     async fn billet(&self, ip: Option<std::net::IpAddr>, op: &'static str, body: Value) -> Result<Value, ApiError> {
+        // Page /scan?plane=… : le billet d'une UPlanet de la station sans adresse publique s'encaisse chez elle, par son guichet.
+        if let Some((name, g)) = self.sibling_plane(&body)? {
+            let f = g.billets().ok_or_else(|| ApiError::unavailable(format!("Ğ1Billets non activés dans l'UPlanet « {name} »")))?;
+            return f(ip, op, body).await.map_err(billet_api_error);
+        }
         let f = self.billet.as_ref().ok_or_else(|| ApiError::unavailable("Ğ1Billets non activés sur cette station"))?;
         f(ip, op, body).await.map_err(billet_api_error)
     }
@@ -145,8 +196,8 @@ impl<B: BlobStore> CoopApi for CoopBackend<B> {
     async fn billet_delete(&self, who: &Principal, body: Value) -> Result<Value, ApiError> {
         self.billet_call("delete", who, body).await
     }
-    async fn billet_issued(&self, who: &Principal) -> Result<Value, ApiError> {
-        self.billet_call("issued", who, Value::Null).await
+    async fn billet_issued(&self, who: &Principal, plane: Option<String>) -> Result<Value, ApiError> {
+        self.billet_call("issued", who, json!({ "plane": plane })).await
     }
     async fn constellation(&self, _who: &Principal) -> Result<Value, ApiError> {
         let svc = &self.services;
@@ -203,7 +254,7 @@ impl<B: BlobStore> CoopApi for CoopBackend<B> {
                 "status": if is_self { "local" } else if connected.iter().any(|c| c == node_id) { "connected" } else { "known" },
                 "services": services,
             });
-            for k in ["name", "url", "uplanet", "health", "used", "total", "open", "cpu_cores", "ram_gb", "gpu_gb", "storage_free_gb", "storage_total_gb", "software", "at"] {
+            for k in ["name", "url", "uplanet", "health", "used", "total", "open", "cpu_cores", "ram_gb", "gpu_gb", "storage_free_gb", "storage_total_gb", "software", "at", "candidate", "candidate_note", "contact"] {
                 if let Some(x) = row.get(k).filter(|x| !x.is_null()) {
                     v[k] = x.clone();
                 }

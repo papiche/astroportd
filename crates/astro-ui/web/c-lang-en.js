@@ -3,6 +3,7 @@
 export default {
 "Naviguer ensemble sur un site": "Browse a website together",
 "Rejoindre la navigation": "Join the browsing",
+"Ouvrir ce portefeuille": "Open this wallet",
 "Chercher dans les conversations": "Search conversations",
 "Nouveau message": "New message",
 "Vous : ": "You: ",

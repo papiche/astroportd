@@ -33,4 +33,9 @@ export default {
 "libres sur {0} ({1} station(s))": "libres de {0} ({1} estación(es))",
 "stockage libre : pas encore annoncé": "almacenamiento libre: aún no anunciado",
 "Autres Capitaines": "Otros Capitanes",
+"Candidature": "Candidatura",
+"prête à rejoindre une UPlanet ẐEN": "lista para unirse a una UPlanet ẐEN",
+"Écrire au Capitaine": "Escribir al Capitán",
+"Candidate ẐEN": "Candidata ẐEN",
+"Il s'est fait connaître par la candidature de sa station.": "Se dio a conocer con la candidatura de su estación.",
 };

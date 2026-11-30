@@ -1,6 +1,6 @@
 //! Miroir Kubo d'ORIGIN (« le disque d'abord, Kubo en miroir ») contre un faux Kubo : publication par référence au fichier,
 //! rapatriement vérifié des blobs d'avant, désépinglage de ce qui n'est plus référencé, repli sur la copie quand Kubo ne
-//! relit pas le disque, Kubo arrêté.
+//! relit pas le disque, Kubo arrêté ; seuls le public et les partages y vont, le privé reste sur le disque.
 
 #![allow(clippy::unwrap_used)]
 
@@ -176,7 +176,7 @@ async fn the_mirror_publishes_by_reference_brings_back_old_blobs_and_unpins_what
         g.pinned.insert(old.clone());
         g.blobs.insert(fake_root.clone(), b"autre chose".to_vec());
     }
-    for (p, c) in [("/disk", &disk), ("/old", &old), ("/lost", &lost), ("/root", &fake_root)] {
+    for (p, c) in [("/Public/disk", &disk), ("/Public/old", &old), ("/Public/lost", &lost), ("/Public/root", &fake_root)] {
         reference(&st.db, p, c).await;
     }
     let mirror = Mirror::new(st.db.clone(), st.fs.clone(), KuboBlobStore::new(&url));
@@ -202,7 +202,7 @@ async fn the_mirror_publishes_by_reference_brings_back_old_blobs_and_unpins_what
     assert_eq!(mock.lock().unwrap().adds.len(), adds + 1, "seule la racine douteuse est revérifiée");
 
     // Le fichier est supprimé de la station : son épingle part au passage suivant, la ligne aussi.
-    st.db.writer().execute("DELETE FROM ucloud_entries WHERE path = '/disk'", vec![]).await.unwrap();
+    st.db.writer().execute("DELETE FROM ucloud_entries WHERE path = '/Public/disk'", vec![]).await.unwrap();
     let p = mirror.pass(100).await.unwrap();
     assert_eq!(p.unpinned, 1);
     assert!(!mirrored(&st.db).await.contains_key(&disk));
@@ -211,7 +211,7 @@ async fn the_mirror_publishes_by_reference_brings_back_old_blobs_and_unpins_what
     // Budget : ce qui dépasse attend le passage suivant.
     for n in 0..3 {
         let c = on_disk(&st.fs, format!("lot {n}").as_bytes()).await;
-        reference(&st.db, &format!("/lot{n}"), &c).await;
+        reference(&st.db, &format!("/Public/lot{n}"), &c).await;
     }
     let p = mirror.pass(2).await.unwrap();
     assert!(p.waiting >= 2, "{p:?}");
@@ -232,8 +232,8 @@ async fn a_reference_kubo_cannot_read_is_withdrawn_and_replaced_by_a_copy() {
     }
     let a = on_disk(&st.fs, b"premier").await;
     let b = on_disk(&st.fs, b"second").await;
-    reference(&st.db, "/a", &a).await;
-    reference(&st.db, "/b", &b).await;
+    reference(&st.db, "/Public/a", &a).await;
+    reference(&st.db, "/Public/b", &b).await;
     let mirror = Mirror::new(st.db.clone(), st.fs.clone(), KuboBlobStore::new(&url));
     let p = mirror.pass(100).await.unwrap();
     assert_eq!((p.by_reference, p.copied), (0, 2), "{p:?}");
@@ -249,7 +249,7 @@ async fn without_filestore_the_mirror_copies() {
     let st = station("copy");
     let (url, mock) = mock_kubo().await;
     let a = on_disk(&st.fs, b"sans filestore").await;
-    reference(&st.db, "/a", &a).await;
+    reference(&st.db, "/Public/a", &a).await;
     let p = Mirror::new(st.db.clone(), st.fs.clone(), KuboBlobStore::new(&url)).pass(100).await.unwrap();
     assert_eq!((p.by_reference, p.copied, p.failures.len()), (0, 1, 0), "{p:?}");
     assert_eq!(mirrored(&st.db).await[&a].1, 0);
@@ -280,4 +280,61 @@ async fn friends_films_stay_with_them_and_a_lost_blob_does_not_hold_the_queue() 
     assert_eq!((again.missing, again.waiting, again.did_something()), (0, 0, false), "{again:?}");
     let noted: i64 = st.db.readers().read(|c| Ok(c.query_row("SELECT count(*) FROM kv WHERE scope = 'kubo_mirror_missing'", [], |r| r.get(0))?)).await.unwrap();
     assert_eq!(noted, 1);
+}
+
+#[tokio::test]
+async fn only_public_and_shared_files_reach_kubo_and_private_ones_leave_it() {
+    let st = station("private");
+    let (url, mock) = mock_kubo().await;
+    let private = on_disk(&st.fs, b"journal intime").await;
+    let public = on_disk(&st.fs, b"page du site").await;
+    let sent = on_disk(&st.fs, b"photo envoyee a un ami").await;
+    let avatar = on_disk(&st.fs, b"avatar").await;
+    // Un ancien fichier privé, rangé dans Kubo seul avant le disque.
+    let old_bytes = b"vieux fichier prive".to_vec();
+    let old = cid_raw_sha256(&Sha256::digest(&old_bytes).into());
+    {
+        let mut g = mock.lock().unwrap();
+        g.blobs.insert(old.clone(), old_bytes);
+        g.pinned.insert(old.clone());
+    }
+    reference(&st.db, "/Documents/journal", &private).await;
+    reference(&st.db, "/Public/index.html", &public).await;
+    reference(&st.db, "/Photos/plage", &sent).await;
+    reference(&st.db, "/Documents/vieux", &old).await;
+    st.db.writer().execute("INSERT INTO ucloud_sharing(owner_hex, cid, kind, at) VALUES ('aa', ?1, 'friend', 1)", vec![sent.clone().into()]).await.unwrap();
+    st.db.writer().execute("INSERT INTO public_blobs(cid, mime, size, owner, added_at) VALUES (?1, 'image/png', 6, 'aa', 1)", vec![avatar.clone().into()]).await.unwrap();
+    let mirror = Mirror::new(st.db.clone(), st.fs.clone(), KuboBlobStore::new(&url));
+    let p = mirror.pass(100).await.unwrap();
+    assert_eq!((p.copied, p.brought_back, p.withdrawn, p.failures.len()), (3, 1, 1, 0), "{p:?}");
+    let rows = mirrored(&st.db).await;
+    assert!(rows.contains_key(&public) && rows.contains_key(&sent) && rows.contains_key(&avatar), "public, envoyé et avatar sont publiés");
+    assert!(!rows.contains_key(&private) && !rows.contains_key(&old), "le privé n'est jamais publié");
+    {
+        let g = mock.lock().unwrap();
+        assert!(!g.pinned.contains(&private) && !g.blobs.contains_key(&private));
+        assert!(!g.pinned.contains(&old), "l'ancien fichier privé a quitté Kubo");
+    }
+    assert!(st.fs.open(&old).await.is_ok(), "… après être revenu sur le disque");
+    assert!(p.summary().contains("privé(s) retiré(s) du réseau"), "{}", p.summary());
+
+    // Le fichier du site quitte /Public : il redevient privé, quitte le réseau et reste sur le disque.
+    st.db.writer().execute("UPDATE ucloud_entries SET path = '/Documents/index.html' WHERE path = '/Public/index.html'", vec![]).await.unwrap();
+    let p = mirror.pass(100).await.unwrap();
+    assert_eq!((p.withdrawn, p.unpinned), (1, 0), "{p:?}");
+    assert!(!mock.lock().unwrap().pinned.contains(&public));
+    assert!(st.fs.open(&public).await.is_ok());
+
+    // Une invitation révoquée ne publie plus rien ; une invitation valable, si.
+    st.db
+        .writer()
+        .execute("INSERT INTO invites(token, owner_hex, items, created_at, expires_at) VALUES ('t1', 'aa', ?1, 1, 9999999999)", vec![format!("[{{\"cid\":\"{private}\"}}]").into()])
+        .await
+        .unwrap();
+    mirror.pass(100).await.unwrap();
+    assert!(mirrored(&st.db).await.contains_key(&private), "joint à une invitation, il est partagé");
+    st.db.writer().execute("UPDATE invites SET revoked_at = 2 WHERE token = 't1'", vec![]).await.unwrap();
+    let p = mirror.pass(100).await.unwrap();
+    assert_eq!(p.withdrawn, 1, "{p:?}");
+    assert!(!mirrored(&st.db).await.contains_key(&private));
 }

@@ -1,0 +1,245 @@
+//! **Qui paie l'hébergement** d'un MULTIPASS quand la station sert plusieurs UPlanet (`astroportd planes`).
+//!
+//! Le uCloud, les amis et les partages d'un membre restent dans son plan (ORIGIN, le commun) : rien ne déménage, ni ses
+//! fichiers ni ses accès WebDAV. Seul le **payeur** change : le Capitaine peut confier la facture d'un compte au compte de la
+//! **même personne** dans une UPlanet Ẑen servie par la même station (l'UPlanet Â de la coopérative, par exemple).
+//!
+//! Répartition des rôles, pour que l'argent d'une UPlanet ne quitte jamais son plan et qu'aucun plan n'écrive chez un autre :
+//!
+//! - **le plan du compte** (ORIGIN) note seulement le lien `kv('hosting_payer', <hex>) = "<plan>:<hex du payeur>"` (état local)
+//!   et cesse de prélever ce compte ; son cycle avance comme s'il était réglé, si bien qu'un lien retiré ne reprend la
+//!   facturation qu'une semaine plus tard (jamais deux factures pour la même semaine) ;
+//! - **le plan payeur** (Â) lit ces liens dans la base de ses voisins, **en lecture seule**, et prélève avec sa propre clé, vers
+//!   son propre compte technique, dans son propre journal : les loyers entrent dans **sa** clôture 3×1/3 ;
+//! - le plan payeur ne croit son voisin que sur ce qu'il peut vérifier : il ne prélève que si les deux comptes portent **le
+//!   même email** (même personne). Une base voisine altérée ne peut donc pas faire payer quelqu'un d'autre ;
+//! - **une seule cadence** suit le compte : le payeur reprend au rythme du dernier prélèvement du plan du compte (ou, sans
+//!   prélèvement passé, une semaine après le choix), et le plan du compte, si le lien est retiré, reprend au rythme du dernier
+//!   prélèvement du payeur. Au pire quelques jours sont offerts au changement ; jamais deux factures pour la même période.
+//!
+//! Créer le compte payeur depuis l'écran du Capitaine passe par le **guichet** du plan payeur ([`Guichet`]) : c'est son propre
+//! registre qui écrit dans sa propre base. Le guichet n'existe que si les plans tournent dans le même processus.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use astro_db::Db;
+use rusqlite::OptionalExtension;
+use serde_json::Value;
+
+use crate::person_keys::Sibling;
+use crate::register::Registrar;
+
+/// Espace `kv` du lien (dans la base du plan du compte).
+pub const SCOPE: &str = "hosting_payer";
+
+/// Payeur d'un compte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Payer {
+    /// Plan du payeur (`zen1`…).
+    pub plane: String,
+    /// Clé Nostr du compte payeur dans ce plan.
+    pub hex: String,
+    /// Date du choix (secondes Unix).
+    pub since: u64,
+}
+
+/// Valeur rangée dans `kv` : `<plan>:<hex>`.
+pub fn encode(plane: &str, hex: &str) -> String {
+    format!("{plane}:{hex}")
+}
+
+fn decode(value: &str, at: i64) -> Option<Payer> {
+    let (plane, hex) = value.split_once(':')?;
+    (!plane.is_empty() && astro_nostr_proto::is_hex64(hex)).then(|| Payer { plane: plane.to_owned(), hex: hex.to_owned(), since: u64::try_from(at).unwrap_or(0) })
+}
+
+/// Payeur de `owner`, s'il en a un (lecture de la base de ce plan).
+///
+/// # Errors
+/// Base illisible.
+pub fn payer_of(c: &rusqlite::Connection, owner: &str) -> rusqlite::Result<Option<Payer>> {
+    let row: Option<(String, i64)> = c.query_row("SELECT value, updated_at FROM kv WHERE scope = ?1 AND key = ?2", rusqlite::params![SCOPE, owner], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    Ok(row.and_then(|(v, at)| decode(&v, at)))
+}
+
+/// Compte d'un plan voisin dont l'hébergement est confié à un compte de ce plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sponsored {
+    /// Plan du compte hébergé.
+    pub plane: String,
+    /// Sa clé Nostr dans ce plan.
+    pub owner: String,
+    /// Son email (doit être celui du payeur).
+    pub email: String,
+    /// Prix hebdomadaire total (hébergement + IA), en ẑ.
+    pub price: u64,
+    /// Part de l'IA dans `price`.
+    pub ai_price: u64,
+    /// Début du cycle dû à ce payeur : le dernier prélèvement du compte dans son plan (sinon le choix du payeur), ou la
+    /// date du prix si elle est plus récente.
+    pub since: u64,
+}
+
+fn open_read_only(path: &Path) -> Option<rusqlite::Connection> {
+    let c = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
+    let _ = c.busy_timeout(std::time::Duration::from_millis(500));
+    Some(c)
+}
+
+/// Comptes de `sibling` confiés à un payeur de `plane` : `(hex du payeur, compte)`. Lecture seule, **bloquant** ; une base
+/// absente ou illisible ne donne rien (le voisin n'a encore jamais tourné).
+pub fn sponsored_in(sibling: &Sibling, plane: &str) -> Vec<(String, Sponsored)> {
+    let Some(c) = open_read_only(&sibling.db) else { return Vec::new() };
+    let read = || -> rusqlite::Result<Vec<(String, Sponsored)>> {
+        let mut stmt = c.prepare(
+            "SELECT k.key, k.value, k.updated_at, i.email FROM kv k JOIN identities i ON i.hex = k.key \
+             WHERE k.scope = ?1 AND substr(k.value, 1, length(?2) + 1) = ?2 || ':' AND i.hosted = 1 AND i.role = 'multipass' AND i.email IS NOT NULL",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![SCOPE, plane], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut out = Vec::new();
+        for (owner, value, at, email) in rows {
+            let Some(p) = decode(&value, at) else { continue };
+            let (hosting, hosting_since) = crate::hosting_fee::price_and_since(&c, &owner)?;
+            let (ai_price, ai_since) = crate::ai_rights::weekly_price(&c, &owner)?;
+            let price = hosting.saturating_add(ai_price).min(crate::hosting_fee::MAX_WEEKLY_ZEN);
+            let last_ok = crate::hosting_fee::lifecycle_summary(&c, &owner).and_then(|v| v["last_ok_at"].as_u64());
+            let since = last_ok.unwrap_or(p.since).max(hosting_since).max(ai_since);
+            out.push((p.hex, Sponsored { plane: sibling.name.clone(), owner, email, price, ai_price, since }));
+        }
+        Ok(out)
+    };
+    read().unwrap_or_default()
+}
+
+/// Ce que le plan payeur sait du compte `payer` : son cycle de vie (`{status, last_ok_at, due_at}`), lu en lecture seule dans
+/// la base de `sibling`, pour l'afficher dans le plan du compte.
+pub fn payer_lifecycle(sibling: &Sibling, payer: &str) -> Option<Value> {
+    let c = open_read_only(&sibling.db)?;
+    crate::hosting_fee::lifecycle_summary(&c, payer)
+}
+
+/// Compte hébergé par `sibling` sous cet email (lecture seule) : sa clé.
+pub fn hosted_by_email(sibling: &Sibling, email: &str) -> Option<String> {
+    let c = open_read_only(&sibling.db)?;
+    c.query_row("SELECT hex FROM identities WHERE lower(email) = lower(?1) AND hosted = 1 AND role = 'multipass'", [email], |r| r.get::<_, String>(0)).optional().ok().flatten()
+}
+
+/// Email du compte `hex` hébergé par `sibling` (lecture seule).
+pub fn email_in(sibling: &Sibling, hex: &str) -> Option<String> {
+    let c = open_read_only(&sibling.db)?;
+    c.query_row("SELECT email FROM identities WHERE hex = ?1 AND hosted = 1", [hex], |r| r.get::<_, Option<String>>(0)).optional().ok().flatten().flatten()
+}
+
+/// Guichet d'un plan : ce qu'un plan voisin du même processus peut lui demander. Chaque demande s'exécute **chez lui**, avec
+/// son registre et son écrivain : aucune base n'est jamais écrite par un autre plan.
+pub struct Guichet {
+    registrar: Arc<Registrar>,
+    db: Arc<Db>,
+    billets: Option<crate::ui_backend::BilletFn>,
+}
+
+impl Guichet {
+    /// Guichet du plan servi par `registrar` et `db`.
+    pub fn new(registrar: Arc<Registrar>, db: Arc<Db>) -> Self {
+        Self { registrar, db, billets: None }
+    }
+
+    /// Ğ1Billets de ce plan : un plan voisin (ORIGIN) y émet au nom du **même** Capitaine, et sa page `/scan` y encaisse
+    /// (`?plane=<nom>`) les billets d'un plan sans adresse publique.
+    #[must_use]
+    pub fn with_billets(mut self, f: Option<crate::ui_backend::BilletFn>) -> Self {
+        self.billets = f;
+        self
+    }
+
+    /// Ğ1Billets de ce plan, s'ils sont actifs.
+    pub fn billets(&self) -> Option<&crate::ui_backend::BilletFn> {
+        self.billets.as_ref()
+    }
+
+    /// Vrai si ce guichet est celui du plan dont la base est `db` (le plan qui pose la question).
+    pub fn serves(&self, db: &Arc<Db>) -> bool {
+        Arc::ptr_eq(&self.db, db)
+    }
+
+    /// Registre du plan (création de comptes).
+    pub fn registrar(&self) -> &Arc<Registrar> {
+        &self.registrar
+    }
+
+    /// Nom, monnaie et symbole sous lesquels ce plan se présente ([`crate::coop_config::look`]).
+    pub async fn look(&self) -> Value {
+        crate::coop_config::look(&self.db, self.registrar.uplanet_name()).await
+    }
+
+    /// Ouvre dans ce plan un **compte portefeuille** pour `email` ([`crate::wallet_offer`]) : créé par ce registre, dans cette
+    /// base ; hébergement gratuit (un portefeuille n'est pas un espace de stockage) ; preuve d'usage notée, car la personne l'a
+    /// accepté par une demande signée de sa propre clé : sa transaction primale part, qui le marque comme émis par cette UPlanet.
+    ///
+    /// # Errors
+    /// Adresse invalide ou déjà prise, base injoignable.
+    pub async fn open_wallet(&self, email: &str, lang: &str) -> Result<crate::register::Registered, crate::register::RegisterError> {
+        let reg = self.registrar.register_for_captain(email, lang).await?;
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+        let hex = reg.account.hex.clone();
+        let stmts = vec![
+            astro_db::Statement::new("INSERT OR REPLACE INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, '0', ?3)", vec![crate::hosting_fee::PRICE_SCOPE.to_owned().into(), hex.clone().into(), at.into()]),
+            astro_db::Statement::new("INSERT OR IGNORE INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?3)", vec![crate::member_primo::PROOF_SCOPE.to_owned().into(), hex.into(), at.into()]),
+        ];
+        self.db.writer().batch(stmts).await.map_err(|e| crate::register::RegisterError::Internal(format!("portefeuille créé, réglages non notés : {e}")))?;
+        Ok(reg)
+    }
+
+    /// Email du Capitaine de ce plan : seul le même Capitaine peut y créer un compte depuis un plan voisin.
+    pub async fn captain_email(&self) -> Option<String> {
+        self.captain().await.map(|c| c.1)
+    }
+
+    /// Clé et email du Capitaine de ce plan.
+    pub async fn captain(&self) -> Option<(String, String)> {
+        self.db
+            .readers()
+            .read(|c| Ok(c.query_row("SELECT hex, email FROM identities WHERE role = 'captain' AND hosted = 1 AND email IS NOT NULL ORDER BY hex LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).optional()?))
+            .await
+            .ok()
+            .flatten()
+    }
+}
+
+fn guichets() -> &'static Mutex<HashMap<String, Arc<Guichet>>> {
+    static G: OnceLock<Mutex<HashMap<String, Arc<Guichet>>>> = OnceLock::new();
+    G.get_or_init(Mutex::default)
+}
+
+/// Ouvre le guichet du plan `plane` (appelé par `serve` au démarrage du plan).
+pub fn open_guichet(plane: &str, g: Arc<Guichet>) {
+    guichets().lock().unwrap_or_else(PoisonError::into_inner).insert(plane.to_owned(), g);
+}
+
+/// Guichet du plan `plane`, s'il tourne dans ce processus.
+pub fn guichet(plane: &str) -> Option<Arc<Guichet>> {
+    guichets().lock().unwrap_or_else(PoisonError::into_inner).get(plane).cloned()
+}
+
+/// Guichets des **autres** plans du processus que celui dont la base est `own`, triés par nom.
+pub fn others(own: &Arc<Db>) -> Vec<(String, Arc<Guichet>)> {
+    let mut v: Vec<_> = guichets().lock().unwrap_or_else(PoisonError::into_inner).iter().filter(|(_, g)| !g.serves(own)).map(|(n, g)| (n.clone(), g.clone())).collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_is_a_plane_and_a_key() {
+        let k = "ab".repeat(32);
+        assert_eq!(decode(&encode("zen1", &k), 7), Some(Payer { plane: "zen1".into(), hex: k.clone(), since: 7 }));
+        assert_eq!(decode("zen1:pas-une-cle", 7), None);
+        assert_eq!(decode(&format!(":{k}"), 7), None, "plan vide");
+        assert_eq!(decode(&k, 7), None, "sans plan");
+    }
+}

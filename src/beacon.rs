@@ -73,6 +73,19 @@ pub fn cells(lat: f64, lon: f64) -> [(&'static str, String); 3] {
     [("UMAP", format!("{la}, {lo}")), ("SECTOR", format!("{}, {}", cut(&la), cut(&lo))), ("REGION", format!("{}, {}", int(&la), int(&lo)))]
 }
 
+/// Espace `kv` de la candidature (clé `candidate`) : `{ note, at }`.
+pub const CANDIDATE_SCOPE: &str = "station";
+/// Longueur maximale du mot de la candidature.
+pub const CANDIDATE_NOTE_MAX: usize = 280;
+
+/// Candidature de la station pour rejoindre une UPlanet Ẑen, posée par son Capitaine : `(mot, depuis)`. Elle part dans la
+/// balise (`candidate:zen`, `candidate:note`, `candidate:contact` = clé du Capitaine pour lui écrire), que lisent l'annuaire,
+/// la carte et l'essaim : un Capitaine d'UPlanet Ẑen la voit et peut lui envoyer un jeton de parrainage par message.
+pub async fn candidate(db: &Db) -> Option<(String, i64)> {
+    let raw: Option<(String, i64)> = db.readers().read(|c| Ok(rusqlite::OptionalExtension::optional(c.query_row("SELECT value, updated_at FROM kv WHERE scope = ?1 AND key = 'candidate'", [CANDIDATE_SCOPE], |r| Ok((r.get(0)?, r.get(1)?))))?)).await.ok().flatten();
+    raw.map(|(v, at)| (serde_json::from_str::<Value>(&v).ok().and_then(|j| j["note"].as_str().map(str::to_owned)).unwrap_or_default(), at))
+}
+
 /// Relai commun de l'UPlanet : `wss://relay.<zone OVH de la coopérative>`.
 pub async fn coop_relay(db: &Db, uplanet_name: &str) -> Option<String> {
     crate::coop_config::domain(db, uplanet_name).await.map(|zone| format!("wss://relay.{zone}"))
@@ -257,6 +270,10 @@ pub fn station_row(summary: &Value, swarm: &str, me: Option<&str>, updated: i64)
         "uplanet": tag("uplanet:name"),
         "charter_version": tag("charter:version"),
         "coop": tag("coop"),
+        // Candidate pour rejoindre une UPlanet Ẑen : son mot, et la clé de son Capitaine pour lui écrire.
+        "candidate": tag("candidate:zen") == Some("true"),
+        "candidate_note": tag("candidate:note"),
+        "contact": tag("candidate:contact").filter(|h| astro_nostr_proto::is_hex64(h)),
         "at": summary.get("created_at").and_then(Value::as_i64).unwrap_or(updated),
     }))
 }
@@ -389,6 +406,15 @@ impl<P: Publisher> Beacon<P> {
         add("capacity:multipass_total", self.registrar.limits().max_accounts.to_string());
         add("register:open", seats.open.to_string());
         add("price:multipass", self.weekly_rent.to_string());
+        if let Some((note, _)) = candidate(&self.db).await {
+            add("candidate:zen", "true".into());
+            if !note.is_empty() {
+                add("candidate:note", note.chars().take(CANDIDATE_NOTE_MAX).collect());
+            }
+            if let Some(cap) = self.registrar.current_captain().await {
+                add("candidate:contact", cap);
+            }
+        }
         add("cost:paf", self.weekly_costs.to_string());
         // PAF de la machine (un tiers de la charge hebdomadaire 3×PAF), en centimes de Ẑ : ce que le Capitaine candidat annonce.
         add("paf:machine", (self.weekly_costs.0 / 3).to_string());
@@ -594,5 +620,19 @@ mod tests {
         let row = station_row(&s, "g1X", None, 90).unwrap();
         assert_eq!(row["p2p"], json!([via, public]), "une adresse qui désigne une autre station, ou illisible, est écartée");
         assert_eq!(station_row(&summary(&[("station", me), ("swarm_id", "g1X")], 100), "g1X", None, 90).unwrap()["p2p"], json!([]));
+    }
+
+    /// Candidate pour rejoindre une UPlanet Ẑen : l'annuaire rend son mot et la clé de son Capitaine (une clé mal formée est
+    /// écartée) ; une station sans candidature ne l'est pas.
+    #[test]
+    fn a_candidate_station_is_read_from_its_beacon() {
+        let cap = "ca".repeat(32);
+        let s = summary(&[("station", "12D3KooWcand"), ("swarm_id", "g1X"), ("candidate:zen", "true"), ("candidate:note", "2 To libres"), ("candidate:contact", cap.as_str())], 100);
+        let row = station_row(&s, "g1X", None, 100).unwrap();
+        assert_eq!((row["candidate"].as_bool(), row["candidate_note"].as_str(), row["contact"].as_str()), (Some(true), Some("2 To libres"), Some(cap.as_str())));
+        let bad = summary(&[("station", "12D3KooWcand"), ("swarm_id", "g1X"), ("candidate:zen", "true"), ("candidate:contact", "pas-une-cle")], 100);
+        assert!(station_row(&bad, "g1X", None, 100).unwrap()["contact"].is_null());
+        let none = summary(&[("station", "12D3KooWx"), ("swarm_id", "g1X")], 100);
+        assert_eq!(station_row(&none, "g1X", None, 100).unwrap()["candidate"].as_bool(), Some(false));
     }
 }

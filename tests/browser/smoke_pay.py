@@ -137,7 +137,10 @@ with sync_playwright() as pw:
         check(MEET['ranks'] == {AB: 5}, f'{name} : Léa rangée en Famille d\'un geste')
         p.screenshot(path=str(OUT / f'circles-{name}.png'), full_page=True)
         STATE['wot'] = dict(member=True, root=False, certs=6, needed=5, reached_pct=90, mutual=4, certifiers=['Léa'], web=dict(members=43, referees=30, roots=4))
-        p.reload(); p.wait_for_selector('#ci-wot'); p.click('#ci-wot summary')
+        p.reload(); p.wait_for_selector('#ci-wot')
+        # Le pli se souvient d'avoir été ouvert (m-fold.js) : on ne l'ouvre que s'il est fermé, sinon le clic le refermerait.
+        if not p.locator('#ci-wot').evaluate('d => d.open'): p.click('#ci-wot summary')
+        check(p.locator('#ci-wot').evaluate('d => d.open'), f'{name} : le pli de la toile reste ouvert après rechargement')
         check('Vous êtes dans la toile : 6 rencontres' in p.locator('#ci-wot').inner_text(), f'{name} : membre de la toile')
         p.locator('#ci-wot').screenshot(path=str(OUT / f'wot-{name}.png')); STATE.pop('wot')
         p.goto(f'http://127.0.0.1:{port}/#/payer?to={AB}&a=2'); p.wait_for_selector('.pay-level select')

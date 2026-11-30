@@ -18,7 +18,7 @@ Cette page vous aide à faire ce choix, puis explique ce qui relie les stations 
 | **Ce que vaut 1 Ẑen** | 0,1 Ğ1 (la monnaie libre) : c'est une monnaie de jeu. | 1 € dans la coopérative UPlanet ẐEN. |
 | **Qui fixe les règles** | Personne en particulier : c'est un terrain d'essai. | Dans la coopérative UPlanet ẐEN, les membres adhèrent à la [charte](CHARTE_UPLANET.md) et les comptes sont publics. Dans une constellation que vous fondez vous-même, c'est vous et vos Capitaines. |
 
-> **À savoir.** Le taux « 1 Ẑen = 1 € » est celui de la coopérative UPlanet ẐEN (financement via OpenCollective, comptabilité en trois tiers). Il **ne s'applique pas tout seul** à une constellation ẐEN que vous créez : vous fondez un réseau privé dont vous fixez les règles.
+> **À savoir.** Le taux est **le même partout** : 1 Ẑ = 0,1 Ğ1, dans toutes les UPlanet (la blockchain Ğ1 assure la traçabilité des comptes). Une constellation ẐEN que vous créez fixe ses autres règles dans sa charte, dont une éventuelle valeur d'usage du jeton (« 1 café »). Seules ORIGIN et l'UPlanet Â (Âstro, la coopérative) hébergent les fichiers des membres ; les autres sont des caisses, qui tiennent des comptes et peuvent avoir un domaine d'accès.
 
 La station fait la différence toute seule : **pas de `swarm.key` → ORIGIN ; une `swarm.key` → ẐEN.**
 

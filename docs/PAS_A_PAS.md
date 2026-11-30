@@ -21,6 +21,15 @@ Pour comprendre le « pourquoi » (constellations, Ẑen, sauvegarde), lisez le 
 | [13. Vérifier que je suis à l'abri](#m13) |  |
 | [14. Retrouver mon compte après une panne](#m14) |  |
 
+| Ẑen, portefeuilles et billets | Pour qui |
+|---|---|
+| [21. Ajouter une UPlanet Ẑen et en prendre la barre](#m21) | Capitaine |
+| [22. Offrir un portefeuille à un client ou un ami](#m22) | Capitaine |
+| [23. Accepter un portefeuille offert](#m23) | Membre |
+| [24. Imprimer des Ğ1Billets dans la monnaie de son choix](#m24) | Capitaine, membre autorisé |
+| [25. Encaisser un Ğ1Billet](#m25) | Tout le monde, sans compte |
+| [26. Faire régler l'espace d'un membre par son compte Ẑen](#m26) | Capitaine |
+
 ---
 
 ## Pour les membres
@@ -439,21 +448,21 @@ D'autres façons d'installer : un paquet `.deb` (`packaging/build-deb.sh`) ou Do
 
 ### 16. Rejoindre la constellation d'un Capitaine ami
 
-**À quoi ça sert.** Envoyer vos photos au fil de l'eau, ou voir vos fichiers dans l'explorateur de l'ordinateur, sans passer par un service tiers.
-**Pour qui.** Un Capitaine qui veut que sa station entre dans une constellation existante au lieu d'en fonder une.
-**Il faut.** Le **jeton de parrainage** que le Capitaine qui vous parraine crée sur sa station avec `astroportd parrainer`. Le jeton porte tout : la constellation, la `swarm.key` d'une constellation ẐEN (reçue chiffrée) et le premier contact P2P. Il n'y a rien d'autre à recopier.
+**À quoi ça sert.** Faire entrer votre station dans une constellation existante plutôt que d'en fonder une.
+**Pour qui.** Un Capitaine qui a reçu un **jeton de parrainage**. Son parrain le crée sur sa station : *Ma station › Réseau › Constellations*, bouton **Parrainer une station**, ou `astroportd parrainer`. Le jeton porte tout : la constellation, sa `swarm.key` (reçue chiffrée) et le premier contact P2P. Il est à usage unique et valable 24 h.
+**Il faut.** Une station installée ([mode d'emploi 15](#m15)), ou une machine à installer.
 
-1. Installez avec le jeton (il n'est jamais affiché ni consigné) :
+- **Station déjà en service.** Elle **reste ORIGIN** : ses membres gardent leurs fichiers, leurs amis et leurs partages. La constellation s'**ajoute à côté**, voir le [mode d'emploi 21](#m21).
+- **Nouvelle machine.** Installez avec le jeton (il n'est jamais affiché ni consigné) :
 
    ```bash
    curl -fsSL https://raw.githubusercontent.com/papiche/astroportd/main/install.sh | bash -s -- --join JETON
    ```
 
-   Si vous avez déjà installé : `astroportd init --join JETON`.
-2. Lancez `astroportd setup`, comme au [mode d'emploi 15](#m15).
+   Puis lancez `astroportd setup`, comme au [mode d'emploi 15](#m15).
 
 **Ce que vous devez voir.** Votre station apparaît dans **Ma station › Réseau** chez votre parrain, et vous voyez la sienne.
-**Si ça ne marche pas.** Demandez un nouveau jeton à votre parrain, et vérifiez qu'il a bien lancé `astroportd parrainer` sur une station joignable. Si votre parrain vous a plutôt envoyé un fichier `swarm.key`, utilisez `--mode zen --swarm-key ./swarm.key` à la place de `--join`.
+**Si ça ne marche pas.** Demandez un nouveau jeton : il ne sert qu'une fois, et seulement 24 h. Si votre parrain vous a envoyé un fichier `swarm.key` plutôt qu'un jeton, collez son contenu à la place du jeton.
 
 <a id="m17"></a>
 
@@ -565,6 +574,135 @@ D'autres façons d'installer : un paquet `.deb` (`packaging/build-deb.sh`) ou Do
 - *Un plugin installé n'a aucun effet.* Lancez son `status.sh` (dans son dossier) : il dit ce qui manque (outil, droit, clé d'API).
 - *Vous craignez qu'un plugin fasse n'importe quoi.* La station **n'exécute jamais** le code d'un plugin : elle lit seulement les fichiers qu'il écrit, au format déclaré, et ignore ceux qui ne le respectent pas ou sont périmés.
 - Le plugin facultatif `corpus` (un jeu de photos et de documents d'essai) ne s'installe qu'en le nommant : `install-plugins.sh corpus`.
+
+---
+
+## Ẑen, portefeuilles et billets
+
+Une même station peut tenir plusieurs monnaies. **ORIGIN**, le commun, garde les fichiers, les amis et les partages de chacun. À côté, une ou plusieurs **UPlanet Ẑen** tiennent des comptes : celle de la coopérative (**Â**, « Âstro »), celle d'une association ou celle d'un commerçant (« Bons du marché »…). Le taux est le même partout : **1 Ẑ = 0,1 Ğ1**. Seules ORIGIN et Â hébergent les fichiers des membres ; les autres UPlanet sont des **caisses**, qui peuvent avoir leur propre domaine d'accès.
+
+<a id="m21"></a>
+
+### 21. Ajouter une UPlanet Ẑen et en prendre la barre
+
+**À quoi ça sert.** Tenir la monnaie d'un collectif ou de votre commerce **sans quitter ORIGIN** : vos membres ne déménagent rien.
+**Pour qui.** Le Capitaine.
+**Il faut.** Un jeton de parrainage reçu d'un Capitaine de cette UPlanet ([mode d'emploi 16](#m16)), ou rien du tout pour en **fonder** une.
+
+1. Ouvrez **Ma station › Réseau › Constellations**. Dans **Ajouter une constellation**, donnez un nom court (`zen1`), choisissez **Rejoindre une constellation existante (1)**, collez le jeton (2), puis touchez **Ajouter (3)**. Pour fonder votre propre UPlanet, gardez **Fonder une constellation neuve**.
+
+   ![Constellations : rejoindre avec le jeton reçu](img/pas/pas-uplanet-barre-1.webp)
+
+2. Redémarrez la station quand l'écran le propose : la nouvelle UPlanet apparaît dans la liste, avec son sigle et sa monnaie (« Â Âstro »). Dans sa ligne, touchez **Prendre la barre (1)**.
+
+   ![La nouvelle UPlanet attend son Capitaine](img/pas/pas-uplanet-barre-2.webp)
+
+3. Vous devenez son Capitaine, **avec la même adresse** : la station vous crée un compte là-bas. Ses codes s'affichent **une seule fois (1)** : notez-les. **Ouvrir « zen1 » (2)** mène à l'interface de cette UPlanet.
+
+   ![Les codes du compte, montrés une fois](img/pas/pas-uplanet-barre-3.webp)
+
+**Ce que vous devez voir.** Dans la colonne **Capitaine**, « vous » pour ORIGIN et votre adresse pour la nouvelle UPlanet. Depuis ORIGIN, vous émettez ses Ğ1Billets ([24](#m24)) et offrez ses portefeuilles ([22](#m22)).
+**Si ça ne marche pas.**
+
+- *« Constellation inconnue ou pas encore servie ».* La station n'a pas encore redémarré avec la nouvelle UPlanet : redémarrez-la, puis recommencez.
+- *Le bouton n'apparaît pas.* L'UPlanet a déjà un Capitaine. Pour confier la barre à quelqu'un d'autre, il passe par la page `/welcome` de cette UPlanet.
+- *Logo, site et nom.* Ils se règlent dans **Ma station › Économie › Configuration coopérative**, sur l'interface de l'UPlanet. Le sigle « Â » est réservé à la coopérative Âstro.
+
+<a id="m22"></a>
+
+### 22. Offrir un portefeuille à un client ou un ami
+
+**À quoi ça sert.** Ouvrir à quelqu'un un compte dans votre monnaie, comme une carte de fidélité, mais **tenue par vous** et gratuite pour lui. Il garde sa station, ses fichiers et ses amis.
+**Pour qui.** Le Capitaine d'une station qui tient une UPlanet Ẑen ([21](#m21)).
+**Il faut.** Rien d'autre.
+
+1. Ouvrez **Ma station › Membres**, puis **Offrir un portefeuille à un ami**. Choisissez l'**UPlanet (1)**, écrivez un mot si vous voulez (2), puis touchez **Créer l'offre (3)**.
+
+   ![Créer l'offre d'un portefeuille](img/pas/pas-offrir-portefeuille-1.webp)
+
+2. Donnez l'offre de la façon qui convient : faites **scanner le QR (1)**, **copiez le lien (2)**, ou envoyez-la **par message** à quelqu'un de votre constellation, en tapant son nom (3).
+
+   ![Le QR, le lien, ou un message](img/pas/pas-offrir-portefeuille-2.webp)
+
+**Ce que vous devez voir.** L'offre est à usage unique et valable 30 jours. Une fois acceptée, le nouveau compte apparaît dans **Membres**.
+**Si ça ne marche pas.** *« Personne de ce nom dans la constellation ».* La personne n'est pas encore dans la constellation : donnez-lui plutôt le lien ou le QR. **Retirer** annule une offre encore en attente.
+
+<a id="m23"></a>
+
+### 23. Accepter un portefeuille offert
+
+**À quoi ça sert.** Ajouter la monnaie d'un commerçant ou d'une association à votre porte-monnaie, sans créer de nouveau compte à retenir.
+**Pour qui.** Un membre qui a reçu une offre : QR, lien, ou bouton **Ouvrir ce portefeuille** dans un message.
+**Il faut.** Votre compte (MULTIPASS), sur n'importe quelle station.
+
+1. Ouvrez le lien (ou scannez le QR dans **Mes Ẑen › Payer**). La page dit **qui vous offre quoi**. Touchez **Mon compte est sur cette station (1)**, ou **Mon compte est sur une autre station** et donnez son adresse.
+
+   ![La page du lien : qui offre, et depuis où l'accepter](img/pas/pas-accepter-portefeuille-1.webp)
+
+2. Votre station vous dit **quelle adresse sera donnée (1)** : celle de votre MULTIPASS, que l'UPlanet connaîtra donc. Si c'est d'accord, touchez **Ouvrir ce portefeuille (2)**. Les codes de ce compte s'affichent une fois : gardez-les.
+
+   ![Avant l'accord, l'adresse qui sera donnée](img/pas/pas-accepter-portefeuille-2.webp)
+
+3. Le portefeuille apparaît dans **Moi › Mes Ẑen › Mes portefeuilles (1)**, avec son solde lu sur la blockchain Ğ1.
+
+   ![Mes portefeuilles : solde, monnaie, station](img/pas/pas-accepter-portefeuille-3.webp)
+
+**Ce que vous devez voir.** Le solde, la monnaie (« 12.50 Â Âstro ») et la station qui tient le compte.
+**Si ça ne marche pas.** *« Cette offre ne sert plus ».* Elle a déjà été utilisée, ou elle a expiré : demandez-en une autre. **Retirer de ma liste** n'efface pas le compte : il reste sur la station qui l'a ouvert. Pour dépenser, utilisez cette station, ou un Ğ1Billet.
+
+<a id="m24"></a>
+
+### 24. Imprimer des Ğ1Billets dans la monnaie de son choix
+
+**À quoi ça sert.** Donner de la valeur **de la main à la main**, comme des espèces : des bons, une prime, un cadeau. Celui qui reçoit le billet n'a besoin ni de compte ni d'application. Un virement est traçable sur la blockchain ; le billet garde un **anonymat relatif**.
+**Pour qui.** Le Capitaine, ou un membre qu'il a autorisé (case **Ğ1Billets** dans *Membres*).
+**Il faut.** Des Ẑen sur le portefeuille de l'UPlanet choisie, et une imprimante.
+
+1. Ouvrez **Moi › Mes Ẑen › Mes Ğ1Billets**. Choisissez l'**UPlanet (1)** : celle de la station, ou une autre dont vous tenez la barre. La valeur se donne dans **son** sigle (2). Réglez le nombre de billets et la durée, puis touchez **Créer la planche (3)**.
+
+   ![Nouvelle planche : UPlanet, valeur, création](img/pas/pas-imprimer-billets-1.webp)
+
+2. **Imprimez la planche (1)** tout de suite : les QR ne s'affichent qu'une fois. Puis **financez** chaque billet, ou **Tout financer (2)** : un billet non financé ne vaut rien.
+
+   ![Planche créée : imprimer, puis financer](img/pas/pas-imprimer-billets-2.webp)
+
+**Ce que vous devez voir.** Chaque billet porte sa valeur et sa monnaie (« 20 Âstro ») ; **Mes billets créés** les suit jusqu'à leur encaissement.
+**Si ça ne marche pas.** *Une UPlanet est grisée dans la liste ?* Vous n'en tenez pas encore la barre ([21](#m21)). *Le financement échoue ?* Approvisionnez d'abord le portefeuille de cette UPlanet. Avec une date de fin et le retour automatique, la valeur d'un billet non encaissé revient sur votre portefeuille.
+
+<a id="m25"></a>
+
+### 25. Encaisser un Ğ1Billet
+
+**À quoi ça sert.** Transformer un billet papier en Ẑen sur un compte, le sien ou celui de quelqu'un d'autre.
+**Pour qui.** Tout le monde, **sans compte** : la page est publique.
+**Il faut.** Le billet et un téléphone. Sans caméra, le texte imprimé sous le QR suffit.
+
+1. Scannez le QR « vérifier » du billet : il ouvre la page **Encaisser un Ğ1Billet** de la station qui l'a émis. Ou ouvrez `/scan` sur n'importe quelle station.
+2. Touchez **Ouvrir la caméra (1)** et visez les deux QR du billet, l'un après l'autre (celui « sous le pli » compris). Sans caméra : **Saisir le texte à la main (2)**.
+
+   ![Encaisser : scanner, ou saisir le texte](img/pas/pas-encaisser-billet-1.webp)
+
+3. Dites **où envoyer la valeur** : votre compte (après connexion) ou n'importe quelle adresse Ğ1. Puis confirmez.
+
+**Ce que vous devez voir.** L'écran confirme l'encaissement et le montant arrivé ; le billet ne vaut plus rien ensuite.
+**Si ça ne marche pas.** *« Ce billet a déjà été encaissé ».* Quelqu'un l'a encaissé avant vous ; un billet jamais financé est vide, lui aussi : voyez avec la personne qui vous l'a donné. *Un billet d'une UPlanet sans adresse publique* s'encaisse par l'adresse d'ORIGIN de la même station : le QR y mène tout seul.
+
+<a id="m26"></a>
+
+### 26. Faire régler l'espace d'un membre par son compte Ẑen
+
+**À quoi ça sert.** Le membre garde ses fichiers sur ORIGIN, mais sa participation hebdomadaire est prélevée sur **son compte dans une UPlanet Ẑen** de la station (« Réglé en Âstro »).
+**Pour qui.** Le Capitaine.
+**Il faut.** Une UPlanet Ẑen servie par la station ([21](#m21)). Le compte payeur appartient à la même personne : la station le crée avec **la même adresse** si besoin.
+
+1. Ouvrez **Ma station › Membres** et trouvez la ligne du membre. Sous **Hébergement**, choisissez **Réglé en … (1)** à la place de **Réglé ici**.
+
+   ![Le payeur, dans la ligne du membre](img/pas/pas-payeur-1.webp)
+
+2. Si le compte n'existait pas, ses codes s'affichent **une seule fois** : transmettez-les au membre.
+
+**Ce que vous devez voir.** La ligne dit qui prélève et combien (« Prélevé en Âstro · astroport.one : 1 Â / semaine »). Le membre le voit aussi dans **Mon espace**. Un retard de paiement ne coupe rien.
+**Si ça ne marche pas.** *« … n'a pas la même adresse : lien refusé ».* Le compte payeur doit être celui de la même personne, avec la même adresse. Pour revenir en arrière, choisissez **Réglé ici**.
 
 ---
 

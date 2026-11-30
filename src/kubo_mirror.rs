@@ -1,16 +1,21 @@
-//! **Miroir Kubo d'ORIGIN** : « le disque d'abord, Kubo en miroir ».
+//! **Miroir Kubo d'ORIGIN** : « le disque d'abord, Kubo en miroir », et **seulement pour ce qui a quitté son propriétaire**.
 //!
 //! Chaque fichier de la station s'écrit sur son disque ([`astro_dav::AutoBlobStore`]), qui reste sa vérité : vérifiable, et
-//! lisible même quand Kubo est arrêté. Ce miroir, lui, **publie** ces blobs dans Kubo pour qu'ils soient trouvables sur le
-//! **réseau IPFS des stations ORIGIN** (le Kubo d'ORIGIN porte la swarm.key à zéros : ce n'est pas l'IPFS mondial), et tient à
-//! jour la table `kubo_mirror` (état local). Un passage :
+//! lisible même quand Kubo est arrêté. Ce miroir **publie** dans Kubo, pour qu'ils soient trouvables sur le **réseau IPFS des
+//! stations ORIGIN** (le Kubo d'ORIGIN porte la swarm.key à zéros : ce n'est pas l'IPFS mondial), les seuls blobs **publics
+//! ou partagés** ([`published_set`]) : avatars et bandeaux, `/Public`, `/Partages`, fichiers envoyés, liens, invitations,
+//! partages FaceCloud. Un fichier **privé** reste sur le disque : sa copie de secours est la sauvegarde k-sur-n chez les amis
+//! ([`crate::private_backup`]), qui passe par le maillage, jamais par Kubo. La table `kubo_mirror` (état local) dit ce qui est
+//! publié. Un passage :
 //!
-//! 1. **rapatrie** sur le disque les blobs que la base référence mais qui ne vivent que dans Kubo (rangés là avant ce choix) :
+//! 1. **publie** les blobs publics ou partagés pas encore publiés : par **référence** au fichier quand Kubo l'autorise
+//!    (*filestore*, aucune place en plus), sinon par copie ; une référence que Kubo ne sait pas relire (droits) est retirée
+//!    et remplacée par une copie ; un blob qui ne vit que dans Kubo (rangé là avant le disque) est d'abord **rapatrié** :
 //!    un CID `raw` est vérifié par son empreinte, une racine `dag-pb` en la faisant recalculer par Kubo sans rien garder ;
-//! 2. **publie** les blobs du disque pas encore publiés : par **référence** au fichier quand Kubo l'autorise (*filestore*,
-//!    aucune place en plus), sinon par copie ; une référence que Kubo ne sait pas relire (droits) est retirée et remplacée
-//!    par une copie ;
-//! 3. **désépingle** ce que plus rien ne référence.
+//! 2. **retire** du réseau ce qui est redevenu privé (après s'être assuré qu'il est sur le disque) et **désépingle** ce que
+//!    plus rien ne référence ;
+//! 3. **parcourt** peu à peu les blobs privés ([`SWEEP_BUDGET`] par passage, curseur dans `kv`) : un ancien blob qui ne vit
+//!    que dans Kubo est rapatrié sur le disque, puis désépinglé.
 //!
 //! Jamais en ẐEN : `serve` refuse `--kubo` avec une `swarm.key` (les CID d'une UPlanet privée ne sortent pas de son essaim).
 
@@ -22,6 +27,7 @@ use std::time::Duration;
 use astro_db::Db;
 use astro_dav::blob::{BlobError, BlobStore, BlobWriter, FsBlobStore, KuboBlobStore, is_cid};
 use astro_dav::kubo::AddMode;
+use rusqlite::OptionalExtension;
 use tokio::io::AsyncWriteExt;
 
 /// Blobs traités au plus par passage (rapatriés ou publiés) : le reste attend le passage suivant.
@@ -30,6 +36,35 @@ pub const PASS_BUDGET: usize = 500;
 pub const MISSING_SCOPE: &str = "kubo_mirror_missing";
 /// Délai avant de rechercher un blob introuvable.
 pub const MISSING_RETRY_SECS: i64 = 24 * 3600;
+/// Blobs privés examinés au plus par passage (leur seule présence sur le disque) : voir l'étape 3 du module.
+pub const SWEEP_BUDGET: usize = 2000;
+/// Scope `kv` (état local) du curseur de ce parcours : clé [`SWEEP_KEY`], valeur = dernier CID examiné (vide : depuis le début).
+pub const SWEEP_SCOPE: &str = "kubo_mirror_sweep";
+/// Clé du curseur dans [`SWEEP_SCOPE`].
+pub const SWEEP_KEY: &str = "cursor";
+
+/// Fichier du uCloud qui a quitté son propriétaire : `/Public`, `/Partages` (reçu d'un proche), envoyé à un ami ou par lien
+/// (`ucloud_sharing`), partagé par FaceCloud, ou dans une invitation encore valable. Même règle, à l'envers, que la
+/// sauvegarde privée ([`crate::private_backup`]) et que « Mon espace » ([`crate::spread`]).
+const SHARED_ENTRY: &str = "e.type = 'file' AND ( \
+    e.path = '/Public' OR (e.path >= '/Public/' AND e.path < '/Public0') \
+    OR (e.path >= '/Partages/' AND e.path < '/Partages0') \
+    OR EXISTS (SELECT 1 FROM ucloud_sharing s WHERE s.owner_hex = e.owner_hex AND s.cid = e.cid) \
+    OR EXISTS (SELECT 1 FROM face_shares f WHERE f.owner_hex = e.owner_hex AND f.cid = e.cid) \
+    OR EXISTS (SELECT 1 FROM invites i WHERE i.owner_hex = e.owner_hex AND i.revoked_at IS NULL AND instr(i.items, e.cid) > 0))";
+
+/// Blobs que Kubo publie : publics (`public_blobs` : avatars, bandeaux) ou partagés (voir [`SHARED_ENTRY`]), avec leur
+/// miniature. Tout le reste est privé.
+pub fn published_set(c: &rusqlite::Connection) -> rusqlite::Result<HashSet<String>> {
+    let sql = format!(
+        "SELECT cid FROM public_blobs \
+         UNION SELECT e.cid FROM ucloud_entries e WHERE e.cid IS NOT NULL AND {SHARED_ENTRY} \
+         UNION SELECT json_extract(e.data, '$.thumb.cid') FROM ucloud_entries e WHERE json_valid(e.data) AND json_extract(e.data, '$.thumb.cid') IS NOT NULL AND {SHARED_ENTRY}"
+    );
+    let mut stmt = c.prepare(&sql)?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    rows.collect()
+}
 
 /// Ce qu'un passage a fait.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -46,6 +81,8 @@ pub struct Pass {
     pub missing: usize,
     /// Désépinglés : plus rien ne les référence.
     pub unpinned: usize,
+    /// Retirés du réseau : redevenus privés (ou anciens blobs privés rangés dans Kubo), ils restent sur le disque.
+    pub withdrawn: usize,
     /// Restent à traiter (budget du passage atteint).
     pub waiting: usize,
     /// Échecs, une phrase chacun.
@@ -55,7 +92,7 @@ pub struct Pass {
 impl Pass {
     /// Le passage a-t-il changé quelque chose ?
     pub fn did_something(&self) -> bool {
-        self.by_reference + self.copied + self.brought_back + self.unpinned > 0
+        self.by_reference + self.copied + self.brought_back + self.unpinned + self.withdrawn > 0
     }
 
     /// Résumé lisible par le Capitaine.
@@ -69,6 +106,9 @@ impl Pass {
         }
         if self.unpinned > 0 {
             parts.push(format!("{} désépinglé(s)", self.unpinned));
+        }
+        if self.withdrawn > 0 {
+            parts.push(format!("{} privé(s) retiré(s) du réseau (gardé(s) sur le disque)", self.withdrawn));
         }
         if self.missing > 0 {
             parts.push(format!("{} introuvable(s) ni sur le disque ni dans Kubo", self.missing));
@@ -99,7 +139,7 @@ impl Mirror {
         Self { db, fs, kubo, by_reference: AtomicBool::new(true) }
     }
 
-    /// Un passage (voir le module), `budget` blobs au plus.
+    /// Un passage (voir le module), `budget` blobs au plus à publier ou rapatrier.
     pub async fn pass(&self, budget: usize) -> Result<Pass, String> {
         let mut p = Pass::default();
         if !self.kubo.ping().await {
@@ -107,40 +147,122 @@ impl Mirror {
             return Ok(p);
         }
         let since = now() - MISSING_RETRY_SECS;
-        let (referenced, mirrored, set_aside): (HashSet<String>, HashMap<String, String>, HashSet<String>) = self
+        type Seen = (HashSet<String>, HashSet<String>, HashMap<String, String>, HashSet<String>, String);
+        let (referenced, published, mirrored, set_aside, cursor): Seen = self
             .db
             .readers()
             .read(move |c| {
                 // Les caches du catalogue des amis ne sont pas à nous : leurs films restent chez eux.
-                let all = astro_dav::pool::referenced_set_except(c, astro_dav::pool::FOREIGN_CACHES).map_err(astro_db::DbError::Corrupt)?;
+                let all: HashSet<String> = astro_dav::pool::referenced_set_except(c, astro_dav::pool::FOREIGN_CACHES).map_err(astro_db::DbError::Corrupt)?.into_iter().filter(|c| is_cid(c)).collect();
+                let published = published_set(c)?.into_iter().filter(|c| all.contains(c)).collect();
                 let mut stmt = c.prepare("SELECT blob, root FROM kubo_mirror")?;
                 let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<HashMap<_, _>, _>>()?;
                 let mut stmt = c.prepare("SELECT key FROM kv WHERE scope = ?1 AND updated_at > ?2")?;
                 let aside = stmt.query_map(rusqlite::params![MISSING_SCOPE, since], |r| r.get::<_, String>(0))?.collect::<Result<HashSet<_>, _>>()?;
-                Ok((all.into_iter().filter(|c| is_cid(c)).collect(), rows, aside))
+                let cursor = c.query_row("SELECT value FROM kv WHERE scope = ?1 AND key = ?2", [SWEEP_SCOPE, SWEEP_KEY], |r| r.get::<_, String>(0)).optional()?.unwrap_or_default();
+                Ok((all, published, rows, aside, cursor))
             })
             .await
             .map_err(|e| format!("lecture de la base : {e}"))?;
         let nocopy = self.by_reference.load(Ordering::Relaxed) && self.kubo.filestore_enabled().await;
-        // Un blob introuvable au passage précédent (ni disque ni Kubo) est écarté 24 h : il ne bloque plus la tête de la file.
-        let mut todo: Vec<&String> = referenced.iter().filter(|c| !mirrored.contains_key(*c) && !set_aside.contains(*c)).collect();
+        // 1. Publier. Un blob introuvable au passage précédent (ni disque ni Kubo) est écarté 24 h : il ne bloque plus la file.
+        let mut todo: Vec<&String> = published.iter().filter(|c| !mirrored.contains_key(*c) && !set_aside.contains(*c)).collect();
         todo.sort();
         p.waiting = todo.len().saturating_sub(budget);
+        let mut spent = todo.len().min(budget);
         for cid in todo.into_iter().take(budget) {
             if let Err(why) = self.one(cid, nocopy, &mut p).await {
                 p.failures.push(format!("{cid} : {why}"));
             }
         }
-        for (blob, root) in mirrored.iter().filter(|(b, _)| !referenced.contains(*b)) {
+        // 2. Retirer ce qui n'est plus publié : redevenu privé (gardé sur le disque), ou plus référencé du tout.
+        for (blob, root) in mirrored.iter().filter(|(b, _)| !published.contains(*b)) {
+            let private = referenced.contains(blob);
+            if private {
+                match self.on_disk_or_back(blob, &mut p).await {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        p.failures.push(format!("{blob} : redevenu privé mais absent du disque et de Kubo : épingle gardée"));
+                        continue;
+                    }
+                    Err(why) => {
+                        p.failures.push(format!("{blob} : redevenu privé, rapatriement impossible ({why}) : épingle gardée"));
+                        continue;
+                    }
+                }
+            }
             match self.kubo.remove(root).await {
                 Ok(()) | Err(BlobError::NotFound) => {
                     let _ = self.db.writer().execute("DELETE FROM kubo_mirror WHERE blob = ?1", vec![blob.clone().into()]).await;
-                    p.unpinned += 1;
+                    if private {
+                        p.withdrawn += 1;
+                    } else {
+                        p.unpinned += 1;
+                    }
                 }
                 Err(e) => p.failures.push(format!("{root} : désépinglage impossible : {e}")),
             }
         }
+        // 3. Parcourir les blobs privés : un ancien blob rangé dans Kubo seul revient sur le disque et quitte le réseau.
+        let mut private: Vec<&String> = referenced.iter().filter(|c| !published.contains(*c) && !mirrored.contains_key(*c) && !set_aside.contains(*c) && c.as_str() > cursor.as_str()).collect();
+        private.sort();
+        let mut last: Option<&String> = None;
+        let mut stopped = false;
+        for cid in private.iter().take(SWEEP_BUDGET) {
+            let path = self.fs.blob_path(cid).map_err(|e| e.to_string())?;
+            if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
+                if spent >= budget {
+                    stopped = true;
+                    break;
+                }
+                spent += 1;
+                match self.bring_back(cid).await {
+                    Ok(true) => {
+                        p.brought_back += 1;
+                        if self.kubo.is_pinned(cid).await {
+                            match self.kubo.remove(cid).await {
+                                Ok(()) | Err(BlobError::NotFound) => p.withdrawn += 1,
+                                Err(e) => p.failures.push(format!("{cid} : désépinglage impossible : {e}")),
+                            }
+                        }
+                    }
+                    Ok(false) => {
+                        p.missing += 1;
+                        self.set_aside(cid).await?;
+                    }
+                    Err(why) => p.failures.push(format!("{cid} : {why}")),
+                }
+            }
+            last = Some(cid);
+        }
+        // Le curseur avance ; le parcours fini, il repart du début au passage suivant.
+        let done = !stopped && private.len() <= SWEEP_BUDGET;
+        let next = if done { String::new() } else { last.cloned().unwrap_or(cursor) };
+        self.db
+            .writer()
+            .execute(
+                "INSERT INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                vec![SWEEP_SCOPE.to_owned().into(), SWEEP_KEY.to_owned().into(), next.into(), now().into()],
+            )
+            .await
+            .map_err(|e| format!("écriture de la base : {e}"))?;
+        if stopped {
+            p.waiting += 1;
+        }
         Ok(p)
+    }
+
+    /// `cid` est-il sur le disque, au besoin rapatrié de Kubo ? `false` : ni l'un ni l'autre.
+    async fn on_disk_or_back(&self, cid: &str, p: &mut Pass) -> Result<bool, String> {
+        let path = self.fs.blob_path(cid).map_err(|e| e.to_string())?;
+        if tokio::fs::try_exists(&path).await.unwrap_or(false) {
+            return Ok(true);
+        }
+        let back = self.bring_back(cid).await?;
+        if back {
+            p.brought_back += 1;
+        }
+        Ok(back)
     }
 
     /// Rapatrie `cid` si besoin, puis le publie.

@@ -18,7 +18,7 @@
     if (btn) btn.textContent = ICON[mode];
     if (brand) {
       brand.querySelector('.up')?.remove();
-      if (look.name) { const s = document.createElement('small'); s.className = 'up'; s.title = look.origin ? 'ORIGIN : réseau public d\'essai' : 'UPlanet'; s.textContent = look.name; brand.append(s); }
+      if (look.name) { const s = document.createElement('small'); s.className = 'up'; s.title = look.origin ? 'ORIGIN : réseau public d\'essai' : look.site || 'UPlanet'; s.textContent = look.name; if (look.logo?.startsWith('data:image/')) { const i = document.createElement('img'); i.src = look.logo; i.alt = ''; s.prepend(i); } brand.append(s); }
     }
     window.astroLook = look;
     return mode;

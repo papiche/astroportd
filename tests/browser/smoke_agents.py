@@ -32,7 +32,7 @@ with sync_playwright() as pw:
     page.goto(f'http://127.0.0.1:{port}/#/devices'); page.wait_for_selector('a[href="#/agents"]')
     check(page.locator('a[href="#/agents"]').is_visible(), 'Moi › Appareils mène à Mes agents')
     page.click('a[href="#/agents"]'); page.wait_for_selector('.ag-req')
-    check(page.locator('.ag-req').count() == 2, 'deux demandes en attente')
+    check(page.locator('.ag-reqs .ag-req').count() == 2, 'deux demandes en attente')  # « Récemment » porte aussi .ag-req
     check('voudrait agir sur linkedin.com' in page.inner_text('.ag-reqs') and 'relever ma facture' in page.inner_text('.ag-reqs'), 'la demande dit qui, où et pourquoi')
     page.screenshot(path=str(OUT / 'agents-demandes.png'), full_page=True)
 
@@ -47,11 +47,11 @@ with sync_playwright() as pw:
     page.mouse.click(box['x'] + box['width'] * 0.5, box['y'] + box['height'] * 0.33); page.wait_for_timeout(300)
     clicks = [b for b in posts('/api/v1/agents/input') if b['type'] == 'click']
     check(clicks and abs(clicks[-1]['x'] - 0.5) < 0.02 and abs(clicks[-1]['y'] - 0.33) < 0.02, 'le clic est rejoué au bon endroit : ' + str(clicks[-1:]))
-    page.fill('.ag-type', 'alice@example.org'); page.wait_for_timeout(700)
+    page.fill('.ag-type.secret', 'alice@example.org'); page.wait_for_timeout(700)
     texts = [b for b in posts('/api/v1/agents/input') if b['type'] == 'text']
-    check(texts and texts[-1]['text'] == 'alice@example.org' and page.input_value('.ag-type') == '', 'la frappe part dans la page puis la case se vide')
-    check(page.get_attribute('.ag-type', 'type') == 'password', 'ce qui est tapé est masqué par défaut')
-    page.press('.ag-type', 'Enter'); page.wait_for_timeout(300)
+    check(texts and texts[-1]['text'] == 'alice@example.org' and page.input_value('.ag-type.secret') == '', 'la frappe part dans la page puis la case se vide')
+    check(page.get_attribute('.ag-type.secret', 'type') == 'text' and page.locator('.ag-type.secret').evaluate('e => getComputedStyle(e).webkitTextSecurity') == 'disc', 'ce qui est tapé est masqué par défaut (secret, sans attirer les mots de passe enregistrés)')
+    page.press('.ag-type.secret', 'Enter'); page.wait_for_timeout(300)
     check(posts('/api/v1/agents/input')[-1] == dict(id='r1', type='key', key='Enter'), 'Entrée est rejouée')
     page.screenshot(path=str(OUT / 'agents-connexion.png'), full_page=True)
 

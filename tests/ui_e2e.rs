@@ -77,6 +77,11 @@ async fn bench(tag: &str, ollama: Option<&str>) -> Bench {
 }
 
 async fn bench_with(tag: &str, ollama: Option<&str>, tune: impl FnOnce(&mut DavConfig), swarm_dir: Option<std::path::PathBuf>) -> Bench {
+    bench_planes(tag, ollama, tune, swarm_dir, Vec::new()).await
+}
+
+/// Comme [`bench_with`], la station servant aussi les plans `siblings` (plusieurs UPlanet).
+async fn bench_planes(tag: &str, ollama: Option<&str>, tune: impl FnOnce(&mut DavConfig), swarm_dir: Option<std::path::PathBuf>, siblings: Vec<astroportd::person_keys::Sibling>) -> Bench {
     let dir = std::env::temp_dir().join(format!("astroportd-ui-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let db = Arc::new(Db::open(&dir.join("uplanet.db"), 2).unwrap());
@@ -133,7 +138,7 @@ async fn bench_with(tag: &str, ollama: Option<&str>, tune: impl FnOnce(&mut DavC
                 if ok { Ok(()) } else { Err(why) }
             })
         });
-        Arc::new(astroportd::person_keys::PersonKeys::new(db.clone(), "origin".into(), vec![], Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), publish))
+        Arc::new(astroportd::person_keys::PersonKeys::new(db.clone(), "origin".into(), siblings.clone(), Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), publish))
     };
     let chat = {
         // Relai local pour tous : Alice et Bob sont hébergés ici, les enveloppes entrent par le vrai relai.
@@ -147,10 +152,14 @@ async fn bench_with(tag: &str, ollama: Option<&str>, tune: impl FnOnce(&mut DavC
         });
         Arc::new(astroportd::chat::Chat::new(db.clone(), Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), local.clone(), local, bus.clone()).with_people(people.clone()))
     };
+    let wallet_publish = relay_publish.clone();
     let account_svc = Arc::new(astroportd::account::AccountService::new(db.clone(), dir.join("nostr"), Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), SECRET.to_vec(), relay_publish, None).with_activity(bus.clone()));
     let address_book = Arc::new(astroportd::address_book::AddressBook::new(db.clone(), dav.clone(), links.clone(), Some(account_svc.clone())));
     let site = Arc::new(astroportd::public_site::Site::new(dav.clone(), "ConstellationDeTest".into()));
-    let ui = StationUi::new(services, dav.clone(), memory, client, true).with_stations(Arc::new(astroportd::beacon::Stations::new(db.clone(), "ConstellationDeTest".into(), Some("12D3KooWTest".into())))).with_feedback(Arc::new(astroportd::feedback::Feedback::new(db.clone(), "ConstellationDeTest".into(), bus.clone()))).with_oc(Arc::new(astroportd::oc_member::OcMember::new(db.clone(), "ConstellationDeTest".into()))).with_site(site.clone()).with_planes_home(dir.join("home")).with_unit_exe(std::path::PathBuf::from("/usr/bin/astroportd")).with_agents(agents).with_ai(member_ai).with_registrar(registrar).with_invites(invites.clone()).with_welcome(Arc::new(astroportd::welcome::Welcome::new(db.clone(), invites, Some(bus.clone())))).with_account(account_svc).with_book(address_book).with_chat(chat.clone()).with_people(people).with_contacts(links).with_coop(
+    let mut local_fetch = astroportd::fetch::FetchLimits::new(64 * 1024);
+    local_fetch.allow_private = true;
+    let wallets = Arc::new(astroportd::wallet_offer::WalletOffers::new(db.clone(), siblings, Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), None).with_fetch_limits(local_fetch).with_publisher(wallet_publish));
+    let ui = StationUi::new(services, dav.clone(), memory, client, true).with_stations(Arc::new(astroportd::beacon::Stations::new(db.clone(), "ConstellationDeTest".into(), Some("12D3KooWTest".into())))).with_feedback(Arc::new(astroportd::feedback::Feedback::new(db.clone(), "ConstellationDeTest".into(), bus.clone()))).with_oc(Arc::new(astroportd::oc_member::OcMember::new(db.clone(), "ConstellationDeTest".into()))).with_site(site.clone()).with_planes_home(dir.join("home")).with_unit_exe(std::path::PathBuf::from("/usr/bin/astroportd")).with_agents(agents).with_ai(member_ai).with_registrar(registrar).with_wallet_offers(wallets).with_invites(invites.clone()).with_welcome(Arc::new(astroportd::welcome::Welcome::new(db.clone(), invites, Some(bus.clone())))).with_account(account_svc).with_book(address_book).with_chat(chat.clone()).with_people(people).with_contacts(links).with_coop(
         Arc::new(|| Box::pin(async { Ok(json!({ "exists": false, "sections": [] })) })),
         Arc::new(|values| Box::pin(async move { Ok(json!({ "saved": values.keys().collect::<Vec<_>>() })) })),
     ).with_admin(Arc::new(|section, body| Box::pin(async move {
@@ -1188,6 +1197,173 @@ async fn a_device_token_opens_webdav_only_never_the_api() {
     assert_eq!(s.as_u16(), 207);
 }
 
+async fn payer_link(db: &Db, owner: &str) -> (String, i64) {
+    let k = owner.to_owned();
+    db.readers().read(move |c| Ok(c.query_row("SELECT value, updated_at FROM kv WHERE scope = 'hosting_payer' AND key = ?1", [k], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?)).await.unwrap()
+}
+
+/// Deux UPlanet sur la station : le Capitaine confie la facture d'Alice (ORIGIN) à son compte dans l'UPlanet Ẑen voisine, créé
+/// pour l'occasion par le registre de CE plan (même email, codes rendus une fois). Le membre le voit ; rien d'autre ne bouge.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_captain_entrusts_a_members_bill_to_her_account_in_a_zen_uplanet() {
+    let zdir = std::env::temp_dir().join(format!("astroportd-ui-payer-zen-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&zdir);
+    std::fs::create_dir_all(&zdir).unwrap();
+    let zdb = Arc::new(Db::open(&zdir.join("uplanet.db"), 2).unwrap());
+    zdb.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'captain', 'bob@example.org', 1)", vec![V::Text("b3".repeat(32))]).await.unwrap();
+    let zreg = Arc::new(astroportd::register::Registrar::new(zdb.clone(), zdir.join("nostr"), "ab".repeat(32), Arc::new(|hex| derive_dav_token(SECRET, hex)), astroportd::register::Limits::default()));
+    astroportd::hosting_payer::open_guichet("zenpayer", Arc::new(astroportd::hosting_payer::Guichet::new(zreg, zdb.clone())));
+    let zen = astroportd::person_keys::Sibling { name: "zenpayer".into(), db: zdir.join("uplanet.db"), game: None, origin: false };
+    let b = bench_planes("payer", None, |_| {}, None, vec![zen]).await;
+    let (alice, bob) = (basic("alice@example.org", &ALICE), basic("bob@example.org", &BOB));
+    let (a, url) = (hex(&ALICE), format!("/api/v1/station/accounts/{}/payer", hex(&ALICE)));
+
+    let list = b.get("/api/v1/station/accounts", &bob).await.1;
+    assert_eq!(list["payers"][0]["plane"], "zenpayer", "{list}");
+    // Un membre ne choisit pas lui-même ; une UPlanet inconnue ou le Capitaine sont refusés.
+    assert_eq!(b.post(&url, &alice, json!({ "plane": "zenpayer" })).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(b.post(&url, &bob, json!({ "plane": "zen-inconnue" })).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(b.post(&format!("/api/v1/station/accounts/{}/payer", hex(&BOB)), &bob, json!({ "plane": "zenpayer" })).await.0, StatusCode::NOT_FOUND);
+
+    // Le Capitaine choisit : le compte Ẑen d'Alice est créé dans SA base, avec le même email.
+    let (s, r) = b.post(&url, &bob, json!({ "plane": "zenpayer", "lang": "fr" })).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["created"]["email"], "alice@example.org");
+    let payer = r["payer"]["hex"].as_str().unwrap().to_owned();
+    let p = payer.clone();
+    let zemail: String = zdb.readers().read(move |c| Ok(c.query_row("SELECT email FROM identities WHERE hex = ?1 AND hosted = 1 AND role = 'multipass'", [p], |r| r.get(0))?)).await.unwrap();
+    assert_eq!(zemail, "alice@example.org");
+    assert_ne!(payer, a, "une clé par UPlanet : la formule reste isolée");
+    let (value, first) = payer_link(&b.db, &a).await;
+    assert_eq!(value, format!("zenpayer:{payer}"));
+
+    // Le même choix encore : le compte existe déjà (aucun code rendu) et la première facture n'est pas repoussée.
+    std::thread::sleep(Duration::from_millis(1100));
+    let (s, r) = b.post(&url, &bob, json!({ "plane": "zenpayer" })).await;
+    assert_eq!((s, r["created"].is_null(), r["payer"]["hex"].as_str()), (StatusCode::OK, true, Some(payer.as_str())));
+    assert_eq!(payer_link(&b.db, &a).await.1, first);
+
+    // Le Capitaine et le membre le voient.
+    let list = b.get("/api/v1/station/accounts", &bob).await.1;
+    let row = list["accounts"].as_array().unwrap().iter().find(|x| x["hex"] == a.as_str()).unwrap().clone();
+    assert_eq!(row["payer"]["plane"], "zenpayer", "{row}");
+    let fp = b.get("/api/v1/me/footprint", &alice).await.1;
+    assert_eq!(fp["hosting"]["payer"]["plane"], "zenpayer", "{fp}");
+
+    // Retour à ORIGIN.
+    let (s, r) = b.post(&url, &bob, json!({ "plane": null })).await;
+    assert_eq!((s, r["payer"].is_null()), (StatusCode::OK, true));
+    assert!(b.get("/api/v1/me/footprint", &alice).await.1["hosting"]["payer"].is_null());
+
+    // Seul le Capitaine de l'UPlanet Ẑen peut y créer un compte.
+    zdb.writer().execute("DELETE FROM identities WHERE role = 'multipass'", vec![]).await.unwrap();
+    zdb.writer().execute("UPDATE identities SET email = 'autre@example.org' WHERE role = 'captain'", vec![]).await.unwrap();
+    assert_eq!(b.post(&url, &bob, json!({ "plane": "zenpayer" })).await.0, StatusCode::FORBIDDEN);
+    let _ = std::fs::remove_dir_all(&zdir);
+}
+
+/// Station M : ORIGIN + l'UPlanet Ẑen « zenbons » d'un commerçant. Son Capitaine (Bob) offre un portefeuille ; Alice, hébergée sur
+/// une AUTRE station (H), l'accepte depuis chez elle : H signe la demande avec la clé d'Alice et donne l'email de son MULTIPASS.
+/// Le compte est ouvert dans zenbons (gratuit, preuve d'usage notée : sa primale partira), le portefeuille s'ajoute à ses Ẑen.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_captain_offers_a_wallet_to_a_friend_hosted_on_another_station() {
+    let zdir = std::env::temp_dir().join(format!("astroportd-ui-wallet-zen-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&zdir);
+    std::fs::create_dir_all(&zdir).unwrap();
+    let zdb = Arc::new(Db::open(&zdir.join("uplanet.db"), 2).unwrap());
+    zdb.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'captain', 'bob@example.org', 1)", vec![V::Text("b4".repeat(32))]).await.unwrap();
+    let zreg = Arc::new(astroportd::register::Registrar::new(zdb.clone(), zdir.join("nostr"), "cd".repeat(32), Arc::new(|hex| derive_dav_token(SECRET, hex)), astroportd::register::Limits::default()));
+    astroportd::hosting_payer::open_guichet("zenbons", Arc::new(astroportd::hosting_payer::Guichet::new(zreg, zdb.clone())));
+    let zen = astroportd::person_keys::Sibling { name: "zenbons".into(), db: zdir.join("uplanet.db"), game: None, origin: false };
+    let m = bench_planes("wallet-m", None, |_| {}, None, vec![zen]).await;
+    let h = bench("wallet-h", None).await;
+    m.db.writer().execute("UPDATE identities SET hosted = 0 WHERE hex = ?1", vec![V::Text(hex(&ALICE))]).await.unwrap(); // Alice vit sur H
+    let origin = serve_local(m.app.clone()).await;
+    let (alice, bob) = (basic("alice@example.org", &ALICE), basic("bob@example.org", &BOB));
+
+    // Le Capitaine de M offre ; un membre ne le peut pas, ni pour ORIGIN.
+    assert_eq!(h.post("/api/v1/station/wallet-offers", &alice, json!({ "plane": "zenbons" })).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(m.post("/api/v1/station/wallet-offers", &bob, json!({ "plane": "origin" })).await.0, StatusCode::NOT_FOUND);
+    let (s, o) = m.post("/api/v1/station/wallet-offers", &bob, json!({ "plane": "zenbons", "label": "Bienvenue au marché" })).await;
+    assert_eq!(s, StatusCode::OK, "{o}");
+    let link = format!("{origin}{}", o["path"].as_str().unwrap());
+    let token = o["token"].as_str().unwrap().to_owned();
+    let (s, _, raw) = call(&m.app, Method::GET, &format!("/api/v1/wallet-offer/{token}"), None, &[], vec![]).await;
+    let pv: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!((s, pv["plane"].as_str(), pv["label"].as_str()), (StatusCode::OK, Some("zenbons"), Some("Bienvenue au marché")), "{pv}");
+
+    // Alice, chez elle : d'abord ce que c'est (et l'adresse qui sera donnée), puis l'accord.
+    let (s, look) = h.post("/api/v1/me/wallets", &alice, json!({ "url": link, "confirm": false })).await;
+    assert_eq!((s, look["plane"].as_str(), look["email"].as_str()), (StatusCode::OK, Some("zenbons"), Some("alice@example.org")), "{look}");
+    let (s, got) = h.post("/api/v1/me/wallets", &alice, json!({ "url": link, "confirm": true })).await;
+    assert_eq!(s, StatusCode::OK, "{got}");
+    assert_eq!(got["created"]["email"], "alice@example.org");
+    assert!(got["created"]["pass"].as_str().is_some_and(|p| !p.is_empty()), "codes rendus une fois");
+    let zen_hex = got["wallet"]["hex"].as_str().unwrap().to_owned();
+    assert_ne!(zen_hex, hex(&ALICE), "une clé par UPlanet");
+    let zh = zen_hex.clone();
+    let (email, price, proof): (String, String, i64) = zdb.readers().read(move |c| Ok(c.query_row(
+        "SELECT i.email, (SELECT value FROM kv WHERE scope = 'hosting_price' AND key = i.hex), (SELECT COUNT(*) FROM kv WHERE scope = 'member_proof' AND key = i.hex) FROM identities i WHERE i.hex = ?1 AND i.hosted = 1",
+        [zh], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?)).await.unwrap();
+    assert_eq!((email.as_str(), price.as_str(), proof), ("alice@example.org", "0", 1), "même email, gratuit, preuve d'usage : la primale partira");
+    let mine = h.get("/api/v1/me/wallets", &alice).await.1;
+    assert_eq!(mine["wallets"][0]["plane"], "zenbons", "{mine}");
+    assert_eq!(mine["wallets"][0]["label"], "Bienvenue au marché");
+    // La liste n'existe que dans un événement chiffré pour Alice seule (rien en clair) ; une autre station qui le reçoit, comme
+    // après la perte de la sienne (crawl), la retrouve.
+    let f = astro_nostr_proto::Filter { authors: Some(vec![hex(&ALICE)]), kinds: Some(vec![30078]), tags: [('d', vec!["uplanet/wallets".to_owned()])].into_iter().collect(), ..Default::default() };
+    let at = now();
+    let evs = h.db.readers().read(move |c| astro_db::events::query_events(c, &f, at, 10)).await.unwrap();
+    assert!(evs.len() == 1 && !evs[0].content.contains("zenbons") && !evs[0].content.contains("g1pub"), "liste chiffrée, publiée par Alice");
+    let h2 = bench("wallet-h2", None).await;
+    let e = evs[0].clone();
+    h2.db.writer().transaction(move |tx| { astro_db::events::insert_event(tx, &e)?; Ok(()) }).await.unwrap();
+    assert_eq!(h2.get("/api/v1/me/wallets", &alice).await.1["wallets"][0]["plane"], "zenbons", "retrouvée sur une autre station");
+
+    // Usage unique ; la même personne revient avec une nouvelle offre : son portefeuille, sans nouveau compte ni codes.
+    let (s, again) = h.post("/api/v1/me/wallets", &alice, json!({ "url": link, "confirm": true })).await;
+    assert_eq!((s, again["code"].as_str()), (StatusCode::GONE, Some("invite_gone")), "{again}");
+    let o2 = m.post("/api/v1/station/wallet-offers", &bob, json!({ "plane": "zenbons" })).await.1;
+    let link2 = format!("{origin}{}", o2["path"].as_str().unwrap());
+    let (s, back) = h.post("/api/v1/me/wallets", &alice, json!({ "url": link2, "confirm": true })).await;
+    assert_eq!((s, back["created"].is_null(), back["wallet"]["hex"].as_str()), (StatusCode::OK, true, Some(zen_hex.as_str())), "{back}");
+    assert_eq!(h.get("/api/v1/me/wallets", &alice).await.1["wallets"].as_array().unwrap().len(), 1, "pas de doublon dans la liste");
+
+    // Une autre clé qui se réclame de l'adresse d'Alice, ou de celle d'un compte de M : refusé.
+    let o3 = m.post("/api/v1/station/wallet-offers", &bob, json!({ "plane": "zenbons" })).await.1;
+    let accept = format!("{origin}/api/v1/wallet-offer/{}/accept", o3["token"].as_str().unwrap());
+    let forge = |who: &[u8; 32], email: &str| {
+        let body = json!({ "email": email }).to_string();
+        let auth = astro_crypto::nip98::authorization_header(who, "POST", &accept, Some(body.as_bytes()), now()).unwrap();
+        (auth, body)
+    };
+    let mut lim = astroportd::fetch::FetchLimits::new(64 * 1024);
+    lim.allow_private = true;
+    let status = |r: Result<Vec<u8>, astroportd::fetch::FetchError>| match r { Err(astroportd::fetch::FetchError::Status(c)) => c, Ok(_) => 200, Err(_) => 0 }; // 0 : la station n'a pas répondu
+    let (auth, body) = forge(&BOB, "alice@example.org");
+    assert_eq!(status(astroportd::fetch::post_json_with(&accept, &body, &[("authorization", auth)], &lim).await), 409, "la clé de Bob ne prend pas le portefeuille d'Alice");
+    let (auth, body) = forge(&ALICE, "bob@example.org");
+    assert_eq!(status(astroportd::fetch::post_json_with(&accept, &body, &[("authorization", auth)], &lim).await), 409, "l'adresse d'un compte de M sous une autre clé");
+    let path = accept.trim_start_matches(&origin).to_owned();
+    let (s, _, _) = call(&m.app, Method::POST, &path, None, &[("content-type", "application/json")], b"{}".to_vec()).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED, "sans signature");
+    // L'offre refusée reste utilisable.
+    assert_eq!(call(&m.app, Method::GET, &format!("/api/v1/wallet-offer/{}", o3["token"].as_str().unwrap()), None, &[], vec![]).await.0, StatusCode::OK);
+
+    // Le Capitaine voit les offres en cours et les portefeuilles ouverts ; il retire une offre.
+    let list = m.get("/api/v1/station/wallet-offers", &bob).await.1;
+    assert_eq!(list["wallets"].as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list["offers"].as_array().unwrap().len(), 1, "seule l'offre non prise reste");
+    assert_eq!(m.post_empty(&format!("/api/v1/station/wallet-offers/{}/revoke", o3["token"].as_str().unwrap()), &bob).await.0, StatusCode::OK);
+    assert_eq!(call(&m.app, Method::GET, &format!("/api/v1/wallet-offer/{}", o3["token"].as_str().unwrap()), None, &[], vec![]).await.0, StatusCode::GONE);
+
+    // Alice retire le portefeuille de sa liste (le compte reste sur M).
+    let g1 = mine["wallets"][0]["g1pub"].as_str().unwrap();
+    assert_eq!(h.post("/api/v1/me/wallets/forget", &alice, json!({ "g1pub": g1 })).await.0, StatusCode::OK);
+    assert!(h.get("/api/v1/me/wallets", &alice).await.1["wallets"].as_array().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&zdir);
+}
+
 /// Quota et prix hebdomadaire (ẑ) d'un MULTIPASS hébergé : fixés par le Capitaine seul, visibles du membre.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_captain_sets_quota_and_weekly_price_and_the_member_sees_them() {
@@ -1218,6 +1394,61 @@ async fn the_captain_sets_quota_and_weekly_price_and_the_member_sees_them() {
     assert_eq!((fp["disk"]["quota_bytes"].as_u64(), fp["hosting"]["weekly_zen"].as_u64()), (Some(20u64 << 30), Some(2)), "palier par défaut du Capitaine");
     let d = b.get("/api/v1/station/hosting", &bob).await.1;
     assert_eq!((d["default_quota_bytes"].as_u64(), d["default_weekly_zen"].as_u64()), (Some(20u64 << 30), Some(2)));
+}
+
+/// Étape 2 : une station ORIGIN se dit **candidate** (sa balise l'annoncera) ; le Capitaine d'une station qui sert une UPlanet Ẑen
+/// prépare un **jeton de parrainage** pour ce plan ; la candidate le colle dans Constellations : le plan Ẑen est **ajouté** à
+/// côté d'ORIGIN (clé reçue chiffrée, amorçage sur la marraine), rien n'est converti. Jeton déjà servi, ou d'ORIGIN : refusé.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_origin_station_joins_a_zen_uplanet_with_a_sponsorship_token() {
+    let m = bench("join-m", None).await; // marraine : ORIGIN + l'UPlanet « bons »
+    let c = bench("join-c", None).await; // candidate : ORIGIN seul
+    let (alice, bob) = (basic("alice@example.org", &ALICE), basic("bob@example.org", &BOB));
+
+    // La candidature : Capitaine seulement ; elle part dans la balise.
+    assert_eq!(c.post("/api/v1/station/candidate", &alice, json!({ "on": true })).await.0, StatusCode::FORBIDDEN);
+    let (s, v) = c.post("/api/v1/station/candidate", &bob, json!({ "on": true, "note": "2 To libres, fibre" })).await;
+    assert_eq!((s, v["on"].as_bool(), v["note"].as_str()), (StatusCode::OK, Some(true), Some("2 To libres, fibre")), "{v}");
+    assert_eq!(astroportd::beacon::candidate(&c.db).await.map(|x| x.0).as_deref(), Some("2 To libres, fibre"));
+
+    // La marraine fonde son UPlanet puis prépare un jeton pour elle (pas pour ORIGIN).
+    assert_eq!(m.post("/api/v1/station/planes", &bob, json!({ "name": "bons" })).await.0, StatusCode::OK);
+    assert_eq!(m.post("/api/v1/station/planes/sponsor", &alice, json!({ "name": "bons" })).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(m.post("/api/v1/station/planes/sponsor", &bob, json!({ "name": "origin" })).await.0, StatusCode::BAD_REQUEST);
+    let (s, sp) = m.post("/api/v1/station/planes/sponsor", &bob, json!({ "name": "bons" })).await;
+    assert_eq!(s, StatusCode::OK, "{sp}");
+    assert!(sp["token"].as_str().unwrap().starts_with("astro-join:v1|https://station.test|"));
+    let boot = sp["bootstrap"][0].as_str().unwrap();
+    assert!(boot.starts_with("/dns4/station.test/tcp/") && boot.ends_with("/p2p/12D3KooWTest"), "{boot}");
+    assert!(sp["fingerprint"].as_str().is_some_and(|f| !f.is_empty()));
+
+    // Le même genre d'offre, retirable ici (le banc n'a pas de vrai domaine) : la candidate colle le jeton.
+    let origin = serve_local(m.app.clone()).await;
+    let mhome = m.dir.join("home");
+    let (file, _) = astroportd::plane::load(&astroportd::plane::default_path(&mhome), &mhome).unwrap();
+    let planes = astroportd::plane::plan(&file, &mhome).unwrap();
+    let offer = astroportd::sponsor::offer_for_plane(planes.iter().find(|p| p.name == "bons").unwrap(), Some("station.test"), "12D3KooWTest").unwrap();
+    let token = astroportd::sponsor::create(&m.db, &origin, &offer, 1).await.unwrap();
+    let (s, v) = c.post("/api/v1/station/planes", &bob, json!({ "name": "bons", "swarm_key": token })).await;
+    assert_eq!((s, v["from"].as_str()), (StatusCode::OK, Some("station.test")), "{v}");
+    let chome = c.dir.join("home");
+    let (cfile, _) = astroportd::plane::load(&astroportd::plane::default_path(&chome), &chome).unwrap();
+    let spec = cfile.planes.iter().find(|p| p.name == "bons").unwrap();
+    assert_eq!(spec.args, ["--p2p-bootstrap", boot], "amorçage sur la marraine");
+    assert_eq!(std::fs::read_to_string(v["swarm_key_path"].as_str().unwrap()).unwrap().trim(), offer.swarm_key.as_deref().unwrap().trim(), "même UPlanet");
+    assert_eq!(cfile.planes.iter().filter(|p| p.name == "origin").count(), 1, "ORIGIN reste : rien n'est converti");
+    // Un jeton ne sert qu'une fois ; un jeton d'ORIGIN n'ouvre pas d'UPlanet Ẑen.
+    let (s, again) = c.post("/api/v1/station/planes", &bob, json!({ "name": "bons2", "swarm_key": token })).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{again}");
+    let origin_offer = astroportd::sponsor::Payload { from: "station.test".into(), swarm_key: None, bootstrap: vec![], relay: None };
+    let t2 = astroportd::sponsor::create(&m.db, &origin, &origin_offer, 1).await.unwrap();
+    let (s, refused) = c.post("/api/v1/station/planes", &bob, json!({ "name": "bons3", "swarm_key": t2 })).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(refused["error"].as_str().unwrap_or_default().contains("ORIGIN"), "{refused}");
+
+    // La candidature se retire.
+    assert_eq!(c.post("/api/v1/station/candidate", &bob, json!({ "on": false })).await.1["on"], false);
+    assert!(astroportd::beacon::candidate(&c.db).await.is_none());
 }
 
 /// Assistant web des plans : réservé au Capitaine ; fonder une UPlanet crée sa clé, rejoindre en demande une valide, ORIGIN n'est pas retiré.
@@ -2259,4 +2490,52 @@ async fn a_plant_sheet_is_written_by_the_member_kept_in_the_ucloud_and_searchabl
     let (_, r) = b.post("/api/v1/ucloud/plant/fiche", &alice, json!({ "path": "/Photos/ail.jpg", "fiche": { "species": { "scientific": "Colchicum autumnale" } } })).await;
     assert!(r["fiche"]["dangers"].as_str().unwrap().contains("Colchique"), "{r}");
     assert_eq!(b.post("/api/v1/ucloud/plant/fiche", &alice, json!({ "path": "/Photos/ail.jpg", "fiche": "texte" })).await.0, StatusCode::BAD_REQUEST);
+}
+
+/// Le Capitaine d'ORIGIN prend la barre d'une UPlanet Ẑen ajoutée à sa station (sans code d'installation), puis y émet des
+/// Ğ1Billets depuis ORIGIN : la demande part au guichet de ce plan, au nom de **son** compte là-bas ; la page `/scan?plane=` d'ORIGIN
+/// y transmet les lectures publiques. Un membre ne fait ni l'un ni l'autre.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_captain_takes_the_helm_of_an_added_plane_and_issues_its_billets_from_origin() {
+    let zdir = std::env::temp_dir().join(format!("astroportd-ui-helm-zen-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&zdir);
+    std::fs::create_dir_all(&zdir).unwrap();
+    let zdb = Arc::new(Db::open(&zdir.join("uplanet.db"), 2).unwrap());
+    let zreg = Arc::new(astroportd::register::Registrar::new(zdb.clone(), zdir.join("nostr"), "ce".repeat(32), Arc::new(|hex| derive_dav_token(SECRET, hex)), astroportd::register::Limits::default()));
+    // Les billets du plan : on regarde ce qui leur arrive (opération, compte, plan de la page /scan).
+    let seen: astroportd::ui_backend::BilletFn = Arc::new(|_, op, body| Box::pin(async move { Ok(json!({ "op": op, "who": body["_who"], "scan_plane": body["scan_plane"] })) }));
+    astroportd::hosting_payer::open_guichet("zenhelm", Arc::new(astroportd::hosting_payer::Guichet::new(zreg, zdb.clone()).with_billets(Some(seen))));
+    let zen = astroportd::person_keys::Sibling { name: "zenhelm".into(), db: zdir.join("uplanet.db"), game: None, origin: false };
+    let m = bench_planes("helm", None, |_| {}, None, vec![zen]).await;
+    let (alice, bob) = (basic("alice@example.org", &ALICE), basic("bob@example.org", &BOB));
+
+    // Sans Capitaine là-bas, rien ne s'y émet ; un membre ne prend pas la barre.
+    let (s, e) = m.get("/api/v1/billet/issued?plane=zenhelm", &bob).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{e}");
+    assert_eq!(m.post("/api/v1/station/planes/captain", &alice, json!({ "name": "zenhelm" })).await.0, StatusCode::FORBIDDEN);
+    let (s, r) = m.post("/api/v1/station/planes/captain", &bob, json!({ "name": "zenhelm", "lang": "fr" })).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["created"]["email"], "bob@example.org", "même adresse que le Capitaine d'ORIGIN");
+    assert!(r["created"]["pass"].as_str().is_some_and(|p| !p.is_empty()), "codes rendus une fois");
+    let zhex = r["created"]["hex"].as_str().unwrap().to_owned();
+    assert_ne!(zhex, hex(&BOB), "une clé par UPlanet");
+    let role: String = zdb.readers().read({ let h = zhex.clone(); move |c| Ok(c.query_row("SELECT role FROM identities WHERE hex = ?1 AND hosted = 1", [h], |r| r.get(0))?) }).await.unwrap();
+    assert_eq!(role, "captain");
+    assert_eq!(m.post("/api/v1/station/planes/captain", &bob, json!({ "name": "zenhelm" })).await.0, StatusCode::CONFLICT, "une seule barre");
+    assert_eq!(m.post("/api/v1/station/planes/captain", &bob, json!({ "name": "inconnu" })).await.0, StatusCode::NOT_FOUND);
+
+    // Émettre depuis ORIGIN : au nom du compte de Bob là-bas, avec le plan à rappeler sur la page /scan d'ORIGIN.
+    let (s, got) = m.post("/api/v1/billet/issue", &bob, json!({ "plane": "zenhelm", "count": 1, "amount_zen": 10, "_who": { "hex": hex(&ALICE), "captain": true } })).await;
+    assert_eq!(s, StatusCode::OK, "{got}");
+    assert_eq!((got["op"].as_str(), got["who"]["hex"].as_str(), got["who"]["captain"].as_bool(), got["scan_plane"].as_str()), (Some("issue"), Some(zhex.as_str()), Some(true), Some("zenhelm")), "{got}");
+    let (s, got) = m.get("/api/v1/billet/issued?plane=zenhelm", &bob).await;
+    assert_eq!((s, got["who"]["hex"].as_str()), (StatusCode::OK, Some(zhex.as_str())), "{got}");
+    assert_eq!(m.post("/api/v1/billet/issue", &alice, json!({ "plane": "zenhelm", "count": 1 })).await.0, StatusCode::FORBIDDEN, "un membre n'émet pas ailleurs");
+    assert_eq!(m.post("/api/v1/billet/issue", &bob, json!({ "plane": "inconnu" })).await.0, StatusCode::NOT_FOUND);
+
+    // Page /scan d'ORIGIN pour un billet de ce plan : lecture publique transmise, sans compte.
+    let (s, _, raw) = call(&m.app, Method::GET, "/api/v1/billet/check?g1pub=g1x&plane=zenhelm", None, &[], vec![]).await;
+    let v: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!((s, v["op"].as_str(), v["who"].is_null()), (StatusCode::OK, Some("check"), true), "{v}");
+    let _ = std::fs::remove_dir_all(&zdir);
 }

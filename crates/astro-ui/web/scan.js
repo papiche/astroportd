@@ -10,8 +10,11 @@ const $ = s => document.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); e.append(...kids.filter(k => k != null)); return e; };
 const st = { parts: [], billet: null, verified: false, dest: '', destOk: false, mode: 'billet', cam: null, last: ['', 0] };
 
+// `?plane=…` : billet d'une autre UPlanet de la station (sans adresse publique), encaissé chez elle par cette page.
+const plane = new URLSearchParams(location.search).get('plane') || '';
 async function call(path, body) {
   let r;
+  if (plane) { if (body) body = { ...body, plane }; else path += (path.includes('?') ? '&' : '?') + 'plane=' + encodeURIComponent(plane); }
   try { r = await fetch('/api/v1/billet/' + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' } : { cache: 'no-store' }); }
   catch { throw new Error(t('down')); }
   const j = await r.json().catch(() => ({}));
