@@ -29,6 +29,11 @@ pub trait StationApi: Auth {
     fn domain_set(&self, _who: &Principal, _domain: String, _proxy: Option<bool>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("réglage du domaine non disponible sur cette station")) }
     }
+    /// Diagnostic de la station (ce que fait `astroportd doctor`, en lecture seule) ; avec `storage`, mesure aussi le dossier de
+    /// blobs (poids, blobs partagés, orphelins) : un parcours long sur une grosse station, donc à la demande (Capitaine).
+    fn diagnostic(&self, _who: &Principal, _storage: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("diagnostic non disponible sur cette station")) }
+    }
     /// Redémarre la station (systemd la relance) pour appliquer la configuration enregistrée (Capitaine).
     fn restart(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("redémarrage non disponible sur cette station")) }
@@ -91,6 +96,7 @@ pub(super) fn routes<B: StationApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/station/paf", get(paf::<B>).post(paf_set::<B>))
         .route("/api/v1/station/domain", get(domain_info::<B>).post(domain_set::<B>))
         .route("/api/v1/station/restart", post(restart::<B>))
+        .route("/api/v1/station/diagnostic", get(diagnostic::<B>))
         .route("/api/v1/station/update", get(update_info::<B>).post(update_start::<B>))
         .route("/api/v1/station/planes", get(planes::<B>).post(plane_add::<B>))
         .route("/api/v1/station/planes/remove", post(plane_remove::<B>))
@@ -126,6 +132,11 @@ async fn domain_info<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p
 async fn domain_set<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Json(b): Json<Value>) -> Response {
     let Some(domain) = b["domain"].as_str().map(str::to_owned) else { return reply(Err(ApiError::bad_request("JSON attendu : { \"domain\": \"station.exemple.org\", \"proxy\": true|false|null }"))) };
     reply(st.backend.domain_set(&p, domain, b["proxy"].as_bool()).await)
+}
+
+async fn diagnostic<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, uri: Uri) -> Response {
+    let storage = uri.query().is_some_and(|q| q.split('&').any(|kv| kv == "storage=1"));
+    reply(st.backend.diagnostic(&p, storage).await)
 }
 
 async fn restart<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain) -> Response {

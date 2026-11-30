@@ -18,6 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use astro_core::ActivityBus;
 use astro_db::Db;
+use astro_lifecycle::email_alias;
 use astro_lifecycle::multipass::{self, MultipassError};
 use astro_lifecycle::share::{self, Recovery};
 use astro_nostr_proto::Event;
@@ -69,6 +70,15 @@ pub enum RegisterError {
     /// Email ou clé déjà inscrits.
     #[error("{0}")]
     Conflict(String),
+    /// Cette adresse a déjà un compte sur **une autre station** de la constellation : on propose d'y ajouter `+<texte>`
+    /// (`fred+nexus@…`), le titulaire choisit le texte. Si c'est bien son compte, il le rétablit avec sa clé de secours.
+    #[error("{email} a déjà un compte sur une autre station. Ajoutez +quelquechose avant le @ pour en avoir un ici (par exemple {suggestion}) ; si c'est votre compte, rétablissez-le avec votre clé de secours.")]
+    EmailElsewhere {
+        /// Adresse demandée.
+        email: String,
+        /// Première variante libre.
+        suggestion: String,
+    },
     /// Défaillance interne (détail dans les journaux).
     #[error("inscription impossible : {0}")]
     Internal(String),
@@ -109,6 +119,17 @@ pub struct Registrar {
     require_captain: bool,
     /// `players/.current/.player` : désigne le Capitaine pour la découverte des identités au prochain démarrage.
     player_file: Option<PathBuf>,
+    /// `station.conf` : sa ligne `captain_email` suit le Capitaine ([`Registrar::set_captain`]).
+    conf_file: Option<PathBuf>,
+}
+
+/// Résultat de [`Registrar::set_captain`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptainChange {
+    /// Nouveau Capitaine.
+    pub email: String,
+    /// Capitaine précédent (reste un MULTIPASS ordinaire).
+    pub previous: Option<String>,
 }
 
 fn now() -> u64 {
@@ -160,7 +181,7 @@ fn random_suffix() -> Result<String, getrandom::Error> {
 impl Registrar {
     /// Service d'inscription de la constellation `uplanet_name`, dossiers de comptes `nostr_root`.
     pub fn new(db: Arc<Db>, nostr_root: PathBuf, uplanet_name: String, token_of: TokenFn, limits: Limits) -> Self {
-        Self { db, nostr_root, uplanet_name, captain_hex: None, relays: Vec::new(), station_domain: None, token_of, publish: None, activity: None, limits, recent: Mutex::default(), gate: tokio::sync::Mutex::new(()), require_captain: false, player_file: None }
+        Self { db, nostr_root, uplanet_name, captain_hex: None, relays: Vec::new(), station_domain: None, token_of, publish: None, activity: None, limits, recent: Mutex::default(), gate: tokio::sync::Mutex::new(()), require_captain: false, player_file: None, conf_file: None }
     }
 
     /// Inscriptions publiques (`/register`, invité) fermées tant que la station n'a pas de Capitaine. Sans cela, sur un
@@ -189,6 +210,75 @@ impl Registrar {
     pub fn with_player_file(mut self, path: Option<PathBuf>) -> Self {
         self.player_file = path;
         self
+    }
+
+    /// `station.conf` dont la ligne `captain_email` doit suivre un changement de Capitaine.
+    pub fn with_conf_file(mut self, path: Option<PathBuf>) -> Self {
+        self.conf_file = path;
+        self
+    }
+
+    /// Désigne un MULTIPASS **hébergé ici** comme Capitaine (l'ancien redevient un MULTIPASS ordinaire).
+    ///
+    /// Ordre : `.player` d'abord (l'ancien contenu est gardé), puis la base en une transaction, puis `.g1pub` (s'il était tenu à
+    /// jour) et `station.conf`. Si la base refuse, `.player` retrouve sa valeur : jamais deux Capitaines, jamais un Capitaine
+    /// sans compte. Le démon ne relit son Capitaine qu'au démarrage : un redémarrage est nécessaire ensuite.
+    pub async fn set_captain(&self, hex: &str) -> Result<CaptainChange, RegisterError> {
+        let _one_at_a_time = self.gate.lock().await;
+        let file = self.player_file.clone().ok_or_else(|| RegisterError::Internal("dossier `players/.current` inconnu".into()))?;
+        let h = hex.to_owned();
+        let (row, previous) = self
+            .db
+            .readers()
+            .read(move |c| {
+                let row = c.query_row("SELECT role, email FROM identities WHERE hex = ?1 AND hosted = 1", [&h], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))).optional()?;
+                let previous = c.query_row("SELECT email FROM identities WHERE role = 'captain' AND hosted = 1 AND hex <> ?1 LIMIT 1", [&h], |r| r.get::<_, Option<String>>(0)).optional()?.flatten();
+                Ok((row, previous))
+            })
+            .await
+            .map_err(|e| RegisterError::Internal(e.to_string()))?;
+        let (role, email) = row.ok_or_else(|| RegisterError::Invalid("compte non hébergé ici".into()))?;
+        let email = email.ok_or_else(|| RegisterError::Invalid("compte sans adresse".into()))?;
+        match role.as_str() {
+            "captain" => return Err(RegisterError::Conflict(format!("{email} est déjà le Capitaine de cette station"))),
+            "multipass" => {}
+            _ => return Err(RegisterError::Invalid("seul un MULTIPASS peut devenir Capitaine".into())),
+        }
+        let io = |f: &Path, e: std::io::Error| RegisterError::Internal(format!("{} : {e}", f.display()));
+        let old = std::fs::read_to_string(&file).ok();
+        file.parent().map_or(Ok(()), std::fs::create_dir_all).map_err(|e| io(&file, e))?;
+        std::fs::write(&file, format!("{email}\n")).map_err(|e| io(&file, e))?;
+        let h = hex.to_owned();
+        let done = self
+            .db
+            .writer()
+            .transaction(move |tx| {
+                tx.execute("UPDATE identities SET role = 'multipass' WHERE role = 'captain' AND hosted = 1 AND hex <> ?1", [&h])?;
+                tx.execute("UPDATE identities SET role = 'captain' WHERE hex = ?1 AND hosted = 1", [&h])?;
+                Ok(())
+            })
+            .await;
+        if let Err(e) = done {
+            let _ = match old {
+                Some(text) => std::fs::write(&file, text),
+                None => std::fs::remove_file(&file),
+            };
+            return Err(RegisterError::Internal(format!("rôle de Capitaine non enregistré, rien n'a changé : {e}")));
+        }
+        // Portefeuille d'exploitation : seulement s'il était déjà tenu à jour, avec celui du nouveau Capitaine.
+        let g1pub = file.with_file_name(".g1pub");
+        if g1pub.exists() {
+            if let Some(key) = std::fs::read_to_string(self.nostr_root.join(&email).join("G1PUBNOSTR")).ok().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) {
+                std::fs::write(&g1pub, format!("{key}\n")).map_err(|e| io(&g1pub, e))?;
+            }
+        }
+        if let Some(conf) = self.conf_file.as_ref().filter(|c| c.exists()) {
+            crate::station_domain::set_conf_value(conf, "captain_email", &email).map_err(|e| io(conf, e))?;
+        }
+        if let Some(bus) = &self.activity {
+            bus.publish_to(astro_core::Audience::Captain, "system", "register", format!("{email} est le nouveau Capitaine de la station{} : redémarrez-la pour que le changement soit complet", previous.as_deref().map(|p| format!(" (à la place de {p})")).unwrap_or_default()), None);
+        }
+        Ok(CaptainChange { email, previous })
     }
 
     /// Crée le compte du **Capitaine** depuis la page `/welcome`. L'appelant a vérifié le code d'installation ; ici, on
@@ -251,6 +341,38 @@ impl Registrar {
         self.limits
     }
 
+    /// Cette adresse est-elle déjà celle d'un MULTIPASS ou d'un Capitaine **d'une autre station** (DID reçus par le maillage) ?
+    pub async fn taken_elsewhere(&self, email: &str) -> Result<bool, RegisterError> {
+        let e = email.trim().to_ascii_lowercase();
+        self.db
+            .readers()
+            .read(move |c| Ok(c.query_row("SELECT COUNT(*) FROM identities WHERE hosted = 0 AND role IN ('multipass', 'captain') AND lower(email) = ?1", [&e], |r| r.get::<_, i64>(0))? > 0))
+            .await
+            .map_err(|e| RegisterError::Internal(e.to_string()))
+    }
+
+    /// Première variante `base+<texte>@domaine` libre (ici comme ailleurs). `tag` : texte choisi par le titulaire ; sans lui,
+    /// le nom de la machine.
+    pub async fn suggest_email(&self, email: &str, tag: Option<&str>) -> String {
+        let base = email_alias::base_email(email);
+        let (local, domain) = base.split_once('@').unwrap_or((&base, ""));
+        let pattern = format!("{}%@{}", local.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"), domain.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let known: std::collections::HashSet<String> = self
+            .db
+            .readers()
+            .read(move |c| {
+                let mut st = c.prepare("SELECT lower(email) FROM identities WHERE email IS NOT NULL AND lower(email) LIKE ?1 ESCAPE '\\'")?;
+                let rows = st.query_map([&pattern], |r| r.get::<_, String>(0))?.collect::<Result<_, _>>()?;
+                Ok(rows)
+            })
+            .await
+            .unwrap_or_default();
+        let default_tag = crate::init::hostname().split('.').next().unwrap_or("station").to_owned();
+        let tag = tag.map_or(default_tag, str::to_owned);
+        let root = self.nostr_root.clone();
+        email_alias::suggest(email, &tag, &|c| known.contains(c) || root.join(c).exists())
+    }
+
     /// MULTIPASS hébergés ici.
     pub async fn hosted_accounts(&self) -> Result<u64, RegisterError> {
         self.db
@@ -288,6 +410,14 @@ impl Registrar {
         }
         let email = multipass::normalize_email(email).map_err(|e| RegisterError::Invalid(e.to_string()))?;
         self.create(ip, vec![email], lang, false).await
+    }
+
+    /// Crée un MULTIPASS à la demande du **Capitaine** (interface web, Membres) : même chemin que l'inscription publique, mais
+    /// valable inscriptions fermées. Le quota de comptes s'applique ; l'adresse prise sur une autre station reçoit la proposition
+    /// `+<texte>` ([`RegisterError::EmailElsewhere`]).
+    pub async fn register_for_captain(&self, email: &str, lang: &str) -> Result<Registered, RegisterError> {
+        let email = multipass::normalize_email(email).map_err(|e| RegisterError::Invalid(e.to_string()))?;
+        self.create(None, vec![email], lang, false).await
     }
 
     /// Crée un MULTIPASS **invité** pour quelqu'un qui préfère ne pas donner son email : l'adresse `<alias>-<6 caractères>@<domaine>`
@@ -614,6 +744,12 @@ impl Registrar {
         // Le débit est compté avant le travail coûteux (scrypt) : un client qui insiste n'use pas le processeur.
         let at = now();
         self.throttle(ip, at)?;
+        // Une adresse déjà prise sur une autre station : on propose `+<texte>` au lieu de créer deux comptes pour un même email.
+        if let [email] = emails.as_slice() {
+            if !guest && self.taken_elsewhere(email).await? {
+                return Err(RegisterError::EmailElsewhere { suggestion: self.suggest_email(email, None).await, email: email.clone() });
+            }
+        }
 
         let mut created = None;
         let last = emails.len().saturating_sub(1);
@@ -793,6 +929,65 @@ mod tests {
         // Même email (autre casse) : refusé, rien de plus n'est créé.
         assert!(matches!(r.register(None, "ALICE@exemple.org", "fr").await, Err(RegisterError::Conflict(_))));
         assert_eq!(std::fs::read_dir(dir.join("nostr")).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn an_address_known_on_another_station_gets_a_plus_suggestion() {
+        let (dir, db, r) = setup("elsewhere", Limits::default());
+        // Le Capitaine d'une autre station (DID reçu par le maillage) porte déjà cette adresse.
+        db.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'captain', 'fred@qwantic.com', 0)", vec!["ab".repeat(32).into()]).await.unwrap();
+        assert!(r.taken_elsewhere("Fred@Qwantic.com").await.unwrap());
+        assert!(!r.taken_elsewhere("autre@qwantic.com").await.unwrap());
+        let refused = r.register(None, "Fred@Qwantic.com", "fr").await.err();
+        assert!(matches!(refused, Some(RegisterError::EmailElsewhere { .. })), "conflit attendu : {refused:?}");
+        let (email, suggestion) = match refused {
+            Some(RegisterError::EmailElsewhere { email, suggestion }) => (email, suggestion),
+            _ => return,
+        };
+        assert_eq!(email, "fred@qwantic.com");
+        assert!(suggestion.starts_with("fred+") && suggestion.ends_with("@qwantic.com"), "{suggestion}");
+        assert!(!dir.join("nostr/fred@qwantic.com").exists(), "rien n'est créé");
+        // Le titulaire choisit son texte : l'adresse avec sous-adresse est acceptée, une autre station peut prendre la sienne.
+        let reg = r.register(None, "fred+maison@qwantic.com", "fr").await.unwrap();
+        assert_eq!(reg.account.email, "fred+maison@qwantic.com");
+        // La suggestion saute les adresses prises (ici ou ailleurs) et respecte le texte demandé.
+        assert_eq!(r.suggest_email("fred@qwantic.com", Some("maison")).await, "fred+maison2@qwantic.com");
+        assert_eq!(r.suggest_email("fred@qwantic.com", Some("nexus")).await, "fred+nexus@qwantic.com");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_captain_can_create_an_account_even_when_sign_ups_are_closed() {
+        let (dir, db, r) = setup("captain-create", Limits { open: false, ..Limits::default() });
+        assert!(matches!(r.register(None, "membre@exemple.org", "fr").await, Err(RegisterError::Closed)), "le public est refusé");
+        let reg = r.register_for_captain("Membre@Exemple.org", "fr").await.unwrap();
+        assert_eq!(reg.account.email, "membre@exemple.org");
+        // Même adresse connue d'une autre station : proposition `+texte`, comme pour le public.
+        db.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'multipass', 'ailleurs@exemple.org', 0)", vec!["ab".repeat(32).into()]).await.unwrap();
+        assert!(matches!(r.register_for_captain("ailleurs@exemple.org", "fr").await, Err(RegisterError::EmailElsewhere { .. })));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_captain_can_be_changed_to_another_hosted_multipass() {
+        let (dir, db, r) = setup("captain-set", Limits::default());
+        let player = dir.join("game/players/.current/.player");
+        let conf = dir.join("station.conf");
+        std::fs::write(&conf, "mode = origin\ncaptain_email = fred@qwantic.com\n").unwrap();
+        let r = r.with_player_file(Some(player.clone())).with_conf_file(Some(conf.clone()));
+        let old = r.register(None, "fred@qwantic.com", "fr").await.unwrap().account;
+        let new = r.register(None, "fred+nexus@qwantic.com", "fr").await.unwrap().account;
+        db.writer().execute("UPDATE identities SET role = 'captain' WHERE hex = ?1", vec![old.hex.clone().into()]).await.unwrap();
+        // Un compte inconnu ou le Capitaine lui-même : refusé.
+        assert!(matches!(r.set_captain(&"ee".repeat(32)).await, Err(RegisterError::Invalid(_))));
+        assert!(matches!(r.set_captain(&old.hex).await, Err(RegisterError::Conflict(_))));
+        let change = r.set_captain(&new.hex).await.unwrap();
+        assert_eq!((change.email.as_str(), change.previous.as_deref()), ("fred+nexus@qwantic.com", Some("fred@qwantic.com")));
+        assert_eq!(std::fs::read_to_string(&player).unwrap(), "fred+nexus@qwantic.com\n");
+        assert!(std::fs::read_to_string(&conf).unwrap().contains("captain_email = fred+nexus@qwantic.com"));
+        let roles: Vec<(String, String)> = db.readers().read(|c| Ok(c.prepare("SELECT email, role FROM identities WHERE hosted = 1 ORDER BY email")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)).await.unwrap();
+        assert_eq!(roles, vec![("fred+nexus@qwantic.com".to_owned(), "captain".to_owned()), ("fred@qwantic.com".to_owned(), "multipass".to_owned())]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

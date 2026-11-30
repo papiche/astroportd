@@ -133,6 +133,11 @@ enum Command {
         #[command(subcommand)]
         action: MultipassAction,
     },
+    /// Capitaine de la station : désigner un autre MULTIPASS hébergé ici comme Capitaine.
+    Captain {
+        #[command(subcommand)]
+        action: CaptainAction,
+    },
     /// Choisit la meilleure station de la constellation qui vous ouvre un service (héritage d'`astrosystemctl connect`) :
     /// affiche son PeerID. Équivaut à `tunnel route`.
     Route {
@@ -380,12 +385,36 @@ enum P2pAction {
 }
 
 #[derive(Subcommand)]
+enum CaptainAction {
+    /// Désigne un MULTIPASS **hébergé ici** comme Capitaine (`station.conf`, `players/.current/.player`, rôle en base). L'ancien
+    /// Capitaine reste un MULTIPASS ordinaire. Redémarrez ensuite la station. Pour avoir un compte distinct par station, créez-le
+    /// d'abord avec une sous-adresse : `astroportd multipass create fred+nexus@exemple.org`.
+    Set {
+        /// Adresse du MULTIPASS qui devient Capitaine.
+        email: String,
+        /// Dossier `~/.zen/game` (défaut : `$ASTRO_GAME_DIR`, sinon `$HOME/.zen/game`).
+        #[arg(long)]
+        game_dir: Option<PathBuf>,
+        /// Dossier de la station (`station.conf`, `uplanet.db`) ; défaut `~/.zen/astroportd`.
+        #[arg(long)]
+        home: Option<PathBuf>,
+        /// Base `uplanet.db` (défaut : `<home>/uplanet.db`).
+        #[arg(long)]
+        db: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
 enum MultipassAction {
     /// Crée un MULTIPASS : SALT/PEPPER aléatoires, clés Nostr + Ğ1 + IPNS, fichiers du compte, événements de naissance.
     /// Les secrets ne sont affichés **qu'une fois**.
     Create {
         /// Adresse email du titulaire.
         email: String,
+        /// Texte à mettre après le `+` de l'adresse (`--tag nexus` : `fred@x.org` devient `fred+nexus@x.org`). Sans lui, si l'adresse
+        /// existe déjà sur une autre station, la commande vous demande ce texte.
+        #[arg(long)]
+        tag: Option<String>,
         /// Langue du compte (`fr`, `en`, `es`…).
         #[arg(long, default_value = "fr")]
         lang: String,
@@ -990,6 +1019,7 @@ async fn run(cli: Cli) -> Result<(), Failure> {
         Command::Planes(args) => planes_cmd(*args).await,
         Command::PlaneSetup(args) => plane_setup_cmd(*args),
         Command::Multipass { action } => multipass_cmd(action).await,
+        Command::Captain { action } => captain_cmd(action).await,
         Command::Route { service, mode, socket } => tunnel_cmd(socket, TunnelAction::Route { service, mode }).await,
         Command::Tunnel { socket, action } => tunnel_cmd(socket, action).await,
         Command::Id { socket } => id_cmd(socket).await,
@@ -1429,7 +1459,7 @@ async fn multipass_cmd(action: MultipassAction) -> Result<(), Failure> {
             println!("{} MULTIPASS hébergé(s)", found.multipasses.len());
             Ok(())
         }
-        MultipassAction::Create { email, lang, game_dir, home, swarm_key, db, relays, captain: make_captain, json } => multipass_create(email, lang, game_dir, home, swarm_key, db, relays, make_captain, json).await,
+        MultipassAction::Create { email, tag, lang, game_dir, home, swarm_key, db, relays, captain: make_captain, json } => multipass_create(email, tag, lang, game_dir, home, swarm_key, db, relays, make_captain, json).await,
     }
 }
 
@@ -1480,15 +1510,43 @@ async fn init_captain(done: init::InitDone) -> Result<(), Failure> {
         return Ok(());
     }
     println!("\n④ Compte du Capitaine");
-    multipass_create(done.captain_email.clone(), "fr".into(), Some(done.game.clone()), Some(done.home.clone()), None, None, Vec::new(), true, false).await?;
+    multipass_create(done.captain_email.clone(), None, "fr".into(), Some(done.game.clone()), Some(done.home.clone()), None, None, Vec::new(), true, false).await?;
     println!("\nAprès le démarrage, ouvrez {} et connectez-vous avec {} et ce code PASS.", done.web_url, done.captain_email);
+    Ok(())
+}
+
+async fn captain_cmd(action: CaptainAction) -> Result<(), Failure> {
+    match action {
+        CaptainAction::Set { email, game_dir, home, db } => captain_set(&email, game_dir, home, db).await,
+    }
+}
+
+/// `astroportd captain set <email>` : le MULTIPASS hébergé ici devient le Capitaine de la station (même logique que le bouton
+/// « Nommer Capitaine » de l'interface : [`astroportd::register::Registrar::set_captain`]).
+async fn captain_set(email: &str, game_dir: Option<PathBuf>, home: Option<PathBuf>, db: Option<PathBuf>) -> Result<(), Failure> {
+    let wanted = astro_lifecycle::multipass::normalize_email(email)?;
+    let home = station_home(home)?;
+    let uplanet_name = station_uplanet_name(&home, None)?;
+    let station = identity::resolve(game_dir.as_deref(), true)?;
+    let nostr_dir = station.nostr_dir.clone().ok_or("dossier des comptes introuvable (--game-dir)")?;
+    let found = station.discovered.as_ref().ok_or("identités de la station introuvables (--game-dir)")?;
+    let account = found.multipasses.iter().find(|m| m.email == wanted).ok_or_else(|| format!("{wanted} n'a pas de MULTIPASS sur cette station : créez-le d'abord (`astroportd multipass create {wanted}`)"))?;
+    let db_path = db.unwrap_or_else(|| home.join("uplanet.db"));
+    let db = Arc::new(Db::open(&db_path, 1)?);
+    let secret = station.secret.clone();
+    let player = nostr_dir.parent().map(|g| g.join("players/.current/.player"));
+    let registrar = astroportd::register::Registrar::new(db.clone(), nostr_dir, uplanet_name, Arc::new(move |hex| astro_dav::auth::derive_dav_token(&secret, hex)), astroportd::register::Limits { open: true, max_accounts: 0, per_ip_per_hour: 0 }).with_player_file(player).with_conf_file(Some(home.join("station.conf")));
+    let change = registrar.set_captain(&account.hex).await.map_err(|e| format!("{e} (si le compte n'est pas encore en base, démarrez la station une fois : elle indexe les comptes hébergés)"))?;
+    db.writer().shutdown().await?;
+    println!("⚓ {} est maintenant le Capitaine de cette station{}.", change.email, change.previous.map(|p| format!(" (à la place de {p}, qui reste un MULTIPASS ordinaire)")).unwrap_or_default());
+    println!("Redémarrez la station pour que le démon relise son Capitaine : systemctl --user restart astroportd");
     Ok(())
 }
 
 /// `astroportd multipass create` : crée un MULTIPASS hébergé ici (et, avec `make_captain`, le Capitaine de la station).
 /// Appelé aussi par `astroportd init`, qui crée le compte du Capitaine dans la foulée.
 #[allow(clippy::too_many_arguments)]
-async fn multipass_create(email: String, lang: String, game_dir: Option<PathBuf>, home: Option<PathBuf>, swarm_key: Option<PathBuf>, db: Option<PathBuf>, relays: Vec<String>, make_captain: bool, json: bool) -> Result<(), Failure> {
+async fn multipass_create(email: String, tag: Option<String>, lang: String, game_dir: Option<PathBuf>, home: Option<PathBuf>, swarm_key: Option<PathBuf>, db: Option<PathBuf>, relays: Vec<String>, make_captain: bool, json: bool) -> Result<(), Failure> {
     let home = station_home(home)?;
     let uplanet_name = station_uplanet_name(&home, swarm_key)?;
     let station = identity::resolve(game_dir.as_deref(), true)?;
@@ -1506,7 +1564,41 @@ async fn multipass_create(email: String, lang: String, game_dir: Option<PathBuf>
         }
     }
     let registrar = astroportd::register::Registrar::new(db.clone(), nostr_dir, uplanet_name, Arc::new(move |hex| astro_dav::auth::derive_dav_token(&secret, hex)), astroportd::register::Limits { open: true, max_accounts: 0, per_ip_per_hour: 0 }).with_captain(captain);
-    let reg = registrar.register(None, &email, &lang).await?;
+    let requested = astro_lifecycle::multipass::normalize_email(&email)?;
+    let mut email = match &tag {
+        Some(t) => astro_lifecycle::email_alias::with_tag(&email, t)?,
+        None => email,
+    };
+    // Adresse déjà prise sur une autre station : on propose d'y ajouter `+<texte>`, le titulaire choisit le texte.
+    let reg = loop {
+        match registrar.register(None, &email, &lang).await {
+            Ok(reg) => break reg,
+            Err(e) => {
+                let astroportd::register::RegisterError::EmailElsewhere { email: taken, suggestion } = &e else { return Err(e.into()) };
+                let default = astro_lifecycle::email_alias::tag_of(suggestion).unwrap_or_default();
+                if json || !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                    return Err(format!("{e}\nRelancez avec --tag <texte> (par exemple --tag {default}).").into());
+                }
+                println!("{e}");
+                print!("Texte à mettre après le + [{default}] (n = abandonner) : ");
+                std::io::Write::flush(&mut std::io::stdout())?;
+                let mut answer = String::new();
+                std::io::stdin().read_line(&mut answer)?;
+                let answer = answer.trim();
+                if answer.eq_ignore_ascii_case("n") {
+                    return Err("abandon : aucun compte créé".into());
+                }
+                email = astro_lifecycle::email_alias::with_tag(taken, if answer.is_empty() { &default } else { answer })?;
+            }
+        }
+    };
+    if make_captain && reg.account.email != requested {
+        // L'adresse a changé en route : `station.conf` doit nommer le compte réellement créé.
+        let conf = home.join("station.conf");
+        if conf.exists() {
+            astroportd::station_domain::set_conf_value(&conf, "captain_email", &reg.account.email)?;
+        }
+    }
     if make_captain {
         let file = player_file.ok_or("dossier de la station introuvable")?;
         if let Some(dir) = file.parent() {

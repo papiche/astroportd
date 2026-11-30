@@ -16,6 +16,7 @@
 
 pub mod discovery;
 pub mod dunikey;
+pub mod email_alias;
 pub mod migration;
 pub mod multipass;
 pub mod rebuild;

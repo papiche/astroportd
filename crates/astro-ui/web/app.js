@@ -101,7 +101,7 @@ throw new Error('Connexion requise');
 }
 async function api(path, opts) {
 const r = await req(path, opts), j = await r.json().catch(() => ({}));
-if (!r.ok) throw new Error(j.error || r.statusText);
+if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { code: j.code, suggestion: j.suggestion });
 return j;
 }
 $('#out').onclick = () => { store.set('basic', null); store.set('nip07', null); store.set('nip07_off', '1'); location.reload(); };

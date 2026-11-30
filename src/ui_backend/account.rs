@@ -432,6 +432,27 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
         }
         Ok(json!({ "ejected": email, "cashback_g1_cents": cashback }))
     }
+    async fn account_create(&self, _who: &Principal, email: String, lang: String) -> Result<Value, ApiError> {
+        let r = self.registrar.as_ref().ok_or_else(|| ApiError::unavailable("inscription non disponible sur cette station"))?;
+        let reg = r.register_for_captain(&email, &lang).await.map_err(register_error)?;
+        self.services.activity.publish_to(astro_core::Audience::Captain, "system", "register", format!("MULTIPASS {} créé par le Capitaine", reg.account.email), None);
+        // Seulement ce que le Capitaine doit remettre au titulaire : ni nsec, ni SALT/PEPPER.
+        Ok(json!({ "email": reg.account.email, "pass": reg.account.pass, "token": reg.token, "card": reg.card, "card_svg": astro_ui::qr::svg(&reg.card), "constellation": reg.constellation }))
+    }
+    async fn captain_set(&self, who: &Principal, hex: String) -> Result<Value, ApiError> {
+        let r = self.registrar.as_ref().ok_or_else(|| ApiError::unavailable("inscription non disponible sur cette station"))?;
+        if who.hex == hex {
+            return Err(ApiError::conflict("vous êtes déjà le Capitaine de cette station"));
+        }
+        let change = r.set_captain(&hex).await.map_err(register_error)?;
+        // Le rôle se lit en base à chaque requête : l'ancien Capitaine n'a déjà plus l'espace Capitaine, il ne pourrait pas demander
+        // lui-même le redémarrage. La station le lance donc ici, après la réponse ; le démon relit alors son Capitaine.
+        let restarting = crate::station_domain::restart_available();
+        if restarting {
+            crate::station_domain::request_restart(Duration::from_millis(1500));
+        }
+        Ok(json!({ "captain": change.email, "previous": change.previous, "restarting": restarting, "restart_command": "systemctl --user restart astroportd" }))
+    }
     async fn account_remove(&self, _who: &Principal, hex: String) -> Result<Value, ApiError> {
         let r = self.registrar.as_ref().ok_or_else(|| ApiError::unavailable("inscription non disponible sur cette station"))?;
         let email = r.removable(&hex).await.map_err(register_error)?;

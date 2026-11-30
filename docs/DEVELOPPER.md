@@ -154,7 +154,7 @@ code, commentaires et documentation en français.
 | `serve` | Le démon. Options utiles : `--domain` + `--acme-email` (HTTPS), `--public-domain` (derrière un proxy), `--swarm-key`, `--p2p-expose nom=hôte:port`, `--ollama`, `--max-accounts`, `--register-per-hour`, `--no-register`, `--face-engine`/`--face-models`, `--embed-models`, `--lat/--lon`, `--no-nightly`. |
 | `doctor` · `face-check` · `embed-check` | Diagnostic en lecture seule (code 1 si échec) ; vérification réelle de l'inférence locale. |
 | `ylevel [--verify]` | Correspondance SSH ↔ PeerID ↔ Ğ1 ↔ Nostr. |
-| `multipass create <email> [--captain] [--lang] [--json]` · `list` · `card <email> [--part N] [--svg]` · `recover -` | Comptes, cartes de secours, restauration. |
+| `multipass create <email> [--tag <texte>] [--captain] [--lang] [--json]` · `captain set <email>` · `list` · `card <email> [--part N] [--svg]` · `recover -` | Comptes, cartes de secours, restauration. |
 | `parrainer [--hours N]` | Jeton à usage unique pour faire entrer une station dans sa constellation. |
 | `token <email>` | Jeton de connexion (web, WebDAV). |
 | `replay --db … [--from ws://… --hosted <hex>] [--blobs … --secrets …]` | Reconstruit la base (et uCloud) depuis les événements. |

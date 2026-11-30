@@ -35,6 +35,41 @@ export default async function members(root, K, q) {
     if (el) el.disabled = true;
     try { await run(); toast(t('Réglage enregistré'), 1); await draw(); } catch (e) { toast(e.message); if (el) el.disabled = false; }
   };
+  // Nommer un autre MULTIPASS Capitaine : l'ancien perd l'espace Capitaine tout de suite ; la station redémarre seule si elle le sait.
+  const captain = async a => {
+    const dlg = document.getElementById('share'), box = document.getElementById('share-b');
+    document.getElementById('share-t').textContent = t('Nouveau Capitaine');
+    try {
+      const r = await api(`/api/v1/station/accounts/${a.hex}/captain`, { method: 'POST' });
+      box.replaceChildren(h('p', {}, t('{0} est maintenant le Capitaine de cette station.', r.captain)),
+        r.restarting ? h('p', { class: 'muted' }, t('La station redémarre (1 à 3 minutes) : reconnectez-vous ensuite avec le compte du nouveau Capitaine.'))
+          : h('p', {}, t('Redémarrez la station sur la machine :'), ' ', h('code', {}, r.restart_command)));
+      if (!dlg.open) dlg.showModal();
+    } catch (e) { toast(e.message); }
+  };
+  // Créer un MULTIPASS (même inscriptions fermées). Si l'adresse existe déjà sur une autre station, la station propose `+texte` :
+  // le champ prend la variante, le Capitaine peut changer ce qui suit le « + » avant de valider.
+  const created = r => {
+    const dlg = document.getElementById('share'), box = document.getElementById('share-b');
+    document.getElementById('share-t').textContent = t('Compte créé');
+    const row = (k, v) => [h('dt', {}, k), h('dd', {}, h('code', {}, v))];
+    const qr = h('div', { class: 'qr' });
+    const svg = r.card_svg && new DOMParser().parseFromString(r.card_svg, 'image/svg+xml').documentElement;
+    if (svg && svg.nodeName === 'svg') qr.append(document.importNode(svg, true));
+    box.replaceChildren(h('p', {}, h('strong', {}, t('À remettre à son titulaire. Ces codes ne seront plus affichés.'))),
+      h('dl', {}, row(t('Identifiant'), r.email), row(t('Code PASS'), r.pass), row(t('Jeton de connexion'), r.token), row(t('Clé de secours'), r.card)), qr);
+    if (!dlg.open) dlg.showModal();
+  };
+  const createBox = () => {
+    const inp = h('input', { type: 'email', id: 'mb-new', required: true, autocomplete: 'off', maxlength: 254, placeholder: 'membre@exemple.org' }), err = h('p', { class: 'err', role: 'alert' });
+    const go = h('button', { type: 'submit', class: 'primary' }, t('Créer le compte'));
+    return h('form', { class: 'row', onsubmit: async ev => {
+      ev.preventDefault(); err.textContent = ''; go.disabled = true;
+      try { created(await api('/api/v1/station/accounts', { method: 'POST', body: { email: inp.value.trim(), lang: document.documentElement.lang?.slice(0, 2) || 'fr' } })); inp.value = ''; await draw(); }
+      catch (e) { err.textContent = e.message; if (e.code === 'email_elsewhere' && e.suggestion) { inp.value = e.suggestion; inp.focus(); } }
+      finally { go.disabled = false; }
+    } }, h('label', { for: 'mb-new' }, t('Adresse email du membre')), inp, ' ', go, err);
+  };
   const token = async a => {
     const dlg = document.getElementById('share'), box = document.getElementById('share-b');
     document.getElementById('share-t').textContent = t('Jeton de secours');
@@ -131,6 +166,7 @@ export default async function members(root, K, q) {
     a.removed_at ? null : h('button', { class: 'ghost', title: t('Nouveau jeton de connexion, à remettre au membre qui a perdu le sien'), onclick: () => token(a) }, t('Jeton')),
     a.pass_locked_until && !a.removed_at ? h('button', { title: t('Trop de codes PASS faux : le compte attend. Le lever tout de suite.'), onclick: ev => busy(ev.target, () => api(`/api/v1/station/accounts/${a.hex}/unlock-pass`, { method: 'POST' })) }, t('Déverrouiller')) : null,
     a.onboarding?.ejectable && !a.removed_at ? K.sure(t('Éjecter'), () => busy(null, () => api(`/api/v1/station/accounts/${a.hex}/eject`, { method: 'POST' })), t('Aucune connexion en 24 h ni Ğ1 reçue : ses clés sont rangées, l\'adresse pourra se réinscrire.')) : null,
+    a.role === 'multipass' && !a.removed_at ? K.sure(t('Nommer Capitaine'), () => captain(a), t('Ce compte deviendra le Capitaine de la station et vous perdrez l\'espace Capitaine (vous resterez membre). La station redémarre. Pour un compte propre à cette station, créez-le avec une sous-adresse : vous+station@exemple.org.'), { class: 'ghost' }) : null,
     a.removable && !a.onboarding?.ejectable ? K.sure(t('Retirer le compte'), () => busy(null, () => api(`/api/v1/station/accounts/${a.hex}/remove`, { method: 'POST' })), t('Plus de 30 jours sans activité : ses Ğ1 reviennent à la coopérative, ses clés vont à la corbeille 30 jours (récupérables), il n’est plus hébergé ici.'), { class: 'ghost danger' }) : null,
     a.deletable ? h('button', { type: 'button', class: 'ghost danger', title: t('Tout effacer, sans retour'), onclick: () => wipe(a) }, t('Supprimer…')) : null,
   ].filter(Boolean);
@@ -190,6 +226,7 @@ export default async function members(root, K, q) {
         tip(t('Chaque réglage se fait dans la ligne et part tout de suite.'), t('Les comptes les moins actifs viennent d’abord : un compte resté plus de 30 jours sans rien faire peut être retiré.'))),
       h('p', { class: 'muted' }, `${t('Formule par défaut')} : ${hd.default_quota_bytes == null ? t('celle de leur offre') : K.bytes(hd.default_quota_bytes)} · ${hd.default_weekly_zen > 0 ? `${hd.default_weekly_zen} ẑ / ${t('semaine')}` : t('gratuit')} `, h('button', { class: 'ghost', onclick: defaults }, t('Modifier'))),
       edit,
+      fold('➕ ' + t('Créer un compte'), [h('p', { class: 'muted' }, t('Même si les inscriptions sont fermées. Si cette adresse a déjà un compte sur une autre station, la station propose d\'ajouter +quelquechose avant le @ : vous choisissez ce texte.')), createBox()]),
       ...(data.ix ? [fold('📄 ' + t('Analyse des documents et photos (IA)') + ` · ${data.ix.enabled ? t('Activée') : t('Coupée')}`, indexBody(data.ix))] : []),
       ...(data.ai ? [h('div', { class: 'mb-ai' }, AA.card(K, data.ai, v => { data.ai = v; paint(); }))] : []),
       h('div', { class: 'mb-bar' }, chipsBox, h('span', { class: 'mb-tools' }, search, h('label', { for: 'mb-sort', class: 'muted' }, t('Trier')), sel)),

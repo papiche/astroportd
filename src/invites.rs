@@ -543,6 +543,7 @@ impl<B: BlobStore> Invites<B> {
                     RegisterError::RateLimited(_) => InviteError::RateLimited(e.to_string()),
                     RegisterError::Invalid(m) => InviteError::Invalid(m),
                     RegisterError::Conflict(_) => InviteError::EmailTaken,
+                    RegisterError::EmailElsewhere { .. } => InviteError::Conflict(e.to_string()),
                     RegisterError::Internal(m) => internal(m),
                 });
             }

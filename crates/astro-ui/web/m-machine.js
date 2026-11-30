@@ -5,8 +5,9 @@ const STATE = { ajour: 'à jour', maj: 'mise à jour disponible', nouveau: 'nouv
 export default async function machine(root, K) {
   const { h, t, api } = K;
   const row = (k, v) => [h('dt', {}, k), h('dd', {}, v)];
+  const diag = h('section', { class: 'card wide', 'aria-live': 'polite' }, h('h2', {}, t('Diagnostic')), h('p', { class: 'muted' }, t('Vérification en cours…')));
   const main = h('div'), upd = h('section', { class: 'card', 'aria-live': 'polite' }, h('h2', {}, t('Mise à jour')), h('p', { class: 'muted' }, t('Recherche de la dernière version…')));
-  root.replaceChildren(h('h2', {}, t('Détails techniques')), main, upd);
+  root.replaceChildren(h('h2', {}, t('Détails techniques')), main, diag, upd);
   const draw = async () => {
     const [d, z] = await Promise.all([api('/api/v1/dashboard'), fetch('/health').then(r => r.json())]);
     const s = d.station, r = d.relay, sub = z.subsystems || {};
@@ -23,6 +24,23 @@ export default async function machine(root, K) {
           row(t('Gardiens fautifs'), `${d.backup_rs.faulty_guardians}` + (d.backup_rs.suspects ? ` · ${d.backup_rs.suspects} ${t('contrôle(s) à finir')}` : '')),
           row(t('Fragments gardés pour des amis'), String(d.backup_rs.held_for_friends)))) : '',
       h('section', { class: 'card' }, h('h2', {}, t('Sous-systèmes')), h('dl', {}, Object.entries(sub).flatMap(([n, v]) => row(n, [K.pill(v.status), ' ', v.detail]))))));
+  };
+  // Diagnostic : ce que fait `astroportd doctor`, en lecture seule. Le stockage (parcours du dossier de blobs) se mesure à la demande.
+  const LEVEL = { ok: 'ok', warn: 'warn', fail: 'down' };
+  const mo = n => K.bytes(n);
+  const diagnose = async storage => {
+    let d;
+    try { d = await api('/api/v1/station/diagnostic' + (storage ? '?storage=1' : '')); } catch (e) { diag.replaceChildren(h('h2', {}, t('Diagnostic')), h('p', { class: 'err' }, e.message)); return; }
+    const bad = d.checks.filter(c => c.level !== 'ok'), st = d.storage;
+    diag.replaceChildren(h('h2', {}, t('Diagnostic'), ' ', K.pill(d.ok ? (bad.length ? 'warn' : 'ok') : 'down')),
+      h('p', { class: 'muted' }, t('{0} vérification(s), {1} à regarder.', d.checks.length, bad.length)),
+      bad.length ? h('ul', {}, bad.map(c => h('li', {}, K.pill(LEVEL[c.level] || 'info'), ' ', h('strong', {}, c.check), ' ', c.detail))) : h('p', {}, t('Tout est conforme.')),
+      h('details', {}, h('summary', {}, t('Toutes les vérifications')), h('ul', {}, d.checks.map(c => h('li', {}, K.pill(LEVEL[c.level] || 'info'), ' ', h('strong', {}, c.check), ' ', c.detail)))),
+      h('h3', {}, t('Stockage')),
+      st && !st.error ? h('dl', {}, row(t('Blobs'), `${st.blobs} · ${mo(st.bytes)}`), row(t('Partagés entre plans'), `${st.shared_blobs} · ${mo(st.shared_bytes)}`), row(t('Orphelins (à personne)'), `${st.orphans} · ${mo(st.orphan_bytes)}`))
+        : h('p', { class: st ? 'err' : 'muted' }, st ? st.error : t('Pas encore mesuré : le parcours peut durer sur une grosse station.')),
+      h('p', {}, h('button', { type: 'button', class: 'ghost', onclick: ev => { ev.target.disabled = true; diagnose(true); } }, st ? t('Mesurer à nouveau') : t('Mesurer le stockage')), ' ', h('button', { type: 'button', class: 'ghost', onclick: ev => { ev.target.disabled = true; diagnose(false); } }, t('Revérifier'))),
+      st?.orphans ? h('p', { class: 'muted' }, t('Les orphelins se suppriment sur la machine : astroportd repo gc (seuls ceux de plus de 24 h partent).')) : '');
   };
   // Pendant la mise à jour, le journal défile ; quand la station redémarre, on attend son retour puis on recharge la page.
   let armed = false, gone = false;
@@ -53,6 +71,7 @@ export default async function machine(root, K) {
           u.log.length ? h('details', {}, h('summary', {}, t('Dernier compte rendu')), h('pre', { class: 'log' }, u.log.join('\n'))) : null]].flat().filter(Boolean));
   };
   await draw();
+  diagnose(false).catch(() => {});
   update().catch(() => {});
   K.every(30000, () => draw().catch(() => {}));
   K.every(3000, () => { if (armed || gone) update().catch(() => {}); });

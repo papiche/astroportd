@@ -87,6 +87,16 @@ pub trait AccountApi: Auth {
     fn account_eject(&self, _who: &Principal, _hex: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("éjection non disponible sur cette station")) }
     }
+    /// Le Capitaine crée un MULTIPASS (même si les inscriptions sont fermées). Rend ce qu'il doit remettre au titulaire, une seule fois :
+    /// identifiant, code PASS, jeton et clé de secours (P1, texte et QR).
+    fn account_create(&self, _who: &Principal, _email: String, _lang: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("création de comptes non disponible sur cette station")) }
+    }
+    /// Le Capitaine désigne un autre MULTIPASS hébergé ici comme Capitaine de la station (l'ancien reste un MULTIPASS ordinaire).
+    /// Le démon relit son Capitaine au démarrage : la réponse dit si le redémarrage peut se faire depuis l'interface.
+    fn captain_set(&self, _who: &Principal, _hex: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("changement de Capitaine non disponible sur cette station")) }
+    }
     /// Le Capitaine retire un MULTIPASS resté sans activité plus d'un mois : clés mises à la corbeille (30 jours), compte
     /// plus hébergé ici. Réversible pendant 30 jours.
     fn account_remove(&self, _who: &Principal, _hex: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
@@ -157,10 +167,11 @@ pub(super) fn routes<B: AccountApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/me/blog/settings", post(blog_op::<B, 3>))
         .route("/api/v1/station/accounts/{hex}/unlock-pass", post(pass_unlock::<B>))
         .route("/api/v1/station/accounts/{hex}/eject", post(account_eject::<B>))
+        .route("/api/v1/station/accounts/{hex}/captain", post(captain_set::<B>))
         .route("/api/v1/station/accounts/{hex}/remove", post(account_remove::<B>))
         .route("/api/v1/station/accounts/{hex}/delete", post(account_delete::<B>))
         .route("/api/v1/account/keys", post(account_keys::<B>).options(cors_preflight))
-        .route("/api/v1/station/accounts", get(accounts::<B>))
+        .route("/api/v1/station/accounts", get(accounts::<B>).post(account_create::<B>))
         .route("/api/v1/station/accounts/{hex}/token", post(account_token::<B>))
         .route("/api/v1/station/accounts/{hex}/quota", post(account_quota::<B>))
 }
@@ -323,6 +334,43 @@ async fn account_eject<B: AccountApi>(State(st): State<Arc<UiState<B>>>, headers
     match who(&st, &headers, &method, &uri).await {
         Ok(p) => match captain_only(&p) {
             Ok(()) if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) => reply(st.backend.account_eject(&p, hex.to_ascii_lowercase()).await),
+            Ok(()) => reply(Err(ApiError::bad_request("clé de compte invalide (64 hexadécimaux)"))),
+            Err(r) => r,
+        },
+        Err(r) => r,
+    }
+}
+
+/// Corps de `POST /api/v1/station/accounts`.
+#[derive(serde::Deserialize)]
+struct CreateBody {
+    email: String,
+    #[serde(default)]
+    lang: String,
+}
+
+async fn account_create<B: AccountApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap, method: Method, uri: Uri, body: axum::body::Bytes) -> Response {
+    match who(&st, &headers, &method, &uri).await {
+        Ok(p) => match captain_only(&p) {
+            Ok(()) => match serde_json::from_slice::<CreateBody>(&body) {
+                Ok(b) => {
+                    // Les secrets de la réponse ne sont jamais remis une seconde fois.
+                    let mut r = reply(st.backend.account_create(&p, b.email, if b.lang.is_empty() { "fr".into() } else { b.lang }).await);
+                    r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+                    r
+                }
+                Err(_) => reply(Err(ApiError::bad_request("JSON attendu : { \"email\": \"membre@exemple.org\", \"lang\": \"fr\" }"))),
+            },
+            Err(r) => r,
+        },
+        Err(r) => r,
+    }
+}
+
+async fn captain_set<B: AccountApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap, method: Method, uri: Uri, Path(hex): Path<String>) -> Response {
+    match who(&st, &headers, &method, &uri).await {
+        Ok(p) => match captain_only(&p) {
+            Ok(()) if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) => reply(st.backend.captain_set(&p, hex.to_ascii_lowercase()).await),
             Ok(()) => reply(Err(ApiError::bad_request("clé de compte invalide (64 hexadécimaux)"))),
             Err(r) => r,
         },

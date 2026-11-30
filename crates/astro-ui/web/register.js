@@ -48,7 +48,8 @@ $('#f').onsubmit = async ev => {
   try {
     const r = await fetch(wtoken ? '/api/v1/welcome/' + wtoken : '/api/v1/register', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(captain ? { setup_code: $('#code').value.trim(), email: $('#email').value.trim(), lang: $('#lang').value } : $('#guest').checked ? { guest: true, alias: $('#alias').value.trim() || undefined, lang: $('#lang').value } : { email: $('#email').value.trim(), lang: $('#lang').value }) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) { $('#err').textContent = (j.error && r.status !== 429 ? j.error : msg[r.status]) || j.error || 'Échec de l’inscription.'; return; }
+    if (r.status === 409 && j.code === 'email_elsewhere' && j.suggestion) { $('#email').value = j.suggestion; $('#email').focus(); }
+    if (!r.ok) { $('#err').textContent =(j.error && r.status !== 429 ? j.error : msg[r.status]) || j.error || 'Échec de l’inscription.'; return; }
     card = j;
     const dl = $('#card');
     dl.replaceChildren();

@@ -69,7 +69,8 @@ impl Level {
         }
     }
 
-    fn name(self) -> &'static str {
+    /// Nom stable (`ok`, `warn`, `fail`), repris par le JSON de `doctor` et par l'interface.
+    pub fn name(self) -> &'static str {
         match self {
             Self::Ok => "ok",
             Self::Warn => "warn",
@@ -356,8 +357,19 @@ fn search_checks(db: Option<&Path>, conn: Option<&Connection>, out: &mut Vec<Che
     out.push(check("recherche/ffmpeg", Level::Ok, if ffmpeg { "présent (images clés des vidéos)" } else { "absent (facultatif : sans lui, les vidéos ne sont pas indexées image par image)" }));
 }
 
-/// Exécute le diagnostic.
-pub fn run(mut a: DoctorArgs) -> Result<(), Box<dyn std::error::Error>> {
+/// Options pour examiner la station qui tourne (interface web) : sa base ; la position vient de `station.conf` à côté d'elle,
+/// le dossier `game` de l'environnement.
+impl DoctorArgs {
+    /// Diagnostic de la station dont la base est `db`.
+    pub fn for_station(db: PathBuf) -> Self {
+        let mut a = Self { db: Some(db), game_dir: None, lat: None, lon: None, json: false };
+        station_defaults(&mut a, None);
+        a
+    }
+}
+
+/// Fait toutes les vérifications, sans rien afficher ni modifier.
+pub fn collect(mut a: DoctorArgs) -> Result<Vec<Check>, Box<dyn std::error::Error + Send + Sync>> {
     let station = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".zen/astroportd"));
     station_defaults(&mut a, station.as_deref());
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
@@ -414,8 +426,15 @@ pub fn run(mut a: DoctorArgs) -> Result<(), Box<dyn std::error::Error>> {
     system_checks(&mut checks);
     search_checks(a.db.as_deref(), conn.as_ref(), &mut checks);
 
+    Ok(checks)
+}
+
+/// Exécute le diagnostic.
+pub fn run(a: DoctorArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let json_out = a.json;
+    let checks = collect(a).map_err(|e| e.to_string())?;
     let fails = checks.iter().filter(|c| c.level == Level::Fail).count();
-    if a.json {
+    if json_out {
         let list: Vec<_> = checks.iter().map(|c| json!({ "check": c.name, "level": c.level.name(), "detail": c.detail })).collect();
         println!("{}", serde_json::to_string_pretty(&json!({ "ok": fails == 0, "checks": list }))?);
     } else {

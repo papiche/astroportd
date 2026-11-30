@@ -17,6 +17,8 @@ pub struct StationBackend<B: BlobStore> {
     pub(super) admin: Option<AdminFn>,
     /// `station.conf` (domaine réglé depuis le cockpit).
     pub(super) conf_path: Option<std::path::PathBuf>,
+    /// Dossier des blobs (mesure du stockage dans le diagnostic).
+    pub(super) blobs_dir: Option<std::path::PathBuf>,
     pub(super) probe: Mutex<Option<(Instant, Result<(), String>)>>,
     pub(super) planes_home: Option<std::path::PathBuf>,
     pub(super) unit_exe: Option<std::path::PathBuf>,
@@ -365,6 +367,24 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
             "steps": sd::network_steps(proxy, Some(&domain), self.p2p_port(), self.visio_port(proxy, true)),
             "restart": sd::restart_available(), "restart_command": "systemctl --user restart astroportd", "url": format!("https://{domain}/"),
         }))
+    }
+    async fn diagnostic(&self, _who: &Principal, storage: bool) -> Result<Value, ApiError> {
+        let data = self.conf_path.as_deref().and_then(std::path::Path::parent).ok_or_else(|| ApiError::unavailable("dossier de la station inconnu"))?;
+        let db = data.join("uplanet.db");
+        let blobs = if storage { self.blobs_dir.clone() } else { None };
+        // Lecture seule, hors du fil de la requête : le parcours du dossier de blobs peut être long sur une grosse station.
+        tokio::task::spawn_blocking(move || {
+            let checks = crate::doctor::collect(crate::doctor::DoctorArgs::for_station(db.clone())).map_err(|e| ApiError::internal(format!("diagnostic : {e}")))?;
+            let fails = checks.iter().filter(|c| c.level == crate::doctor::Level::Fail).count();
+            let list: Vec<Value> = checks.iter().map(|c| json!({ "check": c.name, "level": c.level.name(), "detail": c.detail })).collect();
+            let storage = blobs.map(|dir| match astro_dav::pool::status(&dir, &[db]) {
+                Ok(st) => json!({ "blobs": st.blobs, "bytes": st.bytes, "shared_blobs": st.shared_blobs, "shared_bytes": st.shared_bytes, "orphans": st.orphans.len(), "orphan_bytes": st.orphans.iter().map(|o| o.1).sum::<u64>() }),
+                Err(e) => json!({ "error": e }),
+            });
+            Ok(json!({ "ok": fails == 0, "checks": list, "storage": storage }))
+        })
+        .await
+        .map_err(|e| ApiError::internal(format!("diagnostic : {e}")))?
     }
     async fn restart(&self, _who: &Principal) -> Result<Value, ApiError> {
         if !crate::station_domain::restart_available() {

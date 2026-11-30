@@ -252,9 +252,17 @@ pub struct ApiError {
     pub message: String,
     /// Code stable (`invite_expired`…) : l'interface traduit d'après lui, sans analyser le message.
     pub code: Option<&'static str>,
+    /// Proposition de correction (adresse libre…), reprise telle quelle par l'interface.
+    pub suggestion: Option<String>,
 }
 
 impl ApiError {
+    /// Ajoute une proposition de correction (ex. une adresse libre) que l'interface peut reprendre telle quelle.
+    pub fn with_suggestion(mut self, suggestion: impl Into<String>) -> Self {
+        self.suggestion = Some(suggestion.into());
+        self
+    }
+
     /// Ajoute le code stable de l'erreur.
     pub fn with_code(mut self, code: &'static str) -> Self {
         self.code = Some(code);
@@ -263,56 +271,59 @@ impl ApiError {
 
     /// 400.
     pub fn bad_request(m: impl Into<String>) -> Self {
-        Self { status: StatusCode::BAD_REQUEST, message: m.into(), code: None }
+        Self { status: StatusCode::BAD_REQUEST, message: m.into(), code: None, suggestion: None }
     }
 
     /// 404.
     pub fn not_found(m: impl Into<String>) -> Self {
-        Self { status: StatusCode::NOT_FOUND, message: m.into(), code: None }
+        Self { status: StatusCode::NOT_FOUND, message: m.into(), code: None, suggestion: None }
     }
 
     /// 401 : identifiants refusés (code PASS faux).
     pub fn denied(m: impl Into<String>) -> Self {
-        Self { status: StatusCode::UNAUTHORIZED, message: m.into(), code: None }
+        Self { status: StatusCode::UNAUTHORIZED, message: m.into(), code: None, suggestion: None }
     }
 
     /// 403 : réservé à un autre rôle (le Capitaine).
     pub fn forbidden(m: impl Into<String>) -> Self {
-        Self { status: StatusCode::FORBIDDEN, message: m.into(), code: None }
+        Self { status: StatusCode::FORBIDDEN, message: m.into(), code: None, suggestion: None }
     }
 
     /// 409 : la ressource existe déjà (email déjà inscrit).
     pub fn conflict(m: impl Into<String>) -> Self {
-        Self { status: StatusCode::CONFLICT, message: m.into(), code: None }
+        Self { status: StatusCode::CONFLICT, message: m.into(), code: None, suggestion: None }
     }
 
     /// 410 : la ressource a existé (lien déjà utilisé, retiré ou expiré).
     pub fn gone(m: impl Into<String>) -> Self {
-        Self { status: StatusCode::GONE, message: m.into(), code: None }
+        Self { status: StatusCode::GONE, message: m.into(), code: None, suggestion: None }
     }
 
     /// 429 : trop de demandes.
     pub fn too_many(m: impl Into<String>) -> Self {
-        Self { status: StatusCode::TOO_MANY_REQUESTS, message: m.into(), code: None }
+        Self { status: StatusCode::TOO_MANY_REQUESTS, message: m.into(), code: None, suggestion: None }
     }
 
     /// 501 : fonction non activée sur cette station.
     pub fn unavailable(m: impl Into<String>) -> Self {
-        Self { status: StatusCode::NOT_IMPLEMENTED, message: m.into(), code: None }
+        Self { status: StatusCode::NOT_IMPLEMENTED, message: m.into(), code: None, suggestion: None }
     }
 
     /// 500 (le détail technique reste dans les journaux, pas dans la réponse).
     pub fn internal(m: impl Into<String>) -> Self {
-        Self { status: StatusCode::INTERNAL_SERVER_ERROR, message: m.into(), code: None }
+        Self { status: StatusCode::INTERNAL_SERVER_ERROR, message: m.into(), code: None, suggestion: None }
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let body = match self.code {
+        let mut body = match self.code {
             Some(code) => json!({ "error": self.message, "code": code }),
             None => json!({ "error": self.message }),
         };
+        if let Some(s) = self.suggestion {
+            body["suggestion"] = json!(s);
+        }
         (self.status, Json(body)).into_response()
     }
 }

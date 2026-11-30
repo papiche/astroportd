@@ -1,3 +1,11 @@
+## 2.5.0 — un même email sur plusieurs stations, changer de Capitaine, créer un compte et diagnostiquer depuis l'interface
+
+- **Sous-adresses `+texte`** : une adresse déjà portée par un MULTIPASS ou un Capitaine d'une autre station n'est plus reprise telle quelle (deux comptes, deux clés, pour une seule adresse). La station refuse avec une proposition `fred+nexus@…` ; le titulaire choisit le texte après le `+` (le nom de la machine n'est que la suggestion). `multipass create --tag`, question interactive en terminal, champ prérempli sur la page d'inscription (409 `email_elsewhere` + `suggestion`).
+- **Changer de Capitaine** : `astroportd captain set <email>` et bouton **Nommer Capitaine** dans *Membres* (`Registrar::set_captain` : `.player`, rôle en base, `.g1pub`, `station.conf`). La station redémarre seule sous systemd ; l'ancien Capitaine reste un MULTIPASS ordinaire.
+- **Créer un compte depuis *Membres*** (`POST /api/v1/station/accounts`), même inscriptions fermées : identifiant, PASS, jeton et clé de secours affichés une seule fois.
+- **Diagnostic dans *Détails techniques*** (`GET /api/v1/station/diagnostic`) : `astroportd doctor` en lecture seule (`doctor::collect`) et mesure du stockage à la demande (blobs, partagés, orphelins).
+- `docs/design/ORIGIN_ZEN.md` : compte rendu et pistes pour une gestion ORIGIN / ẐEN simple (UPlanet d'hébergement, palier gratuit, passage en Ẑen, assistant gîte/hôtel).
+
 ## 2.4.2 — recherche par l'image et visages sur toutes les stations
 
 - **ONNX Runtime trop ancienne** : la 1.23.2 refuse SigLIP 2 int8 (`ConvInteger`), donc plus de recherche par l'image. `install.sh` remplace toute bibliothèque inférieure à 1.27.0 et télécharge la roue cp312 (un Python 3.8 à 3.10 ne voit pas au-delà de la 1.23.2) ; les anciennes versions sont retirées de `~/.zen/astroportd/lib`.

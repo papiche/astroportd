@@ -79,6 +79,7 @@ GET /api/v1/station/ai anon=401 member=403
 GET /api/v1/station/alerts anon=401 member=403
 GET /api/v1/station/constellation anon=401 member=403
 GET /api/v1/station/coop anon=401 member=403
+GET /api/v1/station/diagnostic anon=401 member=403
 GET /api/v1/station/domain anon=401 member=403
 GET /api/v1/station/economy anon=401 member=403
 GET /api/v1/station/energy anon=401 member=403
@@ -218,6 +219,8 @@ POST /api/v1/push/subscribe anon=401 member=501
 POST /api/v1/register anon=400 member=400
 POST /api/v1/restore anon=400 member=400
 POST /api/v1/restore/ask anon=400 member=400
+POST /api/v1/station/accounts anon=401 member=403
+POST /api/v1/station/accounts/{hex}/captain anon=401 member=403
 POST /api/v1/station/accounts/{hex}/delete anon=401 member=403
 POST /api/v1/station/accounts/{hex}/eject anon=401 member=403
 POST /api/v1/station/accounts/{hex}/hosting anon=401 member=403

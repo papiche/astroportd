@@ -162,6 +162,7 @@ impl<B: BlobStore> Welcome<B> {
                     RegisterError::RateLimited(_) => InviteError::RateLimited(e.to_string()),
                     RegisterError::Invalid(m) => InviteError::Invalid(m),
                     RegisterError::Conflict(_) => InviteError::Conflict("cette adresse a déjà un MULTIPASS ici : connectez-vous avec, la discussion vous attend".into()),
+                    RegisterError::EmailElsewhere { .. } => InviteError::Conflict(e.to_string()),
                     RegisterError::Internal(m) => InviteError::Internal(m),
                 });
             }

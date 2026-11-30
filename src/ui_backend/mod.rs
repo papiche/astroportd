@@ -113,6 +113,7 @@ pub struct StationUi<B: BlobStore> {
     setup: Option<Arc<crate::first_run::SetupCode>>,
     /// `station.conf` (domaine réglé depuis le cockpit).
     conf_path: Option<std::path::PathBuf>,
+    blobs_dir: Option<std::path::PathBuf>,
     planes_home: Option<std::path::PathBuf>,
     unit_exe: Option<std::path::PathBuf>,
     ai: Option<Arc<crate::member_ai::MemberAi>>,
@@ -227,7 +228,7 @@ pub type SendFn = Arc<dyn Fn(String, Vec<String>, Vec<String>) -> std::pin::Pin<
 impl<B: BlobStore> StationUi<B> {
     /// Assemble l'interface.
     pub fn new(services: Arc<StationServices>, dav: Arc<DavState<B>>, memory: Option<Arc<BroMemory>>, ollama: Option<Arc<OllamaClient>>, faces_enabled: bool) -> Self {
-        Self { services, dav, memory, ollama, faces_enabled, thumbs_fn: None, pending_fn: None, friends_fn: None, backup: None, media_friends: None, replicate_fn: None, send_fn: None, coop: None, constellation: None, member_history: None, charter: None, billet: None, zen_credit: None, island: None, site: None, admin: None, account: None, contacts: None, invites: None, welcome: None, agents: None, cosurf: None, pull: None, organize: None, board: astro_facecloud::board::BoardCache::new(), registrar: None, stations: None, feedback: None, oc: None, setup: None, conf_path: None, planes_home: None, unit_exe: None, ai: None, reading: None, seer: None, book: None, chat: None, people: None, ice: (None, None, Vec::new()), presence: None }
+        Self { services, dav, memory, ollama, faces_enabled, thumbs_fn: None, pending_fn: None, friends_fn: None, backup: None, media_friends: None, replicate_fn: None, send_fn: None, coop: None, constellation: None, member_history: None, charter: None, billet: None, zen_credit: None, island: None, site: None, admin: None, account: None, contacts: None, invites: None, welcome: None, agents: None, cosurf: None, pull: None, organize: None, board: astro_facecloud::board::BoardCache::new(), registrar: None, stations: None, feedback: None, oc: None, setup: None, conf_path: None, blobs_dir: None, planes_home: None, unit_exe: None, ai: None, reading: None, seer: None, book: None, chat: None, people: None, ice: (None, None, Vec::new()), presence: None }
     }
 
     /// Annuaire des clés d'une même personne dans plusieurs UPlanet.
@@ -453,6 +454,12 @@ impl<B: BlobStore> StationUi<B> {
     }
 
     /// `station.conf` de la station : le cockpit y enregistre le nom de domaine.
+    pub fn with_blobs_dir(mut self, dir: std::path::PathBuf) -> Self {
+        self.blobs_dir = Some(dir);
+        self
+    }
+
+    /// `station.conf` : le Capitaine y règle le domaine depuis le cockpit.
     pub fn with_conf_path(mut self, path: std::path::PathBuf) -> Self {
         self.conf_path = Some(path);
         self
@@ -476,7 +483,7 @@ impl<B: BlobStore> StationUi<B> {
             .social(Arc::new(SocialBackend { services: self.services.clone(), dav: self.dav.clone(), memory: self.memory.clone(), contacts: self.contacts.clone(), agents: self.agents.clone(), cosurf: self.cosurf.clone(), ai: self.ai.clone(), reading: self.reading.clone(), book: self.book.clone(), chat: self.chat.clone(), ice: self.ice.clone(), presence: self.presence.clone(), people: self.people.clone(), invites: self.invites.clone(), seer: self.seer.clone() }))
             .account(Arc::new(AccountBackend { services: self.services.clone(), dav: self.dav.clone(), billet: self.billet.clone(), site: self.site.clone(), account: self.account.clone(), registrar: self.registrar.clone(), feedback: self.feedback.clone(), ai: self.ai.clone() }))
             .onboarding(Arc::new(OnboardBackend { services: self.services.clone(), dav: self.dav.clone(), backup: self.backup.clone(), invites: self.invites.clone(), welcome: self.welcome.clone(), registrar: self.registrar.clone(), stations: self.stations.clone(), setup: self.setup.clone() }))
-            .station(Arc::new(StationBackend { services: self.services.clone(), dav: self.dav.clone(), ollama: self.ollama.clone(), faces_enabled: self.faces_enabled, admin: self.admin.clone(), conf_path: self.conf_path.clone(), probe: Mutex::new(None), planes_home: self.planes_home.clone(), unit_exe: self.unit_exe.clone(), ice: self.ice.clone() }))
+            .station(Arc::new(StationBackend { services: self.services.clone(), dav: self.dav.clone(), ollama: self.ollama.clone(), faces_enabled: self.faces_enabled, admin: self.admin.clone(), conf_path: self.conf_path.clone(), blobs_dir: self.blobs_dir.clone(), probe: Mutex::new(None), planes_home: self.planes_home.clone(), unit_exe: self.unit_exe.clone(), ice: self.ice.clone() }))
             .build()
     }
 }
@@ -517,7 +524,7 @@ fn agent_err(e: crate::agents::AgentError) -> ApiError {
         E::Invalid(m) => ApiError::bad_request(m),
         E::NotFound => ApiError::not_found("agent ou demande introuvable"),
         E::Limited(m) => ApiError::too_many(m),
-        E::Unauthorized => ApiError { status: axum::http::StatusCode::UNAUTHORIZED, message: "jeton d'agent refusé".into(), code: Some("agent_token") },
+        E::Unauthorized => ApiError { status: axum::http::StatusCode::UNAUTHORIZED, message: "jeton d'agent refusé".into(), code: Some("agent_token"), suggestion: None },
         E::Internal(m) => db_err(m),
     }
 }
@@ -603,6 +610,7 @@ fn register_error(e: crate::register::RegisterError) -> ApiError {
         E::RateLimited(_) => ApiError::too_many(e.to_string()),
         E::Invalid(m) => ApiError::bad_request(m),
         E::Conflict(m) => ApiError::conflict(m),
+        E::EmailElsewhere { ref suggestion, .. } => ApiError::conflict(e.to_string()).with_code("email_elsewhere").with_suggestion(suggestion.clone()),
         E::Internal(m) => {
             eprintln!("inscription : {m}");
             ApiError::internal("inscription impossible : voir les journaux de la station")
