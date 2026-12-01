@@ -8,9 +8,9 @@ const ago = s => (s ? new Date(s * 1000).toLocaleString(undefined, { dateStyle: 
 const short = x => (x ? `${x.slice(0, 8)}…` : '—');
 const SETTLE = { paid: ['ok', 'Réglée en Ğ1'], short: ['degraded', 'En attente de fonds'], unknown: ['degraded', 'À vérifier par le Capitaine'], sending: ['muted', 'Règlement en cours'] };
 
-export default async function island(root, K) {
+export default async function island(root, K, q) {
   const { h, t, api } = K;
-  if (location.hash.startsWith('#/ile')) return captain(root, K);
+  if (location.hash.startsWith('#/ile')) return captain(root, K, q?.get('plane'));
   const names = new Map();
   await api('/api/v1/friends').then(r => r.friends.forEach(f => names.set(f.hex, f.label)), () => {});
   const who = hex => names.get(hex) || short(hex);
@@ -42,12 +42,13 @@ export default async function island(root, K) {
   K.every(30000, () => draw().catch(() => {}));
 }
 
-async function captain(root, K) {
-  const { h, t, api, toast } = K;
+// `plane` : l'île d'une autre UPlanet de la station dont le Capitaine tient la barre (Économie, choix au-dessus des sous-onglets).
+async function captain(root, K, plane) {
+  const { h, t, api, toast } = K, base = plane ? `/api/v1/station/uplanet/${encodeURIComponent(plane)}/island` : '/api/v1/station/island';
   const draw = async () => {
     let s;
-    try { s = await api('/api/v1/station/island'); } catch (e) { root.replaceChildren(h('h2', {}, t('Île Ğ1')), h('p', { class: 'err', role: 'alert' }, e.message)); return; }
-    const act = (path, body) => api(`/api/v1/station/island/${path}`, { method: 'POST', body: body || {} }).then(() => draw(), e => toast(e.message, 0));
+    try { s = await api(base); } catch (e) { root.replaceChildren(h('h2', {}, t('Île Ğ1')), h('p', { class: 'err', role: 'alert' }, e.message)); return; }
+    const act = (path, body) => api(`${base}/${path}`, { method: 'POST', body: body || {} }).then(() => draw(), e => toast(e.message, 0));
     const net = s.down_since ? h('p', { class: 'degraded', role: 'status' }, '📡 ', t('Duniter injoignable depuis le {0}', ago(s.down_since))) : h('p', { class: 'ok', role: 'status' }, '📡 ', t('Duniter répond'));
     const state = s.open
       ? [h('p', { class: 'big' }, '🏝️ ', t('Île ouverte')), h('p', { class: 'muted' }, t('Depuis le {0} · {1}', ago(s.opened_at), s.island)),

@@ -68,6 +68,5 @@ export default {
 "Imprimée à la création du compte : rangez-la chez vous.": "Printed when the account was created: keep it at home.",
 "Bien": "Good",
 "À renforcer": "To strengthen",
-"À faire": "To do",
 "Rappel": "Reminder",
 };

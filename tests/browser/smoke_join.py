@@ -38,8 +38,13 @@ with sync_playwright() as pw:
         check(posts('/api/v1/station/planes/sponsor')[-1] == {'name': 'zen1'} and page.input_value('textarea[aria-label="Jeton de parrainage"]').startswith('astro-join:v1|') and 'Usage unique, valable 24 h' in page.inner_text('main') and 'ab12cd34' in page.inner_text('main'), f'{tag} : jeton de parrainage pour zen1, usage unique, empreinte à comparer')
         page.screenshot(path=str(OUT / f'join-planes-{tag}.png'), full_page=True)
         noscroll('Constellations')
-        page.locator('#pl-join').check()
-        check(page.get_attribute('textarea[aria-label="Jeton de parrainage ou swarm.key reçu"]', 'placeholder').startswith('astro-join:v1|') and 'coller le jeton de parrainage' in page.inner_text('main'), f'{tag} : rejoindre : on colle le jeton reçu')
+        join = page.locator('form', has=page.locator('h3', has_text='Rejoindre une UPlanet'))
+        check(join.locator('textarea[aria-label="Jeton de parrainage ou swarm.key reçu"]').get_attribute('placeholder').startswith('astro-join:v1|') and 'même PASS' in join.inner_text(), f'{tag} : rejoindre, le geste courant : on colle le jeton reçu, même PASS')
+        check(page.locator('details.pl-found:not([open])').count() == 1, f'{tag} : fonder une UPlanet est replié (rare)')
+        join.locator('textarea').fill('astro-join:v1|https://marraine.exemple.org|' + 'ab' * 16 + '|AA'); join.locator('input[aria-label="Nom de l’UPlanet sur cette station"]').fill('astro')
+        join.locator('button', has_text='Rejoindre').click(); page.wait_for_timeout(400)
+        sent = posts('/api/v1/station/planes')[-1]
+        check(sent.get('name') == 'astro' and sent.get('swarm_key', '').startswith('astro-join:v1|') and set(sent) == {'name', 'swarm_key'}, f'{tag} : rejoindre envoie le nom et le jeton, rien d’autre ({sorted(sent)})')
         page.locator('label[for=pl-cand]').click(); page.wait_for_timeout(300)
         check(posts('/api/v1/station/candidate')[-1]['on'] is False, f'{tag} : candidature retirée d’un geste')
 

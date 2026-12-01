@@ -52,3 +52,12 @@
 .mb-names strong, .mb-names small { overflow-wrap: anywhere; }
 .mb-site { font-size: .85rem; overflow-wrap: anywhere; min-height: 32px; display: inline-flex; align-items: center; }
 @media (max-width: 52rem) { .mb-ban { max-width: none; height: 3rem; } }
+/* Où vit chaque personne : ses portefeuilles dans nos UPlanet Ẑen, « Écrire » ; puis ceux qui n'ont ici qu'un portefeuille. */
+.mb-where { display: flex; flex-wrap: wrap; gap: .3rem .5rem; align-items: center; margin-top: .35rem; }
+.mb-where .pill { text-decoration: none; }
+.mb-chat { font-size: .85rem; white-space: nowrap; }
+.mb-pay { min-height: 2.75rem; min-width: 2.75rem; padding: 0 .5rem; }
+.mb-others { margin-top: 1rem; }
+.mb-olist { list-style: none; margin: 0; padding: 0; }
+.mb-olist li { display: flex; flex-wrap: wrap; gap: .35rem 1rem; align-items: center; padding: .7rem 0; border-top: 1px solid var(--line); }
+.mb-olist .mb-names { display: flex; flex-direction: column; min-width: 12rem; }

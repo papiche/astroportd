@@ -104,13 +104,13 @@ CARD_OF = lambda title: f'text={title} >> xpath=ancestor::*[contains(concat(" ",
 
 
 def _join_token(pg):
-    pg.wait_for_selector('#pl-join', state='attached'); pg.locator('#pl-join').check()
-    pg.fill('textarea[aria-label="Jeton de parrainage ou swarm.key reçu"]', 'astro-join:v1|…')
+    pg.wait_for_selector('#pl-key')
+    pg.fill('#pl-key', 'astro-join:v1|…'); pg.fill('input[aria-label="Nom de l’UPlanet sur cette station"]', 'astro')
 
 
 def _helm_auto(pg):
     M.STATE['zen1_captain'] = 'alice@example.org'
-    pg.reload(); pg.wait_for_selector('main table td:has-text("alice@example.org")')
+    pg.reload(); pg.wait_for_selector('main table tr:has-text("Monnaie libre") >> text=vous en êtes Capitaine')
 
 
 def _desk(pg):
@@ -213,12 +213,13 @@ PROCEDURES = {
         dict(url='/#/backup', nohost=True, wait='h2:has-text("Mes gardiens")', region='section.card:has(h2:has-text("Mes gardiens"))', marks=['button:has-text("Lui demander")']),
     ],
     'uplanet-barre': [
-        dict(url='/#/planes', server='capitaine', wide=430, height=900, prep=_join_token, region=CARD_OF('Ajouter une constellation'),
-             marks=['label:has(#pl-join)', 'textarea[aria-label="Jeton de parrainage ou swarm.key reçu"]', 'main button:has-text("Ajouter")']),
-        # Après le redémarrage, le Capitaine d'ORIGIN a pris la barre tout seul : son adresse dans la colonne Capitaine.
-        dict(url='/#/planes', server='capitaine', wide=430, height=900, prep=_helm_auto, region='main table', marks=['main table td:has-text("alice@example.org")']),
-        # Le sélecteur d'UPlanet de l'en-tête ouvre la caisse de zen1, dans l'interface d'ORIGIN.
-        dict(url='/#/uplanet?p=zen1', server='capitaine', wide=430, height=900, prep=_desk, marks=['#plane', 'main .up-head']),
+        dict(url='/#/planes', server='capitaine', wide=430, height=900, prep=_join_token, region=CARD_OF('Rejoindre une UPlanet'),
+             marks=['#pl-key', 'input[aria-label="Nom de l’UPlanet sur cette station"]', 'main button:text-is("Rejoindre")']),
+        # Après le redémarrage, le Capitaine d'ORIGIN a pris la barre tout seul ; la colonne « À faire » dit ce qui reste.
+        dict(url='/#/planes', server='capitaine', wide=430, height=900, prep=_helm_auto, region='main table >> nth=0',
+             marks=['main table tr:has-text("Monnaie libre") >> text=vous en êtes Capitaine', 'main table tr:has-text("Monnaie libre") a:has-text("Signer la charte")']),
+        # Économie : l'UPlanet choisie au-dessus des sous-onglets ; Caisse, Coopérative et Île Ğ1 de zen1, dans l'interface d'ORIGIN.
+        dict(url='/#/constellation?plane=zen1', server='capitaine', wide=430, height=900, prep=_desk, marks=['#plane', 'nav.segs', 'main .up-head']),
     ],
     'offrir-portefeuille': [
         dict(url='/#/members', server='capitaine', wide=430, height=900, prep=_offer_open, region='details:has(summary:has-text("Offrir un portefeuille à un ami"))',

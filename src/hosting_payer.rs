@@ -138,12 +138,28 @@ pub struct Guichet {
     registrar: Arc<Registrar>,
     db: Arc<Db>,
     billets: Option<crate::ui_backend::BilletFn>,
+    desk: std::sync::OnceLock<Desk>,
+    island: std::sync::OnceLock<crate::ui_backend::IslandFn>,
+    credit: std::sync::OnceLock<crate::ui_backend::BilletFn>,
+}
+
+/// Bureau de la coopérative d'un plan : sa configuration (kind 30800) et la signature de sa charte, exécutées **chez lui**
+/// (sa base, son publieur, ses clés). Attaché une fois son interface câblée ([`Guichet::attach_desk`]) : un plan voisin du même
+/// processus (ORIGIN) le règle ainsi au nom du **même** Capitaine, sans ouvrir l'adresse de ce plan.
+#[derive(Clone)]
+pub struct Desk {
+    /// Vue de la configuration coopérative.
+    pub coop_get: crate::ui_backend::CoopGetFn,
+    /// Publication d'une modification.
+    pub coop_set: crate::ui_backend::CoopSetFn,
+    /// Signature de la charte courante : `(clé du Capitaine dans ce plan, empreinte)`.
+    pub charter: crate::ui_backend::CharterFn,
 }
 
 impl Guichet {
     /// Guichet du plan servi par `registrar` et `db`.
     pub fn new(registrar: Arc<Registrar>, db: Arc<Db>) -> Self {
-        Self { registrar, db, billets: None }
+        Self { registrar, db, billets: None, desk: std::sync::OnceLock::new(), island: std::sync::OnceLock::new(), credit: std::sync::OnceLock::new() }
     }
 
     /// Ğ1Billets de ce plan : un plan voisin (ORIGIN) y émet au nom du **même** Capitaine, et sa page `/scan` y encaisse
@@ -152,6 +168,59 @@ impl Guichet {
     pub fn with_billets(mut self, f: Option<crate::ui_backend::BilletFn>) -> Self {
         self.billets = f;
         self
+    }
+
+    /// Attache le bureau de la coopérative de ce plan (une seule fois : les suivants sont ignorés).
+    pub fn attach_desk(&self, desk: Desk) {
+        let _ = self.desk.set(desk);
+    }
+
+    /// Bureau de la coopérative de ce plan, s'il est attaché.
+    pub fn desk(&self) -> Option<&Desk> {
+        self.desk.get()
+    }
+
+    /// Attache l'île Ğ1 de ce plan (son instantané, ses promesses, son ouverture) : un plan voisin du même processus la pilote
+    /// ainsi au nom du même Capitaine. Une seule fois ; un second appel est ignoré.
+    pub fn attach_island(&self, island: crate::ui_backend::IslandFn) {
+        let _ = self.island.set(island);
+    }
+
+    /// Île Ğ1 de ce plan, si elle tourne (chaîne Ğ1 et clé du NODE présentes).
+    pub fn island(&self) -> Option<&crate::ui_backend::IslandFn> {
+        self.island.get()
+    }
+
+    /// Attache la caisse de versement de ce plan ([`crate::zen_credit`]) : un plan voisin du même processus (ORIGIN) y vire des
+    /// Ẑ au nom du même Capitaine, **entre portefeuilles de ce plan** (la caisse paie depuis les siens). Une seule fois.
+    pub fn attach_credit(&self, credit: crate::ui_backend::BilletFn) {
+        let _ = self.credit.set(credit);
+    }
+
+    /// Caisse de versement de ce plan, si elle tourne (chaîne Ğ1 présente).
+    pub fn credit(&self) -> Option<&crate::ui_backend::BilletFn> {
+        self.credit.get()
+    }
+
+    /// Le Capitaine de clé `captain` a-t-il signé la charte courante de ce plan ?
+    pub async fn charter_signed(&self, captain: &str) -> bool {
+        crate::charter_accept::signed_current(&self.db, self.registrar.uplanet_name(), captain).await
+    }
+
+    /// Ce que ce plan montre de sa coopérative : charte, liens OpenCollective, et si la lecture des dons est réglée
+    /// (`OCSLUG` et `OCAPIKEY` publiés ; la clé n'est jamais rendue).
+    pub async fn coop_state(&self) -> (Value, bool) {
+        let stored = match crate::coop_config::coop_keys(self.registrar.uplanet_name()) {
+            Ok((_, hex)) => crate::coop_config::load(&self.db, &hex).await,
+            Err(_) => None,
+        };
+        let has = |k: &str| stored.as_ref().and_then(|s| s.values.get(k)).is_some_and(|v| !v.trim().is_empty());
+        (crate::coop_config::public_face(stored.as_ref()), has("OCSLUG") && has("OCAPIKEY"))
+    }
+
+    /// Nombre de comptes (MULTIPASS et Capitaine) hébergés dans ce plan.
+    pub async fn accounts(&self) -> i64 {
+        self.db.readers().read(|c| Ok(c.query_row("SELECT count(*) FROM identities WHERE hosted = 1 AND role IN ('multipass', 'captain')", [], |r| r.get(0))?)).await.unwrap_or(0)
     }
 
     /// Ğ1Billets de ce plan, s'ils sont actifs.
@@ -189,6 +258,11 @@ impl Guichet {
     /// Nom, monnaie et symbole sous lesquels ce plan se présente ([`crate::coop_config::look`]).
     pub async fn look(&self) -> Value {
         crate::coop_config::look(&self.db, self.registrar.uplanet_name()).await
+    }
+
+    /// Charte et liens OpenCollective de ce plan ([`crate::coop_config::public_face`]).
+    pub async fn public_face(&self) -> Value {
+        self.coop_state().await.0
     }
 
     /// Ouvre dans ce plan un **compte portefeuille** pour `email` ([`crate::wallet_offer`]) : créé par ce registre, dans cette
@@ -240,11 +314,21 @@ pub fn guichet(plane: &str) -> Option<Arc<Guichet>> {
     guichets().lock().unwrap_or_else(PoisonError::into_inner).get(plane).cloned()
 }
 
+/// Guichet du plan dont la base est `own` (celui qui pose la question), s'il est ouvert.
+pub fn own(own: &Arc<Db>) -> Option<Arc<Guichet>> {
+    guichets().lock().unwrap_or_else(PoisonError::into_inner).values().find(|g| g.serves(own)).cloned()
+}
+
 /// Guichets des **autres** plans du processus que celui dont la base est `own`, triés par nom.
 pub fn others(own: &Arc<Db>) -> Vec<(String, Arc<Guichet>)> {
     let mut v: Vec<_> = guichets().lock().unwrap_or_else(PoisonError::into_inner).iter().filter(|(_, g)| !g.serves(own)).map(|(n, g)| (n.clone(), g.clone())).collect();
     v.sort_by(|a, b| a.0.cmp(&b.0));
     v
+}
+
+/// Base d'ORIGIN, quand elle tourne dans ce processus à côté de la base `own` (une UPlanet Ẑen) ; `None` pour ORIGIN elle-même.
+pub fn origin_db(own: &Arc<Db>) -> Option<Arc<Db>> {
+    others(own).into_iter().map(|(_, g)| g).find(|g| g.registrar().uplanet_name() == crate::init::ORIGIN_UPLANETNAME).map(|g| g.db().clone())
 }
 
 /// Issue de [`inherit_captain`].

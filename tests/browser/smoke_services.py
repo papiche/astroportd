@@ -24,7 +24,7 @@ with sync_playwright() as pw:
     ctx.add_init_script("localStorage.setItem('basic', btoa('alice@example.org:jeton')); localStorage.setItem('space', JSON.stringify('station'))")
     page.goto(f'http://127.0.0.1:{port}/#/services'); page.wait_for_selector('.sv-sum'); page.wait_for_timeout(300)
     segs = page.locator('.strip nav.segs a').all_inner_texts()
-    check(segs == ['Essaim', 'Partages', 'Constellations'], f'Réseau : sous-onglets {segs}')
+    check(segs == ['Essaim', 'Partages', 'UPlanet'], f'Réseau : sous-onglets {segs}')
     heads = page.locator('.sv-head h2').all_inner_texts()
     check(heads == ["S'entraider", 'Chez mes amis', 'Sur cette machine'], f'une demande d\'aide en attente passe en tête : {heads}')
     page.screenshot(path=str(OUT / 'services-desktop.png'), full_page=True)

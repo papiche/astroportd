@@ -93,12 +93,12 @@ export function makeCascadeUi(root, K, { licences, art, load, detail }) {
         const unreach = (p.unreachable || []).length ? h('p', { class: 'err' }, t('Certains bénéficiaires ne peuvent pas recevoir ce versement ({0}).', p.unreachable.map(u => u.reason).join(' ; '))) : '';
         const filtered = (p.filtered_relays || []).length ? h('p', { class: 'muted' }, t('{0} relais non vérifié(s) écarté(s) : leur part reste aux créateurs ou aux relais vérifiés.', p.filtered_relays.length)) : '';
         const confirmBtn = h('button', { disabled: !p.payable, onclick: async ev => {
-          ev.target.disabled = true; err.textContent = '';
+          const b = ev.currentTarget; b.disabled = true; b.textContent = '⏳'; b.setAttribute('aria-busy', 'true'); err.textContent = '';
           try {
             const res = await api(A + '/pay', { method: 'POST', body: { path: it.fiche, amount_deci_zen: dz, credit_id: cid, confirm: true, note: noteIn.value.trim() || null, anonymous: anonIn.checked } });
             toast(res.already ? t('Versement déjà effectué') : t('Versement envoyé ({0} bénéficiaire(s))', res.transfers), 1);
             dlg.close(); if (onPaid) onPaid();
-          } catch (e) { err.textContent = e.message; ev.target.disabled = false; }
+          } catch (e) { err.textContent = e.message; b.disabled = false; b.textContent = t('Confirmer le versement'); b.removeAttribute('aria-busy'); }
         } }, t('Confirmer le versement'));
         out.replaceChildren(
           h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, t('Bénéficiaire')), h('th', {}, t('Part')))), h('tbody', {}, rows)),

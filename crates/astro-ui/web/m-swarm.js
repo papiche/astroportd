@@ -90,5 +90,5 @@ export default function swarm(K, cs, c, reload) {
       stat(withDisk.length ? gb(free) : '—', withDisk.length ? t('libres sur {0} ({1} station(s))', gb(total), withDisk.length) : t('stockage libre : pas encore annoncé'))),
     h('p', {}, h('label', { for: 'ms-ia' }, only, ' ', t('Seulement celles qui offrent l\'IA (Ollama)'))), grid,
     c?.error ? h('p', { class: 'degraded' }, c.error) : loose.length ? [h('h3', {}, t('Autres Capitaines')), loose.length > 8 ? find : null, list] : null,
-    h('p', {}, h('a', { class: 'ck-btn', href: '#/planes' }, t('Constellations'))), dlg);
+    h('p', {}, h('a', { class: 'ck-btn', href: '#/planes' }, t('Mes UPlanet'))), dlg);
 }

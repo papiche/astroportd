@@ -32,6 +32,14 @@ assert.equal(r.level, 'down'); assert.equal(r.todos[0].level, 'down'); assert.eq
 r = analyze({ ...healthy, cs: { nodes: [me] } }); assert.equal(r.level, 'ok'); assert.equal(r.todos[0].level, 'info'); assert.equal(r.floors.mesh, 'info');
 r = analyze({ ...healthy, dash: { p2p: { enabled: false } } }); assert.equal(r.level, 'degraded'); assert.equal(r.floors.mesh, 'degraded');
 
+// 4 bis. Les UPlanet de la station : service et redémarrage à regarder ; charte et OpenCollective, chacun vers la page d'Économie de son UPlanet.
+r = analyze({ ...healthy, pl: { service: { mismatch: true }, pending: ['zen1'], planes: [{ name: 'origin', origin: true, here: true, todo: [] }, { name: 'zen1', look: { name: 'Monnaie libre' }, served: true, mine: true, configurable: true, todo: ['charter', 'oc'] }] } });
+assert.equal(r.level, 'degraded'); assert.equal(r.floors.planes, 'degraded'); assert.equal(r.floors.mesh, 'ok');
+assert.deepEqual(r.todos.filter(x => x.floor === 'planes').map(x => x.href), ['#/planes', '#/planes', '#/constellation?plane=zen1', '#/coop?plane=zen1']);
+assert.deepEqual(r.todos[2].title, ['Charte de « {0} » à signer', 'Monnaie libre']);
+r = analyze({ ...healthy, pl: { planes: [{ name: 'origin', origin: true, here: true, todo: ['charter'] }] } });
+assert.equal(r.level, 'ok'); assert.equal(r.todos[0].href, '#/constellation', 'ORIGIN : sa Caisse, sans ?plane=');
+
 // 5. Adresses de la coopérative : non activées = information ; en échec = à regarder ; jamais lancées = rien.
 r = analyze({ ...healthy, dns: { configured: false } }); assert.equal(r.level, 'ok'); assert.equal(r.todos[0].level, 'info');
 r = analyze({ ...healthy, dns: { configured: true, failed: 2, errors: ['x : OVH : refusé'] } }); assert.equal(r.level, 'degraded'); assert.equal(r.floors.mesh, 'degraded');

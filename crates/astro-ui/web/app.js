@@ -206,10 +206,12 @@ if (a && !b) a.append(b = h('span', { class: 'ch-badge' })); if (b) b.textConten
 if (!l) $('.tools').prepend(l = h('a', { id: 'chat-in', class: 'chat-in' }));
 l.href = '#/chat' + (lastPeer ? '?peer=' + lastPeer : ''); l.replaceChildren('💬 ', h('b', {}, String(n))); l.title = t('{0} message(s) non lu(s)', n); l.setAttribute('aria-label', l.title);
 }
-const refreshBadge = () => api('/api/v1/chat').then(r => badge(r.unread)).catch(() => {}); // sans chat sur cette station : pas de pastille
+// Conversations et salons des UPlanet (sans les personnes en sourdine) ; sans chat sur cette station : pas de pastille.
+const refreshBadge = () => Promise.all([api('/api/v1/chat'), api('/api/v1/me/rooms').catch(() => ({}))]).then(([c, r]) => badge(c.unread + (r.unread || 0))).catch(() => {});
 function startLive() {
 startLive = () => {};
 live(ev => {
+if (ev.source === 'room:msg') { refreshBadge(); if (!location.hash.startsWith('#/salon')) toast(t('Nouveau message dans un salon'), 1); }
 if (ev.source === 'chat:msg') { if (/^[0-9a-f]{64}$/.test(ev.message)) lastPeer = ev.message; refreshBadge(); if (!location.hash.startsWith('#/chat')) toast(t('Nouveau message'), 1); }
 if (ev.kind === 'call') mod('m-call.js').then(m => m.signal(K, ev.data), e => toast(e.message)); // visio
 feed.push(ev); if (feed.length > 200) feed.shift();
@@ -271,7 +273,12 @@ tr(document.body); new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEa
 const sure = (label, run, why, attrs) => {
   let timer = 0;
   const note = h('small', { class: 'muted', role: 'status' }), disarm = () => { clearTimeout(timer); delete b.dataset.armed; b.textContent = label; note.textContent = ''; }, b = h('button', { class: 'ghost', ...attrs, onclick: ev => {
-    if (b.dataset.armed) { disarm(); return run(ev); }
+    if (b.dataset.armed) {
+      disarm(); const r = run(ev);
+      // Geste en cours (paiement…) : un sablier à la place du bouton, qu'on ne peut plus toucher avant la réponse.
+      if (r?.finally) { b.disabled = true; b.textContent = '⏳'; b.setAttribute('aria-busy', 'true'); b.title = t('En cours…'); r.finally(() => { b.disabled = false; b.textContent = label; b.removeAttribute('aria-busy'); b.title = ''; }); }
+      return r;
+    }
     b.dataset.armed = 1; b.textContent = t('Confirmer ?'); note.textContent = ' ' + (why || '');
     timer = setTimeout(disarm, 5000);
   } }, label);
@@ -281,7 +288,7 @@ const sure = (label, run, why, attrs) => {
 // Bulle d'aide « ? » et titre de carte qui la porte : partagés par tous les écrans (une seule apparence, un seul comportement).
 const tip = (...x) => h('details', { class: 'tip' }, h('summary', { 'aria-label': t('Aide'), title: t('Aide') }, '?'), h('div', { class: 'tip-body' }, x.map(p => h('p', {}, p))));
 const head = (title, ...x) => h('div', { class: 'ac-head' }, h('h2', {}, title), x.length ? tip(...x) : null);
-const K = { look: LOOK, cur, tip, head, req, auth: authHeader, sure, mod, t, lang, setLang, login: (u, p) => store.set('basic', btoa(`${u}:${p}`)), h, api, toast, when, bytes, span, pill, table, open, blob: blobUrl, tiles, every, enc, del, picker, mark, photos, dav: v => { if (v) dav = v; }, davRoot: () => dav, cleanup: f => cleanups.push(f), planeHref: (n, hash) => planeHref && planeHref(n, hash), listen: f => { listeners.add(f); cleanups.push(() => listeners.delete(f)); }, chatUnread: n => badge(n), feed, listeners };
+const K = { look: LOOK, cur, tip, head, req, auth: authHeader, sure, mod, t, lang, setLang, login: (u, p) => store.set('basic', btoa(`${u}:${p}`)), h, api, toast, when, bytes, span, pill, table, open, blob: blobUrl, tiles, every, enc, del, picker, mark, photos, dav: v => { if (v) dav = v; }, davRoot: () => dav, cleanup: f => cleanups.push(f), planeHref: (n, hash) => planeHref && planeHref(n, hash), listen: f => { listeners.add(f); cleanups.push(() => listeners.delete(f)); }, chatUnread: n => badge(n), badge: () => refreshBadge(), feed, listeners };
 const lazyView = f => async (root, q) => (await mod(f)).default(root, K, q);
 let me = null, shell = null;
 async function route() {
@@ -294,41 +301,15 @@ $('#main').replaceWith(main);
 try {
 if (!me) { me = await api('/api/v1/me'); mod('m-nostr.js').then(m => m.default(me, api), () => {}); mod('m-ux.js').then(m => m.default(), () => {}); }
 const R = await mod('m-routes.js');
-const res = R.resolve(p, me, store.get('space') || 'me');
+const res = R.resolve(p, me, /(^|&)(plane|p)=/.test(qs || '') ? 'station' : store.get('space') || 'me');
 if (res.redirect) { location.replace('#' + res.redirect + (qs ? '?' + qs : '')); return; }
 if (res.route.path === '/bro' && !me.ai) { toast(t('Déclarez une IA dans Moi › Appareils pour utiliser l\'assistant')); location.hash = '#/devices?card=ai'; return; }
 if (res.route.space !== 'both') store.set('space', res.space);
-if (me.captain) planeSwitch(me);
 (shell ??= (await mod('m-shell.js')).default(K, me)).update(res);
 await (res.route.file ? lazyView(res.route.file)(main, new URLSearchParams(qs || '')) : viewCloud(main, new URLSearchParams(qs || '')));
 $('#out').hidden = false;
 startLive(); refreshBadge();
 } catch (e) { main.replaceChildren(h('p', { class: 'err', role: 'alert' }, e.message)); }
-}
-// Sélecteur d'UPlanet (Capitaine) : celles dont vous tenez la barre ; une autre ouvre sa caisse ici (#/uplanet?p=). `K.planeHref` : front.
-let planeSwitched = false, planeHref = null;
-async function planeSwitch(me) {
-  if (planeSwitched) return;
-  planeSwitched = true;
-  try {
-    const r = await api('/api/v1/station/planes');
-    const host = location.hostname, first = host.split('.')[0], names = r.planes.map(p => p.name);
-    if (r.front) {
-      const onPlane = host.includes('.') && names.includes(first), base = onPlane ? host.slice(first.length + 1) : host;
-      K.plane = onPlane ? first : (r.planes.find(p => p.origin) || r.planes[0]).name;
-      planeHref = (n, hash) => { const origin = r.planes.find(p => p.name === n)?.origin; return `${location.protocol}//${origin ? '' : n + '.'}${base}${location.port ? ':' + location.port : ''}/${hash || ''}`; };
-    }
-    const mine = (me.email || '').toLowerCase();
-    const list = r.planes.filter(p => p.here || (p.served && (p.captain || '').toLowerCase() === mine));
-    const current = list.find(p => p.here)?.name;
-    if (list.length < 2 || !current) return;
-    const label = p => (p.origin ? 'ORIGIN' : `${p.look?.symbol || 'Ẑ'} ${p.look?.name || p.name}`);
-    const sel = h('select', { id: 'plane', 'aria-label': t('UPlanet'), title: t('UPlanet') }, list.map(p => h('option', { value: p.name }, label(p.here ? { ...p, look: LOOK() } : p))));
-    const sync = () => { const p = location.hash.startsWith('#/uplanet?') && new URLSearchParams(location.hash.split('?')[1]).get('p'); sel.value = names.includes(p) ? p : current; };
-    sel.onchange = () => { location.hash = sel.value === current ? '#/cockpit' : '#/uplanet?p=' + encodeURIComponent(sel.value); };
-    addEventListener('hashchange', sync); sync();
-    $('.tools').prepend(sel);
-  } catch { /* pas d'écran des plans (station sans configuration) : pas de sélecteur */ }
 }
 let stale; const had = !!navigator.serviceWorker?.controller;
 addEventListener('hashchange', () => (stale && !$('.call-local') ? location.reload() : route()));

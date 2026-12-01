@@ -98,4 +98,5 @@ export default {
 "Vous allez modifier pour cette station seulement : {0}.": "You are about to change, for this station only: {0}.",
 "Sur ORIGIN, la monnaie reste « Ẑen » et le style Kraft : ces réglages ne valent que pour une UPlanet privée.": "On ORIGIN, the currency stays “Ẑen” and the style Kraft: these settings only apply to a private UPlanet.",
 "Le style Kraft est réservé à ORIGIN : on voit tout de suite qu'on est sur le réseau public d'essai.": "The Kraft style is reserved for ORIGIN: you can tell at once you are on the public test network.",
+"Identifiant et clé d'API renseignés.": "Identifier and API key set.",
 };

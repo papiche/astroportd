@@ -38,7 +38,10 @@ with sync_playwright() as pw:
         check(posts('/api/v1/station/planes/captain')[-1]['name'] == 'zen1', f'{tag} : la barre de zen1 est demandée')
         check('Vous êtes aussi le Capitaine de « zen1 »' in text and '4821' in text and 'carte-zen1' in text and 'ne seront plus affichés' in text, f'{tag} : codes du compte là-bas, montrés une fois')
         check(page.locator('main a', has_text='Ouvrir « zen1 »').get_attribute('href') == 'http://127.0.0.1:8091/', f'{tag} : lien vers l’interface de zen1')
-        check(page.locator('main button', has_text='Prendre la barre').count() == 0 and 'alice@example.org' in page.inner_text('main table'), f'{tag} : la liste montre le Capitaine de zen1')
+        check(page.locator('main button', has_text='Prendre la barre').count() == 0 and page.locator('main table tr', has_text='Monnaie libre').locator('text=vous en êtes Capitaine').count() == 1, f'{tag} : la liste dit que vous êtes Capitaine de zen1')
+        row = page.locator('main table tr', has_text='Monnaie libre')
+        check(row.locator('a', has_text='Signer la charte').get_attribute('href') == '#/constellation?plane=zen1' and row.locator('a', has_text='Brancher OpenCollective').get_attribute('href') == '#/coop?plane=zen1', f'{tag} : À faire : signer la charte, brancher OpenCollective, chacun avec son lien')
+        check(row.locator('a', has_text='Ouvrir la caisse').get_attribute('href') == '#/constellation?plane=zen1', f'{tag} : la caisse s’ouvre depuis sa ligne')
         page.screenshot(path=str(OUT / f'helm-planes-{tag}.png'), full_page=True)
         noscroll('Constellations')
 

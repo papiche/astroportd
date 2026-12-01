@@ -47,6 +47,7 @@ struct Bench {
     bus: ActivityBus,
     dir: std::path::PathBuf,
     chat: Arc<astroportd::chat::Chat>,
+    rooms: Arc<astroportd::plane_room::Rooms>,
 }
 
 impl Bench {
@@ -158,8 +159,9 @@ async fn bench_planes(tag: &str, ollama: Option<&str>, tune: impl FnOnce(&mut Da
     let site = Arc::new(astroportd::public_site::Site::new(dav.clone(), "ConstellationDeTest".into()));
     let mut local_fetch = astroportd::fetch::FetchLimits::new(64 * 1024);
     local_fetch.allow_private = true;
-    let wallets = Arc::new(astroportd::wallet_offer::WalletOffers::new(db.clone(), siblings, Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), None).with_fetch_limits(local_fetch).with_publisher(wallet_publish));
-    let ui = StationUi::new(services, dav.clone(), memory, client, true).with_stations(Arc::new(astroportd::beacon::Stations::new(db.clone(), "ConstellationDeTest".into(), Some("12D3KooWTest".into())))).with_feedback(Arc::new(astroportd::feedback::Feedback::new(db.clone(), "ConstellationDeTest".into(), bus.clone()))).with_oc(Arc::new(astroportd::oc_member::OcMember::new(db.clone(), "ConstellationDeTest".into()))).with_site(site.clone()).with_planes_home(dir.join("home")).with_unit_exe(std::path::PathBuf::from("/usr/bin/astroportd")).with_agents(agents).with_ai(member_ai).with_registrar(registrar).with_wallet_offers(wallets).with_invites(invites.clone()).with_welcome(Arc::new(astroportd::welcome::Welcome::new(db.clone(), invites, Some(bus.clone())))).with_account(account_svc).with_book(address_book).with_chat(chat.clone()).with_people(people).with_contacts(links).with_coop(
+    let wallets = Arc::new(astroportd::wallet_offer::WalletOffers::new(db.clone(), siblings, Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), None).with_fetch_limits(local_fetch.clone()).with_publisher(wallet_publish));
+    let rooms = Arc::new(astroportd::plane_room::Rooms::new(db.clone(), Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), wallets.clone(), None).with_fetch_limits(local_fetch).with_alerts(bus.clone(), None));
+    let ui = StationUi::new(services, dav.clone(), memory, client, true).with_stations(Arc::new(astroportd::beacon::Stations::new(db.clone(), "ConstellationDeTest".into(), Some("12D3KooWTest".into())))).with_feedback(Arc::new(astroportd::feedback::Feedback::new(db.clone(), "ConstellationDeTest".into(), bus.clone()))).with_oc(Arc::new(astroportd::oc_member::OcMember::new(db.clone(), "ConstellationDeTest".into()))).with_site(site.clone()).with_planes_home(dir.join("home")).with_unit_exe(std::path::PathBuf::from("/usr/bin/astroportd")).with_agents(agents).with_ai(member_ai).with_registrar(registrar).with_wallet_offers(wallets).with_rooms(rooms.clone()).with_invites(invites.clone()).with_welcome(Arc::new(astroportd::welcome::Welcome::new(db.clone(), invites, Some(bus.clone())))).with_account(account_svc).with_book(address_book).with_chat(chat.clone()).with_people(people).with_contacts(links).with_coop(
         Arc::new(|| Box::pin(async { Ok(json!({ "exists": false, "sections": [] })) })),
         Arc::new(|values| Box::pin(async move { Ok(json!({ "saved": values.keys().collect::<Vec<_>>() })) })),
     ).with_admin(Arc::new(|section, body| Box::pin(async move {
@@ -177,7 +179,7 @@ async fn bench_planes(tag: &str, ollama: Option<&str>, tune: impl FnOnce(&mut Da
         .merge(astro_ui::web::static_router())
         .merge(ui.into_router(bus.clone(), Some("https://station.test".into())))
         .layer(axum::middleware::from_fn(astro_ui::web::negotiate));
-    Bench { app, db, bus, dir, chat }
+    Bench { app, db, bus, dir, chat, rooms }
 }
 
 async fn call(app: &Router, method: Method, uri: &str, auth: Option<&str>, headers: &[(&str, &str)], body: Vec<u8>) -> (StatusCode, HeaderMap, Vec<u8>) {
@@ -1330,7 +1332,8 @@ async fn a_captain_offers_a_wallet_to_a_friend_hosted_on_another_station() {
     let link2 = format!("{origin}{}", o2["path"].as_str().unwrap());
     let (s, back) = h.post("/api/v1/me/wallets", &alice, json!({ "url": link2, "confirm": true })).await;
     assert_eq!((s, back["created"].is_null(), back["wallet"]["hex"].as_str()), (StatusCode::OK, true, Some(zen_hex.as_str())), "{back}");
-    assert_eq!(h.get("/api/v1/me/wallets", &alice).await.1["wallets"].as_array().unwrap().len(), 1, "pas de doublon dans la liste");
+    // (On ne compte que les portefeuilles offerts : les comptes `here` viennent des guichets ouverts par d'autres tests du processus.)
+    assert_eq!(h.get("/api/v1/me/wallets", &alice).await.1["wallets"].as_array().unwrap().iter().filter(|w| w["here"] != true).count(), 1, "pas de doublon dans la liste");
 
     // Une autre clé qui se réclame de l'adresse d'Alice, ou de celle d'un compte de M : refusé.
     let o3 = m.post("/api/v1/station/wallet-offers", &bob, json!({ "plane": "zenbons" })).await.1;
@@ -2544,6 +2547,15 @@ async fn a_captain_takes_the_helm_of_an_added_plane_and_issues_its_billets_from_
     let _ = std::fs::remove_dir_all(&zdir);
 }
 
+/// Publieur qui range l'événement dans la base, comme le fait le relai local d'un plan.
+struct DbStore(Arc<Db>);
+
+impl astro_bro::publisher::Publisher for DbStore {
+    async fn publish(&self, event: astro_nostr_proto::Event) -> Result<(), String> {
+        self.0.writer().transaction(move |tx| astro_db::events::insert_event(tx, &event).map(|_| ())).await.map_err(|e| e.to_string())
+    }
+}
+
 /// Une UPlanet voisine (Âstro, caisse) vue depuis ORIGIN : le même Capitaine en ouvre la caisse (comptes, solde, qui paie
 /// un hébergement d'ici, bilan) ; un autre Capitaine, ou un membre, n'y voit rien. Le membre retrouve son compte de là-bas
 /// dans *Mes Ẑen*, marqué « paie votre hébergement ».
@@ -2558,7 +2570,8 @@ async fn the_captain_opens_the_till_of_a_neighbour_uplanet_and_the_member_sees_h
         zdb.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, ?2, ?3, 1)", vec![V::Text(h.clone()), V::Text(role.into()), V::Text(email.into())]).await.unwrap();
     }
     let zreg = Arc::new(astroportd::register::Registrar::new(zdb.clone(), zdir.join("nostr"), "cd".repeat(32), Arc::new(|hex| derive_dav_token(SECRET, hex)), astroportd::register::Limits::default()));
-    astroportd::hosting_payer::open_guichet("zendesk", Arc::new(astroportd::hosting_payer::Guichet::new(zreg, zdb.clone())));
+    let zg = Arc::new(astroportd::hosting_payer::Guichet::new(zreg, zdb.clone()));
+    astroportd::hosting_payer::open_guichet("zendesk", zg.clone());
     // Une autre UPlanet tenue par quelqu'un d'autre.
     let odir = zdir.join("autre");
     std::fs::create_dir_all(&odir).unwrap();
@@ -2572,14 +2585,202 @@ async fn the_captain_opens_the_till_of_a_neighbour_uplanet_and_the_member_sees_h
     b.db.writer().execute("INSERT INTO kv(scope, key, value, updated_at) VALUES ('hosting_payer', ?1, ?2, 1)", vec![V::Text(hex(&ALICE)), V::Text(format!("zendesk:{zalice}"))]).await.unwrap();
     let (alice, bob) = (basic("alice@example.org", &ALICE), basic("bob@example.org", &BOB));
 
+    // Bureau pas encore attaché : la caisse le dit, les réglages ne passent pas.
+    let (s, r) = b.get("/api/v1/station/uplanet/zendesk", &bob).await;
+    assert_eq!((s, r["configurable"].as_bool()), (StatusCode::OK, Some(false)), "{r}");
+    assert_eq!(b.get("/api/v1/station/uplanet/zendesk/coop", &bob).await.0, StatusCode::NOT_IMPLEMENTED);
+    // Le bureau de « zendesk », comme le câble sa propre interface : sa configuration dans SA base, sa charte signée par SA clé.
+    let signed: Arc<std::sync::Mutex<Vec<(String, String)>>> = Arc::default();
+    let (zget, zset, zsigned) = (zdb.clone(), zdb.clone(), signed.clone());
+    let zname = "cd".repeat(32);
+    let (n1, n2) = (zname.clone(), zname.clone());
+    zg.attach_desk(astroportd::hosting_payer::Desk {
+        coop_get: Arc::new(move || {
+            let (db, name) = (zget.clone(), n1.clone());
+            Box::pin(async move {
+                let (_, hex) = astroportd::coop_config::coop_keys(&name)?;
+                Ok(astroportd::coop_config::view(astroportd::coop_config::load(&db, &hex).await.as_ref(), &name, &hex, &astroportd::coop_config::local_keys(&db).await))
+            })
+        }),
+        coop_set: Arc::new(move |patch| {
+            let (db, name) = (zset.clone(), n2.clone());
+            Box::pin(async move { astroportd::coop_config::save(&db, &Arc::new(DbStore(db.clone())), &name, &patch).await })
+        }),
+        charter: Arc::new(move |captain, sha| {
+            zsigned.lock().unwrap().push((captain, sha.clone()));
+            Box::pin(async move { Ok(json!({ "version": "1.0", "sha256": sha })) })
+        }),
+    });
+    // La liste des plans de la station rejoint « zendesk » à son guichet : rôle, comptes, ce qu'il reste à faire.
+    assert_eq!(b.post("/api/v1/station/planes", &bob, json!({ "name": "zendesk" })).await.0, StatusCode::OK);
+    let (_, pl) = b.get("/api/v1/station/planes", &bob).await;
+    let row = pl["planes"].as_array().unwrap().iter().find(|p| p["name"] == "zendesk").unwrap().clone();
+    assert_eq!((row["role"].as_str(), row["mine"].as_bool(), row["accounts"].as_i64(), row["configurable"].as_bool()), (Some("till"), Some(true), Some(2), Some(true)), "{row}");
+    assert_eq!(row["todo"], json!(["charter", "oc"]), "charte à signer, OpenCollective à brancher : {row}");
+
     let (s, r) = b.get("/api/v1/station/uplanet/zendesk", &bob).await;
     assert_eq!(s, StatusCode::OK, "{r}");
     assert_eq!((r["plane"].as_str(), r["captain"].as_str(), r["economy"]["kind"].as_str()), (Some("zendesk"), Some("bob@example.org"), Some("none")), "{r}");
+    assert_eq!((r["configurable"].as_bool(), r["oc_ready"].as_bool(), r["charter"]["signed"].as_bool()), (Some(true), Some(false), Some(false)), "{r}");
     let accounts = r["accounts"].as_array().unwrap();
     assert_eq!(accounts.len(), 2, "{r}");
     assert_eq!((accounts[0]["email"].as_str(), accounts[0]["captain"].as_bool()), (Some("bob@example.org"), Some(true)), "le Capitaine d'abord : {r}");
     let a = accounts.iter().find(|a| a["email"] == "alice@example.org").unwrap();
     assert_eq!(a["pays_hosting"], true, "{r}");
+    // Sa charte (texte type tant que rien n'est publié) et ses liens OpenCollective (aucun ici).
+    assert!(r["charter"]["text"].as_str().is_some_and(|t| !t.is_empty()) && r["charter"]["custom"] == false, "{r}");
+    assert!(r["contribute"]["collective"].is_null(), "{r}");
+    // Régler sa coopérative depuis ORIGIN : la vue, puis la publication, rangée dans la base de « zendesk », pas ici.
+    let (s, c) = b.get("/api/v1/station/uplanet/zendesk/coop", &bob).await;
+    assert_eq!((s, c["look"]["origin"].as_bool()), (StatusCode::OK, Some(false)), "{c}");
+    assert!(c["sections"].as_array().is_some_and(|x| !x.is_empty()), "{c}");
+    let (s, c) = b.post("/api/v1/station/uplanet/zendesk/coop", &bob, json!({ "values": { "OCSLUG": "zen-desk", "OCAPIKEY": "sk_live_desk", "OC_URL_MEMBRE": "https://opencollective.com/zen-desk/contribute/m-1" } })).await;
+    assert_eq!(s, StatusCode::OK, "{c}");
+    assert!(!c.to_string().contains("sk_live_desk"), "le secret ne revient jamais : {c}");
+    let (_, r) = b.get("/api/v1/station/uplanet/zendesk", &bob).await;
+    assert_eq!((r["oc_ready"].as_bool(), r["contribute"]["collective"].as_str()), (Some(true), Some("https://opencollective.com/zen-desk")), "{r}");
+    let (_, pl) = b.get("/api/v1/station/planes", &bob).await;
+    assert_eq!(pl["planes"].as_array().unwrap().iter().find(|p| p["name"] == "zendesk").unwrap()["todo"], json!(["charter"]));
+    // Signer sa charte : avec la clé du Capitaine LÀ-BAS, sur l'empreinte affichée.
+    let sha = r["charter"]["sha256"].as_str().unwrap().to_owned();
+    let (s, out) = b.post("/api/v1/station/uplanet/zendesk/charter/accept", &bob, json!({ "sha256": sha })).await;
+    assert_eq!(s, StatusCode::OK, "{out}");
+    assert_eq!(signed.lock().unwrap().clone(), vec![(zbob.clone(), sha.clone())]);
+    assert_eq!(b.post("/api/v1/station/uplanet/zendesk/charter/accept", &bob, json!({ "sha256": "pas-une-empreinte" })).await.0, StatusCode::BAD_REQUEST);
+    // Son île Ğ1 : pas encore attachée = 501 ; attachée, chaque geste du Capitaine s'exécute chez elle, avec sa clé LÀ-BAS.
+    assert_eq!(b.get("/api/v1/station/uplanet/zendesk/island", &bob).await.0, StatusCode::NOT_IMPLEMENTED);
+    let isl_calls: Arc<std::sync::Mutex<Vec<(String, String, Value)>>> = Arc::default();
+    let isl_log = isl_calls.clone();
+    zg.attach_island(Arc::new(move |op, hex, body| {
+        isl_log.lock().unwrap().push((op.to_owned(), hex, body));
+        Box::pin(async move { Ok(json!({ "op": op, "open": op == "open" })) })
+    }));
+    let (s, st) = b.get("/api/v1/station/uplanet/zendesk/island", &bob).await;
+    assert_eq!((s, st["op"].as_str()), (StatusCode::OK, Some("status")), "{st}");
+    assert_eq!(b.post("/api/v1/station/uplanet/zendesk/island/open", &bob, json!({})).await.1["open"], true);
+    b.post("/api/v1/station/uplanet/zendesk/island/auto", &bob, json!({ "minutes": 30 })).await;
+    assert_eq!(b.post("/api/v1/station/uplanet/zendesk/island/pay", &bob, json!({})).await.0, StatusCode::NOT_FOUND, "pas de geste de membre par ce chemin");
+    assert_eq!(b.get("/api/v1/station/uplanet/zencarol/island", &bob).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        isl_calls.lock().unwrap().clone(),
+        vec![("status".into(), zbob.clone(), Value::Null), ("open".into(), zbob.clone(), Value::Null), ("auto".into(), zbob.clone(), json!({ "minutes": 30 }))]
+    );
+    // Les personnes de ses caisses : Alice a son uCloud ici ; Dan n'a qu'un portefeuille, son MULTIPASS est sur sa station.
+    let zdan = "d4".repeat(32);
+    zdb.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'multipass', 'dan@example.net', 1)", vec![V::Text(zdan.clone())]).await.unwrap();
+    let dan = astro_nostr_proto::pubkey_of(&[0x0D; 32]).unwrap();
+    let held = json!({ "holder": dan, "home": "https://station.dan.example", "name": "Dan", "at": 1 }).to_string();
+    b.db.writer().execute("INSERT INTO kv(scope, key, value, updated_at) VALUES ('wallet_holder', ?1, ?2, 1)", vec![V::Text(format!("zendesk:{zdan}")), V::Text(held)]).await.unwrap();
+    let (s, pp) = b.get("/api/v1/station/people", &bob).await;
+    assert_eq!(s, StatusCode::OK, "{pp}");
+    // Les guichets sont communs au binaire d'essai : d'autres essais y ouvrent leurs UPlanet ; celle de Carol n'y est jamais.
+    let names: Vec<&str> = pp["planes"].as_array().unwrap().iter().map(|p| p["plane"].as_str().unwrap()).collect();
+    assert!(names.contains(&"zendesk") && !names.contains(&"zencarol"), "pas la caisse de Carol : {names:?}");
+    let who = |e: &str| pp["people"].as_array().unwrap().iter().find(|p| p["email"] == e).cloned().unwrap();
+    let (a, d) = (who("alice@example.org"), who("dan@example.net"));
+    assert_eq!((a["here"].as_bool(), a["hex"].as_str()), (Some(true), Some(hex(&ALICE).as_str())), "{a}");
+    assert!(a["wallets"].as_array().unwrap().iter().any(|w| w["plane"] == "zendesk" && w["hex"] == zalice.as_str()), "{a}");
+    assert_eq!((d["here"].as_bool(), d["home"].as_str(), d["name"].as_str(), d["hex"].as_str()), (Some(false), Some("https://station.dan.example"), Some("Dan"), Some(dan.as_str())), "{d}");
+    assert!(who("bob@example.org")["wallets"].as_array().unwrap().iter().any(|w| w["plane"] == "zendesk" && w["captain"] == true));
+    assert_ne!(b.get("/api/v1/station/people", &alice).await.0, StatusCode::OK, "Capitaine seulement");
+    // Le salon de « zendesk » : Bob (Capitaine), Alice (uCloud ici) et Dan (portefeuille seul), sur leurs clés d'ORIGIN. Chaque
+    // message est rangé une fois, ici ; Dan y vient par sa station, qui signe pour lui.
+    let (s, rooms) = b.get("/api/v1/me/rooms", &bob).await;
+    assert_eq!(s, StatusCode::OK, "{rooms}");
+    assert!(rooms["rooms"].as_array().unwrap().iter().any(|r| r["plane"] == "zendesk" && r["origin"] == ""), "{rooms}");
+    assert!(!rooms["rooms"].as_array().unwrap().iter().any(|r| r["plane"] == "zencarol"), "pas de portefeuille chez Carol : {rooms}");
+    let woken = |who: &str| b.bus.recent(200).iter().filter(|a| a.source == "room:msg" && a.audience.admits(who, false) && !a.audience.admits("00", true)).count();
+    let (s, m) = b.post("/api/v1/me/rooms/send", &bob, json!({ "plane": "zendesk", "text": "  Bienvenue à tous  " })).await;
+    assert_eq!((s, m["text"].as_str()), (StatusCode::OK, Some("Bienvenue à tous")), "{m}");
+    // Alice, hébergée ici, est prévenue tout de suite ; pas l'auteur. Un non lu pour elle, aucun pour Bob.
+    assert_eq!((woken(&hex(&ALICE)), woken(&hex(&BOB))), (1, 0));
+    let unread = |r: &Value| r["rooms"].as_array().unwrap().iter().find(|x| x["plane"] == "zendesk" && x["origin"] == "").unwrap()["unread"].as_i64().unwrap();
+    assert_eq!(unread(&b.get("/api/v1/me/rooms", &alice).await.1), 1);
+    assert_eq!(unread(&b.get("/api/v1/me/rooms", &bob).await.1), 0, "ses propres messages ne comptent pas");
+    let (s, r) = b.get("/api/v1/me/rooms/messages?plane=zendesk", &alice).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!((r["messages"][0]["author"].as_str(), r["messages"][0]["text"].as_str()), (Some(hex(&BOB).as_str()), Some("Bienvenue à tous")), "{r}");
+    assert_eq!(unread(&b.get("/api/v1/me/rooms", &alice).await.1), 0, "lu en ouvrant le salon");
+    let names: Vec<&str> = r["members"].as_array().unwrap().iter().map(|m| m["hex"].as_str().unwrap()).collect();
+    assert!(names.contains(&dan.as_str()) && names.contains(&hex(&ALICE).as_str()) && names[0] == hex(&BOB), "le Capitaine d'abord : {r}");
+    // Dan écrit depuis sa station : un kind 9 signé de sa clé, balise h ; un inconnu ou une autre balise sont refusés.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let note = |secret: &[u8; 32], h: &str, text: &str| serde_json::to_vec(&astro_nostr_proto::UnsignedEvent { created_at: now, kind: 9, tags: vec![vec!["h".into(), h.into()]], content: text.into() }.sign(secret).unwrap()).unwrap();
+    let (s, _, raw) = call(&b.app, Method::POST, "/api/v1/room/zendesk", None, &[("content-type", "application/json")], note(&[0x0D; 32], "zendesk", "Bonjour de chez moi")).await;
+    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&raw));
+    assert_eq!(call(&b.app, Method::POST, "/api/v1/room/zendesk", None, &[("content-type", "application/json")], note(&[0x0E; 32], "zendesk", "intrus")).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&b.app, Method::POST, "/api/v1/room/zendesk", None, &[("content-type", "application/json")], note(&[0x0D; 32], "zencarol", "ailleurs")).await.0, StatusCode::BAD_REQUEST);
+    // Et lit par une signature NIP-98 de sa clé : sans elle, rien.
+    let url = "http://station.test/api/v1/room/zendesk?after=0";
+    let auth = astro_crypto::nip98::authorization_header(&[0x0D; 32], "GET", url, None, now).unwrap();
+    let (s, _, raw) = call(&b.app, Method::GET, "/api/v1/room/zendesk?after=0", Some(&auth), &[], Vec::new()).await;
+    let seen: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+    assert_eq!((s, seen["messages"].as_array().map(Vec::len)), (StatusCode::OK, Some(2)), "{seen}");
+    assert_eq!(call(&b.app, Method::GET, "/api/v1/room/zendesk", None, &[], Vec::new()).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(unread(&b.get("/api/v1/me/rooms", &alice).await.1), 1, "le message de Dan");
+    // Alice met Dan en sourdine : ses messages disparaissent pour elle seule (et ne comptent plus), puis reviennent.
+    let (s, mu) = b.post("/api/v1/me/rooms/mute", &alice, json!({ "plane": "zendesk", "author": dan, "on": true })).await;
+    assert_eq!((s, mu["muted"].clone()), (StatusCode::OK, json!([dan])), "{mu}");
+    let (_, r) = b.get("/api/v1/me/rooms/messages?plane=zendesk", &alice).await;
+    assert_eq!((r["messages"].as_array().unwrap().len(), r["hidden"].as_u64()), (1, Some(1)), "{r}");
+    assert!(r["members"].as_array().unwrap().iter().any(|m| m["hex"] == dan.as_str() && m["muted"] == true), "{r}");
+    assert_eq!(unread(&b.get("/api/v1/me/rooms", &alice).await.1), 0);
+    let (_, r) = b.get("/api/v1/me/rooms/messages?plane=zendesk", &bob).await;
+    assert_eq!(r["messages"].as_array().unwrap().len(), 2, "la sourdine d'Alice ne touche pas Bob : {r}");
+    let last = r["last"].as_i64().unwrap();
+    let (_, r) = b.get(&format!("/api/v1/me/rooms/messages?plane=zendesk&after={last}"), &bob).await;
+    assert!(r["messages"].as_array().unwrap().is_empty(), "rien de neuf après le repère : {r}");
+    b.post("/api/v1/me/rooms/mute", &alice, json!({ "plane": "zendesk", "author": dan, "on": false })).await;
+    assert_eq!(b.get("/api/v1/me/rooms/messages?plane=zendesk", &alice).await.1["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(b.post("/api/v1/me/rooms/mute", &alice, json!({ "plane": "zendesk", "author": hex(&ALICE), "on": true })).await.0, StatusCode::BAD_REQUEST, "pas soi-même");
+    assert_eq!(b.get("/api/v1/me/rooms/messages?plane=zencarol", &bob).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(b.post("/api/v1/me/rooms/send", &bob, json!({ "plane": "zendesk", "text": "   " })).await.0, StatusCode::BAD_REQUEST);
+    // Un salon lointain : seulement celui d'un portefeuille du membre, jamais une adresse quelconque.
+    assert_eq!(b.get("/api/v1/me/rooms/messages?plane=zendesk&origin=http://127.0.0.1:9", &alice).await.0, StatusCode::FORBIDDEN);
+    // Vu d'un autre Astroport : la station d'Alice tient « zendesk » de la station servie ici (sa liste chiffrée de
+    // portefeuilles le dit) ; elle lit et écrit pour elle, en signant avec sa clé.
+    let far = serve_local(b.app.clone()).await;
+    let list = json!([{ "origin": far, "host": far.trim_start_matches("http://"), "plane": "zendesk", "name": "Desk", "symbol": "Ẑ" }]).to_string();
+    let content = astro_crypto::nip44::encrypt_to_self(&ALICE, &hex(&ALICE), &list).unwrap();
+    let ev = astro_nostr_proto::UnsignedEvent { created_at: now, kind: 30078, tags: vec![vec!["d".into(), astroportd::wallet_offer::D_TAG.into()]], content }.sign(&ALICE).unwrap();
+    b.db.writer().transaction(move |tx| astro_db::events::insert_event(tx, &ev).map(|_| ())).await.unwrap();
+    // Sa station relève le salon lointain : les 2 messages des autres sont non lus, et elle est prévenue une fois.
+    let before = woken(&hex(&ALICE));
+    b.rooms.watch_once().await;
+    let far_unread = |r: &Value| r["rooms"].as_array().unwrap().iter().find(|x| x["origin"] == far.as_str() && x["plane"] == "zendesk").unwrap()["unread"].as_i64().unwrap();
+    let (_, rooms) = b.get("/api/v1/me/rooms", &alice).await;
+    assert_eq!((far_unread(&rooms), woken(&hex(&ALICE)) - before), (2, 1), "Bob et Dan, pas les siens : {rooms}");
+    b.rooms.watch_once().await;
+    assert_eq!(woken(&hex(&ALICE)) - before, 1, "rien de neuf : pas de second réveil");
+    let q = format!("/api/v1/me/rooms/messages?plane=zendesk&origin={far}");
+    let (s, r) = b.get(&q, &alice).await;
+    assert_eq!((s, r["messages"].as_array().map(Vec::len), r["origin"].as_str()), (StatusCode::OK, Some(2), Some(far.as_str())), "{r}");
+    assert_eq!(far_unread(&b.get("/api/v1/me/rooms", &alice).await.1), 0, "lu");
+    let (s, m) = b.post("/api/v1/me/rooms/send", &alice, json!({ "plane": "zendesk", "origin": far, "text": "Je passe par ma station" })).await;
+    assert_eq!((s, m["author"].as_str()), (StatusCode::OK, Some(hex(&ALICE).as_str())), "{m}");
+    assert_eq!(b.get(&q, &alice).await.1["messages"].as_array().unwrap().len(), 3);
+    // La sourdine d'un salon lointain est rangée à part de celle du même salon vu d'ici.
+    b.post("/api/v1/me/rooms/mute", &alice, json!({ "plane": "zendesk", "origin": far, "author": hex(&BOB), "on": true })).await;
+    assert_eq!(b.get(&q, &alice).await.1["hidden"].as_u64(), Some(1));
+    assert_eq!(b.get("/api/v1/me/rooms/messages?plane=zendesk", &alice).await.1["hidden"].as_u64(), Some(0));
+    // Virer des Ẑ dans « zendesk » : la caisse de l'UPlanet paie, avec la clé du Capitaine LÀ-BAS ; pas de chaîne ici = 501.
+    assert_eq!(b.post("/api/v1/station/uplanet/zendesk/credit/recipients", &bob, json!({})).await.0, StatusCode::NOT_IMPLEMENTED);
+    let credit_calls: Arc<std::sync::Mutex<Vec<(String, Value)>>> = Arc::default();
+    let credit_log = credit_calls.clone();
+    zg.attach_credit(Arc::new(move |_ip, op, body| {
+        credit_log.lock().unwrap().push((op.to_owned(), body["_who"].clone()));
+        Box::pin(async move { Ok(json!({ "op": op })) })
+    }));
+    assert_eq!(b.post("/api/v1/station/uplanet/zendesk/credit/send", &bob, json!({ "to": zdan, "amount_zen": 5, "credit_id": "virement-dan-1", "confirm": true })).await.1["op"], "send");
+    assert_eq!(credit_calls.lock().unwrap()[0].1, json!({ "hex": zbob, "email": "bob@example.org", "captain": true }), "la clé du Capitaine dans « zendesk »");
+    assert_eq!(b.post("/api/v1/station/uplanet/zendesk/credit/member_send", &bob, json!({})).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(b.post("/api/v1/station/uplanet/zencarol/credit/preview", &bob, json!({})).await.0, StatusCode::FORBIDDEN);
+    assert_ne!(b.post("/api/v1/station/uplanet/zendesk/credit/preview", &alice, json!({})).await.0, StatusCode::OK);
+    // Rien de tout cela pour qui ne tient pas la barre là-bas.
+    assert_eq!(b.get("/api/v1/station/uplanet/zencarol/coop", &bob).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(b.post("/api/v1/station/uplanet/zencarol/coop", &bob, json!({ "values": { "OCSLUG": "x" } })).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(b.post("/api/v1/station/uplanet/zencarol/charter/accept", &bob, json!({ "sha256": sha })).await.0, StatusCode::FORBIDDEN);
+    assert_ne!(b.post("/api/v1/station/uplanet/zendesk/coop", &alice, json!({ "values": { "OCSLUG": "x" } })).await.0, StatusCode::OK);
     // Pas la barre là-bas, pas Capitaine, ou UPlanet inconnue : rien.
     assert_eq!(b.get("/api/v1/station/uplanet/zencarol", &bob).await.0, StatusCode::FORBIDDEN);
     assert_ne!(b.get("/api/v1/station/uplanet/zendesk", &alice).await.0, StatusCode::OK);

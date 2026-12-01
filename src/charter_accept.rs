@@ -116,6 +116,31 @@ impl CharterAccept {
     }
 }
 
+/// Le Capitaine `captain` (clé hexadécimale) a-t-il signé la charte **courante** de `uplanet_name`, d'après la base `db` ?
+/// Une lecture seule, sans clé ni publieur : de quoi dire « charte à signer » sur l'écran d'une UPlanet voisine.
+pub async fn signed_current(db: &Db, uplanet_name: &str, captain: &str) -> bool {
+    let Ok((_, coop_hex)) = coop_config::coop_keys(uplanet_name) else { return false };
+    let sha = coop_config::charter_of(coop_config::load(db, &coop_hex).await.as_ref()).sha256;
+    let c = captain.to_owned();
+    db.readers()
+        .read(move |conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT (SELECT value FROM nostr_tags WHERE event_id = e.seq AND name = 'x' LIMIT 1)
+                     FROM nostr_events e JOIN nostr_tags d ON d.event_id = e.seq AND d.name = 'd' AND d.value = ?3 JOIN nostr_tags u ON u.event_id = e.seq AND u.name = 'u' AND u.value = ?1
+                     WHERE e.kind = ?4 AND e.pubkey = ?2 ORDER BY e.created_at DESC LIMIT 1",
+                    rusqlite::params![coop_hex, c, D_TAG, kind::APP_PARAMS],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .optional()?
+                .flatten())
+        })
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|x| x == sha)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -159,6 +184,7 @@ mod tests {
         assert!(!charter.custom, "texte type tant que rien n'est publié");
         let before = svc.signatories(&me).await.unwrap();
         assert_eq!((before["list"][0]["current"].as_bool(), before["list"][0]["mine"].as_bool()), (Some(false), Some(true)));
+        assert!(!signed_current(&db, UP, &me).await);
 
         let out = svc.accept(&me, &charter.sha256).await.unwrap();
         assert_eq!(out["version"], "1.0");
@@ -167,6 +193,7 @@ mod tests {
         assert!(ev.content.is_empty() && ev.verify().is_ok(), "publique et bien signée");
         let after = svc.signatories(&me).await.unwrap();
         assert_eq!(after["list"][0]["current"], true);
+        assert!(signed_current(&db, UP, &me).await && !signed_current(&db, UP, &"ab".repeat(32)).await);
         assert!(!after.to_string().contains("cap@exemple.org"), "aucune adresse email");
 
         // Le Capitaine de la coopérative publie une nouvelle version : l'ancienne acceptation ne compte plus.
@@ -177,6 +204,7 @@ mod tests {
         coop_config::save(&db, &publisher, UP, &patch).await.unwrap();
         let v2 = svc.signatories(&me).await.unwrap();
         assert_eq!((v2["version"].as_str(), v2["list"][0]["current"].as_bool(), v2["list"][0]["version"].as_str()), (Some("2.0"), Some(false), Some("1.0")));
+        assert!(!signed_current(&db, UP, &me).await, "nouvelle version : à signer de nouveau");
         let err = svc.accept(&me, &charter.sha256).await.unwrap_err();
         assert!(err.contains("a changé"), "on ne signe pas ce qu'on n'a pas sous les yeux : {err}");
         let (_, c2) = svc.current().await.unwrap();

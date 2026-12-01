@@ -236,6 +236,21 @@ pub fn charter_of(stored: Option<&Stored>) -> Charter {
     Charter { name: get("UPLANET_NAME"), version: get("CHARTER_VERSION").unwrap_or_else(|| "1.0".into()), text, custom: custom.is_some(), sha256 }
 }
 
+/// Ce qu'une UPlanet montre d'elle-même : sa charte et ses liens OpenCollective pour alimenter les portefeuilles. Jamais de
+/// secret : seuls les `OC_URL_*` (contrôlés `https://` à l'écriture) et le collectif tiré de `OCSLUG`.
+pub fn public_face(stored: Option<&Stored>) -> Value {
+    let c = charter_of(stored);
+    let get = |k: &str| stored.and_then(|s| s.values.get(k)).map(|v| v.trim().to_owned()).filter(|v| v.starts_with("https://") && !v.contains(char::is_whitespace));
+    let slug = stored.and_then(|s| s.values.get("OCSLUG")).map(|v| v.trim()).filter(|v| !v.is_empty() && v.len() <= 64 && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+    serde_json::json!({
+        "charter": { "name": c.name, "version": c.version, "text": c.text, "custom": c.custom, "sha256": c.sha256 },
+        "contribute": {
+            "collective": slug.map(|s| format!("https://opencollective.com/{s}")),
+            "member": get("OC_URL_MEMBRE"), "cloud": get("OC_URL_CLOUD"), "satellite": get("OC_URL_SATELLITE"), "constellation": get("OC_URL_CONSTELLATION"),
+        },
+    })
+}
+
 /// La clé est-elle connue ?
 pub fn is_known(key: &str) -> bool {
     SECTIONS.iter().any(|s| s.keys.contains(&key))
@@ -565,6 +580,31 @@ mod tests {
     use super::*;
 
     const UP: &str = "UPlanetTestName";
+
+    #[test]
+    fn the_public_face_shows_the_charter_and_contribution_links_never_a_secret() {
+        let stored = Stored {
+            event_id: "e".into(),
+            created_at: 1,
+            values: [("OCSLUG", "zen-cafe"), ("OCAPIKEY", "sk_live_123"), ("OC_URL_MEMBRE", "https://opencollective.com/zen-cafe/contribute/membre-1"), ("OC_URL_CLOUD", "http://pas-https"), ("CHARTER_VERSION", "2.1"), ("CHARTER_TEXT", "# Café\n\nOn partage.")]
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect(),
+        };
+        let v = public_face(Some(&stored));
+        assert_eq!(v["contribute"]["collective"], "https://opencollective.com/zen-cafe");
+        assert_eq!(v["contribute"]["member"], "https://opencollective.com/zen-cafe/contribute/membre-1");
+        assert!(v["contribute"]["cloud"].is_null() && v["contribute"]["satellite"].is_null());
+        assert!(v["charter"]["custom"] == true && v["charter"]["version"] == "2.1" && v["charter"]["text"] == "# Café\n\nOn partage.");
+        assert!(!v.to_string().contains("sk_live"));
+        // Rien de publié : le texte type, aucun lien.
+        let none = public_face(None);
+        assert!(none["charter"]["custom"] == false && none["contribute"]["collective"].is_null());
+        // Un identifiant de collectif qui n'en est pas un ne fabrique pas d'adresse.
+        let mut odd = stored.clone();
+        odd.values.insert("OCSLUG".into(), "x/../y".into());
+        assert!(public_face(Some(&odd))["contribute"]["collective"].is_null());
+    }
 
     /// Publieur qui range l'événement dans la base, comme le fait le relai local.
     struct Store(Arc<Db>, Mutex<Vec<Event>>);

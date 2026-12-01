@@ -14,6 +14,7 @@ pub struct OnboardBackend<B: BlobStore> {
     pub(super) invites: Option<Arc<crate::invites::Invites<B>>>,
     /// Portefeuilles offerts par les UPlanet Ẑen de la station.
     pub(super) wallets: Option<Arc<crate::wallet_offer::WalletOffers>>,
+    pub(super) rooms: Option<Arc<crate::plane_room::Rooms>>,
     /// Liens d'accueil de la station (plusieurs arrivées par lien).
     pub(super) welcome: Option<Arc<crate::welcome::Welcome<B>>>,
     pub(super) registrar: Option<Arc<crate::register::Registrar>>,
@@ -62,6 +63,16 @@ impl<B: BlobStore> OnboardApi for OnboardBackend<B> {
     async fn wallet_offer_preview(&self, token: String) -> Result<Value, ApiError> {
         let w = self.wallets.as_ref().ok_or_else(|| ApiError::unavailable("portefeuilles offerts non disponibles sur cette station"))?;
         w.preview(&token).await.map_err(offer_error)
+    }
+    async fn room_host_read(&self, headers: &HeaderMap, method: &str, uri: &Uri, plane: String, after: i64) -> Result<Value, ApiError> {
+        let rooms = self.rooms.as_ref().ok_or_else(|| ApiError::not_found("pas de salon ici"))?;
+        let signer = self.nostr_caller(headers, method, uri, &[]).await?;
+        rooms.read(&signer, &plane, after).await.map_err(super::room_error)
+    }
+    async fn room_host_post(&self, plane: String, body: Vec<u8>) -> Result<Value, ApiError> {
+        let rooms = self.rooms.as_ref().ok_or_else(|| ApiError::not_found("pas de salon ici"))?;
+        let ev: astro_nostr_proto::Event = serde_json::from_slice(&body).map_err(|_| ApiError::bad_request("événement Nostr attendu"))?;
+        rooms.post(&plane, &ev).await.map_err(super::room_error)
     }
     async fn wallet_offer_accept(&self, headers: &HeaderMap, method: &str, uri: &Uri, token: String, body: Vec<u8>) -> Result<Value, ApiError> {
         let w = self.wallets.as_ref().ok_or_else(|| ApiError::unavailable("portefeuilles offerts non disponibles sur cette station"))?;

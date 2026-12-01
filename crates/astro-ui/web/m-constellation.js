@@ -46,8 +46,10 @@ function pafBlock(K, p, reload) {
       h('button', { type: 'button', class: 'ck-btn', onclick: () => { inp.value = zc(sg.paf_cents); } }, t('Reprendre l\'estimation'))));
 }
 
-export default async function constellation(box, K) {
+export default async function constellation(box, K, q) {
   const { h, t } = K;
+  // Économie › Caisse d'une autre UPlanet de la station (choisie au-dessus des sous-onglets) : sa caisse, ici.
+  if (q?.get('plane') || q?.get('p')) return (await K.mod('m-uplanet.js')).default(box, K, q);
   box.replaceChildren(h('h2', {}, t('Ma UPlanet')), h('p', { class: 'muted' }, t('Chargement…')));
   const link = h('link', { rel: 'stylesheet', href: '/ui/m-flow.css' }); document.head.append(link); K.cleanup(() => link.remove());
   let ov, led;

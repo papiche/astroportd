@@ -725,6 +725,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     let pull_keys = keys.clone();
     let invites_keys = keys.clone();
     let wallet_keys = keys.clone();
+    let room_keys = keys.clone();
     let inbox_keys = keys.clone();
     let backup_keys = keys.clone();
     let assist_keys = keys.clone();
@@ -1280,6 +1281,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         None => None,
     };
     let turn = stun_port.filter(|_| !a.no_turn).map(|p| (turn_secret, p));
+    let web_push = Arc::new(astroportd::web_push::WebPush::new(db.clone()));
     let chat = {
         let (local_pub, mesh, hosted_db) = (publish_fn(&event_publisher), mesh_outbox.clone(), db.clone());
         let publish_local: astroportd::chat::DeliverFn = {
@@ -1301,7 +1303,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         // Présence visio (sur option, amis mutuels) : même remise aux stations des amis que le chat.
         let presence = Arc::new(astroportd::presence::Presence::new(db.clone(), chat_keys.clone(), activity.clone(), deliver.clone(), publish_local.clone()));
         background.push(tokio::spawn(presence.clone().run(relay.subscribe(), stop_watch.clone())));
-        let chat = Arc::new(astroportd::chat::Chat::new(db.clone(), chat_keys, deliver, publish_local, activity.clone()).with_people(people.clone()).with_turn_opt(turn).with_push(Arc::new(astroportd::web_push::WebPush::new(db.clone()))));
+        // Un seul réveilleur (Web Push) pour la discussion et les salons : la pause entre deux réveils vaut pour les deux.
+        let chat = Arc::new(astroportd::chat::Chat::new(db.clone(), chat_keys, deliver, publish_local, activity.clone()).with_people(people.clone()).with_turn_opt(turn).with_push(web_push.clone()));
         background.push(tokio::spawn(chat.clone().run(Duration::from_secs(3), relay.subscribe(), stop_watch.clone())));
         println!("chat : conversations privées 1 à 1 (NIP-17), réception dès l'arrivée (contrôle toutes les 3 s) ; présence visio sur option");
         (chat, presence)
@@ -1356,6 +1359,12 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     }
     // Portefeuilles offerts par les UPlanet Ẑen de la station, et portefeuilles des membres ouverts sur d'autres stations.
     let wallet_offers = Arc::new(astroportd::wallet_offer::WalletOffers::new(db.clone(), station_planes(&a.db).1, wallet_keys, dav.config.public_base_url.clone()).with_publisher(publish_fn(&event_publisher)));
+    // Salons des UPlanet Ẑen : ceux que la station sert (hôte) et ceux des portefeuilles de ses membres (client).
+    // Seulement dans ORIGIN : c'est là que vivent les MULTIPASS et les portefeuilles offerts ; un salon n'a qu'un hôte.
+    let rooms = (uplanet_name == astroportd::init::ORIGIN_UPLANETNAME).then(|| Arc::new(astroportd::plane_room::Rooms::new(db.clone(), room_keys, wallet_offers.clone(), dav.config.public_base_url.clone()).with_alerts(activity.clone(), Some(web_push.clone()))));
+    if let Some(r) = &rooms {
+        background.push(tokio::spawn(r.clone().run(stop_watch.clone())));
+    }
     let mut ui = StationUi::new(services.clone(), dav.clone(), memory, ollama, true).with_setup(setup_code).with_conf_path(conf_path.clone()).with_blobs_dir(a.blobs.clone()).with_ice(stun_port, turn.map(|t| t.0), a.ice_servers.clone()).with_presence(presence).with_chat(chat).with_people(people.clone()).with_agents(agents).with_cosurf(cosurf).with_ai(member_ai).with_reading(reading.clone()).with_seer(index_local.clone()).with_pull(pull).with_organize(organize).with_registrar(registrar.clone()).with_stations(stations.clone()).with_invites(invites).with_wallet_offers(wallet_offers).with_beacon_nudge(beacon_nudge.clone()).with_welcome(welcome).with_contacts(links.clone()).with_account(account_svc).with_book(address_book)
         .with_admin(admin_fn.clone());
     ui = ui.with_feedback(Arc::new(astroportd::feedback::Feedback::new(db.clone(), uplanet_name.to_string(), activity.clone()))).with_oc(Arc::new(astroportd::oc_member::OcMember::new(db.clone(), uplanet_name.to_string())));
@@ -1367,10 +1376,18 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     }
     let island_deferred: Option<Arc<dyn astroportd::island::Deferred>> = island.clone().map(|i| i as Arc<dyn astroportd::island::Deferred>);
     if let Some(isl) = island {
-        ui = ui.with_island(Arc::new(move |op, hex, body| {
+        let f: astroportd::ui_backend::IslandFn = Arc::new(move |op, hex, body| {
             let isl = isl.clone();
             Box::pin(async move { isl.handle(op, &hex, &body).await })
-        }));
+        });
+        // Le guichet de ce plan la prête au plan voisin du même processus (ORIGIN pilote l'île d'une UPlanet Ẑen qu'il tient).
+        if let Some(g) = astroportd::hosting_payer::own(&db) {
+            g.attach_island(f.clone());
+        }
+        ui = ui.with_island(f);
+    }
+    if let Some(r) = rooms {
+        ui = ui.with_rooms(r);
     }
     if let Some(f) = billet_fn {
         ui = ui.with_billet(f);
@@ -1404,6 +1421,14 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         // Dons OpenCollective → Ẑen (l'`oc2uplanet.sh` du legacy) : la station liste, le Capitaine confirme.
         let oc = Arc::new(astroportd::oc_emission::OcEmission::new(db.clone(), uplanet_name.to_string(), svc.clone(), activity.clone()));
         background.push(tokio::spawn(oc.clone().run(stop_watch.clone())));
+        // Le guichet de ce plan prête ses versements du Capitaine (pas ceux des membres) au plan voisin du même processus.
+        if let Some(g) = astroportd::hosting_payer::own(&db) {
+            let svc = svc.clone();
+            g.attach_credit(Arc::new(move |_ip, op, body| {
+                let svc = svc.clone();
+                Box::pin(async move { svc.handle(op, &body).await })
+            }));
+        }
         ui = ui.with_zen_credit(Arc::new(move |_ip, op, body| {
             let (svc, oc) = (svc.clone(), oc.clone());
             Box::pin(async move {

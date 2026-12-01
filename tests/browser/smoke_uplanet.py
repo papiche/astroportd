@@ -1,7 +1,8 @@
 """Test de fumée navigateur : une seule interface, ORIGIN, pour toutes les UPlanet de la station.
 
-Le Capitaine choisit une autre UPlanet dans le sélecteur de l'en-tête : sa caisse s'ouvre ici (comptes et soldes, qui paie un
-hébergement d'ORIGIN, bilan de la semaine, Ğ1Billets dans sa devise), sans changer d'adresse ; revenir à ORIGIN rouvre le cockpit.
+Économie se règle UPlanet par UPlanet : le Capitaine en choisit une au-dessus des sous-onglets (Caisse, Coopérative, Île Ğ1),
+qui la gardent (`?plane=`). Sa caisse (comptes et soldes, qui paie un hébergement d'ORIGIN, bilan de la semaine, Ğ1Billets dans
+sa devise, charte à signer), sa coopérative et son île Ğ1 se pilotent ici, sans changer d'adresse ; ORIGIN garde le sous-onglet.
 Sans la barre de cette UPlanet, la caisse refuse et renvoie aux constellations. Le membre voit, dans Mes Ẑen, son compte de
 l'UPlanet voisine (sur cette station, « paie votre hébergement »), sans bouton pour le retirer. Ordinateur et 400 px.
 
@@ -31,39 +32,116 @@ with sync_playwright() as pw:
         ctx.add_init_script("localStorage.setItem('basic', btoa('alice@example.org:jeton'))")
         noscroll = lambda what: check(not page.evaluate('document.documentElement.scrollWidth > document.documentElement.clientWidth'), f'{tag} : pas de défilement horizontal ({what})')
 
-        # 1. Sans la barre de zen1 : pas de zen1 dans le sélecteur, et sa caisse refuse.
-        STATE.pop('zen1_captain', None)
-        page.goto(f'http://127.0.0.1:{port}/#/cockpit'); page.wait_for_selector('main')
+        # 1. Sans la barre de zen1 : pas de choix d'UPlanet dans Économie, et sa caisse refuse (l'ancienne adresse y mène).
+        STATE.pop('zen1_captain', None); STATE.pop('zen1_charter', None); STATE.pop('zen1_oc', None); ISLAND_ZEN1['open'] = False
+        page.goto(f'http://127.0.0.1:{port}/#/ile'); page.wait_for_selector('main h2')
         page.wait_for_timeout(400)
-        check(page.locator('#plane').count() == 0, f'{tag} : pas de sélecteur tant qu’on ne tient qu’une UPlanet')
+        check(page.locator('#plane').count() == 0, f'{tag} : pas de choix d’UPlanet tant qu’on n’en tient qu’une')
         page.goto(f'http://127.0.0.1:{port}/#/uplanet?p=zen1'); page.wait_for_selector('main .err')
-        check('ne tenez pas la barre' in page.inner_text('main .err') and page.locator('main a[href="#/planes"]').count() == 1, f'{tag} : caisse refusée, renvoi aux constellations')
+        check('#/constellation?p=zen1' in page.url and 'ne tenez pas la barre' in page.inner_text('main .err') and page.locator('main a[href="#/planes"]').count() == 1, f'{tag} : caisse refusée, renvoi aux UPlanet')
 
-        # 2. Avec la barre : le sélecteur propose « Â Monnaie libre » et ouvre sa caisse ici.
+        # 2. Avec la barre : Économie propose « ORIGIN » et « Â Monnaie libre » au-dessus de ses sous-onglets.
         STATE['zen1_captain'] = 'alice@example.org'
-        page.goto(f'http://127.0.0.1:{port}/?r={tag}#/cockpit'); page.wait_for_selector('#plane')
+        page.goto(f'http://127.0.0.1:{port}/?r={tag}#/cockpit'); page.wait_for_selector('main h2'); page.wait_for_timeout(300)
+        check(page.locator('#plane').count() == 0, f'{tag} : Santé vaut pour toute la station, sans choix d’UPlanet')
+        page.goto(f'http://127.0.0.1:{port}/#/ile'); page.wait_for_selector('.pick #plane')
         opts = page.locator('#plane option').all_inner_texts()
-        check(opts == ['ORIGIN', 'Â Monnaie libre'], f'{tag} : sélecteur ORIGIN + l’UPlanet tenue ({opts})')
-        page.select_option('#plane', 'zen1'); page.wait_for_selector('main .up-head')
+        check(opts == ['ORIGIN', 'Â Monnaie libre'], f'{tag} : choix ORIGIN + l’UPlanet tenue ({opts})')
+        page.select_option('#plane', 'zen1'); page.wait_for_selector('main h2:text-is("Île fermée"), main .big:text-is("Île fermée")'); page.wait_for_timeout(300)
+        check(page.url.endswith('#/ile?plane=zen1') and page.input_value('#plane') == 'zen1', f'{tag} : changer d’UPlanet garde le sous-onglet ({page.url})')
+        segs = page.locator('nav.segs a')
+        check(segs.all_inner_texts() == ['Caisse', 'Coopérative', 'Île Ğ1'] and all((segs.nth(i).get_attribute('href') or '').endswith('?plane=zen1') for i in range(3)), f'{tag} : les sous-onglets gardent l’UPlanet choisie ({segs.all_inner_texts()})')
+        # L'île de zen1, pilotée d'ici : ouverte chez elle, pas chez ORIGIN.
+        page.locator('main button', has_text='Ouvrir l').click(); page.locator('main button', has_text='Confirmer ?').click(); page.wait_for_timeout(500)
+        check(any(p_ == '/api/v1/station/uplanet/zen1/island/open' for p_, _ in STATE['posts']) and ISLAND_ZEN1['open'] and 'Île ouverte' in page.inner_text('main'), f'{tag} : île de zen1 ouverte depuis ORIGIN')
+        noscroll('île de zen1')
+        page.click('nav.segs a:text-is("Caisse")'); page.wait_for_selector('main .up-head')
         text = page.inner_text('main')
-        check('#/uplanet?p=zen1' in page.url, f'{tag} : la caisse s’ouvre ici, sans changer d’adresse')
+        check('#/constellation?plane=zen1' in page.url and page.input_value('#plane') == 'zen1', f'{tag} : la Caisse de zen1')
         check('Monnaie libre' in text and 'Vous en tenez la barre (alice@example.org)' in text, f'{tag} : nom de l’UPlanet et barre tenue')
         check('120.00 Â' in text and '25.50 Â' in text and '145.50 Â' in text and '1 solde(s) pas encore lu(s)' in text, f'{tag} : soldes, total, solde non lu')
         check('paie un hébergement d’ORIGIN' in text and '⚓ Capitaine' in text, f'{tag} : qui paie un hébergement, le Capitaine marqué')
         check('Trésorerie' in text and '33.4 %' in text and 'Dons de temps et de matériel : 42.00 Â' in text, f'{tag} : bilan 3×1/3 de la semaine')
         check(page.locator('main a', has_text='Mes Ğ1Billets en Âstro').get_attribute('href') == '#/billets?plane=zen1', f'{tag} : lien vers les billets de cette devise')
-        check(page.input_value('#plane') == 'zen1', f'{tag} : le sélecteur montre l’UPlanet ouverte')
+        check(page.locator('main a', has_text='Offrir un portefeuille à un ami').get_attribute('href') == '#/members?offer=zen1', f'{tag} : ouvrir un compte mène à l’offre de portefeuille de cette UPlanet')
+        give = page.locator('main .up-give a')
+        check(give.count() == 2 and give.first.get_attribute('href') == 'https://opencollective.com/astro/contribute/membre-1' and give.first.get_attribute('target') == '_blank', f'{tag} : liens OpenCollective publiés, adhésion d’abord')
+        ch = page.inner_text('main .up-charter')
+        check('Charte Âstro' in ch and 'partage' in ch and 'https://' not in ch and 'v2.0' in text and 'à signer' in text, f'{tag} : charte à signer, dépliée d’office, liens réduits à leur texte')
+        page.locator('main button', has_text='J’ai lu, je signe').click(); page.wait_for_selector('main .pill.ok:text-is("signée")')
+        check(any(p_ == '/api/v1/station/uplanet/zen1/charter/accept' and b_ == {'sha256': 'ab' * 32} for p_, b_ in STATE['posts']), f'{tag} : signée sur l’empreinte affichée')
         noscroll('caisse')
         page.screenshot(path=str(OUT / f'uplanet-{tag}.png'), full_page=True)
+        # Le salon de zen1 : tous ceux qui y ont un portefeuille ; un envoi à la fois (sablier) ; sourdine par personne.
+        check(page.locator('main a', has_text='Ouvrir le salon').get_attribute('href') == '#/salon?plane=zen1', f'{tag} : la Caisse mène au salon de zen1')
+        page.locator('main a', has_text='Ouvrir le salon').click(); page.wait_for_selector('.rm .ch-msg')
+        room = page.inner_text('main')
+        check('Monnaie libre' in room and 'Bonjour de chez moi' in room and 'Dan' in room and 'Salon tenu par cette station' in room, f'{tag} : le salon, ses messages et leurs auteurs')
+        sends = lambda path: sum(1 for p_, _ in STATE['posts'] if p_ == path)
+        n0 = sends('/api/v1/me/rooms/send')
+        page.fill('.rm textarea', f'Réunion samedi ({tag})'); page.click('.rm form button[type=submit]'); page.wait_for_timeout(250)
+        btn = page.locator('.rm form button[type=submit]')
+        check(btn.inner_text() == '⏳' and btn.is_disabled(), f'{tag} : sablier pendant l’envoi ({btn.inner_text()!r})')
+        page.keyboard.press('Enter'); page.wait_for_selector(f'.rm .ch-msg.mine:has-text("Réunion samedi ({tag})")'); page.wait_for_timeout(200)
+        check(sends('/api/v1/me/rooms/send') == n0 + 1 and btn.inner_text() == 'Envoyer', f'{tag} : un seul envoi, le bouton revient')
+        noscroll('salon')
+        page.screenshot(path=str(OUT / f'salon-{tag}.png'), full_page=True)
+        page.click('.rm-members summary'); page.locator('.rm-who li', has_text='Dan').locator('button').click(); page.wait_for_timeout(600)
+        check('Bonjour de chez moi' not in page.inner_text('.rm .ch-thread') and 'message(s) masqué(s)' in page.inner_text('main') and page.locator('.rm-who li', has_text='Dan').locator('button').get_attribute('aria-pressed') == 'true', f'{tag} : Dan en sourdine : son message disparaît pour moi')
+        check(page.locator('.rm-who li', has_text='Alice').locator('button').count() == 0, f'{tag} : pas de sourdine pour soi-même')
+        page.locator('.rm-who li', has_text='Dan').locator('button').click(); page.wait_for_timeout(600)
+        check('Bonjour de chez moi' in page.inner_text('.rm .ch-thread'), f'{tag} : Dan lu de nouveau')
+        # Dan écrit pendant qu'on est ailleurs : la pastille des salons le compte, dans la liste et dans l'en-tête.
+        ROOM['messages'].append(dict(n=ROOM['messages'][-1]['n'] + 1, id='%064x' % 99, author='d5' * 32, at=1790000900, text=f'Je viens samedi ({tag})'))
+        page.goto(f'http://127.0.0.1:{port}/#/chat'); page.wait_for_selector('.ab-list a[href="#/salon"] .ch-badge')
+        check(page.inner_text('.ab-list a[href="#/salon"] .ch-badge') == '1' and page.locator('#chat-in').count() == 1, f'{tag} : un non lu dans les salons, compté dans l’en-tête')
+        check('Salons des UPlanet' in page.inner_text('.ab-list a[href="#/salon"]'), f'{tag} : les salons en tête des conversations')
+        page.click('.ab-list a[href="#/salon"]'); page.wait_for_selector('.rm-list a')
+        check(page.locator('.rm-list a').get_attribute('href') == '#/salon?plane=zen1' and page.inner_text('.rm-list .ch-badge') == '1', f'{tag} : la liste des salons, avec ses non lus')
+        page.click('.rm-list a'); page.wait_for_selector(f'.rm .ch-msg:has-text("Je viens samedi ({tag})")'); page.wait_for_timeout(500)
+        check(page.locator('#chat-in').count() == 0, f'{tag} : lu en ouvrant le salon, plus de pastille')
+        page.goto(f'http://127.0.0.1:{port}/#/constellation?plane=zen1'); page.wait_for_selector('main .up-head')
+        page.click('nav.segs a:text-is("Coopérative")'); page.wait_for_selector('form fieldset'); page.wait_for_timeout(300)
+        coop_text = page.inner_text('main')
+        check('#/coop?plane=zen1' in page.url and page.input_value('#plane') == 'zen1' and 'Monnaie libre' in coop_text and page.locator('button:has-text("Tester la connexion OVH")').count() == 0, f'{tag} : la Coopérative de zen1, sans les essais propres à cette station')
+        page.fill('#cf-OCSLUG', 'monnaie-libre'); page.click('main form button:text-is("Publier")'); page.click('main form button:has-text("Confirmer la publication")'); page.wait_for_timeout(400)
+        check(any(p_ == '/api/v1/station/uplanet/zen1/coop' and b_['values'].get('OCSLUG') == 'monnaie-libre' for p_, b_ in STATE['posts']), f'{tag} : publiée chez la coopérative voisine')
 
-        # 3. Les billets s'ouvrent d'emblée dans la devise de cette UPlanet.
+        # 3. Les billets s'ouvrent d'emblée dans la devise de cette UPlanet ; l'offre de portefeuille aussi.
+        page.goto(f'http://127.0.0.1:{port}/#/constellation?plane=zen1'); page.wait_for_selector('main .up-head')
         page.locator('main a', has_text='Mes Ğ1Billets en Âstro').click(); page.wait_for_timeout(600)
         check(page.input_value('#bs-plane') == 'zen1', f'{tag} : Mes Ğ1Billets présélectionne zen1')
 
-        # 4. Revenir à ORIGIN rouvre le cockpit.
-        page.goto(f'http://127.0.0.1:{port}/#/uplanet?p=zen1'); page.wait_for_selector('main .up-head')
+        # 4. Revenir à ORIGIN garde le sous-onglet, sans `?plane=`.
+        page.goto(f'http://127.0.0.1:{port}/#/ile?plane=zen1'); page.wait_for_selector('.pick #plane')
         page.select_option('#plane', 'origin'); page.wait_for_timeout(500)
-        check(page.url.endswith('#/cockpit'), f'{tag} : ORIGIN rouvre le cockpit')
+        check(page.url.endswith('#/ile') and 'Île ouverte' in page.inner_text('main') and page.input_value('#plane') == 'origin', f'{tag} : ORIGIN, sur le même sous-onglet')
+
+        # 4 bis. Membres : chacun dit où il vit. Chloé (uCloud ici) a un portefeuille dans zen1 ; Dan n'a qu'un portefeuille, son
+        # MULTIPASS est sur une autre station. Chacun peut recevoir un message.
+        page.goto(f'http://127.0.0.1:{port}/#/members'); page.wait_for_selector('table.mb-list'); page.wait_for_selector('.mb-others'); page.wait_for_timeout(300)
+        row = page.locator('table.mb-list tr', has_text='chloe@')
+        check(row.locator('.mb-where a.pill').get_attribute('href') == '#/constellation?plane=zen1' and 'Monnaie libre' in row.locator('.mb-where').inner_text(), f'{tag} : la ligne d’un hébergé montre son portefeuille dans zen1')
+        check(page.locator('table.mb-list a.mb-chat').count() == page.locator('table.mb-list tbody tr').count(), f'{tag} : « Écrire » sur chaque ligne')
+        o = page.locator('.mb-others')
+        check('Portefeuille seul' in o.inner_text() and 'Dan' in o.inner_text() and o.locator('a[href="https://station.dan.example"]').count() == 1 and o.locator('a[href="https://dan.example/blog"]').count() == 1, f'{tag} : Dan, portefeuille seul : sa station et son site')
+        check(o.locator('a.mb-chat').get_attribute('href') == '#/chat?peer=' + 'd5' * 32, f'{tag} : écrire à Dan, sur sa clé d’ORIGIN')
+        noscroll('Membres')
+        page.screenshot(path=str(OUT / f'members-people-{tag}.png'), full_page=True)
+        # Virer des Ẑ à Dan dans zen1 : la caisse de zen1 paie ; deux clics de confirmation, puis un sablier, un seul versement.
+        o.locator('button.mb-pay').click(); page.wait_for_selector('#credit[open] #cr-to')
+        check('Virer des Â dans Monnaie libre' in page.inner_text('#credit h2') and page.input_value('#cr-to') == 'd4' * 32, f'{tag} : le portefeuille de Dan dans zen1, déjà choisi')
+        page.fill('#cr-amount', '7'); page.click('#credit form button[type=submit]'); page.wait_for_selector('#credit .cr-sum')
+        check('caisse de l’UPlanet Monnaie libre' in page.inner_text('#credit'), f'{tag} : le récapitulatif dit d’où part le virement')
+        c0 = sends('/api/v1/station/uplanet/zen1/credit/send')
+        pay = page.locator('#credit button', has_text='Envoyer 7 Âstro')
+        pay.click(); page.locator('#credit button', has_text='Confirmer ?').click(); page.wait_for_timeout(250)
+        hg = page.locator('#credit button[aria-busy=true]')
+        check(hg.count() == 1 and hg.inner_text() == '⏳' and hg.is_disabled(), f'{tag} : sablier après le second clic')
+        hg.click(force=True); page.wait_for_selector('#credit .ok')
+        check(sends('/api/v1/station/uplanet/zen1/credit/send') == c0 + 1 and '7 Âstro envoyés à dan@example.net' in page.inner_text('#credit'), f'{tag} : un seul virement, vers Dan')
+        page.screenshot(path=str(OUT / f'credit-zen1-{tag}.png'), full_page=True)
+        page.locator('#credit button', has_text='Fermer').last.click()
 
         # 5. Mes Ẑen du membre : son compte dans l'UPlanet voisine, sur cette station, qui paie son hébergement.
         page.goto(f'http://127.0.0.1:{port}/#/money'); page.wait_for_selector('main .mz-wallets')

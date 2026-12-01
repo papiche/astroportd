@@ -43,12 +43,16 @@ export default async function chat(root, K, query) {
   const name = c => (c.station ? t('Votre station') : c.group ? c.gname || t('Groupe de {0} personnes', c.size) : c.label);
   // Groupe : le nom de l'auteur d'un message.
   const who = hex => s.group?.members.find(x => x.hex === hex)?.label || (hex || '').slice(0, 8);
+  let rooms = 0, roomsUnread = 0;
+  api('/api/v1/me/rooms').then(r => { rooms = r.rooms.length; roomsUnread = r.unread || 0; if (rooms) loadList(); }, () => {});
   async function loadList() {
     try { const r = await api('/api/v1/chat'); s.convs = r.conversations.sort((a, b) => b.station - a.station || b.pinned - a.pinned); } catch (e) { list.replaceChildren(h('li', { class: 'err', role: 'alert' }, e.message)); return; }
     // Les archives sont rangées à part (« 🗄️ Archives (n) » en bas de la liste).
     const k = q.value.trim().toLowerCase(), arch = s.convs.filter(c => c.archived);
     const shown = s.convs.filter(c => (k ? true : !!c.archived === s.arch) && (!k || (name(c) + ' ' + c.last).toLowerCase().includes(k)));
-    list.replaceChildren(...shown.map(c => {
+    // Les salons des UPlanet où le membre a un portefeuille : une entrée en tête (écran à part, c-room.js).
+    const top = rooms && !s.arch ? [h('li', { class: 'ch-pin' }, h('a', { class: 'ab-item', href: '#/salon' }, h('span', { class: 'ab-av' }, '🏛'), h('span', { class: 'ab-name' }, h('strong', {}, t('Salons des UPlanet')), h('small', { class: 'muted' }, t('{0} salon(s)', rooms))), roomsUnread ? h('span', { class: 'ch-meta' }, h('span', { class: 'ch-badge', 'aria-label': t('{0} non lu(s)', roomsUnread) }, String(roomsUnread))) : ''))] : [];
+    list.replaceChildren(...top, ...shown.map(c => {
       const li = h('li', { role: 'option', 'aria-selected': String(c.peer === s.peer), class: (c.peer === s.peer ? 'on' : '') + (c.station || c.pinned ? ' ch-pin' : ''),
         oncontextmenu: ev => { ev.preventDefault(); ev.stopPropagation(); convMenu(c, li); } },
         h('button', { type: 'button', class: 'ab-item', onclick: () => openConv(c.peer, name(c), c.station, false, null, c.group) },
@@ -63,8 +67,8 @@ export default async function chat(root, K, query) {
       return li;
     }), ...(k || (!arch.length && !s.arch) ? [] : [h('li', { class: 'ch-archrow' }, h('button', { type: 'button', class: 'ab-item', onclick: () => { s.arch = !s.arch; loadList(); } },
       s.arch ? '← ' + t('Conversations') : '🗄️ ' + t('Archives ({0})', arch.length)))]));
-    if (!shown.length && !arch.length) list.replaceChildren(h('li', { class: 'muted ab-empty' }, k ? t('Aucune conversation ne correspond.') : t('Aucune conversation. Touchez ✏️ pour écrire à un proche.')));
-    K.chatUnread?.(s.convs.filter(c => !c.muted).reduce((n, c) => n + c.unread, 0));
+    if (!shown.length && !arch.length) list.replaceChildren(...top, h('li', { class: 'muted ab-empty' }, k ? t('Aucune conversation ne correspond.') : t('Aucune conversation. Touchez ✏️ pour écrire à un proche.')));
+    K.chatUnread?.(s.convs.filter(c => !c.muted).reduce((n, c) => n + c.unread, 0) + roomsUnread);
   }
   const setPref = (peer, v) => api('/api/v1/chat/prefs', { method: 'POST', body: { peer, ...v } }).then(loadList, e => K.toast(e.message));
   async function archive(c, on) {
@@ -327,6 +331,7 @@ export default async function chat(root, K, query) {
   // Retour par un balayage depuis le bord gauche du fil (téléphone).
   gest.swipe(detail, { right: () => { if (s.peer && matchMedia('(max-width:52rem)').matches) close(); }, edge: 32, threshold: 80 });
   await Promise.all([loadList(), loadPres(), api('/api/v1/chat/settings').then(r => { s.receipts = r.receipts; }, () => {})]);
-  const want = new URLSearchParams(query || '').get('peer');
-  if (want) { const c = s.convs.find(x => x.peer === want); openConv(want, c ? name(c) : null, c?.station, false, null, c?.group); } else hint();
+  // `?peer=` ouvre une conversation ; `&group=1&name=` un groupe pas encore écrit (le groupe des co-inscrits d'une UPlanet).
+  const qs = new URLSearchParams(query || ''), want = qs.get('peer');
+  if (want) { const c = s.convs.find(x => x.peer === want); openConv(want, c ? name(c) : qs.get('name'), c?.station, false, null, c?.group ?? qs.has('group')); } else hint();
 }

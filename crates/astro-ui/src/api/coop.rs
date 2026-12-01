@@ -418,7 +418,7 @@ async fn billet_post<B: CoopApi>(st: Arc<UiState<B>>, op: &'static str, req: axu
     no_store(reply(st.backend.billet(ip, op, body).await))
 }
 
-fn no_store(mut r: Response) -> Response {
+pub(super) fn no_store(mut r: Response) -> Response {
     r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
     r
 }

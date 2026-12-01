@@ -38,7 +38,6 @@ export default {
 "Durée maximale d'un accès": "Duración máxima de un acceso",
 "Au plus": "Como máximo",
 "Déclarer": "Declarar",
-"Jeton copié": "Token copiado",
 "Copiez ce jeton dans la configuration de {0} : il ne sera plus jamais affiché.": "Copie este token en la configuración de {0}: no se volverá a mostrar.",
 "Brancher un agent": "Conectar un agente",
 "L'agent parle à votre station par le protocole MCP, avec son jeton :": "El agente habla con su estación por el protocolo MCP, con su token:",

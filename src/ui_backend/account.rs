@@ -856,7 +856,7 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
 /// Carte de profil d'une ligne de l'écran Membres, tirée du kind 0 : `name` (`display_name`, sinon `name`), `picture` et
 /// `banner` en chemin local `/ipfs/<cid>` quand l'image est une image publique servie par une station (sinon absente : la CSP
 /// de l'interface n'admet que les images de la station), `website` seulement en `http(s)://`.
-fn profile_card(content: Option<&str>) -> Value {
+pub(super) fn profile_card(content: Option<&str>) -> Value {
     let p: Value = content.and_then(|c| serde_json::from_str(c).ok()).unwrap_or(Value::Null);
     let text = |k: &str| p[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
     let local = |k: &str| p[k].as_str().and_then(crate::profile_image::cid_of).map(|cid| format!("/ipfs/{cid}"));

@@ -1,8 +1,8 @@
 'use strict';
 // Offrir un portefeuille d'une UPlanet Ẑen de la station à un ami (Membres › Offrir un portefeuille) : un lien et un QR à
 // usage unique (30 jours). L'ami l'accepte depuis SA station (scan dans Payer, bouton dans la discussion, ou page du lien) ;
-// le compte est ouvert ici avec l'adresse de son MULTIPASS. On peut aussi l'envoyer par message à quelqu'un de la constellation.
-export default async function offer(K, box) {
+// le compte est ouvert ici avec l'adresse de son MULTIPASS. `want` : l'UPlanet à proposer d'abord (venu de sa Caisse). On peut aussi l'envoyer par message à quelqu'un de la constellation.
+export default async function offer(K, box, want) {
   const { h, t, api, toast } = K;
   const qrImg = svg => h('img', { class: 'mo-qr', alt: t('QR du portefeuille offert'), width: 200, height: 200, src: 'data:image/svg+xml;base64,' + btoa(svg) });
   const name = p => `${p.look?.symbol || 'Ẑ'} ${p.look?.currency || 'Ẑen'} · ${p.look?.name || p.plane}`;
@@ -47,7 +47,7 @@ export default async function offer(K, box) {
 
   const form = () => {
     const ps = data.planes || [];
-    const sel = h('select', { id: 'mo-plane' }, ...ps.map(p => h('option', { value: p.plane, disabled: !p.here }, name(p))));
+    const sel = h('select', { id: 'mo-plane' }, ...ps.map(p => h('option', { value: p.plane, disabled: !p.here, selected: p.plane === want }, name(p))));
     const label = h('input', { id: 'mo-label', maxlength: 80, placeholder: t('Bienvenue chez nous !') });
     const go = h('button', { type: 'submit', class: 'primary' }, t('Créer l’offre'));
     return h('form', { class: 'mo-form', onsubmit: async ev => {
@@ -55,6 +55,13 @@ export default async function offer(K, box) {
       try { const o = await api('/api/v1/station/wallet-offers', { method: 'POST', body: { plane: sel.value, label: label.value.trim() } }); label.value = ''; await draw(); if (o.warning) toast(o.warning); }
       catch (e) { toast(e.message); } finally { go.disabled = false; }
     } }, h('label', { for: 'mo-plane' }, t('UPlanet'), sel), h('label', { for: 'mo-label' }, t('Un mot pour lui (facultatif)'), label), go);
+  };
+
+  // Virer des Ẑ au portefeuille ouvert : la caisse de SON UPlanet paie, entre portefeuilles de cette UPlanet.
+  const pay = x => {
+    const p = (data.planes || []).find(p => p.plane === x.plane);
+    if (!p?.here) return null;
+    return h('button', { type: 'button', class: 'ghost', onclick: async () => (await K.mod('m-credit.js')).default(K, { plane: x.plane, planeLabel: p.look?.name || x.plane, cur: p.look?.currency, sym: p.look?.symbol, to: x.hex }) }, '💸 ', t('Virer des Ẑ'));
   };
 
   const draw = async () => {
@@ -65,7 +72,7 @@ export default async function offer(K, box) {
       form(),
       ...(data.offers || []).map(card),
       ...(w.length ? [h('details', { class: 'mo-open' }, h('summary', {}, t('Portefeuilles ouverts ({0})', w.length)),
-        h('ul', { class: 'files' }, w.map(x => h('li', {}, h('strong', {}, x.name || (x.holder || '').slice(0, 8)), ' ', h('small', { class: 'muted' }, `${x.plane} · ${day(x.at)}`)))))] : []));
+        h('ul', { class: 'files' }, w.map(x => h('li', {}, h('strong', {}, x.name || (x.holder || '').slice(0, 8)), ' ', h('small', { class: 'muted' }, `${x.plane} · ${day(x.at)}`), ' ', pay(x)))))] : []));
   };
   const css = h('link', { rel: 'stylesheet', href: '/ui/m-members-offer.css' }); document.head.append(css); K.cleanup?.(() => css.remove());
   await draw();

@@ -91,6 +91,7 @@ pub mod profile_image;
 pub mod charter_accept;
 pub mod hosting_fee;
 pub mod hosting_payer;
+pub mod plane_room;
 pub mod wallet_offer;
 pub mod plane;
 pub mod plant_fiche;

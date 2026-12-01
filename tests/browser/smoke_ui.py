@@ -479,13 +479,14 @@ with sync_playwright() as pw:
     page.click('button:text-is("Annuler ce rangement")'); page.wait_for_timeout(400)
     check(any(p_ == '/api/v1/organize/undo' and b_ == {'run': 'r1'} for p_, b_ in STATE['posts']), "« Annuler ce rangement » demande l'annulation du bon passage")
     # Constellations : liste, redémarrage nécessaire, ajout d'une constellation neuve (la clé créée est montrée pour être copiée).
-    page.goto(f'http://127.0.0.1:{port}/#/planes'); page.wait_for_selector('input[aria-label="Nom de la constellation"]'); page.wait_for_timeout(500)
-    check(page.locator('table tbody tr').count() == 2 and 'zen1' in page.inner_text('main'), 'les constellations de la station sont listées')
-    # Le sélecteur d'UPlanet n'apparaît que pour les UPlanet dont on tient la barre (zen1 n'a pas encore de Capitaine ici) : smoke_uplanet.py.
-    check(page.locator('#plane').count() == 0, "sans la barre de zen1, pas de sélecteur d'UPlanet dans l'en-tête")
+    page.goto(f'http://127.0.0.1:{port}/#/planes'); page.wait_for_selector('input[aria-label="Nom de l’UPlanet à fonder"]', state='attached'); page.wait_for_timeout(500)
+    check(page.locator('main table').first.locator('tbody tr').count() == 2 and 'zen1' in page.inner_text('main'), 'les UPlanet de la station sont listées')
+    check('Basculer en' not in page.inner_text('main') and 'ORIGIN et ẐEN' not in page.inner_text('main'), 'plus de bascule ORIGIN → Â : ORIGIN range, Â facture')
+    # Le choix d'UPlanet (Économie) n'apparaît que pour les UPlanet dont on tient la barre (zen1 n'a pas encore de Capitaine ici) : smoke_uplanet.py.
+    check(page.locator('#plane').count() == 0, "sans la barre de zen1, pas de choix d'UPlanet")
     check('Redémarrez' in page.inner_text('main'), 'le redémarrage nécessaire est dit')
-    page.fill('input[aria-label="Nom de la constellation"]', 'zen2'); page.click('form button:has-text("Ajouter")'); page.wait_for_selector('textarea[readonly]'); page.wait_for_timeout(300)
-    check('/key/swarm/psk/1.0.0/' in page.input_value('textarea[readonly]') and 'zen2' in [b['name'] for p_, b in STATE['posts'] if p_ == '/api/v1/station/planes'], 'fonder une constellation montre la swarm.key créée, à copier')
+    page.click('details.pl-found > summary'); page.fill('input[aria-label="Nom de l’UPlanet à fonder"]', 'zen2'); page.click('details.pl-found button:has-text("Fonder")'); page.wait_for_selector('textarea[readonly]'); page.wait_for_timeout(300)
+    check('/key/swarm/psk/1.0.0/' in page.input_value('textarea[readonly]') and {'name': 'zen2'} in [b for p_, b in STATE['posts'] if p_ == '/api/v1/station/planes'], 'fonder une UPlanet montre la swarm.key créée, à copier')
     # Démarrage automatique : une unité qui lance encore « serve » est dite en désaccord ; sur « planes », la station peut redémarrer.
     page.goto(f'http://127.0.0.1:{port}/#/planes'); page.wait_for_selector('table'); page.wait_for_timeout(300)
     check('lance encore « serve »' in page.inner_text('main') and '/usr/bin/astroportd planes' in page.inner_text('main'), 'planes : le désaccord du démarrage automatique est dit, avec la commande à copier')

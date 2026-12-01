@@ -89,6 +89,10 @@ ASTRO = dict(name='Monnaie libre', currency='Âstro', symbol='Â', origin=False,
              logo='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
 ORIGIN_LOOK = dict(name='ORIGIN', currency='Zen', symbol='Ẑ', origin=True)
 STATE = dict(faces=make_faces(), posts=[], deleted=[], chat=[])
+# Salon de zen1 : Alice (moi, Capitaine) et Dan (portefeuille seul, MULTIPASS ailleurs).
+ROOM = dict(me='a1' * 32, muted=[], seen=0, members=[dict(hex='a1' * 32, name='Alice', home=None, captain=True), dict(hex='d5' * 32, name='Dan', home='https://station.dan.example', captain=False)],
+            messages=[dict(n=1, id='01' * 32, author='a1' * 32, at=1790000000, text='Bienvenue dans le salon'), dict(n=2, id='02' * 32, author='d5' * 32, at=1790000100, text='Bonjour de chez moi')])
+
 # Historique des virements du membre (`GET /api/v1/me/zen/history`, src/constellation.rs::member_history) : centimes entiers.
 _H = lambda i, d, c, **kw: {**dict(id=f'h{i}', at=1790000000 - i * 86400, dir=d, g1_cents=c, zen_cents=c * 10, other='g1Inconnu7Zs9q', name=None, coop=False, memo=None), **kw}
 ZEN_HISTORY = [dict(indexer=True, next='WyJuZXh0Il0=', items=[_H(0, 'in', 150, name='Léa', memo='Pain du marché'), _H(1, 'out', 30, name='Marc'), _H(2, 'in', 1000, coop=True, kind='credit'), _H(3, 'out', 5)]),
@@ -212,6 +216,9 @@ def island_state():
         dict(id='p2', sent=False, author='ef' * 32, dest='aa' * 32, amount='2.00', amount_zen='20.00', at=1790000600, state='accepted', reason=None, settled=None, node='ff' * 32, known_station=False)])
 ISLAND_STATION = dict(open=True, island='aaaaaaaaaaaaaaaa-1790000000', opened_at=1790000000, snapshot_at=1789990000, snapshot_members=12, down_since=1789996000, auto_after_secs=1800,
                       promises=dict(accepted=7, refused=1), settlements=dict(), neighbors=[dict(island='ffffffffffffffff-1790000100', node='ff' * 32, members=4, at=1790000100, known_station=True, promises=3)], at=1790001000)
+
+# Île Ğ1 de l'UPlanet voisine zen1, pilotée depuis ORIGIN (Économie, UPlanet choisie au-dessus des sous-onglets).
+ISLAND_ZEN1 = dict(open=False, island=None, opened_at=None, snapshot_at=1789990000, snapshot_members=3, down_since=None, auto_after_secs=None, promises=dict(accepted=0, refused=0), settlements=dict(), neighbors=[], at=1790001000)
 
 # « Se rencontrer » (m-pay.js) : je suis 'aa'*32 ; Léa et Marc sont déjà des proches ; Zoé est dans la constellation.
 MEET_NAMES = {'ab' * 32: 'Léa', 'cd' * 32: 'Marc', '12' * 32: 'Zoé', 'ef' * 32: 'efefefef', '34' * 32: 'Hugo'}
@@ -360,14 +367,45 @@ class H(BaseHTTPRequestHandler):
             zen = 'plane=zen1' in self.path
             return self.send(200, dict(billets=[], look=ASTRO if zen else ORIGIN_LOOK, **({} if zen else dict(planes=[dict(plane='zen1', look=ASTRO, captain=bool(STATE.get('zen1_captain')))]))))
         # Caisse d'une UPlanet voisine (m-uplanet.js) : seulement si le Capitaine en tient la barre (smoke_uplanet.py).
+        # Membres : où vit chaque personne des caisses tenues (uCloud ici, ou portefeuille seul et MULTIPASS sur un autre Astroport).
+        if p == '/api/v1/station/people':
+            if STATE.get('zen1_captain') != 'alice@example.org': return self.send(200, dict(planes=[], people=[]))
+            return self.send(200, dict(planes=[dict(plane='zen1', look=ASTRO)], people=[
+                dict(email='chloe@example.org', hex='c1' * 32, here=True, home=None, name=None, website=None, picture=None, wallets=[dict(plane='zen1', hex='c2' * 32, captain=False)]),
+                dict(email='dan@example.net', hex='d5' * 32, here=False, home='https://station.dan.example', name='Dan', website='https://dan.example/blog', picture=None, wallets=[dict(plane='zen1', hex='d4' * 32, captain=False)])]))
+        # Salons des UPlanet (c-room.js) : celui de zen1, tenu par cette station ; sourdine appliquée comme le serveur.
+        if p == '/api/v1/me/rooms':
+            unread = sum(1 for m in ROOM['messages'] if m['n'] > ROOM['seen'] and m['author'] != ROOM['me'] and m['author'] not in ROOM['muted'])
+            return self.send(200, dict(rooms=[dict(origin='', plane='zen1', name='Monnaie libre', symbol='Â', unread=unread)], unread=unread) if STATE.get('zen1_captain') else dict(rooms=[], unread=0))
+        if p == '/api/v1/me/rooms/messages':
+            from urllib.parse import parse_qs
+            after = int((parse_qs(self.path.split('?', 1)[1]).get('after') or ['0'])[0]); muted = ROOM['muted']
+            msgs = [m for m in ROOM['messages'] if m['n'] > after]
+            shown = [m for m in msgs if m['author'] not in muted]
+            ROOM['seen'] = max([ROOM['seen']] + [m['n'] for m in msgs])
+            return self.send(200, dict(plane='zen1', look=ASTRO, me=ROOM['me'], origin='', last=max([m['n'] for m in msgs] or [after]), hidden=len(msgs) - len(shown), messages=shown,
+                                       members=[dict(m, muted=m['hex'] in muted) for m in ROOM['members']]))
+        if p == '/api/v1/station/uplanet/zen1/island':
+            if STATE.get('zen1_captain') != 'alice@example.org': return self.send(403, dict(error='vous ne tenez pas la barre de « zen1 »'))
+            return self.send(200, ISLAND_ZEN1)
+        if p == '/api/v1/station/uplanet/zen1/coop':
+            if STATE.get('zen1_captain') != 'alice@example.org': return self.send(403, dict(error='vous ne tenez pas la barre de « zen1 »'))
+            return self.send(200, dict(COOP, look=ASTRO))
         if p == '/api/v1/station/uplanet/zen1':
             if STATE.get('zen1_captain') != 'alice@example.org': return self.send(403, dict(error='vous ne tenez pas la barre de « zen1 »'))
-            return self.send(200, dict(plane='zen1', look=ASTRO, captain='alice@example.org', billets=True,
+            return self.send(200, dict(plane='zen1', look=ASTRO, captain='alice@example.org', billets=True, configurable=True, oc_ready=bool(STATE.get('zen1_oc')),
+                charter=dict(name='Âstro', version='2.0', custom=True, signed=bool(STATE.get('zen1_charter')), sha256='ab' * 32, text='# Charte Âstro\n\nOn **partage** les factures.\n\nVoir [le site](https://exemple.org).'),
+                contribute=dict(collective='https://opencollective.com/astro', member='https://opencollective.com/astro/contribute/membre-1', cloud=None, satellite=None, constellation=None),
                 economy=dict(kind='split', week='2026-W48', shares=[dict(name='Trésorerie', cents=4000, pct=33.3), dict(name='R&D', cents=4000, pct=33.3), dict(name='Actifs', cents=4001, pct=33.4)], love=dict(total_cents=4200, weeks=3, recent=[])),
                 accounts=[dict(hex='aa' * 32, email='alice@example.org', captain=True, g1pub='g1Alice', zen_cents=12000, pays_hosting=False),
                           dict(hex='bb' * 32, email='bob.tres.long.identifiant@exemple-association.org', captain=False, g1pub='g1Bob', zen_cents=2550, pays_hosting=True),
                           dict(hex='cc' * 32, email='chloe@example.org', captain=False, g1pub=None, zen_cents=None, pays_hosting=False)]))
-        if p == '/api/v1/station/planes': return self.send(200, dict(configured=True, multi_process=True, front=True, planes=[dict(name='origin', origin=True, http='127.0.0.1:8090', db='/x/uplanet.db', db_exists=True, running=True, domain='station.exemple.org', served=True, here=True, captain='alice@example.org', look=ORIGIN_LOOK), dict(name='zen1', origin=False, http='127.0.0.1:8091', db='/x/zen1/uplanet.db', db_exists=False, running=False, domain=None, served=True, here=False, captain=STATE.get('zen1_captain'), look=ASTRO)], front_tls=False, https=None, restart_needed=True, pending=['zen1'], path='/x/planes.json', service=dict(unit=STATE.get('unit', 'serve'), path='/h/.config/systemd/user/astroportd.service', command='/usr/bin/astroportd planes', mismatch=STATE.get('unit', 'serve') == 'serve', restart=True)))
+        if p == '/api/v1/station/planes':
+            z1 = STATE.get('zen1_captain'); mine = z1 == 'alice@example.org'
+            z1_todo = ['captain'] if not z1 else ([] if not mine else [x for x in ('charter', 'oc') if not STATE.get('zen1_' + x)])
+            return self.send(200, dict(configured=True, multi_process=True, front=True, planes=[
+                dict(name='origin', origin=True, http='127.0.0.1:8090', db='/x/uplanet.db', db_exists=True, running=True, domain='station.exemple.org', served=True, here=True, captain='alice@example.org', mine=True, look=ORIGIN_LOOK, role='origin', accounts=3, todo=[], configurable=True),
+                dict(name='zen1', origin=False, http='127.0.0.1:8091', db='/x/zen1/uplanet.db', db_exists=False, running=False, domain=None, served=True, here=False, captain=z1, mine=mine, look=ASTRO, role='astro', accounts=3 if z1 else 0, todo=z1_todo, configurable=True)], front_tls=False, https=None, restart_needed=True, pending=['zen1'], path='/x/planes.json', service=dict(unit=STATE.get('unit', 'serve'), path='/h/.config/systemd/user/astroportd.service', command='/usr/bin/astroportd planes', mismatch=STATE.get('unit', 'serve') == 'serve', restart=True)))
         if p.startswith('/api/v1/book'):
             STATE.setdefault('gets', []).append(self.path)
             lea = dict(name='Léa Martin', given='Léa', family='Martin', org='Atelier', title='', phones=[dict(kind='mobile', value='+33 6 12 34 56 78')], emails=[dict(kind='home', value='lea@example.org')], addresses=[], birthday='', note='', urls=[], groups=['Famille'], about='', picture='', nip05='', lud16='')
@@ -622,6 +660,33 @@ class H(BaseHTTPRequestHandler):
             zen = body.get('plane') == 'zen1'
             return self.send(200, dict(plane='zen1' if zen else 'ORIGIN', look=ASTRO if zen else ORIGIN_LOOK, issuer_wallet='g1x', style={}, billets=[dict(g1pub='g1' + 'Z' * 42, p1='aa', p2='bb', qr_p1=svg, qr_p2=svg, qr_verify=svg, verify_url='https://station.exemple.org/scan?g1pub=g1Z' + ('&plane=zen1' if zen else ''), amount_zen=body.get('amount_zen', 10), expires_at=None, return_to_issuer=False) for _ in range(body.get('count', 1))]))
         if p == '/api/v1/billet/fund': return self.send(200, dict(ok=True, already=False))
+        if p == '/api/v1/me/rooms/send':
+            __import__('time').sleep(0.8)  # le sablier se voit
+            n = ROOM['messages'][-1]['n'] + 1
+            ROOM['messages'].append(dict(n=n, id='%064x' % n, author=ROOM['me'], at=1790000400 + n, text=body['text'].strip()))
+            return self.send(200, ROOM['messages'][-1])
+        if p == '/api/v1/me/rooms/mute':
+            ROOM['muted'] = [x for x in ROOM['muted'] if x != body['author']] + ([body['author']] if body.get('on') else [])
+            return self.send(200, dict(muted=ROOM['muted']))
+        # Virer des Ẑ dans zen1 (m-credit.js, plan voisin) : la caisse de zen1 paie, entre portefeuilles de zen1.
+        if p == '/api/v1/station/uplanet/zen1/credit/recipients':
+            return self.send(200, dict(recipients=[dict(hex='c2' * 32, email='chloe@example.org'), dict(hex='d4' * 32, email='dan@example.net')], max_zen=1000))
+        if p == '/api/v1/station/uplanet/zen1/credit/preview':
+            who = 'dan@example.net' if body['to'] == 'd4' * 32 else 'chloe@example.org'
+            return self.send(200, dict(email=who, address='g1Dan' + 'x' * 40, amount_zen_cents=body['amount_zen'] * 100, g1_cents=body['amount_zen'] * 10, payer_after_g1_cents=90000, payer_after_zen_cents=900000))
+        if p == '/api/v1/station/uplanet/zen1/credit/send':
+            __import__('time').sleep(0.8)
+            return self.send(200, dict(ok=True, amount_zen_cents=body['amount_zen'] * 100))
+        if p.startswith('/api/v1/station/uplanet/zen1/island/'):
+            op = p.rsplit('/', 1)[1]
+            if op in ('open', 'close'): ISLAND_ZEN1['open'] = op == 'open'
+            if op == 'auto': ISLAND_ZEN1['auto_after_secs'] = None if body.get('minutes') is None else body['minutes'] * 60
+            return self.send(200, dict(ok=True))
+        if p == '/api/v1/station/uplanet/zen1/charter/accept':
+            STATE['zen1_charter'] = True; return self.send(200, dict(version='2.0', sha256=body.get('sha256'), at=1))
+        if p == '/api/v1/station/uplanet/zen1/coop':
+            if body.get('values', {}).get('OCSLUG'): STATE['zen1_oc'] = True
+            return self.send(200, dict(COOP, look=ASTRO))
         if p == '/api/v1/station/planes/sponsor':
             return self.send(200, dict(token='astro-join:v1|https://station.exemple.org|' + 'd4' * 16 + '|' + 'K' * 43, plane=body['name'], hours=24, fingerprint='ab12cd34', bootstrap=['/dns4/station.exemple.org/tcp/4102/p2p/12D3KooWMaStation']))
         if p == '/api/v1/station/planes/service': STATE['unit'] = 'planes'; return self.send(200, dict(state='switched', unit='/h/u', command='x', backup='/h/u.bak-1', carried=[], carried_to=None, to_carry=[], unreadable=False))

@@ -68,6 +68,5 @@ export default {
 "Imprimée à la création du compte : rangez-la chez vous.": "Impresa al crear la cuenta: guárdala en casa.",
 "Bien": "Bien",
 "À renforcer": "A reforzar",
-"À faire": "Por hacer",
 "Rappel": "Recordatorio",
 };

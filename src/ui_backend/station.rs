@@ -2,6 +2,7 @@
 //!
 //! La structure ne porte que les champs que ce domaine utilise ; elle est assemblée par `StationUi::into_router`.
 
+use rusqlite::OptionalExtension;
 use super::*;
 
 /// État du domaine « station ».
@@ -31,6 +32,16 @@ pub struct StationBackend<B: BlobStore> {
 impl_auth!(StationBackend);
 
 impl<B: BlobStore> StationBackend<B> {
+    /// Guichet d'une UPlanet **voisine** (servie par ce processus, autre que celle qui répond) dont le demandeur tient la barre :
+    /// `(guichet, clé du Capitaine là-bas, son adresse)`. Seul le même Capitaine (même adresse) y voit ou règle quoi que ce soit.
+    async fn neighbour_helm(&self, who: &Principal, name: &str) -> Result<(std::sync::Arc<crate::hosting_payer::Guichet>, String, String), ApiError> {
+        let g = crate::hosting_payer::guichet(name).filter(|g| !g.serves(&self.services.db)).ok_or_else(|| ApiError::not_found(format!("UPlanet « {name} » inconnue ou pas servie par ce processus")))?;
+        let mine = who.email.as_deref().map(str::to_ascii_lowercase);
+        match g.captain().await {
+            Some((hex, email)) if mine.is_some() && Some(email.to_ascii_lowercase()) == mine => Ok((g, hex, email)),
+            _ => Err(ApiError::forbidden(format!("vous ne tenez pas la barre de « {name} »"))),
+        }
+    }
     /// Ollama répond-il ? Résultat gardé 60 s.
     async fn ollama_probe(&self) -> Option<Result<(), String>> {
         let client = self.ollama.as_ref()?;
@@ -122,7 +133,7 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
             "sovereignty": { "encrypted_files": files, "encrypted_bytes": bytes, "last_manifest_at": m_at, "last_manifest_event": m_event, "last_manifest_rev": m_rev },
         }))
     }
-    async fn planes(&self, _who: &Principal) -> Result<Value, ApiError> {
+    async fn planes(&self, who: &Principal) -> Result<Value, ApiError> {
         use crate::plane;
         let home = self.planes_home()?;
         let path = plane::default_path(home);
@@ -147,10 +158,34 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
         for p in &info {
             let mut v = serde_json::to_value(p).map_err(|e| ApiError::internal(e.to_string()))?;
             if let Some(g) = crate::hosting_payer::guichet(&p.name) {
-                v["captain"] = json!(g.captain_email().await);
-                v["look"] = g.look().await;
-                v["here"] = json!(g.serves(&self.services.db));
+                let captain = g.captain().await;
+                let here = g.serves(&self.services.db);
+                let look = g.look().await;
+                // Ce qu'il reste à faire, du point de vue de ce Capitaine : prendre la barre, signer la charte, brancher
+                // OpenCollective (pas sur ORIGIN : réseau public d'essai, sans collectif à lui).
+                let mine = captain.as_ref().is_some_and(|(_, e)| who.email.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(e)));
+                let mut todo = Vec::new();
+                if captain.is_none() {
+                    todo.push("captain");
+                } else if mine {
+                    if let Some((hex, _)) = &captain
+                        && !g.charter_signed(hex).await
+                    {
+                        todo.push("charter");
+                    }
+                    if !p.origin && !g.coop_state().await.1 {
+                        todo.push("oc");
+                    }
+                }
+                v["role"] = json!(if p.origin { "origin" } else if look["astro"] == true { "astro" } else { "till" });
+                v["captain"] = json!(captain.map(|c| c.1));
+                v["mine"] = json!(mine);
+                v["look"] = look;
+                v["here"] = json!(here);
                 v["served"] = json!(true);
+                v["accounts"] = json!(g.accounts().await);
+                v["todo"] = json!(todo);
+                v["configurable"] = json!(g.desk().is_some());
             }
             rows.push(v);
         }
@@ -185,13 +220,8 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
         Ok(json!({ "plane": name, "created": super::registered_json(&reg), "look": g.look().await }))
     }
     async fn uplanet_desk(&self, who: &Principal, name: String) -> Result<Value, ApiError> {
-        let g = crate::hosting_payer::guichet(&name).filter(|g| !g.serves(&self.services.db)).ok_or_else(|| ApiError::not_found(format!("UPlanet « {name} » inconnue ou pas servie par ce processus")))?;
-        // Seul le même Capitaine (même adresse là-bas) voit les comptes d'une autre UPlanet.
-        let mine = who.email.as_deref().map(str::to_ascii_lowercase);
-        let captain = g.captain().await.map(|c| c.1);
-        if captain.as_deref().map(str::to_ascii_lowercase) != mine || mine.is_none() {
-            return Err(ApiError::forbidden(format!("vous ne tenez pas la barre de « {name} »")));
-        }
+        let (g, captain_hex, captain) = self.neighbour_helm(who, &name).await?;
+        let captain = Some(captain);
         let rows: Vec<(String, Option<String>, String, Option<String>)> = g
             .db()
             .readers()
@@ -233,7 +263,117 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
             .map(|((hex, email, role, g1pub), zen)| json!({ "hex": hex, "email": email, "captain": role == "captain", "g1pub": g1pub, "zen_cents": zen, "pays_hosting": payers.contains(&hex) }))
             .collect();
         let economy = super::coop::economy_of(g.db()).await.ok();
-        Ok(json!({ "plane": name, "look": g.look().await, "captain": captain, "accounts": accounts, "economy": economy, "billets": g.billets().is_some() }))
+        let (mut face, oc_ready) = g.coop_state().await;
+        face["charter"]["signed"] = json!(g.charter_signed(&captain_hex).await);
+        Ok(json!({
+            "plane": name, "look": g.look().await, "captain": captain, "accounts": accounts, "economy": economy, "billets": g.billets().is_some(),
+            "charter": face["charter"], "contribute": face["contribute"], "oc_ready": oc_ready, "configurable": g.desk().is_some(),
+        }))
+    }
+    async fn uplanet_coop(&self, who: &Principal, name: String) -> Result<Value, ApiError> {
+        let (g, _, _) = self.neighbour_helm(who, &name).await?;
+        let desk = g.desk().ok_or_else(|| ApiError::unavailable(format!("la coopérative de « {name} » ne se règle pas d'ici")))?;
+        let mut v = (desk.coop_get)().await.map_err(ApiError::internal)?;
+        v["look"] = g.look().await;
+        Ok(v)
+    }
+    async fn uplanet_coop_set(&self, who: &Principal, name: String, patch: std::collections::BTreeMap<String, Option<String>>) -> Result<Value, ApiError> {
+        let (g, _, email) = self.neighbour_helm(who, &name).await?;
+        let desk = g.desk().ok_or_else(|| ApiError::unavailable(format!("la coopérative de « {name} » ne se règle pas d'ici")))?;
+        let keys: Vec<String> = patch.keys().cloned().collect();
+        let view = (desk.coop_set)(patch).await.map_err(ApiError::bad_request)?;
+        self.services.activity.publish_to(astro_core::Audience::Captain, "system", "ui:coop", format!("configuration coopérative de « {name} » modifiée par {email} : {}", keys.join(", ")), None);
+        Ok(view)
+    }
+    async fn uplanet_charter_accept(&self, who: &Principal, name: String, sha256: String) -> Result<Value, ApiError> {
+        let (g, captain_hex, email) = self.neighbour_helm(who, &name).await?;
+        let desk = g.desk().ok_or_else(|| ApiError::unavailable(format!("la charte de « {name} » ne se signe pas d'ici")))?;
+        let out = (desk.charter)(captain_hex, sha256).await.map_err(ApiError::bad_request)?;
+        self.services.activity.publish_to(astro_core::Audience::Captain, "system", "ui:charter", format!("charte {} de « {name} » acceptée par {email}", out["version"].as_str().unwrap_or("?")), None);
+        Ok(out)
+    }
+    async fn people(&self, who: &Principal) -> Result<Value, ApiError> {
+        // Les comptes des caisses dont le Capitaine tient la barre, regroupés par adresse : une personne, ses portefeuilles.
+        let mut planes = Vec::new();
+        let mut wallets: std::collections::BTreeMap<String, Vec<Value>> = std::collections::BTreeMap::new();
+        for (name, _) in crate::hosting_payer::others(&self.services.db) {
+            let Ok((g, _, _)) = self.neighbour_helm(who, &name).await else { continue };
+            let rows: Vec<(String, Option<String>, String)> = g
+                .db()
+                .readers()
+                .read(|c| {
+                    let mut st = c.prepare("SELECT hex, email, role FROM identities WHERE hosted = 1 AND role IN ('multipass', 'captain') ORDER BY lower(email) LIMIT 500")?;
+                    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<_>, _>>()?;
+                    Ok(rows)
+                })
+                .await
+                .map_err(db_err)?;
+            for (hex, email, role) in rows {
+                if let Some(e) = email {
+                    wallets.entry(e.to_ascii_lowercase()).or_default().push(json!({ "plane": name, "hex": hex, "captain": role == "captain" }));
+                }
+            }
+            planes.push(json!({ "plane": name, "look": g.look().await }));
+        }
+        // Qui a accepté un portefeuille offert depuis SA station : sa clé là-bas, l'adresse de sa station, son nom (`wallet_offer`).
+        let holders: std::collections::HashMap<String, Value> = self
+            .services
+            .db
+            .readers()
+            .read(|c| {
+                let mut st = c.prepare("SELECT key, value FROM kv WHERE scope = 'wallet_holder'")?;
+                let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+                Ok(rows.into_iter().filter_map(|(k, v)| serde_json::from_str(&v).ok().map(|v| (k, v))).collect())
+            })
+            .await
+            .map_err(db_err)?;
+        let mut people = Vec::with_capacity(wallets.len());
+        for (email, ws) in wallets {
+            let held = ws.iter().find_map(|w| holders.get(&format!("{}:{}", w["plane"].as_str().unwrap_or_default(), w["hex"].as_str().unwrap_or_default())));
+            // Sa clé dans ORIGIN : son MULTIPASS hébergé ici, sinon la clé qui a accepté l'offre.
+            let e = email.clone();
+            let local: Option<(String, bool)> = self
+                .services
+                .db
+                .readers()
+                .read(move |c| Ok(c.query_row("SELECT hex, hosted FROM identities WHERE lower(email) = ?1 AND role IN ('multipass', 'captain') ORDER BY hosted DESC LIMIT 1", [&e], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? == 1))).optional()?))
+                .await
+                .map_err(db_err)?;
+            let here = local.as_ref().is_some_and(|l| l.1);
+            let hex = local.map(|l| l.0).or_else(|| held.and_then(|h| h["holder"].as_str().map(str::to_owned)));
+            let kind0: Option<String> = match hex.clone() {
+                Some(h) => self.services.db.readers().read(move |c| Ok(c.query_row("SELECT content FROM nostr_events WHERE kind = 0 AND pubkey = ?1 ORDER BY created_at DESC LIMIT 1", [h], |r| r.get(0)).optional()?)).await.map_err(db_err)?,
+                None => None,
+            };
+            let profile = super::account::profile_card(kind0.as_deref());
+            let home = held.and_then(|h| h["home"].as_str()).filter(|u| u.starts_with("https://") || u.starts_with("http://"));
+            people.push(json!({
+                "email": email, "hex": hex, "here": here, "home": if here { None } else { home },
+                "name": profile["name"].as_str().map(str::to_owned).or_else(|| held.and_then(|h| h["name"].as_str()).filter(|n| !n.is_empty()).map(str::to_owned)),
+                "website": profile["website"], "picture": profile["picture"], "wallets": ws,
+            }));
+        }
+        Ok(json!({ "planes": planes, "people": people }))
+    }
+    async fn uplanet_island(&self, who: &Principal, name: String, op: &'static str, body: Value) -> Result<Value, ApiError> {
+        let (g, captain_hex, email) = self.neighbour_helm(who, &name).await?;
+        let f = g.island().ok_or_else(|| ApiError::unavailable(format!("l'île Ğ1 de « {name} » ne tourne pas (chaîne Ğ1 ou clé du NODE absente)")))?;
+        let out = f(op, captain_hex, body).await.map_err(super::coop::island_error)?;
+        if op != "status" {
+            self.services.activity.publish_to(astro_core::Audience::Captain, "system", "ui:island", format!("île Ğ1 de « {name} » : {op} par {email}"), None);
+        }
+        Ok(out)
+    }
+    async fn uplanet_credit(&self, who: &Principal, name: String, op: &'static str, body: Value) -> Result<Value, ApiError> {
+        let (g, captain_hex, email) = self.neighbour_helm(who, &name).await?;
+        let f = g.credit().ok_or_else(|| ApiError::unavailable(format!("versement de Ẑ non disponible dans « {name} » (chaîne Ğ1 absente)")))?;
+        // La caisse du plan reconnaît son Capitaine par sa clé **de ce plan** : jamais celle d'ORIGIN.
+        let me = Principal { hex: captain_hex, email: Some(email.clone()), captain: true };
+        let out = f(None, op, super::who_body(&me, body)).await.map_err(super::billet_api_error)?;
+        if op == "send" {
+            self.services.activity.publish_to(astro_core::Audience::Captain, "quota", "ui:credit", format!("Ẑ versés dans « {name} » par {email}"), None);
+        }
+        Ok(out)
     }
     async fn candidate(&self, _who: &Principal) -> Result<Value, ApiError> {
         let c = crate::beacon::candidate(&self.services.db).await;

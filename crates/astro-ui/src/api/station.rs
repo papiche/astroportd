@@ -66,6 +66,32 @@ pub trait StationApi: Auth {
     fn uplanet_desk(&self, _who: &Principal, _name: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("UPlanet voisines non disponibles sur cette station")) }
     }
+    /// Configuration coopérative d'une UPlanet voisine dont le Capitaine tient aussi la barre (même vue que `GET /station/coop`).
+    fn uplanet_coop(&self, _who: &Principal, _name: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("UPlanet voisines non disponibles sur cette station")) }
+    }
+    /// Publie une modification de la configuration coopérative d'une UPlanet voisine (même Capitaine).
+    fn uplanet_coop_set(&self, _who: &Principal, _name: String, _patch: std::collections::BTreeMap<String, Option<String>>) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("UPlanet voisines non disponibles sur cette station")) }
+    }
+    /// Signe, avec la clé du Capitaine dans cette UPlanet voisine, la version courante de sa charte (empreinte `sha256`).
+    fn uplanet_charter_accept(&self, _who: &Principal, _name: String, _sha256: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("UPlanet voisines non disponibles sur cette station")) }
+    }
+    /// Les personnes des UPlanet Ẑen dont le Capitaine tient la barre : `{ planes, people: [{ email, hex, here, home, name, website,
+    /// picture, wallets: [{ plane, hex, captain }] }] }` (`here` : son uCloud est sur cette station ; `home` : sa station, ailleurs).
+    fn people(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Ok(serde_json::json!({ "planes": [], "people": [] })) }
+    }
+    /// Île Ğ1 d'une UPlanet voisine (même Capitaine) : `status`, `open`, `close` ou `auto` (`{ minutes }`), comme `/station/island`.
+    fn uplanet_island(&self, _who: &Principal, _name: String, _op: &'static str, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("UPlanet voisines non disponibles sur cette station")) }
+    }
+    /// Versement de Ẑ dans une UPlanet voisine (même Capitaine), entre portefeuilles de ce plan : `recipients`, `preview` ou
+    /// `send`, comme `/station/zen-credit/*`.
+    fn uplanet_credit(&self, _who: &Principal, _name: String, _op: &'static str, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("UPlanet voisines non disponibles sur cette station")) }
+    }
     /// Candidature de la station pour rejoindre une UPlanet Ẑen : `{ on, note }` (Capitaine).
     fn candidate(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("candidature non disponible sur cette station")) }
@@ -130,6 +156,12 @@ pub(super) fn routes<B: StationApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/station/planes/sponsor", post(plane_sponsor::<B>))
         .route("/api/v1/station/planes/captain", post(plane_captain::<B>))
         .route("/api/v1/station/uplanet/{name}", get(uplanet_desk::<B>))
+        .route("/api/v1/station/uplanet/{name}/coop", get(uplanet_coop::<B>).post(uplanet_coop_set::<B>))
+        .route("/api/v1/station/uplanet/{name}/charter/accept", post(uplanet_charter_accept::<B>))
+        .route("/api/v1/station/people", get(people::<B>))
+        .route("/api/v1/station/uplanet/{name}/island", get(uplanet_island::<B>))
+        .route("/api/v1/station/uplanet/{name}/island/{op}", post(uplanet_island_act::<B>))
+        .route("/api/v1/station/uplanet/{name}/credit/{op}", post(uplanet_credit::<B>))
         .route("/api/v1/station/candidate", get(candidate::<B>).post(candidate_set::<B>))
 }
 
@@ -166,6 +198,86 @@ async fn uplanet_desk<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(
         return reply(Err(ApiError::bad_request("nom d'UPlanet invalide")));
     }
     reply(st.backend.uplanet_desk(&p, name).await)
+}
+
+fn bad_uplanet(name: &str) -> Option<Response> {
+    (name.is_empty() || name.len() > 64).then(|| reply(Err(ApiError::bad_request("nom d'UPlanet invalide"))))
+}
+
+async fn uplanet_coop<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Path(name): Path<String>) -> Response {
+    if let Some(r) = bad_uplanet(&name) {
+        return r;
+    }
+    reply(st.backend.uplanet_coop(&p, name).await)
+}
+
+#[derive(Deserialize)]
+struct UplanetCoopBody {
+    values: std::collections::BTreeMap<String, Option<String>>,
+}
+
+async fn uplanet_coop_set<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Path(name): Path<String>, Json(body): Json<UplanetCoopBody>) -> Response {
+    if let Some(r) = bad_uplanet(&name) {
+        return r;
+    }
+    // Mêmes bornes que `POST /station/coop`.
+    if body.values.is_empty() || body.values.len() > 64 || body.values.keys().any(|k| k.len() > 64 || !k.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')) {
+        return reply(Err(ApiError::bad_request("1 à 64 clés en majuscules attendues")));
+    }
+    reply(st.backend.uplanet_coop_set(&p, name, body.values).await)
+}
+
+#[derive(Deserialize)]
+struct UplanetCharterBody {
+    sha256: String,
+}
+
+async fn uplanet_charter_accept<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Path(name): Path<String>, Json(body): Json<UplanetCharterBody>) -> Response {
+    if let Some(r) = bad_uplanet(&name) {
+        return r;
+    }
+    if body.sha256.len() != 64 || !body.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return reply(Err(ApiError::bad_request("empreinte SHA-256 attendue")));
+    }
+    reply(st.backend.uplanet_charter_accept(&p, name, body.sha256).await)
+}
+
+async fn people<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain) -> Response {
+    reply(st.backend.people(&p).await)
+}
+
+async fn uplanet_island<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Path(name): Path<String>) -> Response {
+    if let Some(r) = bad_uplanet(&name) {
+        return r;
+    }
+    reply(st.backend.uplanet_island(&p, name, "status", Value::Null).await)
+}
+
+async fn uplanet_credit<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Path((name, op)): Path<(String, String)>, Json(body): Json<Value>) -> Response {
+    if let Some(r) = bad_uplanet(&name) {
+        return r;
+    }
+    let op: &'static str = match op.as_str() {
+        "recipients" => "recipients",
+        "preview" => "preview",
+        "send" => "send",
+        _ => return reply(Err(ApiError::not_found("geste inconnu"))),
+    };
+    super::coop::no_store(reply(st.backend.uplanet_credit(&p, name, op, body).await))
+}
+
+async fn uplanet_island_act<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Path((name, op)): Path<(String, String)>, Json(body): Json<Value>) -> Response {
+    if let Some(r) = bad_uplanet(&name) {
+        return r;
+    }
+    // Les seuls gestes du Capitaine sur l'île (ceux de `/station/island/*`) ; jamais « me » ni « pay », qui sont ceux d'un membre.
+    let op: &'static str = match op.as_str() {
+        "open" => "open",
+        "close" => "close",
+        "auto" => "auto",
+        _ => return reply(Err(ApiError::not_found("geste inconnu"))),
+    };
+    reply(st.backend.uplanet_island(&p, name, op, if op == "auto" { body } else { Value::Null }).await)
 }
 
 async fn candidate<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain) -> Response {

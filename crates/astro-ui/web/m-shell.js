@@ -64,15 +64,39 @@ export default function shell(K, me) {
     return h('form', { class: 'find', role: 'search', onsubmit: ev => { ev.preventDefault(); const v = q.value.trim(); if (!v) return; qs.set('q', v); location.hash = '#/find?' + qs; } },
       q, h('button', { 'aria-label': t('Chercher'), title: t('Chercher') }, '🔍'));
   };
+  // UPlanet de la station dont le Capitaine tient la barre (ORIGIN d'abord), demandées une fois. Derrière un domaine par plan
+  // (`--front`), `K.plane` dit lequel sert cette adresse.
+  let planes = null;
+  const held = () => (planes ??= K.api('/api/v1/station/planes').then(r => {
+    const host = location.hostname, first = host.split('.')[0];
+    if (r.front) K.plane = host.includes('.') && r.planes.some(p => p.name === first) ? first : (r.planes.find(p => p.origin) || r.planes[0]).name;
+    const mine = (me.email || '').toLowerCase();
+    return r.planes.filter(p => p.here || (p.served && (p.captain || '').toLowerCase() === mine)).sort((a, b) => b.here - a.here);
+  }, () => []));
+  // Économie se règle UPlanet par UPlanet : le choix se fait au-dessus de ses sous-onglets (Caisse, Coopérative, Île Ğ1), qui
+  // gardent l'UPlanet choisie (`?plane=`) ; ORIGIN, l'UPlanet de cette adresse, n'en a pas besoin.
+  const planeOf = res => (res.space === 'station' && res.tab === 'eco' ? (q => q.get('plane') || q.get('p'))(new URLSearchParams(location.hash.split('?')[1] || '')) : null);
+  const picker = (res, row) => {
+    if (!me.captain || res.space !== 'station' || res.tab !== 'eco') return;
+    const cur = planeOf(res);
+    held().then(list => {
+      if (list.length < 2 || bar !== row) return;
+      const label = p => { const l = (p.here ? K.look() : p.look) || {}; return p.origin ? 'ORIGIN' : `${l.symbol || 'Ẑ'} ${l.name || p.name}`; };
+      const sel = h('select', { id: 'plane', onchange: () => { location.hash = '#' + res.route.path + (list.find(p => p.name === sel.value)?.here ? '' : '?plane=' + encodeURIComponent(sel.value)); } },
+        list.map(p => h('option', { value: p.name, selected: cur ? p.name === cur : p.here }, label(p))));
+      row.prepend(h('label', { class: 'pick' }, h('span', {}, t('UPlanet')), sel));
+    });
+  };
   // Barre sous l'en-tête : retour (écran enfant) ou sous-onglets (écrans frères), et la recherche dans Fichiers.
   const strip = res => {
-    const back = parentOf(res), segs = segments(res, me);
+    const back = parentOf(res), segs = segments(res, me), plane = planeOf(res), keep = plane ? '?plane=' + encodeURIComponent(plane) : '';
     bar?.remove(); bar = null;
     let nav = null;
     if (back) nav = h('nav', { class: 'segs back', 'aria-label': t('Retour') }, h('a', { href: '#' + back.path }, '← ' + t(back.title)), h('strong', {}, t(titleOf(res))));
-    else if (segs.length) nav = h('nav', { class: 'segs', 'aria-label': t('Rubrique') }, segs.map(s => h('a', { href: '#' + s.path, 'aria-current': s.path === res.route.path ? 'page' : null }, t(s.label))));
+    else if (segs.length) nav = h('nav', { class: 'segs', 'aria-label': t('Rubrique') }, segs.map(s => h('a', { href: '#' + s.path + keep, 'aria-current': s.path === res.route.path ? 'page' : null }, t(s.label))));
     const f = finder(res);
     if (nav || f) document.getElementById('main').before(bar = h('div', { class: 'strip' }, nav, f));
+    if (bar) picker(res, bar);
     // Sur téléphone, les sous-onglets défilent : l'actif est amené au centre, et un fondu dit de quel côté il en reste.
     const cur = nav?.querySelector('[aria-current]');
     if (cur && nav.scrollWidth > nav.clientWidth) {

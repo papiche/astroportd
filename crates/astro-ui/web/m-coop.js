@@ -18,11 +18,14 @@ const GROUPS = [
   ['legacy', 'Pour les stations Astroport.ONE', 'Lues seulement par les stations Astroport.ONE : laissez vide sinon.'],
 ];
 
-export default async function coop(box, K) {
-  const { h, t } = K;
+// `?plane=<nom>` : la coopérative d'une UPlanet voisine dont le Capitaine tient aussi la barre (depuis sa caisse ou Mes UPlanet).
+// Sa configuration se lit et se publie chez elle ; les essais propres à cette station (OVH, maillage, dons) ne la concernent pas.
+export default async function coop(box, K, q) {
+  const { h, t } = K, plane = q?.get?.('plane') || '';
+  const api = plane ? `/api/v1/station/uplanet/${encodeURIComponent(plane)}/coop` : '/api/v1/station/coop';
   box.replaceChildren(h('h2', {}, t('Configuration coopérative')), h('p', { class: 'muted' }, t('Chargement…')));
   try {
-    const v = await K.api('/api/v1/station/coop'), inputs = new Map();
+    const v = await K.api(api), inputs = new Map();
     const PCT = ['TREASURY_PERCENT', 'RND_PERCENT', 'ASSETS_PERCENT', 'CAPTAIN_BONUS_PERCENT'];
     const pct = () => PCT.reduce((n, k) => n + (parseFloat(inputs.get(k)?.value) || 0), 0);
     const warn = h('p', { class: 'degraded', role: 'status' });
@@ -97,7 +100,7 @@ export default async function coop(box, K) {
         return;
       }
       go.disabled = true;
-      try { await K.api('/api/v1/station/coop', { method: 'POST', body: { values } }); K.toast(t('Configuration publiée ({0} clé(s))', keys.length), 1); coop(box, K); } catch (e) { K.toast(e.message); go.disabled = false; disarm(); }
+      try { await K.api(api, { method: 'POST', body: { values } }); K.toast(t('Configuration publiée ({0} clé(s))', keys.length), 1); coop(box, K, q); } catch (e) { K.toast(e.message); go.disabled = false; disarm(); }
     } });
     const go = h('button', {}, t('Publier'));
     const filled = f => (f.secret ? f.set : !!String(f.value ?? '').trim());
@@ -121,6 +124,7 @@ export default async function coop(box, K) {
     const charter = s => { const c = s.fields.find(f => f.key === 'CHARTER_TEXT'); return state(c && filled(c) ? t('Charte de la coopérative publiée.') : t('Charte type proposée aux membres (aucun texte publié).')); };
     const mesh = () => {
       const p = state();
+      if (plane) return p;
       K.api('/api/v1/station/admin/mesh').then(m => {
         if (!m.active) return says(p, false, t('Maillage coupé sur cette station.'));
         const r = m.relays || [], booked = r.filter(x => x.reserved || x.self).length;
@@ -133,24 +137,27 @@ export default async function coop(box, K) {
     const oc = s => {
       const p = state(), set = s.fields.filter(f => f.key === 'OCSLUG' || f.key === 'OCAPIKEY').every(filled);
       if (!set) { says(p, null, t('Identifiant et clé d\'API requis pour lire les dons.')); return p; }
+      if (plane) { says(p, true, t('Identifiant et clé d\'API renseignés.')); return p; }
       says(p, null, t('Lecture des dons du mois…'));
       // `peek` : jamais de crédit.
       K.api('/api/v1/station/oc/peek').then(r => r.error ? says(p, false, r.error) : r.waiting ? says(p, null, t('Première lecture dans quelques minutes.')) : says(p, true, t('Collectif lu : {0} don(s) ce mois, {1} à créditer.', (r.donations || []).length, r.pending || 0)), e => says(p, false, e.message));
       return p;
     };
     // ORIGIN : sa clé coopérative se calcule par tous, sa monnaie et son style ne changent pas.
-    const lookState = () => state(K.look().origin ? h('span', { class: 'degraded' }, t('Sur ORIGIN, la monnaie reste « Ẑen » et le style Kraft : ces réglages ne valent que pour une UPlanet privée.')) : h('span', {}, t('Le style Kraft est réservé à ORIGIN : on voit tout de suite qu\'on est sur le réseau public d\'essai.')));
+    const lookState = () => state((plane ? v.look?.origin : K.look().origin) ? h('span', { class: 'degraded' }, t('Sur ORIGIN, la monnaie reste « Ẑen » et le style Kraft : ces réglages ne valent que pour une UPlanet privée.')) : h('span', {}, t('Le style Kraft est réservé à ORIGIN : on voit tout de suite qu\'on est sur le réseau public d\'essai.')));
     const STATE = { uplanet: charter, look: lookState, mesh, oc, shares: () => state(h('span', {}, t('Valeur proposée ; chaque station fixe la sienne :'), ' ', h('a', { href: '#/constellation' }, t('Économie')))) };
     const help = s => h('a', { href: DOC + s.id, target: '_blank', rel: 'noopener', title: t('Où trouver ces valeurs'), 'aria-label': t('Où trouver ces valeurs') }, '?');
     const groups = GROUPS.map(([lv, title, why, open]) => {
       const secs = v.sections.filter(s => (s.level || 'essential') === lv), fs = secs.flatMap(s => s.fields);
       if (!secs.length) return null;
       const count = h('small', { class: 'muted' }, ' · ' + t('{0}/{1} renseigné(s)', fs.filter(filled).length, fs.length));
-      const body = [why ? h('p', { class: 'muted' }, t(why)) : null, ...secs.map(s => h('fieldset', { class: 'coop-s' }, h('legend', {}, t(TITLE[s.id] || s.title), ' ', help(s)), STATE[s.id]?.(s), s.fields.map(field), s.id === 'ovh' ? tester() : null))];
+      const body = [why ? h('p', { class: 'muted' }, t(why)) : null, ...secs.map(s => h('fieldset', { class: 'coop-s' }, h('legend', {}, t(TITLE[s.id] || s.title), ' ', help(s)), STATE[s.id]?.(s), s.fields.map(field), s.id === 'ovh' && !plane ? tester() : null))];
       return lv === 'essential' ? h('section', {}, h('h3', {}, t(title), count), ...body) : h('details', { class: 'coop-' + lv, open: !!open }, h('summary', {}, h('strong', {}, t(title)), count), ...body);
     });
     form.append(...groups.filter(Boolean), warn, summary, h('p', {}, go));
-    box.replaceChildren(h('h2', {}, t('Configuration coopérative'), ' ', K.plane ? h('span', { class: 'pill ok', title: t('Constellation modifiée par cet écran') }, K.plane) : null, ' ', h('small', {}, v.exists ? t('modifiée le {0}', K.when(v.updated_at)) : t('pas encore publiée'))),
+    const which = plane ? (v.look?.name || plane) : K.plane;
+    box.replaceChildren(
+      h('h2', {}, t('Configuration coopérative'), ' ', which ? h('span', { class: 'pill ok', title: t('Constellation modifiée par cet écran') }, which) : null, ' ', h('small', {}, v.exists ? t('modifiée le {0}', K.when(v.updated_at)) : t('pas encore publiée'))),
       h('p', { class: 'muted' }, t('Un réglage pour toute la constellation. « ? » : où trouver les valeurs.'), ' ', h('small', {}, t('Identité : {0}… · kind 30800.', v.did.slice(0, 22)))), form,
       ...(v.unmanaged.length ? [h('p', { class: 'muted' }, t('Clés conservées telles quelles (hors de cet écran) : {0}.', v.unmanaged.join(', ')))] : []));
     check();

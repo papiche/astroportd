@@ -449,7 +449,7 @@ D'autres façons d'installer : un paquet `.deb` (`packaging/build-deb.sh`) ou Do
 ### 16. Rejoindre la constellation d'un Capitaine ami
 
 **À quoi ça sert.** Faire entrer votre station dans une constellation existante plutôt que d'en fonder une.
-**Pour qui.** Un Capitaine qui a reçu un **jeton de parrainage**. Son parrain le crée sur sa station : *Ma station › Réseau › Constellations*, bouton **Parrainer une station**, ou `astroportd parrainer`. Le jeton porte tout : la constellation, sa `swarm.key` (reçue chiffrée) et le premier contact P2P. Il est à usage unique et valable 24 h.
+**Pour qui.** Un Capitaine qui a reçu un **jeton de parrainage**. Son parrain le crée sur sa station : *Ma station › Réseau › UPlanet*, bouton **Parrainer une station**, ou `astroportd parrainer`. Le jeton porte tout : la constellation, sa `swarm.key` (reçue chiffrée) et le premier contact P2P. Il est à usage unique et valable 24 h.
 **Il faut.** Une station installée ([mode d'emploi 15](#m15)), ou une machine à installer.
 
 - **Station déjà en service.** Elle **reste ORIGIN** : ses membres gardent leurs fichiers, leurs amis et leurs partages. La constellation s'**ajoute à côté**, voir le [mode d'emploi 21](#m21).
@@ -557,7 +557,7 @@ D'autres façons d'installer : un paquet `.deb` (`packaging/build-deb.sh`) ou Do
    |---|---|---|
    | `media` | `media/setup.sh --station https://ma-station.exemple.org --email vous@exemple.org` (le jeton WebDAV du membre est demandé, jamais affiché) | `media-add` tout seul **pose les questions** (nature, fichier, titre, année, bande sonore, qui voit) ; ou, d'un coup : `media-add film.mkv --title "Le Voyage de Chihiro" --year 2001 --level circle` dépose le film dans `/Vidéos/Films` du membre, avec sa fiche ; `--level circle` le montre aux amis N¹, `private` (par défaut) au membre seul. Une adresse YouTube se dépose de la même façon (`--type video`, `--type music`, `--type mix` pour un mix de DJ). [Mode d'emploi complet de `media`](https://papiche.github.io/astroportd-plugins/media.html). |
    | `energy` | `install.sh --solar` si vous avez un régulateur Victron, puis `setup.sh victron` ; `loginctl enable-linger "$USER"` pour que la collecte continue sans session ouverte | La consommation et la production apparaissent dans le cockpit (*Ma station › Santé › État*) et dans la balise publique de la station. [Mode d'emploi complet de `energy`](https://papiche.github.io/astroportd-plugins/energy.html). |
-   | `dnslink` | Les identifiants OVH se saisissent dans l'interface (*Ma station › Économie › Régie*, [mode d'emploi complet de `dnslink`](https://papiche.github.io/astroportd-plugins/dnslink.html)), pas dans un fichier | Publie un nom DNSLink pour un site IPFS, une station ou un membre. |
+   | `dnslink` | Les identifiants OVH se saisissent dans l'interface (*Ma station › Économie › Coopérative*, [mode d'emploi complet de `dnslink`](https://papiche.github.io/astroportd-plugins/dnslink.html)), pas dans un fichier | Publie un nom DNSLink pour un site IPFS, une station ou un membre. |
 
 4. Vérifiez, et mettez à jour quand une nouvelle version sort :
 
@@ -589,26 +589,35 @@ Une même station peut tenir plusieurs monnaies. **ORIGIN**, le commun, garde le
 **Pour qui.** Le Capitaine.
 **Il faut.** Un jeton de parrainage reçu d'un Capitaine de cette UPlanet ([mode d'emploi 16](#m16)), ou rien du tout pour en **fonder** une.
 
-1. Ouvrez **Ma station › Réseau › Constellations**. Dans **Ajouter une constellation**, donnez un nom court (`zen1`), choisissez **Rejoindre une constellation existante (1)**, collez le jeton (2), puis touchez **Ajouter (3)**. Pour fonder votre propre UPlanet, gardez **Fonder une constellation neuve**.
+1. Ouvrez **Ma station › Réseau › UPlanet**. Dans **Rejoindre une UPlanet**, collez le jeton reçu (1), donnez un nom court (2) (`astro`), puis touchez **Rejoindre (3)**. Fonder sa propre UPlanet est rare : c'est le volet replié **Fonder une UPlanet**, plus bas.
 
-   ![Constellations : rejoindre avec le jeton reçu](img/pas/pas-uplanet-barre-1.webp)
+   ![Mes UPlanet : rejoindre avec le jeton reçu](img/pas/pas-uplanet-barre-1.webp)
 
-2. Redémarrez la station quand l'écran le propose : la nouvelle UPlanet apparaît dans la liste, avec son sigle et sa monnaie (« Â Âstro »). En moins d'une minute, sa colonne **Capitaine (1)** porte votre adresse : vous en êtes le Capitaine, **avec le même PASS**. Rien à faire.
+2. Redémarrez la station quand l'écran le propose. La nouvelle UPlanet apparaît dans la liste, avec son sigle, sa monnaie et son rôle (« Facture l'hébergement » pour Â, « Caisse » pour les autres). En moins d'une minute, sa ligne porte **⚓ vous en êtes Capitaine (1)**, **avec le même PASS**. La colonne **À faire (2)** dit ce qui reste, chaque point avec son lien : signer sa charte, brancher son OpenCollective.
 
-   ![La nouvelle UPlanet a pris votre adresse pour Capitaine](img/pas/pas-uplanet-barre-2.webp)
+   ![La nouvelle UPlanet : vous en êtes Capitaine, et ce qui reste à faire](img/pas/pas-uplanet-barre-2.webp)
 
-3. Un **sélecteur d'UPlanet (1)** apparaît en haut de l'écran. Choisissez-y la nouvelle UPlanet : **sa caisse (2)** s'ouvre ici, sans changer d'adresse ni vous reconnecter. Vous y voyez ses comptes et leur solde, qui paie un hébergement d'ORIGIN, le bilan de la semaine et ses Ğ1Billets. Choisissez **ORIGIN** pour revenir à votre cockpit.
+3. Touchez **Économie**. Au-dessus de ses sous-onglets, choisissez la nouvelle UPlanet dans **UPlanet (1)**. Ses **sous-onglets (2)**, **Caisse**, **Coopérative** et **Île Ğ1**, sont alors les siens. Vous restez sur la même adresse, sans vous reconnecter. **Sa caisse (3)** montre :
+   - ses comptes et leur solde ;
+   - qui paie un hébergement d'ORIGIN ;
+   - le bilan de la semaine ;
+   - ses Ğ1Billets ;
+   - sa charte à signer.
 
-   ![Le sélecteur d'UPlanet ouvre sa caisse](img/pas/pas-uplanet-barre-3.webp)
+   *Coopérative* règle son OpenCollective, *Île Ğ1* ouvre ou ferme son île pendant une coupure de Duniter. Choisissez **ORIGIN** pour revenir aux vôtres : vous restez sur le même sous-onglet.
 
-**Ce que vous devez voir.** Dans la colonne **Capitaine**, « vous » pour ORIGIN et votre adresse pour la nouvelle UPlanet ; le sélecteur d'UPlanet dans l'en-tête. Depuis ORIGIN, vous émettez ses Ğ1Billets ([24](#m24)) et offrez ses portefeuilles ([22](#m22)). Votre PASS est le même partout : le changer sur ORIGIN le change aussi là-bas.
+   ![Économie : l'UPlanet choisie au-dessus de Caisse, Coopérative et Île Ğ1](img/pas/pas-uplanet-barre-3.webp)
+
+**Ce que vous devez voir.** « ⚓ vous en êtes Capitaine » sous ORIGIN et sous la nouvelle UPlanet, « ✓ prête » dans **À faire** une fois la charte signée et OpenCollective branché, et le choix de l'UPlanet dans *Économie*. *Santé* rappelle aussi ce qui reste à faire pour chaque UPlanet. Depuis ORIGIN, vous émettez ses Ğ1Billets ([24](#m24)) et offrez ses portefeuilles ([22](#m22)). Votre PASS est le même partout : le changer sur ORIGIN le change aussi là-bas.
 **Si ça ne marche pas.**
 
 - *« Constellation inconnue ou pas encore servie ».* La station n'a pas encore redémarré avec la nouvelle UPlanet : redémarrez-la, puis recommencez.
-- *La colonne Capitaine propose « Prendre la barre ».* L'UPlanet est servie par un autre processus que celle d'ORIGIN (pas par « astroportd planes ») : touchez le bouton. Vous en devenez le Capitaine avec la même adresse, mais des codes propres, affichés **une seule fois** : notez-les.
-- *Pas de sélecteur d'UPlanet.* Il n'apparaît que si vous tenez la barre d'au moins deux UPlanet de la station.
+- *La colonne À faire propose « Prendre la barre ».* L'UPlanet est servie par un autre processus que celle d'ORIGIN (pas par « astroportd planes ») : touchez le bouton. Vous en devenez le Capitaine avec la même adresse, mais des codes propres, affichés **une seule fois** : notez-les.
+- *Pas de choix d'UPlanet dans Économie.* Il n'apparaît que si vous tenez la barre d'au moins deux UPlanet de la station.
+- *Île Ğ1 : « ne tourne pas ».* L'île de cette UPlanet a besoin de la chaîne Ğ1 et de la clé du NODE : voyez son démarrage dans le journal de la station.
 - *Confier la barre à quelqu'un d'autre.* Il passe par la page `/welcome` de cette UPlanet.
-- *Logo, site et nom.* Ils se règlent dans **Ma station › Économie › Configuration coopérative**, sur l'interface de l'UPlanet. Le sigle « Â » est réservé à la coopérative Âstro.
+- *Charte, OpenCollective, logo, site et nom.* Dans la caisse de l'UPlanet : **Réglages de la coopérative**. Ces réglages valent pour toutes les stations de la coopérative. Le sigle « Â » est réservé à la coopérative Âstro.
+- *Domaine public, ports, certificats.* Seulement pour une station d'accueil (marraine, gîte, hôtel) : volet replié **Station d'accueil**, sous la liste.
 
 <a id="m22"></a>
 

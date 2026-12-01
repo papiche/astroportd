@@ -418,30 +418,22 @@ impl TunnelPolicy {
         self.friends_full().await.into_iter().map(|(_, peer, label)| (peer, label)).collect()
     }
 
-    /// Clé Nostr, PeerID et nom des Capitaines amis réciproques des Capitaines hébergés ici.
+    /// Clé Nostr, PeerID et nom des Capitaines amis réciproques des Capitaines hébergés ici. Dans une UPlanet Ẑen servie par le
+    /// même processus qu'ORIGIN, s'y ajoutent ceux d'ORIGIN : une station garde le même PeerID dans tous les essaims, et les
+    /// amitiés de Capitaines se nouent dans ORIGIN. Seulement entre Capitaines : l'amitié d'un membre (N¹) ouvre ses copies
+    /// privées et sa sauvegarde, elle ne se reporte jamais d'office.
     pub async fn friends_full(&self) -> Vec<(String, String, String)> {
-        self.db
-            .readers()
-            .read(|c| {
-                let mut stmt = c.prepare(
-                    "SELECT DISTINCT i.hex, COALESCE(i.peer_id, substr(i.home_station, 1, instr(i.home_station, ':') - 1)), i.email, \
-                            (SELECT json_extract(e.content, '$.name') FROM nostr_events e WHERE e.pubkey = i.hex AND e.kind = 0 ORDER BY e.created_at DESC LIMIT 1) \
-                     FROM identities cap \
-                     JOIN social_graph g ON g.owner_hex = cap.hex AND g.level = 1 \
-                     JOIN identities i ON i.hex = g.pubkey AND i.role = 'captain' AND i.hosted = 0 \
-                     WHERE cap.hosted = 1 AND cap.role = 'captain' \
-                       AND COALESCE(i.peer_id, substr(i.home_station, 1, instr(i.home_station, ':') - 1), '') <> '' \
-                       AND EXISTS (SELECT 1 FROM nostr_events k JOIN nostr_tags t ON t.event_id = k.seq WHERE k.kind = 3 AND k.pubkey = i.hex AND t.name = 'p' AND t.value = cap.hex)",
-                )?;
-                let rows = stmt.query_map([], |r| {
-                    let (hex, peer, email, name): (String, String, Option<String>, Option<String>) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
-                    let label = name.filter(|n| !n.trim().is_empty()).or_else(|| email.map(|e| e.split('@').next().unwrap_or_default().to_owned())).filter(|l| !l.is_empty()).unwrap_or_else(|| hex.chars().take(8).collect());
-                    Ok((hex, peer, label))
-                })?;
-                Ok(rows.collect::<Result<Vec<_>, _>>()?)
-            })
-            .await
-            .unwrap_or_default()
+        let mut out = mutual_captains(&self.db).await;
+        if !self.origin {
+            if let Some(origin) = crate::hosting_payer::origin_db(&self.db) {
+                for f in mutual_captains(&origin).await {
+                    if out.iter().all(|o| o.1 != f.1) {
+                        out.push(f);
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Les pairs que la politique nomme pour `service` (liste valide, plus les amis en mode `friends`).
@@ -706,6 +698,31 @@ impl StreamGate for PolicyGate {
     }
 }
 
+/// Capitaines amis réciproques (suivi mutuel, kind 3) des Capitaines hébergés dans la base `db`, avec leur PeerID et leur nom.
+async fn mutual_captains(db: &Db) -> Vec<(String, String, String)> {
+    db.readers()
+        .read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT DISTINCT i.hex, COALESCE(i.peer_id, substr(i.home_station, 1, instr(i.home_station, ':') - 1)), i.email, \
+                        (SELECT json_extract(e.content, '$.name') FROM nostr_events e WHERE e.pubkey = i.hex AND e.kind = 0 ORDER BY e.created_at DESC LIMIT 1) \
+                 FROM identities cap \
+                 JOIN social_graph g ON g.owner_hex = cap.hex AND g.level = 1 \
+                 JOIN identities i ON i.hex = g.pubkey AND i.role = 'captain' AND i.hosted = 0 \
+                 WHERE cap.hosted = 1 AND cap.role = 'captain' \
+                   AND COALESCE(i.peer_id, substr(i.home_station, 1, instr(i.home_station, ':') - 1), '') <> '' \
+                   AND EXISTS (SELECT 1 FROM nostr_events k JOIN nostr_tags t ON t.event_id = k.seq WHERE k.kind = 3 AND k.pubkey = i.hex AND t.name = 'p' AND t.value = cap.hex)",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                let (hex, peer, email, name): (String, String, Option<String>, Option<String>) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
+                let label = name.filter(|n| !n.trim().is_empty()).or_else(|| email.map(|e| e.split('@').next().unwrap_or_default().to_owned())).filter(|l| !l.is_empty()).unwrap_or_else(|| hex.chars().take(8).collect());
+                Ok((hex, peer, label))
+            })?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
+        .await
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -827,3 +844,4 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+

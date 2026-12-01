@@ -61,6 +61,11 @@ pub trait SocialApi: Auth {
     fn chat(&self, _who: &Principal, _op: ChatOp) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("le chat privé n'est pas disponible sur cette station")) }
     }
+    /// Salons des UPlanet du titulaire : `list`, `messages` (`{ origin, plane, after }`), `send` (`{ origin, plane, text }`),
+    /// `mute` (`{ origin, plane, author, on }`).
+    fn room(&self, _who: &Principal, _op: &'static str, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("salons des UPlanet non disponibles sur cette station")) }
+    }
     /// Mes clés dans les UPlanet de cette station et les liens prouvés : `{ plane, keys: [{plane, hex, via}] }`.
     fn my_links(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("annuaire des UPlanet non disponible sur cette station")) }
@@ -198,6 +203,10 @@ pub(super) fn routes<B: SocialApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/book/me", get(book_me::<B>).post(book_save_me::<B>))
         .route("/api/v1/me/links", get(my_links::<B>).post(announce_links::<B>))
         .route("/api/v1/chat", get(chat_list::<B>))
+        .route("/api/v1/me/rooms", get(room_list::<B>))
+        .route("/api/v1/me/rooms/messages", get(room_messages::<B>))
+        .route("/api/v1/me/rooms/send", post(room_send::<B>))
+        .route("/api/v1/me/rooms/mute", post(room_mute::<B>))
         .route("/api/v1/chat/messages", get(chat_messages::<B>))
         .route("/api/v1/chat/send", post(chat_send::<B>))
         .route("/api/v1/chat/read", post(chat_read::<B>))
@@ -556,6 +565,31 @@ async fn presence_set<B: SocialApi>(State(st): State<Arc<UiState<B>>>, Authed(p)
 
 async fn call_ice<B: SocialApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
     reply(st.backend.call_ice(&p).await)
+}
+
+async fn room_list<B: SocialApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
+    reply(st.backend.room(&p, "list", Value::Null).await)
+}
+
+#[derive(serde::Deserialize)]
+struct RoomQuery {
+    #[serde(default)]
+    origin: String,
+    plane: String,
+    #[serde(default)]
+    after: i64,
+}
+
+async fn room_messages<B: SocialApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Query(q): Query<RoomQuery>) -> Response {
+    reply(st.backend.room(&p, "messages", json!({ "origin": q.origin, "plane": q.plane, "after": q.after })).await)
+}
+
+async fn room_send<B: SocialApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<Value>) -> Response {
+    reply(st.backend.room(&p, "send", b).await)
+}
+
+async fn room_mute<B: SocialApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<Value>) -> Response {
+    reply(st.backend.room(&p, "mute", b).await)
 }
 
 async fn chat_send<B: SocialApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<ChatSendBody>) -> Response {

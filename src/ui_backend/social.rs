@@ -20,6 +20,7 @@ pub struct SocialBackend<B: BlobStore> {
     pub(super) reading: Option<Arc<crate::delegation::Delegation>>,
     pub(super) book: Option<Arc<crate::address_book::AddressBook<B>>>,
     pub(super) chat: Option<Arc<crate::chat::Chat>>,
+    pub(super) rooms: Option<Arc<crate::plane_room::Rooms>>,
     /// Visio : port STUN de la station (UDP), secret du relais d'appel s'il est actif, serveurs supplémentaires.
     pub(super) ice: (Option<u16>, Option<[u8; 32]>, Vec<String>),
     pub(super) presence: Option<Arc<crate::presence::Presence>>,
@@ -465,6 +466,18 @@ impl<B: BlobStore> SocialApi for SocialBackend<B> {
         // Serveurs supplémentaires : `{ urls, username?, credential? }`, prêts pour `iceServers` du navigateur.
         let servers: Vec<Value> = self.ice.2.iter().filter_map(|s| crate::visio_diag::IceServer::parse(s).ok()).map(|s| s.to_json()).collect();
         Ok(json!({ "stun_port": self.ice.0, "turn": turn, "servers": servers }))
+    }
+    async fn room(&self, who: &Principal, op: &'static str, body: Value) -> Result<Value, ApiError> {
+        let rooms = self.rooms.as_ref().ok_or_else(|| ApiError::unavailable("salons des UPlanet non disponibles sur cette station"))?;
+        let (origin, plane) = (body["origin"].as_str().unwrap_or_default(), body["plane"].as_str().unwrap_or_default());
+        match op {
+            "list" => rooms.rooms(&who.hex).await,
+            "messages" => rooms.messages(&who.hex, origin, plane, body["after"].as_i64().unwrap_or(0)).await,
+            "send" => rooms.send(&who.hex, origin, plane, body["text"].as_str().unwrap_or_default()).await,
+            "mute" => rooms.mute(&who.hex, origin, plane, body["author"].as_str().unwrap_or_default(), body["on"].as_bool().unwrap_or(true)).await,
+            _ => return Err(ApiError::not_found("geste inconnu")),
+        }
+        .map_err(super::room_error)
     }
     async fn chat(&self, who: &Principal, op: ChatOp) -> Result<Value, ApiError> {
         let chat = self.chat.as_ref().ok_or_else(|| ApiError::unavailable("le chat privé n'est pas disponible sur cette station"))?;

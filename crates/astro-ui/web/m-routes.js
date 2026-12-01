@@ -31,6 +31,7 @@ const R = [
   ['/rencontre', 'm-pay.js', 'me', 'people', null, '/people', 'Se rencontrer'],
   ['/cercles', 'm-circles.js', 'me', 'people', null, '/people', 'Mes cercles'],
   ['/cosurf', 'm-cosurf.js', 'me', 'people', null, '/chat', 'Naviguer ensemble'],
+  ['/salon', 'c-room.js', 'me', 'people', null, '/chat', 'Salons des UPlanet'],
   // Moi : une seule rangée de sous-onglets, une page par question (qui suis-je, mon argent, ce que j'écris, ce que je branche,
   // ce qui me protège). Pas d'onglets dans les onglets.
   ['/account', 'm-account.js', 'me', 'me', 'Compte', null, 'Mon compte'],
@@ -54,18 +55,18 @@ const R = [
   ['/mesh', 'm-mesh.js', 'station', 'net', 'Essaim', null, 'Essaim et pairs'],
   // Tous les services entre stations, dans les deux sens, et l'entraide : un seul écran.
   ['/services', 'm-services.js', 'station', 'net', 'Partages', null, 'Partages'],
-  ['/planes', 'm-planes.js', 'station', 'net', 'Constellations', null, 'Constellations'],
-  ['/coop', 'm-coop.js', 'station', 'eco', 'Régie', null, 'Régie'],
-  ['/ile', 'm-island.js', 'station', 'eco', 'Île', null, 'Île Ğ1'],
-  // Caisse d'une autre UPlanet de la station dont le Capitaine tient aussi la barre (sélecteur d'UPlanet de l'en-tête).
-  ['/uplanet', 'm-uplanet.js', 'station', 'eco', null, '/constellation', 'UPlanet'],
+  ['/planes', 'm-planes.js', 'station', 'net', 'UPlanet', null, 'Mes UPlanet'],
+  // Économie : Caisse (`/constellation`), Coopérative et Île Ğ1 de l'UPlanet choisie au-dessus des sous-onglets (`?plane=`,
+  // une UPlanet Ẑen de la station dont le Capitaine tient la barre ; sans lui, ORIGIN).
+  ['/coop', 'm-coop.js', 'station', 'eco', 'Coopérative', null, 'Coopérative'],
+  ['/ile', 'm-island.js', 'station', 'eco', 'Île Ğ1', null, 'Île Ğ1'],
 ];
 // `need` : drapeau de `/api/v1/me` sans lequel le sous-onglet n'est pas montré (l'adresse, elle, reste ouverte).
 export const ROUTES = R.map(([path, file, space, tab, seg, parent, title, need]) => ({ path, file, space, tab, seg, parent, title, need }));
 // Les adresses d'avant la refonte continuent de marcher.
-export const ALIASES = { '/chiffres': '/money', '/station': '/cockpit', '/contacts': '/people', '/sort': '/people/tri', '/tunnels': '/services', '/replication': '/backup' };
+export const ALIASES = { '/chiffres': '/money', '/station': '/cockpit', '/contacts': '/people', '/sort': '/people/tri', '/tunnels': '/services', '/replication': '/backup', '/uplanet': '/constellation' };
 // Une route « both » vit dans l'espace Station pour le Capitaine qui y était, sinon dans « Mes Ẑen ».
-const BOTH = { station: { tab: 'eco', seg: 'Constellation', parent: null }, me: { tab: 'me', seg: null, parent: '/money' } };
+const BOTH = { station: { tab: 'eco', seg: 'Caisse', parent: null }, me: { tab: 'me', seg: null, parent: '/money' } };
 
 const find = p => ROUTES.filter(r => p === r.path || (r.path !== '/' && p.startsWith(r.path + '/'))).sort((a, b) => b.path.length - a.path.length)[0];
 
@@ -93,4 +94,4 @@ export function segments(res, me) {
 
 // Où ramène « ← retour » : le parent déclaré, sinon rien.
 export const parentOf = res => (res.parent ? { path: res.parent, title: find(res.parent).title } : null);
-export const titleOf = res => (res.route.space === 'both' && res.space === 'station' ? 'Constellation' : res.route.title);
+export const titleOf = res => (res.route.space === 'both' && res.space === 'station' ? 'Caisse' : res.route.title);

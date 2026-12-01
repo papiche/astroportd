@@ -60,7 +60,9 @@ with sync_playwright() as pw:
         page.screenshot(path=str(OUT / f'look-coop-{tag}.png'), full_page=True)
         # Constellations : domaine public de chaque plan, certificats HTTPS.
         page.goto(f'http://127.0.0.1:{port}/#/planes'); page.wait_for_selector('main table'); page.wait_for_timeout(300)
-        check('station.exemple.org' in page.inner_text('main table'), f'[{tag}] domaine public d\'ORIGIN dans le tableau')
+        check(page.locator('details.pl-host:not([open])').count() == 1, f'[{tag}] domaines et certificats repliés tant qu’aucune UPlanet ajoutée n’a d’adresse publique')
+        page.locator('details.pl-host > summary').click()
+        check('station.exemple.org' in page.inner_text('details.pl-host table'), f'[{tag}] domaine public d\'ORIGIN dans le tableau des adresses')
         check(page.locator('main h3:text-is("Certificats HTTPS")').count() == 1, f'[{tag}] carte Certificats HTTPS')
         page.locator('button[aria-label^="Régler le domaine de « zen1 »"]').click()
         page.locator('input[aria-label^="Domaine public de « zen1 »"]').fill('zen1.exemple.org')

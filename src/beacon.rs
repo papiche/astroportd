@@ -48,6 +48,19 @@ pub const REFRESH_SECS: u64 = 15 * 60;
 /// Une station muette depuis plus de 12 heures sort de l'annuaire : deux balises manquées (une toutes les 6 h).
 /// Le legacy, qui ne publie qu'une fois par semaine, n'y figure donc plus.
 pub const MAX_AGE_SECS: u64 = 12 * 3_600;
+/// Étiquette des monnaies des autres UPlanet servies par la station : `« <sigle> <nom>|<sigle> <nom> »`.
+pub const CURRENCIES_TAG: &str = "uplanet:currencies";
+
+/// `« Â Âstro|☕ Café »` → `[{ symbol, name }]` (8 au plus, chaque partie bornée).
+pub fn parse_currencies(v: &str) -> Vec<Value> {
+    v.split('|')
+        .filter_map(|c| c.trim().split_once(' '))
+        .filter(|(s, n)| !s.is_empty() && !n.trim().is_empty())
+        .take(8)
+        .map(|(s, n)| json!({ "symbol": s.chars().take(8).collect::<String>(), "name": n.trim().chars().take(32).collect::<String>() }))
+        .collect()
+}
+
 /// Délai avant la première publication : le relai local et le maillage démarrent.
 const FIRST_DELAY_SECS: u64 = 20;
 /// Pas de la boucle : relevé du nombre de comptes.
@@ -271,6 +284,8 @@ pub fn station_row(summary: &Value, swarm: &str, me: Option<&str>, updated: i64)
         "uplanet": tag("uplanet:name"),
         "charter_version": tag("charter:version"),
         "coop": tag("coop"),
+        // Monnaies des autres UPlanet servies par la station : [{ symbol, name }].
+        "currencies": tag(CURRENCIES_TAG).map(parse_currencies).unwrap_or_default(),
         // Candidate pour rejoindre une UPlanet Ẑen : son mot, et la clé de son Capitaine pour lui écrire.
         "candidate": tag("candidate:zen") == Some("true"),
         "candidate_note": tag("candidate:note"),
@@ -388,6 +403,19 @@ impl<P: Publisher> Beacon<P> {
             add("charter:version", charter.version);
             add("charter:sha256", charter.sha256);
             add("coop", coop);
+        }
+        // Monnaies des autres UPlanet que cette station sert dans le même processus (Âstro, caisses) : la carte les montre sur
+        // la station, sans lister ces UPlanet à part. Une seule étiquette, « <sigle> <nom>|… ».
+        let mut currencies = Vec::new();
+        for (_, g) in crate::hosting_payer::others(&self.db).into_iter().filter(|(_, g)| g.registrar().uplanet_name() != crate::init::ORIGIN_UPLANETNAME) {
+            let look = g.look().await;
+            let clean = |k: &str| look[k].as_str().map(|v| v.replace(['|', '\n'], " ").trim().chars().take(32).collect::<String>()).filter(|v| !v.is_empty());
+            if let (Some(sym), Some(name)) = (clean("symbol"), clean("currency")) {
+                currencies.push(format!("{sym} {name}"));
+            }
+        }
+        if !currencies.is_empty() {
+            add(CURRENCIES_TAG, currencies.join("|"));
         }
         if let Some(u) = self.public_url.as_ref().filter(|u| u.starts_with("https://") || u.starts_with("http://")) {
             let u = u.trim_end_matches('/').to_owned();
@@ -597,6 +625,16 @@ mod tests {
         assert_eq!((row["name"].as_str(), row["open"].as_bool(), row["self"].as_bool()), (Some("libra"), Some(true), Some(false)), "0 place annoncée = sans limite");
         assert_eq!((row["join"].as_str(), row["lat"].as_f64(), row["astroportd"].as_bool()), (Some("https://u.exemple.org/register"), Some(46.16), Some(false)));
         assert!(station_row(&s, "g1Autre", None, 90).is_none(), "une autre UPlanet n'apparaît pas");
+    }
+
+    #[test]
+    fn a_station_lists_the_currencies_of_its_other_uplanets() {
+        assert_eq!(parse_currencies("Â Âstro|☕ Café du coin| |sanssigle"), vec![json!({ "symbol": "Â", "name": "Âstro" }), json!({ "symbol": "☕", "name": "Café du coin" })], "une partie sans sigle ou sans nom est ignorée");
+        assert_eq!(parse_currencies(&"Ẑ Zen|".repeat(20)).len(), 8, "8 monnaies au plus");
+        let s = summary(&[("station", "12D3KooWlibra"), ("swarm_id", "g1X"), (CURRENCIES_TAG, "Â Âstro")], 100);
+        assert_eq!(station_row(&s, "g1X", None, 90).unwrap()["currencies"], json!([{ "symbol": "Â", "name": "Âstro" }]));
+        let none = summary(&[("station", "12D3KooWlibra"), ("swarm_id", "g1X")], 100);
+        assert_eq!(station_row(&none, "g1X", None, 90).unwrap()["currencies"], json!([]), "sans l'étiquette : liste vide");
     }
 
     #[test]

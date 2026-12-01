@@ -1,0 +1,9 @@
+.rm-list li a{display:flex;flex-wrap:wrap;gap:.3rem;align-items:baseline;min-height:2.75rem;padding:.4rem 0}
+.rm-box{height:calc(100vh - 12rem);height:calc(100dvh - 12rem)}
+.rm-members{padding:.3rem .8rem;border-bottom:1px solid var(--line)}.rm-members summary{min-height:2.75rem;display:flex;align-items:center;gap:.3rem;cursor:pointer}
+.rm-who{max-height:14rem;overflow-y:auto}.rm-who li{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
+.rm-mute{min-width:2.75rem;min-height:2.75rem;padding:0}
+.rm-author{display:block;font-size:.75rem}
+.rm-hidden{margin:0;padding:.2rem .8rem;font-size:.8rem}
+@media (max-width:52rem){.rm-box{height:calc(100vh - 17rem);height:calc(100dvh - 17rem)}}
+@media (max-width:52rem){body:has(.rm-box) .fab{display:none}}

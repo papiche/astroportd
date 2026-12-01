@@ -63,6 +63,8 @@ GET /api/v1/me/meet/code anon=401 member=200
 GET /api/v1/me/meet/{hex} anon=401 member=400
 GET /api/v1/me/reading anon=401 member=501
 GET /api/v1/me/reading/offers anon=401 member=501
+GET /api/v1/me/rooms anon=401 member=200
+GET /api/v1/me/rooms/messages anon=401 member=400
 GET /api/v1/me/wallets anon=401 member=200
 GET /api/v1/me/wot anon=401 member=200
 GET /api/v1/me/zen/history anon=401 member=501
@@ -74,6 +76,7 @@ GET /api/v1/pull anon=401 member=501
 GET /api/v1/push/key anon=401 member=501
 GET /api/v1/register anon=200 member=200
 GET /api/v1/replication anon=401 member=200
+GET /api/v1/room/{plane} anon=401 member=401
 GET /api/v1/station/accounts anon=401 member=403
 GET /api/v1/station/admin/{section} anon=401 member=403
 GET /api/v1/station/ai anon=401 member=403
@@ -91,9 +94,12 @@ GET /api/v1/station/island anon=401 member=403
 GET /api/v1/station/oc/donations anon=401 member=403
 GET /api/v1/station/oc/peek anon=401 member=403
 GET /api/v1/station/paf anon=401 member=403
+GET /api/v1/station/people anon=401 member=403
 GET /api/v1/station/planes anon=401 member=403
 GET /api/v1/station/update anon=401 member=403
 GET /api/v1/station/uplanet/{name} anon=401 member=403
+GET /api/v1/station/uplanet/{name}/coop anon=401 member=403
+GET /api/v1/station/uplanet/{name}/island anon=401 member=403
 GET /api/v1/station/wallet-offers anon=401 member=403
 GET /api/v1/station/welcome anon=401 member=403
 GET /api/v1/stations anon=200 member=200
@@ -207,6 +213,8 @@ POST /api/v1/me/circles anon=401 member=422
 POST /api/v1/me/links anon=401 member=200
 POST /api/v1/me/meet/{hex} anon=401 member=400
 POST /api/v1/me/reading anon=401 member=400
+POST /api/v1/me/rooms/mute anon=401 member=400
+POST /api/v1/me/rooms/send anon=401 member=400
 POST /api/v1/me/wallets anon=401 member=422
 POST /api/v1/me/wallets/forget anon=401 member=422
 POST /api/v1/me/zen/preview anon=401 member=501
@@ -226,6 +234,7 @@ POST /api/v1/push/subscribe anon=401 member=501
 POST /api/v1/register anon=400 member=400
 POST /api/v1/restore anon=400 member=400
 POST /api/v1/restore/ask anon=400 member=400
+POST /api/v1/room/{plane} anon=400 member=400
 POST /api/v1/station/accounts anon=401 member=403
 POST /api/v1/station/accounts/{hex}/captain anon=401 member=403
 POST /api/v1/station/accounts/{hex}/delete anon=401 member=403
@@ -260,6 +269,10 @@ POST /api/v1/station/planes/service anon=401 member=403
 POST /api/v1/station/planes/sponsor anon=401 member=403
 POST /api/v1/station/restart anon=401 member=403
 POST /api/v1/station/update anon=401 member=403
+POST /api/v1/station/uplanet/{name}/charter/accept anon=401 member=403
+POST /api/v1/station/uplanet/{name}/coop anon=401 member=403
+POST /api/v1/station/uplanet/{name}/credit/{op} anon=401 member=403
+POST /api/v1/station/uplanet/{name}/island/{op} anon=401 member=403
 POST /api/v1/station/wallet-offers anon=401 member=403
 POST /api/v1/station/wallet-offers/{token}/revoke anon=401 member=403
 POST /api/v1/station/welcome anon=401 member=403

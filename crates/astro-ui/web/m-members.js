@@ -25,8 +25,9 @@ export const ago = (t, now) => (t ? Math.max(0, Math.floor((now - t) / DAY)) : n
 export default async function members(root, K, q) {
   const { h, t, api, toast, tip } = K;
   const css = h('link', { rel: 'stylesheet', href: '/ui/m-members.css' }); document.head.append(css); K.cleanup(() => css.remove());
+  let offerOnce = q?.get('offer');
   let flt = FILTERS.some(f => f[0] === q?.get('f')) ? q.get('f') : 'all', sort = SORTS[q?.get('s')] ? q.get('s') : 'idle', find = '';
-  const AA = await K.mod('m-aiadmin.js');
+  const AA = await K.mod('m-aiadmin.js'), PP = await K.mod('m-members-people.js');
   let data = null;
   const keep = () => history.replaceState(null, '', '#/members' + (flt === 'all' && sort === 'idle' ? '' : `?f=${flt}&s=${sort}`));
 
@@ -212,6 +213,7 @@ export default async function members(root, K, q) {
         p.picture ? h('img', { class: 'mb-av', src: p.picture, alt: '', width: 40, height: 40, loading: 'lazy', decoding: 'async' }) : h('span', { class: 'mb-av', 'aria-hidden': 'true' }, [...label][0].toUpperCase()),
         h('span', { class: 'mb-names' }, h('strong', {}, label), p.name && a.email ? h('small', { class: 'muted' }, a.email) : null)),
       p.website ? h('a', { class: 'mb-site', href: p.website, target: '_blank', rel: 'noopener noreferrer external', title: p.website }, '↗ ', short(p.website)) : null,
+      PP.where(K, data.who.get((a.email || '').toLowerCase()), data.lk, a.hex),
     ].filter(Boolean);
   };
 
@@ -252,17 +254,19 @@ export default async function members(root, K, q) {
     const { ac, hd } = data;
     const fold = (title, kids) => h('details', { class: 'card wide fold' }, h('summary', {}, h('strong', {}, title)), ...kids);
     root.replaceChildren(
-      h('div', { class: 'ac-head' }, h('h2', {}, t('Membres'), ' ', h('small', { class: 'muted' }, String(ac.accounts.length))),
+      h('div', { class: 'ac-head' }, h('h2', {}, t('Membres'), ' ', h('small', { class: 'muted' }, t('{0} avec uCloud ici', ac.accounts.length), (n => (n ? ' · ' + t('{0} portefeuille(s) seul(s)', n) : ''))((data.pp?.people || []).filter(p => !p.here).length))),
         tip(t('Chaque réglage se fait dans la ligne et part tout de suite.'), t('Les comptes les moins actifs viennent d’abord : un compte resté plus de 30 jours sans rien faire peut être retiré.'))),
       h('p', { class: 'muted' }, `${t('Formule par défaut')} : ${hd.default_quota_bytes == null ? t('celle de leur offre') : K.bytes(hd.default_quota_bytes)} · ${hd.default_weekly_zen > 0 ? `${hd.default_weekly_zen} ẑ / ${t('semaine')}` : t('gratuit')} `, h('button', { class: 'ghost', onclick: defaults }, t('Modifier'))),
       edit,
       fold('➕ ' + t('Créer un compte'), [h('p', { class: 'muted' }, t('Même si les inscriptions sont fermées. Si cette adresse a déjà un compte sur une autre station, la station propose d\'ajouter +quelquechose avant le @ : vous choisissez ce texte.')), createBox()]),
       // Offrir un portefeuille d'une UPlanet Ẑen de la station : l'écran se charge à l'ouverture du pli.
-      ...(ac.payers?.length ? [(() => { const box = h('div', {}), d = fold('👛 ' + t('Offrir un portefeuille à un ami'), [box]); d.addEventListener('toggle', () => { if (d.open && !box.childElementCount) K.mod('m-members-offer.js').then(m => m.default(K, box), e => toast(e.message)); }); return d; })()] : []),
+      ...(ac.payers?.length ? [(() => { const box = h('div', {}), d = fold('👛 ' + t('Offrir un portefeuille à un ami'), [box]); d.addEventListener('toggle', () => { if (d.open && !box.childElementCount) K.mod('m-members-offer.js').then(m => m.default(K, box, q?.get('offer')), e => toast(e.message)); });
+        // Venu de la Caisse d'une UPlanet (`?offer=<plan>`) : le pli s'ouvre sur elle.
+        if (offerOnce) { offerOnce = null; d.open = true; requestAnimationFrame(() => d.scrollIntoView({ block: 'start' })); } return d; })()] : []),
       ...(data.ix ? [fold('📄 ' + t('Analyse des documents et photos (IA)') + ` · ${data.ix.enabled ? t('Activée') : t('Coupée')}`, indexBody(data.ix))] : []),
       ...(data.ai ? [h('div', { class: 'mb-ai' }, AA.card(K, data.ai, v => { data.ai = v; paint(); }))] : []),
       h('div', { class: 'mb-bar' }, chipsBox, h('span', { class: 'mb-tools' }, search, h('label', { for: 'mb-sort', class: 'muted' }, t('Trier')), sel)),
-      listBox);
+      listBox, PP.others(K, data.pp));
     // La carte de l'IA est longue : repliée elle aussi (son titre reste visible).
     const ai = root.querySelector('.mb-ai > section');
     if (ai) { const d = h('details', { class: 'card wide fold' }, h('summary', {}, h('strong', {}, '🤖 ' + t('IA de vos membres')))); d.append(...[...ai.childNodes].slice(1)); ai.replaceWith(d); }
@@ -270,9 +274,9 @@ export default async function members(root, K, q) {
   };
   const draw = async () => {
     // La lecture des documents et l'IA sont facultatives : une station qui ne les a pas garde son écran Membres tel quel.
-    const [ac, hd, ix, ai] = await Promise.all([api('/api/v1/station/accounts'), api('/api/v1/station/hosting'), api(IX).catch(() => null), AA.load(K)]);
+    const [ac, hd, ix, ai, pp] = await Promise.all([api('/api/v1/station/accounts'), api('/api/v1/station/hosting'), api(IX).catch(() => null), AA.load(K), api('/api/v1/station/people').catch(() => null)]);
     const open = [...root.querySelectorAll('details.fold')].map(d => d.open);
-    data = { ac, hd, ix, ai }; paint();
+    data = { ac, hd, ix, ai, pp, lk: PP.looks(pp), who: new Map((pp?.people || []).map(p => [p.email, p])) }; paint();
     root.querySelectorAll('details.fold').forEach((d, i) => { d.open = !!open[i]; });
   };
   await draw();

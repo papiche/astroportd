@@ -96,6 +96,14 @@ pub trait OnboardApi: Auth {
     fn wallet_offer_preview(&self, _token: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("portefeuilles offerts non disponibles sur cette station")) }
     }
+    /// Salon d'une UPlanet de cette station, lu par un membre dont la station signe la demande (NIP-98).
+    fn room_host_read(&self, _headers: &HeaderMap, _method: &str, _uri: &Uri, _plane: String, _after: i64) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::not_found("pas de salon ici")) }
+    }
+    /// Message (événement kind 9 signé par un membre) déposé dans le salon d'une UPlanet de cette station.
+    fn room_host_post(&self, _plane: String, _body: Vec<u8>) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::not_found("pas de salon ici")) }
+    }
     /// Ouvre le portefeuille offert au compte qui a signé la requête (NIP-98), depuis sa propre station.
     fn wallet_offer_accept(&self, _headers: &HeaderMap, _method: &str, _uri: &Uri, _token: String, _body: Vec<u8>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("portefeuilles offerts non disponibles sur cette station")) }
@@ -146,6 +154,7 @@ pub(super) fn routes<B: OnboardApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/invite/{token}/claim", post(invite_claim::<B>))
         .route("/api/v1/invite/{token}/accept", post(invite_accept::<B>).layer(axum::extract::DefaultBodyLimit::max(REMOTE_BODY_BYTES)))
         .route("/api/v1/wallet-offer/{token}", get(wallet_offer_preview::<B>))
+        .route("/api/v1/room/{plane}", get(room_host_read::<B>).post(room_host_post::<B>).layer(axum::extract::DefaultBodyLimit::max(ROOM_BODY_BYTES)))
         .route("/api/v1/wallet-offer/{token}/accept", post(wallet_offer_accept::<B>).layer(axum::extract::DefaultBodyLimit::max(REMOTE_BODY_BYTES)))
         .route("/api/v1/invite/{token}/deliver", post(invite_deliver::<B>).layer(axum::extract::DefaultBodyLimit::max(REMOTE_BODY_BYTES)))
         .route("/api/v1/invites/remote-accept", post(invite_accept_elsewhere::<B>))
@@ -385,6 +394,33 @@ async fn invite_accept<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, headers
 
 async fn wallet_offer_preview<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Path(token): Path<String>) -> Response {
     reply(st.backend.wallet_offer_preview(token).await)
+}
+
+/// Un message de salon : 4000 caractères au plus, plus l'enveloppe de l'événement.
+const ROOM_BODY_BYTES: usize = 32 * 1024;
+
+#[derive(serde::Deserialize)]
+struct RoomAfter {
+    #[serde(default)]
+    after: i64,
+}
+
+/// Salon d'une UPlanet lu par un membre : la station du membre signe la demande (NIP-98) avec sa clé.
+async fn room_host_read<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap, method: Method, uri: Uri, Path(plane): Path<String>, Query(q): Query<RoomAfter>) -> Response {
+    if !nostr_scheme(&headers) {
+        return unauthorized();
+    }
+    let mut r = reply(st.backend.room_host_read(&headers, method.as_str(), &uri, plane, q.after).await);
+    r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    r
+}
+
+/// Message déposé dans le salon d'une UPlanet : l'événement porte lui-même la signature de son auteur.
+async fn room_host_post<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Path(plane): Path<String>, body: axum::body::Bytes) -> Response {
+    if body.len() > ROOM_BODY_BYTES {
+        return reply(Err(ApiError::bad_request("message trop long")));
+    }
+    reply(st.backend.room_host_post(plane, body.to_vec()).await)
 }
 
 /// Accepte une offre de portefeuille au nom du compte qui a signé (NIP-98, corps lié à la signature) : sa station l'appelle.

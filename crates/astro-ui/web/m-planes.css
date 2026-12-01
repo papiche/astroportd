@@ -1,0 +1,9 @@
+/* Mes UPlanet (m-planes.js) : une ligne par UPlanet, ce qu'il reste à faire, les gestes. */
+.pl-id{display:inline-flex;align-items:flex-start;gap:.4rem}.pl-id .pl-logo{height:2em;width:2em;object-fit:contain;margin:0;border-radius:.3rem}
+.pl-todos,.pl-acts{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center}.pl-todo{font-size:.85em;padding:.15rem .5rem}
+.pl-more{display:inline-block;position:relative}.pl-more>summary{list-style:none;cursor:pointer;padding:.1rem .5rem;border:1px solid var(--line);border-radius:.4rem}.pl-more>summary::-webkit-details-marker{display:none}
+.pl-more[open]>button{margin-top:.3rem}
+.pl-host>summary,.pl-found>summary{cursor:pointer}.pl-host[open]>summary,.pl-found[open]>summary{margin-bottom:.6rem}
+#pl-key{width:100%}
+.pl-two{margin-top:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr))}.pl-two .card{height:100%}
+.pl-host{margin-top:1rem;padding-top:.8rem;border-top:1px solid var(--line)}
