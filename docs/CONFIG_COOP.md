@@ -36,7 +36,7 @@ Sans domaine, ses liens publics (portefeuilles offerts, Ğ1Billets) passent par 
 
 Sert à donner une adresse en `.<votre domaine>` à chaque station et à chaque MULTIPASS, et fixe le relai commun `wss://relay.<domaine>`. Il faut un **nom de domaine dont la zone DNS est chez OVH**.
 
-1. `OVH_ZONE` : votre domaine, tel qu'il apparaît dans *Noms de domaine* du Manager OVH (ex. `copylaradio.com`).
+1. `OVH_ZONE` : votre domaine, tel qu'il apparaît dans *Noms de domaine* du Manager OVH (ex. `qo-op.com`).
 2. Ouvrez **https://eu.api.ovh.com/createToken/** et connectez-vous avec le compte OVH qui gère ce domaine.
 3. Remplissez : nom de l'application `uplanet-dnslink`, validité **Unlimited**, et ces droits :
 
@@ -59,7 +59,7 @@ Puis cliquez **Tester la connexion OVH** sous la section : l'essai est en lectur
 | Champ | Ce qu'il faut y mettre |
 |---|---|
 | `P2P_RELAYS` | Une adresse de station relais par ligne (8 au plus). |
-| `ORIGIN_RELAY` | Les relais Nostr où une station ẐEN ouverte (Village, Place publique) annonce aussi sa balise, pour apparaître sur la carte des UPlanet : un par ligne, 4 au plus. Chaque Capitaine peut y **ajouter le relai de sa station** à côté de celui de la coopérative. **Vide** : `wss://relay.copylaradio.com`. `none` seul : ne rien annoncer hors de la constellation. |
+| `ORIGIN_RELAY` | Les relais Nostr où une station ẐEN ouverte (Village, Place publique) annonce aussi sa balise, pour apparaître sur la carte des UPlanet : un par ligne, 4 au plus. Chaque Capitaine peut y **ajouter le relai de sa station** à côté de celui de la coopérative. **Vide** : `wss://relay.qo-op.com`. `none` seul : ne rien annoncer hors de la constellation. |
 
 **Le plus simple** : sur la station dont le port est ouvert, *Réseau* (`#/mesh`) › *Ma station* › **Devenir station relais** construit l'adresse et l'ajoute à la liste. Le port proposé est le **vrai port d'écoute de l'UPlanet affichée** : 4101 par défaut, mais 4102, 4103… quand plusieurs UPlanet partagent la machine (`astroportd planes`). Si la box redirige un **autre port public** vers lui, corrigez le champ *port*.
 

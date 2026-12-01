@@ -80,7 +80,7 @@ export default {
 "Lues seulement par les stations Astroport.ONE : laissez vide sinon.": "Read only by Astroport.ONE stations: leave empty otherwise.",
 "Un réglage pour toute la constellation. « ? » : où trouver les valeurs.": "One setting for the whole constellation. “?”: where to find the values.",
 "Valeur proposée ; chaque station fixe la sienne :": "Suggested value; each station sets its own:",
-"vide : wss://relay.copylaradio.com · none : rien": "empty: wss://relay.copylaradio.com · none: nothing",
+"vide : wss://relay.qo-op.com · none : rien": "empty: wss://relay.qo-op.com · none: nothing",
 "Aucune station relais : derrière une box, pas de lien hors du réseau local.": "No relay station: behind a router, no link beyond the local network.",
 "Identifiant et clé d'API requis pour lire les dons.": "Identifier and API key needed to read donations.",
 "Première lecture dans quelques minutes.": "First read in a few minutes.",

@@ -864,7 +864,7 @@ MODEL_FILES=(
   "det_10g.onnx|5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91|bafybeid76moctrw6jgyiv7uvcllidn6ihig22fo4mgu65iv7nlgzzf7zzm"
   "w600k_r50.onnx|4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43|bafybeiejw6zzuiwk36afumfy4hwvdpdnt5f6xrb5pkvkobewrf2hwtmvja"
 )
-IPFS_GATEWAY="${ASTRO_IPFS_GATEWAY:-https://ipfs.copylaradio.com}"
+IPFS_GATEWAY="${ASTRO_IPFS_GATEWAY:-https://ipfs.qo-op.com}"
 BUFFALO_URL="https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip"
 
 # Version minimale : la 1.23.2 refuse SigLIP 2 int8 (ConvInteger) ; 1.27.0 et 1.32.0 le chargent (vérifié).

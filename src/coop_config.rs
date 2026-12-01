@@ -109,7 +109,7 @@ pub const SECTIONS: &[Section] = &[
 
 /// Relai ORIGIN de la coopérative, où une station ẐEN ouverte (Village, Place publique) annonce aussi sa balise : la carte
 /// des stations y trouve toutes les UPlanet. `ORIGIN_RELAY` le change ; `none` n'annonce rien hors de sa constellation.
-pub const DEFAULT_ORIGIN_RELAY: &str = "wss://relay.copylaradio.com";
+pub const DEFAULT_ORIGIN_RELAY: &str = "wss://relay.qo-op.com";
 
 /// Relais ORIGIN, au plus : celui de la coopérative et ceux qu'ajoutent les Capitaines.
 pub const MAX_ORIGIN_RELAYS: usize = 4;
@@ -303,7 +303,7 @@ pub fn validate(key: &str, value: &str) -> Result<(), String> {
         parse_origin_relays(value)?;
     }
     if key == "OVH_ZONE" && !value.is_empty() && !valid_domain(value) {
-        return Err(format!("{key} : un nom de domaine est attendu (ex. copylaradio.com)"));
+        return Err(format!("{key} : un nom de domaine est attendu (ex. qo-op.com)"));
     }
     if key == "MJ_SENDER_EMAIL" && !(value.contains('@') && value.contains('.') && !value.contains(' ')) {
         return Err(format!("{key} : une adresse e-mail est attendue"));
@@ -605,16 +605,16 @@ mod tests {
 
     #[test]
     fn the_origin_relay_setting_is_a_wss_address_or_none() {
-        assert!(validate("ORIGIN_RELAY", "wss://relay.copylaradio.com").is_ok());
+        assert!(validate("ORIGIN_RELAY", "wss://relay.qo-op.com").is_ok());
         assert!(validate("ORIGIN_RELAY", "none").is_ok(), "none : ne rien annoncer hors de la constellation");
         for bad in ["https://relay.exemple.org", "wss://", "wss://relay exemple.org", "ws://relay.exemple.org", "wss://evil.example/x?y"] {
             assert!(validate("ORIGIN_RELAY", bad).is_err(), "{bad}");
         }
         assert!(!is_secret("ORIGIN_RELAY"), "en clair dans la configuration publiée");
         // Plusieurs relais : celui de la coopérative et celui qu'un Capitaine ajoute, une adresse par ligne.
-        assert_eq!(parse_origin_relays("wss://relay.copylaradio.com\nwss://relai.chez-moi.org/, wss://relay.copylaradio.com").unwrap(), ["wss://relay.copylaradio.com", "wss://relai.chez-moi.org"]);
+        assert_eq!(parse_origin_relays("wss://relay.qo-op.com\nwss://relai.chez-moi.org/, wss://relay.qo-op.com").unwrap(), ["wss://relay.qo-op.com", "wss://relai.chez-moi.org"]);
         assert_eq!(parse_origin_relays("none").unwrap(), Vec::<String>::new());
-        assert!(parse_origin_relays("none wss://relay.copylaradio.com").is_err(), "none se suffit à lui-même");
+        assert!(parse_origin_relays("none wss://relay.qo-op.com").is_err(), "none se suffit à lui-même");
         assert!(parse_origin_relays("wss://a.org wss://b.org wss://c.org wss://d.org wss://e.org").is_err(), "quatre au plus");
     }
 

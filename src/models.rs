@@ -13,7 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::fetch::{FetchLimits, fetch};
 
 /// Passerelle IPFS par défaut (celle d'`install.sh` ; `ASTRO_IPFS_GATEWAY` la remplace).
-pub const DEFAULT_GATEWAY: &str = "https://ipfs.copylaradio.com";
+pub const DEFAULT_GATEWAY: &str = "https://ipfs.qo-op.com";
 
 /// Tableau des modèles et de leur état dans `dir`.
 pub fn list(dir: &Path) -> String {

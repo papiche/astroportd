@@ -1,3 +1,13 @@
+## 2.6.1 — adresses de la coopérative en qo-op.com, pare-feu de chaque UPlanet
+
+- **Adresses par défaut** : le DNS de `copylaradio.com` (hébergé chez 1984) a été compromis. Le relai ORIGIN où chaque station s'annonce et où la carte des UPlanet les trouve devient `wss://relay.qo-op.com` (`coop_config::DEFAULT_ORIGIN_RELAY`), la passerelle IPFS des modèles `https://ipfs.qo-op.com` (`models::DEFAULT_GATEWAY`, `install.sh`). Les modèles restaient protégés : un fichier dont le SHA-256 ne correspond pas est toujours rejeté. Les deux adresses pointent vers la même station que les anciennes : une station en 2.6.0 et une en 2.6.1 se retrouvent sur le même relai.
+- **Amorçage Kubo d'ORIGIN** (`install_sudo.sh`) : `scorpio.copylaradio.com` remplacé par `sagittarius.astroport.one` (même PeerID).
+- **`setup_firewall.sh`** :
+  - **topologie** demandée (`--topology maison|gite|hotel`, proposée d'après `station.conf` ou déduite) : une maison n'ouvre rien à Internet (tout depuis le réseau local), un gîte reçoit la liste des redirections de la box, un hôtel le rappel du pare-feu de l'hébergeur ; la topologie choisie est écrite dans `station.conf` ;
+  - **revue des règles déjà posées** : après les ajouts, chaque règle hors recommandation est proposée à la suppression, une par une (Entrée = garder ; SSH jamais proposé ; rien n'est supprimé avec `--yes` ou sans terminal) ;
+  - **UPlanet ajoutées** : le port de chaque plan qui écoute (8091…) est permis depuis le réseau local (proxy dans Docker compris) et sa visio en UDP ; 4102… pour le maillage de chaque UPlanet.
+- Guide, configuration coopérative et interface : exemples et valeurs par défaut en `qo-op.com`.
+
 ## 2.6.0 — plusieurs monnaies sur une station : ORIGIN garde les fichiers, les UPlanet Ẑen tiennent les comptes
 
 - **ORIGIN reste le commun** : uCloud, amis, partages et accès DAV restent sur ORIGIN. Une UPlanet Ẑen s'**ajoute à côté**, sans convertir la station. **Taux unique : 1 Ẑ = 0,1 Ğ1** dans toutes les UPlanet.

@@ -137,7 +137,7 @@ details.tech[open] summary{color:var(--acc)}
 <h2 id="ovh">Domaine de la coopérative (OVH)</h2>
 <p>Sert à donner une adresse en <code>.&lt;votre domaine&gt;</code> à chaque station et à chaque MULTIPASS, et fixe le relai commun <code>wss://relay.&lt;domaine&gt;</code>. Il faut un <strong>nom de domaine dont la zone DNS est chez OVH</strong>.</p>
 <ol>
-<li><code>OVH_ZONE</code> : votre domaine, tel qu'il apparaît dans <em>Noms de domaine</em> du Manager OVH (ex. <code>copylaradio.com</code>).</li>
+<li><code>OVH_ZONE</code> : votre domaine, tel qu'il apparaît dans <em>Noms de domaine</em> du Manager OVH (ex. <code>qo-op.com</code>).</li>
 <li>Ouvrez <strong>https://eu.api.ovh.com/createToken/</strong> et connectez-vous avec le compte OVH qui gère ce domaine.</li>
 <li>Remplissez : nom de l'application <code>uplanet-dnslink</code>, validité <strong>Unlimited</strong>, et ces droits :</li>
 </ol>
@@ -166,7 +166,7 @@ PUT  /domain/zone/*
 </tr>
 <tr>
 <td><code>ORIGIN_RELAY</code></td>
-<td>Les relais Nostr où une station ẐEN ouverte (Village, Place publique) annonce aussi sa balise, pour apparaître sur la carte des UPlanet : un par ligne, 4 au plus. Chaque Capitaine peut y <strong>ajouter le relai de sa station</strong> à côté de celui de la coopérative. <strong>Vide</strong> : <code>wss://relay.copylaradio.com</code>. <code>none</code> seul : ne rien annoncer hors de la constellation.</td>
+<td>Les relais Nostr où une station ẐEN ouverte (Village, Place publique) annonce aussi sa balise, pour apparaître sur la carte des UPlanet : un par ligne, 4 au plus. Chaque Capitaine peut y <strong>ajouter le relai de sa station</strong> à côté de celui de la coopérative. <strong>Vide</strong> : <code>wss://relay.qo-op.com</code>. <code>none</code> seul : ne rien annoncer hors de la constellation.</td>
 </tr>
 </tbody>
 </table></div>
