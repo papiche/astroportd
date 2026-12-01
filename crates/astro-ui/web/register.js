@@ -15,6 +15,27 @@ let card = null, captain = false;
 const wtoken = location.pathname.startsWith('/w/') ? encodeURIComponent(location.pathname.slice(3)) : ''; // lien d'accueil de la station
 $('#guest').onchange = ev => { const g = ev.target.checked; $('#email').required = !g; $('#email').hidden = g; document.querySelector('label[for=email]').hidden = g; $('#alias-box').hidden = !g; };
 const msg = { 400: 'Adresse refusée : vérifiez-la.', 409: 'Cette adresse a déjà un MULTIPASS ici.', 429: 'Trop d’inscriptions depuis votre réseau. Patientez un peu.', 501: 'L’inscription est fermée sur cette station.' };
+// Bandeau « Vous êtes sur l'UPlanet … » : ce que fait cette UPlanet, la station, sa taille, et où aller pour ranger ses fichiers.
+function showUplanet(j) {
+  const u = j.uplanet; if (!u) return;
+  $('#up-name').textContent = u.name || (u.origin ? 'ORIGIN' : 'sans nom');
+  const cur = u.currency || 'Ẑen', sym = u.symbol || 'Ẑ';
+  $('#up-sym').textContent = '(' + (cur === u.name ? sym : cur + ', ' + sym) + ')';
+  if (typeof u.logo === 'string' && u.logo.startsWith('data:image/')) { $('#up-logo').src = u.logo; $('#up-logo').hidden = false; }
+  $('#up-what').textContent = u.origin ? 'L’UPlanet ouverte à tous : vos fichiers, vos photos et vos partages sont rangés ici.'
+    : u.astro ? 'L’UPlanet de la coopérative : elle tient vos comptes en ' + u.currency + ' et paie votre hébergement. Vos fichiers peuvent rester sur ORIGIN.'
+    : 'Une caisse : elle tient les comptes de ses membres en ' + u.currency + '. Elle ne range pas de fichiers.';
+  $('#const').textContent = $('#up-name').textContent;
+  if (!u.storage) $('.lead').textContent = 'Votre compte dans cette caisse : votre solde et vos paiements en ' + cur + ', lisibles par vous seul.';
+  const meta = $('#up-meta'), bits = [];
+  if (j.station) bits.push('Station ' + j.station);
+  if (j.stations > 1) bits.push(j.stations + ' stations dans cette UPlanet');
+  meta.textContent = bits.join(' · ');
+  const link = (href, text) => { const a = document.createElement('a'); a.href = href; a.textContent = text; a.rel = 'noopener'; meta.append(document.createElement('br'), a); };
+  if (typeof u.site === 'string' && u.site.startsWith('https://')) link(u.site, 'Site de l’UPlanet →');
+  if (!u.storage && typeof j.origin_stations === 'string') link(j.origin_stations, 'Pour ranger vos fichiers : créer un MULTIPASS sur ORIGIN →');
+  $('#up').hidden = false;
+}
 async function init() {
   try {
     if (wtoken) { // lien d'accueil : la discussion avec l'hôte s'ouvre à l'arrivée
@@ -29,13 +50,14 @@ async function init() {
     const r = await fetch('/api/v1/register', { cache: 'no-store' });
     const j = await r.json();
     $('#const').textContent = j.constellation || '—';
+    showUplanet(j);
     if (r.ok && j.captain_setup) { // station neuve : le premier compte est celui du Capitaine, gardé par le code d'installation
       captain = true;
       document.title = $('h1').textContent = $('#go').textContent = 'Créer le compte du Capitaine';
       $('.lead').textContent = 'Cette station n’a pas encore de Capitaine. Ce compte l’administrera : il se crée une seule fois, avec le code d’installation.';
       $('#guest').parentElement.hidden = true; $('#code-box').hidden = false; $('#code').required = true;
-      $('#info').textContent = 'Constellation ' + j.constellation + ' · première installation.'; $('#f').hidden = false; $('#code').focus();
-    } else if (r.ok && j.open) { $('#info').textContent = 'Constellation ' + j.constellation + ' · inscription ouverte.'; $('#f').hidden = false; $('#email').focus(); }
+      $('#info').textContent = (j.uplanet ? '' : 'Constellation ' + j.constellation + ' · ') + 'Première installation.'; $('#f').hidden = false; $('#code').focus();
+    } else if (r.ok && j.open) { $('#info').textContent = (j.uplanet ? '' : 'Constellation ' + j.constellation + ' · ') + 'Inscription ouverte.'; $('#f').hidden = false; $('#email').focus(); }
     else { // complète ou fermée : renvoi vers l'annuaire des stations de l'UPlanet
       $('#info').textContent = (j.error || 'Inscription fermée sur cette station.') + ' ';
       const a = document.createElement('a'); a.href = '/stations'; a.textContent = 'Trouver une station proche qui accueille encore →'; $('#info').append(a);

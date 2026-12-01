@@ -1,3 +1,9 @@
+## À venir — où l'on se trouve
+
+- **Annuaire des stations** (`/stations`, `GET /api/v1/stations`) : une station muette depuis plus de **12 heures** en sort (8 jours auparavant). astroportd publie sa balise toutes les 6 h : deux balises manquées suffisent. Le legacy, qui ne publie qu'une fois par semaine, n'y figure plus (les doublons d'une station passée à astroportd disparaissent).
+- **Page d'inscription** (`/register`) : un bandeau dit sur quelle UPlanet l'on se trouve (nom, sigle, logo, ce qu'elle fait — ORIGIN range les fichiers, Âstro tient les comptes et paie l'hébergement, une caisse ne range pas de fichiers —, la station, le nombre de stations, le site) ; hors ORIGIN, un lien vers l'annuaire d'ORIGIN pour qui veut ranger ses fichiers. `GET /api/v1/register` rend `uplanet`, `station`, `stations` et `origin_stations`.
+- **`setup_firewall.sh`** : une UPlanet en boucle locale (127.0.0.1, ::1) n'appelle plus de règle ni de redirection ; seule la marraine d'une UPlanet ouvre 4102….
+
 ## 2.6.1 — adresses de la coopérative en qo-op.com, pare-feu de chaque UPlanet
 
 - **Adresses par défaut** : le DNS de `copylaradio.com` (hébergé chez 1984) a été compromis. Le relai ORIGIN où chaque station s'annonce et où la carte des UPlanet les trouve devient `wss://relay.qo-op.com` (`coop_config::DEFAULT_ORIGIN_RELAY`), la passerelle IPFS des modèles `https://ipfs.qo-op.com` (`models::DEFAULT_GATEWAY`, `install.sh`). Les modèles restaient protégés : un fichier dont le SHA-256 ne correspond pas est toujours rejeté. Les deux adresses pointent vers la même station que les anciennes : une station en 2.6.0 et une en 2.6.1 se retrouvent sur le même relai.

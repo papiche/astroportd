@@ -677,6 +677,9 @@ async fn anyone_can_create_a_multipass_from_the_web_and_log_in_with_the_returned
     let (s, _, body) = call(&b.app, Method::GET, "/api/v1/register", None, &[], vec![]).await;
     let info: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!((s, info["open"].as_bool(), info["constellation"].as_str()), (StatusCode::OK, Some(true), Some("ORIGIN")), "{info}");
+    // La page dit où l'on est : l'UPlanet (ORIGIN range les fichiers), la station ; pas de renvoi vers ORIGIN depuis ORIGIN.
+    assert_eq!((info["uplanet"]["name"].as_str(), info["uplanet"]["storage"].as_bool()), (Some("ORIGIN"), Some(true)), "{info}");
+    assert!(info["station"].as_str().is_some_and(|s| !s.is_empty()) && info.get("origin_stations").is_none(), "{info}");
 
     let post = |email: &str| (&[("content-type", "application/json")][..], json!({ "email": email, "lang": "en" }).to_string().into_bytes());
     let (hdr, bytes) = post("Nouveau@Exemple.org");

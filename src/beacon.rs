@@ -45,8 +45,9 @@ pub const EVERY_SECS: u64 = 6 * 3_600;
 pub const MIN_GAP_SECS: u64 = 120;
 /// Relecture de l'annuaire sur les relais.
 pub const REFRESH_SECS: u64 = 15 * 60;
-/// Une station muette depuis plus de 8 jours sort de l'annuaire (le legacy publie une fois par semaine).
-pub const MAX_AGE_SECS: u64 = 8 * 86_400;
+/// Une station muette depuis plus de 12 heures sort de l'annuaire : deux balises manquées (une toutes les 6 h).
+/// Le legacy, qui ne publie qu'une fois par semaine, n'y figure donc plus.
+pub const MAX_AGE_SECS: u64 = 12 * 3_600;
 /// Délai avant la première publication : le relai local et le maillage démarrent.
 const FIRST_DELAY_SECS: u64 = 20;
 /// Pas de la boucle : relevé du nombre de comptes.

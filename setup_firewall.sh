@@ -19,8 +19,9 @@
 #      fermées derrière soi) ; --ssh-port ajoute un port ;
 #   3. ouvre (gîte, hôtel) ou permet depuis le réseau local seulement (maison) :
 #        4001 tcp+udp      Kubo, réseau IPFS des stations (si kubo est installé)
-#        4101-4110 tcp     astroportd, maillage P2P (4102… : une UPlanet ajoutée)
-#        8090 udp          astroportd, visio (STUN et relais d'appel) ; et le port de chaque UPlanet ajoutée (8091…)
+#        4101-4110 tcp     astroportd, maillage P2P (4102… : utile seulement à la marraine d'une UPlanet ajoutée)
+#        8090 udp          astroportd, visio (STUN et relais d'appel) ; et le port d'une UPlanet ajoutée ouverte au
+#                          réseau (une UPlanet en boucle locale, 127.0.0.1:8091…, n'a besoin d'aucune règle)
 #        80, 443 tcp       seulement avec --web, ou si quelque chose y écoute (Nginx Proxy Manager)
 #        30333 tcp+udp     seulement avec --duniter (miroir Duniter v2s)
 #      et, toujours depuis le réseau local seulement : 8090/tcp (l'interface d'astroportd, derrière un proxy d'une autre
@@ -152,10 +153,11 @@ STATION=()
 if command -v ipfs >/dev/null 2>&1 || listening 4001 tcp; then
   STATION+=("4001/tcp|Kubo P2P" "4001/udp|Kubo P2P (QUIC)")
 fi
-# Interfaces d'astroportd : 8090 (ORIGIN), plus le port de chaque UPlanet ajoutée qui écoute déjà (8091…). La visio de
-# chaque plan passe en UDP sur le même numéro.
+# Interfaces d'astroportd : 8090 (ORIGIN), plus le port de chaque UPlanet ajoutée qui écoute déjà sur le réseau (8091…).
+# Une UPlanet en boucle locale (127.0.0.1, ::1) n'a besoin d'aucune règle : ORIGIN la sert de l'intérieur et la station
+# joint elle-même sa marraine. La visio de chaque plan ouvert passe en UDP sur le même numéro.
 UI_PORTS=(8090)
-while read -r p; do [ -n "$p" ] && UI_PORTS+=("$p"); done < <(ss -H -lntp 2>/dev/null | awk '/"astroportd"/ {n = split($4, a, ":"); if (a[n] >= 8090 && a[n] < 8190) print a[n]}')
+while read -r p; do [ -n "$p" ] && UI_PORTS+=("$p"); done < <(ss -H -lntp 2>/dev/null | awk '/"astroportd"/ && $4 !~ /^(127\.|\[::1\]|::1:)/ {n = split($4, a, ":"); if (a[n] >= 8090 && a[n] < 8190) print a[n]}')
 mapfile -t UI_PORTS < <(printf '%s\n' "${UI_PORTS[@]}" | sort -un)
 STATION+=("4101:4110/tcp|astroportd maillage P2P")
 for p in "${UI_PORTS[@]}"; do STATION+=("$p/udp|astroportd visio STUN/TURN"); done
@@ -308,8 +310,10 @@ TXT
     cat <<TXT
   « Redirections de ports », vers l'adresse locale de cette machine :
     4001  TCP et UDP     Kubo : sans lui, les autres stations ne joignent pas votre contenu IPFS
-    4101  TCP           astroportd : maillage P2P entre stations (4102… : une par UPlanet ajoutée)
-    ${UI_PORTS[*]}  UDP      astroportd : visio (appels vidéo hors du réseau local ; un port par UPlanet)
+    4101  TCP           astroportd : maillage P2P entre stations
+    4102… TCP           seulement si cette station est la marraine d'une UPlanet ajoutée (elle accueille ses stations) ;
+                        une station qui a seulement rejoint une UPlanet n'a rien à rediriger pour elle
+    ${UI_PORTS[*]}  UDP      astroportd : visio (appels vidéo hors du réseau local ; une UPlanet en boucle locale n'en a pas)
     80 et 443  TCP      seulement si cette station sert un site (Nginx Proxy Manager) ; sinon ne rien rediriger
     SSH : redirigez un port WAN élevé (par exemple 2222) vers le 22 de la machine, pas le 22 lui-même.
   Ne redirigez JAMAIS : 5001 (API IPFS), 8080, 12345, 54321, 7777. Ils passent par le proxy (443).

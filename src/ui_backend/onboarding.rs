@@ -79,6 +79,25 @@ impl<B: BlobStore> OnboardApi for OnboardBackend<B> {
         let waiting = r.awaiting_captain().await;
         let open = limits.open && !waiting && (limits.max_accounts == 0 || accounts < limits.max_accounts);
         let mut out = json!({ "open": open, "constellation": r.constellation(), "accounts": accounts, "max_accounts": limits.max_accounts });
+        // Où l'on se trouve : l'UPlanet (nom, sigle, logo, site, héberge-t-elle des fichiers), la station et la taille de
+        // l'UPlanet. Hors ORIGIN, l'annuaire d'ORIGIN, pour qui veut seulement ranger ses fichiers.
+        let svc = &self.services;
+        let look = crate::coop_config::look(&svc.db, &svc.uplanet_name).await;
+        let origin = look["origin"].as_bool().unwrap_or(false);
+        out["uplanet"] = look;
+        out["station"] = json!(svc.info.domain.clone().unwrap_or_else(crate::init::hostname));
+        if let Some(s) = &self.stations {
+            let now = u64::try_from(crate::private_backup::now()).unwrap_or(0);
+            if let Ok(list) = s.list(now).await {
+                out["stations"] = json!(list["stations"].as_array().map_or(0, Vec::len));
+            }
+        }
+        if !origin {
+            let relay = crate::coop_config::origin_relays(&svc.db, &svc.uplanet_name).await.into_iter().next();
+            if let Some(host) = relay.as_deref().and_then(|r| r.strip_prefix("wss://")).map(|h| h.trim_end_matches('/')).filter(|h| !h.is_empty() && !h.contains(['/', ' '])) {
+                out["origin_stations"] = json!(format!("https://{host}/stations"));
+            }
+        }
         if waiting {
             out["error"] = json!(crate::register::RegisterError::NoCaptain.to_string());
             out["captain_setup"] = json!(self.setup.is_some());

@@ -31,3 +31,5 @@ textarea{font-family:ui-monospace,monospace;font-size:.85rem;resize:vertical}
 .tech{margin:1rem 0}.tech summary{cursor:pointer;color:var(--mut)}
 #qr h3{margin:.4rem 0}
 @media print{.skip,#save,#open,#print,#guest,.small,.geo,.tech,.login{display:none}body{background:#fff;color:#000}}
+.up{display:flex;gap:.9rem;align-items:flex-start;background:var(--card);border:1px solid var(--bd);border-radius:.6rem;padding:.8rem 1rem;margin:0 0 1rem}
+.up img{flex:none;border-radius:.4rem;object-fit:contain}.up p{margin:.15rem 0}.up-t{font-size:1.05rem}
