@@ -1,4 +1,4 @@
-## À venir
+## 2.6.3 — une seule régie pour toutes les UPlanet, un salon par UPlanet
 
 - **Monnaies coopératives dans la balise** : la balise d'une station (kind 30850) annonce les monnaies des autres UPlanet qu'elle sert dans le même processus, ORIGIN exclue (étiquette `uplanet:currencies`, « Â Âstro|☕ Café »), et l'annuaire (`GET /api/v1/stations`) les rend (`currencies: [{ symbol, name }]`). La carte map.astroport.one ne liste plus les UPlanet Ẑen à part : elle montre ces monnaies sur chaque station ORIGIN.
 - **Charte et OpenCollective dans la caisse d'une UPlanet** (`#/uplanet?p=…`, `GET /api/v1/station/uplanet/{name}`) : la charte publiée par sa coopérative (texte type à défaut, version, empreinte) et ses liens de contribution (adhésion, paliers, page du collectif tirée d'`OCSLUG`). Un don au collectif de cette UPlanet devient des Ẑ sur le compte de la même adresse e-mail. Aucun secret : seuls les `OC_URL_*` en `https://`.
