@@ -41,9 +41,12 @@ export default async function money(root, K, q) {
         card('Dépenses des 28 jours', big(zen(ox.total_28d_cents), 'Ẑen'),
           h('p', { class: 'muted' }, `${t('Loyer')} : ${zen(ox.weekly_rent_cents)} Ẑ / ${t('semaine')} · ${t('payé')} ${zen(ox.rent_28d_cents)} Ẑ`),
           h('p', { class: 'muted' }, t('Elles paient l\'usage de la station.'))),
-        // Portefeuilles ouverts par d'autres UPlanet (bons d'un commerçant, monnaie d'une association) : solde lu sur la chaîne.
-        ...(wl?.wallets?.length ? [card('Mes portefeuilles', h('ul', { class: 'mz-wallets' }, wl.wallets.map(x => h('li', {},
+        // Mes comptes dans les autres UPlanet : celles de cette station (même adresse) et les portefeuilles offerts ailleurs
+        // (bons d'un commerçant, monnaie d'une association) ; solde lu sur la chaîne.
+        ...(wl?.wallets?.length ? [card('Mes autres monnaies', h('ul', { class: 'mz-wallets' }, wl.wallets.map(x => h('li', {},
           h('p', {}, h('strong', {}, `${x.zen_cents == null ? '—' : zen(x.zen_cents)} ${x.symbol || 'Ẑ'}`), ' ', x.currency || 'Ẑen', x.label ? h('small', { class: 'muted' }, ` — ${x.label}`) : ''),
+          // Sur cette station (même adresse, autre UPlanet) : toujours là, rien à retirer ; il peut payer votre hébergement.
+          x.here ? h('p', { class: 'muted' }, t('Sur cette station · UPlanet {0}', x.name || x.plane), x.pays_hosting ? [' · ', h('strong', {}, t('paie votre hébergement'))] : null) :
           h('p', { class: 'muted' }, t('Ouvert sur {0}', `${x.name || x.plane} · ${x.host}`), ' ',
             h('button', { type: 'button', class: 'ghost', onclick: async ev => {
               ev.target.disabled = true;

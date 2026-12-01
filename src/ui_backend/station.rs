@@ -184,6 +184,57 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
         self.services.activity.publish_to(astro_core::Audience::Captain, "system", "ui:planes", format!("{email} prend aussi la barre de la constellation « {name} »"), None);
         Ok(json!({ "plane": name, "created": super::registered_json(&reg), "look": g.look().await }))
     }
+    async fn uplanet_desk(&self, who: &Principal, name: String) -> Result<Value, ApiError> {
+        let g = crate::hosting_payer::guichet(&name).filter(|g| !g.serves(&self.services.db)).ok_or_else(|| ApiError::not_found(format!("UPlanet « {name} » inconnue ou pas servie par ce processus")))?;
+        // Seul le même Capitaine (même adresse là-bas) voit les comptes d'une autre UPlanet.
+        let mine = who.email.as_deref().map(str::to_ascii_lowercase);
+        let captain = g.captain().await.map(|c| c.1);
+        if captain.as_deref().map(str::to_ascii_lowercase) != mine || mine.is_none() {
+            return Err(ApiError::forbidden(format!("vous ne tenez pas la barre de « {name} »")));
+        }
+        let rows: Vec<(String, Option<String>, String, Option<String>)> = g
+            .db()
+            .readers()
+            .read(|c| {
+                let mut st = c.prepare("SELECT hex, email, role, g1pub_nostr FROM identities WHERE hosted = 1 AND role IN ('multipass', 'captain') ORDER BY role = 'captain' DESC, lower(email) LIMIT 200")?;
+                let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })
+            .await
+            .map_err(db_err)?;
+        // Qui, ici (ORIGIN), confie la facture de son hébergement à un compte de cette UPlanet.
+        let prefix = format!("{name}:");
+        let payers: std::collections::HashSet<String> = self
+            .services
+            .db
+            .readers()
+            .read(move |c| {
+                let mut st = c.prepare("SELECT value FROM kv WHERE scope = ?1")?;
+                let v = st.query_map([crate::hosting_payer::SCOPE], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+                Ok(v.into_iter().filter_map(|v| v.strip_prefix(&prefix).map(str::to_owned)).collect())
+            })
+            .await
+            .map_err(db_err)?;
+        // Soldes lus sur la chaîne (cache court, 4 lectures à la fois) ; ceux qui n'arrivent pas à temps restent vides.
+        let lookups = rows.iter().map(|(_, _, _, g1)| {
+            let svc = self.services.clone();
+            let g1 = g1.clone();
+            async move {
+                match g1 {
+                    Some(a) => tokio::time::timeout(std::time::Duration::from_secs(5), svc.balance_of_address(&a)).await.ok().and_then(Result::ok).map(|b| b.zen_cents),
+                    None => None,
+                }
+            }
+        });
+        let balances = futures_util::future::join_all(lookups).await;
+        let accounts: Vec<Value> = rows
+            .into_iter()
+            .zip(balances)
+            .map(|((hex, email, role, g1pub), zen)| json!({ "hex": hex, "email": email, "captain": role == "captain", "g1pub": g1pub, "zen_cents": zen, "pays_hosting": payers.contains(&hex) }))
+            .collect();
+        let economy = super::coop::economy_of(g.db()).await.ok();
+        Ok(json!({ "plane": name, "look": g.look().await, "captain": captain, "accounts": accounts, "economy": economy, "billets": g.billets().is_some() }))
+    }
     async fn candidate(&self, _who: &Principal) -> Result<Value, ApiError> {
         let c = crate::beacon::candidate(&self.services.db).await;
         Ok(json!({ "on": c.is_some(), "note": c.as_ref().map(|x| x.0.clone()), "since": c.map(|x| x.1) }))

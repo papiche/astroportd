@@ -481,7 +481,8 @@ with sync_playwright() as pw:
     # Constellations : liste, redémarrage nécessaire, ajout d'une constellation neuve (la clé créée est montrée pour être copiée).
     page.goto(f'http://127.0.0.1:{port}/#/planes'); page.wait_for_selector('input[aria-label="Nom de la constellation"]'); page.wait_for_timeout(500)
     check(page.locator('table tbody tr').count() == 2 and 'zen1' in page.inner_text('main'), 'les constellations de la station sont listées')
-    check(page.locator('#plane option').count() == 2 and page.input_value('#plane') == 'origin', "le sélecteur de plan de l'en-tête propose ORIGIN et zen1")
+    # Le sélecteur d'UPlanet n'apparaît que pour les UPlanet dont on tient la barre (zen1 n'a pas encore de Capitaine ici) : smoke_uplanet.py.
+    check(page.locator('#plane').count() == 0, "sans la barre de zen1, pas de sélecteur d'UPlanet dans l'en-tête")
     check('Redémarrez' in page.inner_text('main'), 'le redémarrage nécessaire est dit')
     page.fill('input[aria-label="Nom de la constellation"]', 'zen2'); page.click('form button:has-text("Ajouter")'); page.wait_for_selector('textarea[readonly]'); page.wait_for_timeout(300)
     check('/key/swarm/psk/1.0.0/' in page.input_value('textarea[readonly]') and 'zen2' in [b['name'] for p_, b in STATE['posts'] if p_ == '/api/v1/station/planes'], 'fonder une constellation montre la swarm.key créée, à copier')

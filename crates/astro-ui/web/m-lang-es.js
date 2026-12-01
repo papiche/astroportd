@@ -1,6 +1,6 @@
 'use strict';
 // Dictionnaire es, phrases communes. Les écrans de `parts` ont aussi m-lang-es-<écran>.js, chargé avec eux (K.mod).
-export const parts = 'about account agents ai aiadmin members bro beta billets call contacts cosurf coop files guard media mesh swarm move options planes visio position reading screen favs start sync write island pay circles services replication devices backup card plant';
+export const parts = 'about account agents ai aiadmin members bro beta billets call contacts cosurf coop files guard media mesh swarm move options planes visio position reading screen favs start sync write island pay circles services replication devices backup card plant uplanet';
 export default {
 "{0} message(s) non lu(s)": "{0} mensaje(s) sin leer",
 "trouvée par ce qu’elle montre": "encontrada por lo que muestra",
@@ -693,7 +693,10 @@ export default {
 "autre station": "otra estación",
 "Personne de ce nom dans la constellation.": "Nadie con ese nombre en la constelación.",
 "Lien copié": "Enlace copiado",
-"Mes portefeuilles": "Mis monederos",
+"Mes autres monnaies": "Mis otras monedas",
+"Sur cette station · UPlanet {0}": "En esta estación · UPlanet {0}",
+"paie votre hébergement": "paga su alojamiento",
+"Solde": "Saldo",
 "Ouvert sur {0}": "Abierto en {0}",
 "Retirer de ma liste": "Quitar de mi lista",
 "Retiré de votre liste : le portefeuille reste sur {0}.": "Quitado de su lista: el monedero sigue en {0}.",

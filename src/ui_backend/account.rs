@@ -747,7 +747,34 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
     async fn my_wallets(&self, who: &Principal) -> Result<Value, ApiError> {
         use astro_duniter::Chain;
         use std::str::FromStr;
-        let mut list = self.wallet_service()?.mine(&who.hex).await.map_err(offer_error)?;
+        let mut list = match &self.wallets {
+            Some(w) => w.mine(&who.hex).await.map_err(offer_error)?,
+            None => Vec::new(),
+        };
+        // Ses comptes dans les autres UPlanet servies par cette station (même email : Âstro, caisses) : un seul endroit
+        // pour tout son argent. `here` : sur cette station ; `pays_hosting` : ce compte règle son hébergement d'ici.
+        if let Some(email) = who.email.as_deref() {
+            let payer: Option<String> = {
+                let h = who.hex.clone();
+                self.services
+                    .db
+                    .readers()
+                    .read(move |c| Ok(rusqlite::OptionalExtension::optional(c.query_row("SELECT value FROM kv WHERE scope = ?1 AND key = ?2", [crate::hosting_payer::SCOPE, h.as_str()], |r| r.get::<_, String>(0)))?))
+                    .await
+                    .ok()
+                    .flatten()
+            };
+            let host = self.services.info.domain.clone().unwrap_or_else(crate::init::hostname);
+            for (plane, g) in crate::hosting_payer::others(&self.services.db) {
+                let Some((hex, g1pub)) = g.account_of(email).await else { continue };
+                if list.iter().any(|w| w["hex"].as_str() == Some(hex.as_str())) {
+                    continue;
+                }
+                let look = g.look().await;
+                let pays = payer.as_deref() == Some(crate::hosting_payer::encode(&plane, &hex).as_str());
+                list.push(json!({ "here": true, "host": host, "plane": plane, "hex": hex, "g1pub": g1pub, "email": email, "name": look["name"], "currency": look["currency"], "symbol": look["symbol"], "logo": look["logo"], "pays_hosting": pays }));
+            }
+        }
         // Le solde se lit sur la chaîne, publique : peu importe la station qui a ouvert le portefeuille.
         if let Some(chain) = self.services.chain.clone() {
             for w in &mut list {

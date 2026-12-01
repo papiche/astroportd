@@ -283,43 +283,7 @@ impl<B: BlobStore> CoopApi for CoopBackend<B> {
         })
     }
     async fn economy(&self, _who: &Principal) -> Result<Value, ApiError> {
-        let (latest, love, recent) = self
-            .services
-            .db
-            .readers()
-            .read(|c| {
-                let latest: Option<(String, i64, String)> = c
-                    .query_row("SELECT stream, at, data FROM journal WHERE stream IN ('economy.3x13', 'economy.drawdown', 'economy.volunteer') ORDER BY at DESC, id DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-                    .ok();
-                let love: (i64, i64) = c.query_row(astro_economy::store::love_totals(), [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-                let mut stmt = c.prepare("SELECT at, kind, amount_cents, detail FROM love_ledger ORDER BY at DESC, id DESC LIMIT 8")?;
-                let recent = stmt.query_map([], |r| Ok(json!({ "at": r.get::<_, i64>(0)?, "kind": r.get::<_, Option<String>>(1)?, "amount_cents": r.get::<_, i64>(2)?, "detail": r.get::<_, Option<String>>(3)?.and_then(|d| serde_json::from_str::<Value>(&d).ok()) })))?.collect::<Result<Vec<_>, _>>()?;
-                Ok((latest, love, recent))
-            })
-            .await
-            .map_err(db_err)?;
-        let cents = |v: &Value, k: &str| v[k].as_str().and_then(|s| s.parse::<Amount>().ok()).map(|a| a.0);
-        let (kind, at, week, allocation, shares, gap) = match latest {
-            Some((stream, at, data)) => {
-                let v: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
-                match stream.as_str() {
-                    "economy.3x13" => {
-                        let (cash, rnd, assets) = (cents(&v, "cash").unwrap_or(0), cents(&v, "rnd").unwrap_or(0), cents(&v, "assets").unwrap_or(0));
-                        let total = (cash + rnd + assets).max(1);
-                        let share = |name: &str, c: u64| json!({ "name": name, "cents": c, "pct": (c as f64 * 1000.0 / total as f64).round() / 10.0 });
-                        let alloc = json!({ "surplus_cents": cents(&v, "surplus"), "is_provision_cents": cents(&v, "is_provision"), "net_cents": cents(&v, "net"), "captain_bonus_cents": cents(&v, "captain_bonus") });
-                        ("split", Some(at), v["week"].as_str().map(str::to_owned), Some(alloc), vec![share("Trésorerie", cash), share("R&D", rnd), share("Actifs", assets)], None)
-                    }
-                    "economy.drawdown" => ("drawdown", Some(at), v["week"].as_str().map(str::to_owned), None, Vec::new(), cents(&v, "gap")),
-                    _ => ("volunteer", Some(at), v["week"].as_str().map(str::to_owned), None, Vec::new(), cents(&v, "deficit")),
-                }
-            }
-            None => ("none", None, None, None, Vec::new(), None),
-        };
-        Ok(json!({
-            "kind": kind, "at": at, "week": week, "allocation": allocation, "shares": shares, "gap_cents": gap,
-            "love": { "total_cents": love.0, "weeks": love.1, "recent": recent },
-        }))
+        economy_of(&self.services.db).await
     }
     async fn account_hosting(&self, _who: &Principal, hex: String, quota_bytes: Option<u64>, weekly_zen: Option<u64>) -> Result<Value, ApiError> {
         let account = astro_dav::auth::lookup_by_hex(&self.services.db, &hex).await.ok_or_else(|| ApiError::not_found("compte non hébergé ici"))?;
@@ -367,4 +331,44 @@ impl<B: BlobStore> CoopApi for CoopBackend<B> {
         self.services.activity.publish_to(astro_core::Audience::Captain, "quota", "quota", format!("Palier par défaut : {} · {}", quota_bytes.map_or_else(|| "quota de la formule".to_owned(), |q| format!("{} Go", q >> 30)), weekly_zen.map_or_else(|| "gratuit".to_owned(), |z| format!("{z} ẑ/semaine"))), None);
         Ok(json!({ "default_quota_bytes": quota_bytes, "default_weekly_zen": weekly_zen }))
     }
+}
+
+/// Dernière clôture hebdomadaire (3×1/3, prélèvement ou bénévolat) et Love Ledger d'une base : celle de ce plan, ou celle
+/// d'un plan voisin lue par son guichet (cockpit de caisse du même Capitaine). Lecture seule.
+pub(crate) async fn economy_of(db: &astro_db::Db) -> Result<Value, ApiError> {
+    let (latest, love, recent) = db
+        .readers()
+        .read(|c| {
+            let latest: Option<(String, i64, String)> = c
+                .query_row("SELECT stream, at, data FROM journal WHERE stream IN ('economy.3x13', 'economy.drawdown', 'economy.volunteer') ORDER BY at DESC, id DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .ok();
+            let love: (i64, i64) = c.query_row(astro_economy::store::love_totals(), [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let mut stmt = c.prepare("SELECT at, kind, amount_cents, detail FROM love_ledger ORDER BY at DESC, id DESC LIMIT 8")?;
+            let recent = stmt.query_map([], |r| Ok(json!({ "at": r.get::<_, i64>(0)?, "kind": r.get::<_, Option<String>>(1)?, "amount_cents": r.get::<_, i64>(2)?, "detail": r.get::<_, Option<String>>(3)?.and_then(|d| serde_json::from_str::<Value>(&d).ok()) })))?.collect::<Result<Vec<_>, _>>()?;
+            Ok((latest, love, recent))
+        })
+        .await
+        .map_err(db_err)?;
+    let cents = |v: &Value, k: &str| v[k].as_str().and_then(|s| s.parse::<Amount>().ok()).map(|a| a.0);
+    let (kind, at, week, allocation, shares, gap) = match latest {
+        Some((stream, at, data)) => {
+            let v: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
+            match stream.as_str() {
+                "economy.3x13" => {
+                    let (cash, rnd, assets) = (cents(&v, "cash").unwrap_or(0), cents(&v, "rnd").unwrap_or(0), cents(&v, "assets").unwrap_or(0));
+                    let total = (cash + rnd + assets).max(1);
+                    let share = |name: &str, c: u64| json!({ "name": name, "cents": c, "pct": (c as f64 * 1000.0 / total as f64).round() / 10.0 });
+                    let alloc = json!({ "surplus_cents": cents(&v, "surplus"), "is_provision_cents": cents(&v, "is_provision"), "net_cents": cents(&v, "net"), "captain_bonus_cents": cents(&v, "captain_bonus") });
+                    ("split", Some(at), v["week"].as_str().map(str::to_owned), Some(alloc), vec![share("Trésorerie", cash), share("R&D", rnd), share("Actifs", assets)], None)
+                }
+                "economy.drawdown" => ("drawdown", Some(at), v["week"].as_str().map(str::to_owned), None, Vec::new(), cents(&v, "gap")),
+                _ => ("volunteer", Some(at), v["week"].as_str().map(str::to_owned), None, Vec::new(), cents(&v, "deficit")),
+            }
+        }
+        None => ("none", None, None, None, Vec::new(), None),
+    };
+    Ok(json!({
+        "kind": kind, "at": at, "week": week, "allocation": allocation, "shares": shares, "gap_cents": gap,
+        "love": { "total_cents": love.0, "weeks": love.1, "recent": recent },
+    }))
 }

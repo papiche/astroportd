@@ -93,6 +93,7 @@ GET /api/v1/station/oc/peek anon=401 member=403
 GET /api/v1/station/paf anon=401 member=403
 GET /api/v1/station/planes anon=401 member=403
 GET /api/v1/station/update anon=401 member=403
+GET /api/v1/station/uplanet/{name} anon=401 member=403
 GET /api/v1/station/wallet-offers anon=401 member=403
 GET /api/v1/station/welcome anon=401 member=403
 GET /api/v1/stations anon=200 member=200
@@ -250,13 +251,13 @@ POST /api/v1/station/island/open anon=401 member=403
 POST /api/v1/station/oc/sync anon=401 member=403
 POST /api/v1/station/paf anon=401 member=403
 POST /api/v1/station/planes anon=401 member=403
+POST /api/v1/station/planes/captain anon=401 member=403
 POST /api/v1/station/planes/domain anon=401 member=403
 POST /api/v1/station/planes/https anon=401 member=403
 POST /api/v1/station/planes/origin anon=401 member=403
 POST /api/v1/station/planes/remove anon=401 member=403
 POST /api/v1/station/planes/service anon=401 member=403
 POST /api/v1/station/planes/sponsor anon=401 member=403
-POST /api/v1/station/planes/captain anon=401 member=403
 POST /api/v1/station/restart anon=401 member=403
 POST /api/v1/station/update anon=401 member=403
 POST /api/v1/station/wallet-offers anon=401 member=403

@@ -14,7 +14,7 @@ function svg(text, cls) {
   return n;
 }
 
-export default async function billets(box, K) {
+export default async function billets(box, K, q) {
   const { h, t } = K;
   const link = h('link', { rel: 'stylesheet', href: '/ui/m-billets.css' }); document.head.append(link); K.cleanup(() => link.remove());
   const me = await K.api('/api/v1/me').catch(() => ({}));
@@ -107,6 +107,9 @@ export default async function billets(box, K) {
         where.replaceChildren(h('option', { value: '' }, `${own?.symbol || 'Ẑ'} ${cur(own)} · ${t('cette UPlanet')}`),
           ...r.planes.map(p => h('option', { value: p.plane, disabled: !p.captain, title: p.captain ? '' : t('Prenez-en la barre dans Constellations') }, `${p.look?.symbol || 'Ẑ'} ${cur(p.look)} · ${p.look?.name || p.plane}`)));
         whereRow.hidden = false;
+        // Venu de la caisse d'une UPlanet (`#/billets?plane=…`) : cette UPlanet d'emblée, si vous en tenez la barre.
+        const want = q?.get('plane'); q = null;
+        if (want && r.planes.some(p => p.plane === want && p.captain)) { where.value = plane = want; sync(); return loadList(); }
       }
       listBox.replaceChildren(h('section', { class: 'card wide' }, h('h2', {}, t('Mes billets créés')),
         r.billets.length ? h('div', { class: 'tw' }, h('table', { class: 'bs-list' }, h('thead', {}, h('tr', {}, ['Billet', 'Valeur', 'État', 'Fin', ''].map(x => h('th', {}, x ? t(x) : '')))),

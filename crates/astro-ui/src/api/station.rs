@@ -61,6 +61,11 @@ pub trait StationApi: Auth {
     fn plane_captain(&self, _who: &Principal, _name: String, _lang: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("Capitaine des plans non disponible sur cette station")) }
     }
+    /// Cockpit de caisse d'une autre UPlanet servie par cette station, dont le Capitaine tient aussi la barre : ses comptes et
+    /// leur solde, qui paie l'hébergement d'ici, son bilan hebdomadaire (Capitaine, même personne là-bas).
+    fn uplanet_desk(&self, _who: &Principal, _name: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("UPlanet voisines non disponibles sur cette station")) }
+    }
     /// Candidature de la station pour rejoindre une UPlanet Ẑen : `{ on, note }` (Capitaine).
     fn candidate(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("candidature non disponible sur cette station")) }
@@ -124,6 +129,7 @@ pub(super) fn routes<B: StationApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/station/planes/origin", post(plane_origin::<B>))
         .route("/api/v1/station/planes/sponsor", post(plane_sponsor::<B>))
         .route("/api/v1/station/planes/captain", post(plane_captain::<B>))
+        .route("/api/v1/station/uplanet/{name}", get(uplanet_desk::<B>))
         .route("/api/v1/station/candidate", get(candidate::<B>).post(candidate_set::<B>))
 }
 
@@ -153,6 +159,13 @@ async fn plane_captain<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain
     let mut r = reply(st.backend.plane_captain(&p, body.name, body.lang.unwrap_or_else(|| "fr".into())).await);
     r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
     r
+}
+
+async fn uplanet_desk<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Path(name): Path<String>) -> Response {
+    if name.is_empty() || name.len() > 64 {
+        return reply(Err(ApiError::bad_request("nom d'UPlanet invalide")));
+    }
+    reply(st.backend.uplanet_desk(&p, name).await)
 }
 
 async fn candidate<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain) -> Response {

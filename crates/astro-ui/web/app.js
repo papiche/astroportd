@@ -298,32 +298,36 @@ const res = R.resolve(p, me, store.get('space') || 'me');
 if (res.redirect) { location.replace('#' + res.redirect + (qs ? '?' + qs : '')); return; }
 if (res.route.path === '/bro' && !me.ai) { toast(t('Déclarez une IA dans Moi › Appareils pour utiliser l\'assistant')); location.hash = '#/devices?card=ai'; return; }
 if (res.route.space !== 'both') store.set('space', res.space);
-if (me.captain) planeSwitch();
+if (me.captain) planeSwitch(me);
 (shell ??= (await mod('m-shell.js')).default(K, me)).update(res);
 await (res.route.file ? lazyView(res.route.file)(main, new URLSearchParams(qs || '')) : viewCloud(main, new URLSearchParams(qs || '')));
 $('#out').hidden = false;
 startLive(); refreshBadge();
 } catch (e) { main.replaceChildren(h('p', { class: 'err', role: 'alert' }, e.message)); }
 }
-// Sélecteur de plan (Capitaine) : quand la station route par nom d'hôte (`astroportd planes --front`), `<plan>.<domaine>` ouvre l'interface de ce plan.
+// Sélecteur d'UPlanet (Capitaine) : celles dont vous tenez la barre ; une autre ouvre sa caisse ici (#/uplanet?p=). `K.planeHref` : front.
 let planeSwitched = false, planeHref = null;
-async function planeSwitch() {
+async function planeSwitch(me) {
   if (planeSwitched) return;
   planeSwitched = true;
   try {
     const r = await api('/api/v1/station/planes');
-    if (!r.front || r.planes.length < 2) return;
-    const names = r.planes.map(p => p.name), host = location.hostname, first = host.split('.')[0];
-    const onPlane = host.includes('.') && names.includes(first), base = onPlane ? host.slice(first.length + 1) : host;
-    const current = onPlane ? first : (r.planes.find(p => p.origin) || r.planes[0]).name;
-    K.plane = current; // constellation de cette interface (écrans du Capitaine)
-    planeHref = (n, hash) => { const origin = r.planes.find(p => p.name === n)?.origin; return `${location.protocol}//${origin ? '' : n + '.'}${base}${location.port ? ':' + location.port : ''}/${hash || ''}`; };
-    const go = n => { const origin = r.planes.find(p => p.name === n)?.origin; location.href = `${location.protocol}//${origin ? '' : n + '.'}${base}${location.port ? ':' + location.port : ''}/`; };
-    // Chaque option porte le nom de son UPlanet (configuration coopérative de ce plan, lue sur sa propre adresse).
-    const label = (p, l) => (l?.name && l.name.toLowerCase() !== p.name ? `${l.name} · ${p.name}` : p.origin ? 'ORIGIN' : p.name);
-    const opts = r.planes.map(p => h('option', { value: p.name, selected: p.name === current }, label(p, p.name === current ? LOOK() : null)));
-    $('.tools').prepend(h('select', { id: 'plane', 'aria-label': t('Constellation'), title: t('Constellation'), onchange: ev => go(ev.target.value) }, opts));
-    r.planes.forEach((p, i) => p.name !== current && fetch(new URL('/api/v1/look', planeHref(p.name))).then(x => x.json()).then(l => { opts[i].textContent = label(p, l); }, () => { /* plan arrêté : son nom court reste */ }));
+    const host = location.hostname, first = host.split('.')[0], names = r.planes.map(p => p.name);
+    if (r.front) {
+      const onPlane = host.includes('.') && names.includes(first), base = onPlane ? host.slice(first.length + 1) : host;
+      K.plane = onPlane ? first : (r.planes.find(p => p.origin) || r.planes[0]).name;
+      planeHref = (n, hash) => { const origin = r.planes.find(p => p.name === n)?.origin; return `${location.protocol}//${origin ? '' : n + '.'}${base}${location.port ? ':' + location.port : ''}/${hash || ''}`; };
+    }
+    const mine = (me.email || '').toLowerCase();
+    const list = r.planes.filter(p => p.here || (p.served && (p.captain || '').toLowerCase() === mine));
+    const current = list.find(p => p.here)?.name;
+    if (list.length < 2 || !current) return;
+    const label = p => (p.origin ? 'ORIGIN' : `${p.look?.symbol || 'Ẑ'} ${p.look?.name || p.name}`);
+    const sel = h('select', { id: 'plane', 'aria-label': t('UPlanet'), title: t('UPlanet') }, list.map(p => h('option', { value: p.name }, label(p.here ? { ...p, look: LOOK() } : p))));
+    const sync = () => { const p = location.hash.startsWith('#/uplanet?') && new URLSearchParams(location.hash.split('?')[1]).get('p'); sel.value = names.includes(p) ? p : current; };
+    sel.onchange = () => { location.hash = sel.value === current ? '#/cockpit' : '#/uplanet?p=' + encodeURIComponent(sel.value); };
+    addEventListener('hashchange', sync); sync();
+    $('.tools').prepend(sel);
   } catch { /* pas d'écran des plans (station sans configuration) : pas de sélecteur */ }
 }
 let stale; const had = !!navigator.serviceWorker?.controller;

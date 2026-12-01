@@ -169,6 +169,23 @@ impl Guichet {
         &self.registrar
     }
 
+    /// Base de ce plan, pour la **lire** depuis un plan voisin (cockpit de caisse du même Capitaine, comptes du même
+    /// membre). Toute écriture passe par les méthodes du guichet, qui l'exécutent ici, avec l'écrivain de ce plan.
+    pub fn db(&self) -> &Arc<Db> {
+        &self.db
+    }
+
+    /// Compte hébergé dans ce plan sous l'adresse `email` (même personne) : `(clé, adresse Ğ1)`.
+    pub async fn account_of(&self, email: &str) -> Option<(String, Option<String>)> {
+        let e = email.trim().to_ascii_lowercase();
+        self.db
+            .readers()
+            .read(move |c| Ok(c.query_row("SELECT hex, g1pub_nostr FROM identities WHERE hosted = 1 AND role IN ('multipass', 'captain') AND lower(email) = ?1 ORDER BY hex LIMIT 1", [e], |r| Ok((r.get(0)?, r.get(1)?))).optional()?))
+            .await
+            .ok()
+            .flatten()
+    }
+
     /// Nom, monnaie et symbole sous lesquels ce plan se présente ([`crate::coop_config::look`]).
     pub async fn look(&self) -> Value {
         crate::coop_config::look(&self.db, self.registrar.uplanet_name()).await

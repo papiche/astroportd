@@ -1,0 +1,28 @@
+'use strict';
+// Dictionnaire es, écran m-uplanet.js.
+export default {
+"Voir les constellations de la station": "Ver las constelaciones de la estación",
+"Semaine en prélèvement sur la trésorerie : il manquait {0}.": "Semana cubierta por la tesorería: faltaban {0}.",
+"Semaine bénévole : le Capitaine a couvert {0}.": "Semana voluntaria: el Capitán cubrió {0}.",
+"Pas encore de clôture hebdomadaire : la première a lieu à 20h12.": "Aún no hay cierre semanal: el primero será a las 20:12.",
+"Elle tient les comptes et paie l’hébergement ; les fichiers restent sur ORIGIN.": "Lleva las cuentas y paga el alojamiento; los archivos se quedan en ORIGIN.",
+"Une caisse : elle tient les comptes de ses membres, sans ranger de fichiers.": "Una caja: lleva las cuentas de sus miembros, sin guardar archivos.",
+"Vous en tenez la barre ({0}).": "Usted está al timón ({0}).",
+"Site": "Sitio web",
+"Comptes": "Cuentas",
+"compte(s)": "cuenta(s)",
+"Total lu sur la chaîne : {0}": "Total leído en la cadena: {0}",
+"{0} solde(s) pas encore lu(s)": "{0} saldo(s) aún sin leer",
+"Bilan de la semaine": "Balance de la semana",
+"Dons de temps et de matériel : {0}": "Donaciones de tiempo y material: {0}",
+"Imprimer des billets dans cette monnaie, voir ceux qui circulent.": "Imprimir billetes en esta moneda, ver los que circulan.",
+"Mes Ğ1Billets en {0}": "Mis Ğ1Billets en {0}",
+"Les Ğ1Billets ne sont pas actifs sur cette UPlanet.": "Los Ğ1Billets no están activos en esta UPlanet.",
+"Ouvrir un compte": "Abrir una cuenta",
+"On ne s’inscrit pas sur cette UPlanet : offrez un portefeuille à un membre, ou confiez-lui la facture de son hébergement.": "Nadie se inscribe en esta UPlanet: ofrezca un monedero a un miembro, o encárguele la factura de su alojamiento.",
+"Aller aux Membres": "Ir a Miembros",
+"Les comptes": "Las cuentas",
+"Comptes de cette UPlanet": "Cuentas de esta UPlanet",
+"paie un hébergement d’ORIGIN": "paga un alojamiento de ORIGIN",
+"Aucun compte pour l’instant.": "Ninguna cuenta por ahora.",
+};

@@ -359,6 +359,14 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/billet/issued':  # Le Capitaine émet aussi dans les UPlanet de la station dont il tient la barre.
             zen = 'plane=zen1' in self.path
             return self.send(200, dict(billets=[], look=ASTRO if zen else ORIGIN_LOOK, **({} if zen else dict(planes=[dict(plane='zen1', look=ASTRO, captain=bool(STATE.get('zen1_captain')))]))))
+        # Caisse d'une UPlanet voisine (m-uplanet.js) : seulement si le Capitaine en tient la barre (smoke_uplanet.py).
+        if p == '/api/v1/station/uplanet/zen1':
+            if STATE.get('zen1_captain') != 'alice@example.org': return self.send(403, dict(error='vous ne tenez pas la barre de « zen1 »'))
+            return self.send(200, dict(plane='zen1', look=ASTRO, captain='alice@example.org', billets=True,
+                economy=dict(kind='split', week='2026-W48', shares=[dict(name='Trésorerie', cents=4000, pct=33.3), dict(name='R&D', cents=4000, pct=33.3), dict(name='Actifs', cents=4001, pct=33.4)], love=dict(total_cents=4200, weeks=3, recent=[])),
+                accounts=[dict(hex='aa' * 32, email='alice@example.org', captain=True, g1pub='g1Alice', zen_cents=12000, pays_hosting=False),
+                          dict(hex='bb' * 32, email='bob.tres.long.identifiant@exemple-association.org', captain=False, g1pub='g1Bob', zen_cents=2550, pays_hosting=True),
+                          dict(hex='cc' * 32, email='chloe@example.org', captain=False, g1pub=None, zen_cents=None, pays_hosting=False)]))
         if p == '/api/v1/station/planes': return self.send(200, dict(configured=True, multi_process=True, front=True, planes=[dict(name='origin', origin=True, http='127.0.0.1:8090', db='/x/uplanet.db', db_exists=True, running=True, domain='station.exemple.org', served=True, here=True, captain='alice@example.org', look=ORIGIN_LOOK), dict(name='zen1', origin=False, http='127.0.0.1:8091', db='/x/zen1/uplanet.db', db_exists=False, running=False, domain=None, served=True, here=False, captain=STATE.get('zen1_captain'), look=ASTRO)], front_tls=False, https=None, restart_needed=True, pending=['zen1'], path='/x/planes.json', service=dict(unit=STATE.get('unit', 'serve'), path='/h/.config/systemd/user/astroportd.service', command='/usr/bin/astroportd planes', mismatch=STATE.get('unit', 'serve') == 'serve', restart=True)))
         if p.startswith('/api/v1/book'):
             STATE.setdefault('gets', []).append(self.path)

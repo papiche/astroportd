@@ -1363,7 +1363,8 @@ async fn a_captain_offers_a_wallet_to_a_friend_hosted_on_another_station() {
     // Alice retire le portefeuille de sa liste (le compte reste sur M).
     let g1 = mine["wallets"][0]["g1pub"].as_str().unwrap();
     assert_eq!(h.post("/api/v1/me/wallets/forget", &alice, json!({ "g1pub": g1 })).await.0, StatusCode::OK);
-    assert!(h.get("/api/v1/me/wallets", &alice).await.1["wallets"].as_array().unwrap().is_empty());
+    // (Ses comptes des UPlanet servies par ce processus, ouvertes par d'autres tests, ne sont pas des portefeuilles offerts.)
+    assert!(h.get("/api/v1/me/wallets", &alice).await.1["wallets"].as_array().unwrap().iter().all(|w| w["here"] == true));
     let _ = std::fs::remove_dir_all(&zdir);
 }
 
@@ -2540,5 +2541,56 @@ async fn a_captain_takes_the_helm_of_an_added_plane_and_issues_its_billets_from_
     let (s, _, raw) = call(&m.app, Method::GET, "/api/v1/billet/check?g1pub=g1x&plane=zenhelm", None, &[], vec![]).await;
     let v: Value = serde_json::from_slice(&raw).unwrap();
     assert_eq!((s, v["op"].as_str(), v["who"].is_null()), (StatusCode::OK, Some("check"), true), "{v}");
+    let _ = std::fs::remove_dir_all(&zdir);
+}
+
+/// Une UPlanet voisine (Âstro, caisse) vue depuis ORIGIN : le même Capitaine en ouvre la caisse (comptes, solde, qui paie
+/// un hébergement d'ici, bilan) ; un autre Capitaine, ou un membre, n'y voit rien. Le membre retrouve son compte de là-bas
+/// dans *Mes Ẑen*, marqué « paie votre hébergement ».
+#[tokio::test(flavor = "multi_thread")]
+async fn the_captain_opens_the_till_of_a_neighbour_uplanet_and_the_member_sees_her_account_there() {
+    let zdir = std::env::temp_dir().join(format!("astroportd-ui-desk-zen-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&zdir);
+    std::fs::create_dir_all(&zdir).unwrap();
+    let zdb = Arc::new(Db::open(&zdir.join("uplanet.db"), 2).unwrap());
+    let (zbob, zalice) = ("b4".repeat(32), "a4".repeat(32));
+    for (h, role, email) in [(&zbob, "captain", "bob@example.org"), (&zalice, "multipass", "alice@example.org")] {
+        zdb.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, ?2, ?3, 1)", vec![V::Text(h.clone()), V::Text(role.into()), V::Text(email.into())]).await.unwrap();
+    }
+    let zreg = Arc::new(astroportd::register::Registrar::new(zdb.clone(), zdir.join("nostr"), "cd".repeat(32), Arc::new(|hex| derive_dav_token(SECRET, hex)), astroportd::register::Limits::default()));
+    astroportd::hosting_payer::open_guichet("zendesk", Arc::new(astroportd::hosting_payer::Guichet::new(zreg, zdb.clone())));
+    // Une autre UPlanet tenue par quelqu'un d'autre.
+    let odir = zdir.join("autre");
+    std::fs::create_dir_all(&odir).unwrap();
+    let odb = Arc::new(Db::open(&odir.join("uplanet.db"), 2).unwrap());
+    odb.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'captain', 'carol@example.org', 1)", vec![V::Text("c4".repeat(32))]).await.unwrap();
+    let oreg = Arc::new(astroportd::register::Registrar::new(odb.clone(), odir.join("nostr"), "ce".repeat(32), Arc::new(|hex| derive_dav_token(SECRET, hex)), astroportd::register::Limits::default()));
+    astroportd::hosting_payer::open_guichet("zencarol", Arc::new(astroportd::hosting_payer::Guichet::new(oreg, odb.clone())));
+
+    let b = bench_planes("desk", None, |_| {}, None, vec![]).await;
+    // Alice confie la facture de son hébergement d'ORIGIN à son compte de « zendesk ».
+    b.db.writer().execute("INSERT INTO kv(scope, key, value, updated_at) VALUES ('hosting_payer', ?1, ?2, 1)", vec![V::Text(hex(&ALICE)), V::Text(format!("zendesk:{zalice}"))]).await.unwrap();
+    let (alice, bob) = (basic("alice@example.org", &ALICE), basic("bob@example.org", &BOB));
+
+    let (s, r) = b.get("/api/v1/station/uplanet/zendesk", &bob).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!((r["plane"].as_str(), r["captain"].as_str(), r["economy"]["kind"].as_str()), (Some("zendesk"), Some("bob@example.org"), Some("none")), "{r}");
+    let accounts = r["accounts"].as_array().unwrap();
+    assert_eq!(accounts.len(), 2, "{r}");
+    assert_eq!((accounts[0]["email"].as_str(), accounts[0]["captain"].as_bool()), (Some("bob@example.org"), Some(true)), "le Capitaine d'abord : {r}");
+    let a = accounts.iter().find(|a| a["email"] == "alice@example.org").unwrap();
+    assert_eq!(a["pays_hosting"], true, "{r}");
+    // Pas la barre là-bas, pas Capitaine, ou UPlanet inconnue : rien.
+    assert_eq!(b.get("/api/v1/station/uplanet/zencarol", &bob).await.0, StatusCode::FORBIDDEN);
+    assert_ne!(b.get("/api/v1/station/uplanet/zendesk", &alice).await.0, StatusCode::OK);
+    assert_eq!(b.get("/api/v1/station/uplanet/inconnue", &bob).await.0, StatusCode::NOT_FOUND);
+
+    // Mes Ẑen d'Alice : son compte de « zendesk » (sur cette station, paie son hébergement), pas celui d'une UPlanet où elle n'est pas.
+    let (s, w) = b.get("/api/v1/me/wallets", &alice).await;
+    assert_eq!(s, StatusCode::OK, "{w}");
+    // (Les autres tests de ce fichier ouvrent leurs propres guichets dans le même processus : on ne regarde que les nôtres.)
+    let here: Vec<&Value> = w["wallets"].as_array().unwrap().iter().filter(|x| x["here"] == true && (x["plane"] == "zendesk" || x["plane"] == "zencarol")).collect();
+    assert_eq!(here.len(), 1, "{w}");
+    assert_eq!((here[0]["plane"].as_str(), here[0]["hex"].as_str(), here[0]["pays_hosting"].as_bool()), (Some("zendesk"), Some(zalice.as_str()), Some(true)), "{w}");
     let _ = std::fs::remove_dir_all(&zdir);
 }

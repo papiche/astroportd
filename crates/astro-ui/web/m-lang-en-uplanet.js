@@ -1,0 +1,28 @@
+'use strict';
+// Dictionnaire en, écran m-uplanet.js.
+export default {
+"Voir les constellations de la station": "See the station's constellations",
+"Semaine en prélèvement sur la trésorerie : il manquait {0}.": "Week drawn from the treasury: {0} was missing.",
+"Semaine bénévole : le Capitaine a couvert {0}.": "Volunteer week: the Captain covered {0}.",
+"Pas encore de clôture hebdomadaire : la première a lieu à 20h12.": "No weekly closing yet: the first one happens at 20:12.",
+"Elle tient les comptes et paie l’hébergement ; les fichiers restent sur ORIGIN.": "It keeps the accounts and pays for hosting; files stay on ORIGIN.",
+"Une caisse : elle tient les comptes de ses membres, sans ranger de fichiers.": "A till: it keeps its members' accounts, without storing files.",
+"Vous en tenez la barre ({0}).": "You are at its helm ({0}).",
+"Site": "Website",
+"Comptes": "Accounts",
+"compte(s)": "account(s)",
+"Total lu sur la chaîne : {0}": "Total read on the chain: {0}",
+"{0} solde(s) pas encore lu(s)": "{0} balance(s) not read yet",
+"Bilan de la semaine": "This week's balance sheet",
+"Dons de temps et de matériel : {0}": "Gifts of time and equipment: {0}",
+"Imprimer des billets dans cette monnaie, voir ceux qui circulent.": "Print notes in this currency, see the ones in circulation.",
+"Mes Ğ1Billets en {0}": "My Ğ1Billets in {0}",
+"Les Ğ1Billets ne sont pas actifs sur cette UPlanet.": "Ğ1Billets are not active on this UPlanet.",
+"Ouvrir un compte": "Open an account",
+"On ne s’inscrit pas sur cette UPlanet : offrez un portefeuille à un membre, ou confiez-lui la facture de son hébergement.": "Nobody signs up on this UPlanet: offer a member a wallet, or have it pay their hosting bill.",
+"Aller aux Membres": "Go to Members",
+"Les comptes": "The accounts",
+"Comptes de cette UPlanet": "Accounts of this UPlanet",
+"paie un hébergement d’ORIGIN": "pays an ORIGIN hosting",
+"Aucun compte pour l’instant.": "No account yet.",
+};

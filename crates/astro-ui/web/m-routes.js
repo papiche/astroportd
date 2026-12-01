@@ -57,6 +57,8 @@ const R = [
   ['/planes', 'm-planes.js', 'station', 'net', 'Constellations', null, 'Constellations'],
   ['/coop', 'm-coop.js', 'station', 'eco', 'Régie', null, 'Régie'],
   ['/ile', 'm-island.js', 'station', 'eco', 'Île', null, 'Île Ğ1'],
+  // Caisse d'une autre UPlanet de la station dont le Capitaine tient aussi la barre (sélecteur d'UPlanet de l'en-tête).
+  ['/uplanet', 'm-uplanet.js', 'station', 'eco', null, '/constellation', 'UPlanet'],
 ];
 // `need` : drapeau de `/api/v1/me` sans lequel le sous-onglet n'est pas montré (l'adresse, elle, reste ouverte).
 export const ROUTES = R.map(([path, file, space, tab, seg, parent, title, need]) => ({ path, file, space, tab, seg, parent, title, need }));
