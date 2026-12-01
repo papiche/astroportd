@@ -593,19 +593,21 @@ Une même station peut tenir plusieurs monnaies. **ORIGIN**, le commun, garde le
 
    ![Constellations : rejoindre avec le jeton reçu](img/pas/pas-uplanet-barre-1.webp)
 
-2. Redémarrez la station quand l'écran le propose : la nouvelle UPlanet apparaît dans la liste, avec son sigle et sa monnaie (« Â Âstro »). En moins d'une minute, vous en devenez **le Capitaine, avec la même adresse et le même PASS** : rien à faire. Si sa ligne propose encore **Prendre la barre (1)** (UPlanet servie par un autre processus), touchez-le.
+2. Redémarrez la station quand l'écran le propose : la nouvelle UPlanet apparaît dans la liste, avec son sigle et sa monnaie (« Â Âstro »). En moins d'une minute, sa colonne **Capitaine (1)** porte votre adresse : vous en êtes le Capitaine, **avec le même PASS**. Rien à faire.
 
-   ![La nouvelle UPlanet attend son Capitaine](img/pas/pas-uplanet-barre-2.webp)
+   ![La nouvelle UPlanet a pris votre adresse pour Capitaine](img/pas/pas-uplanet-barre-2.webp)
 
-3. Dans ce cas seulement, vous devenez son Capitaine **avec la même adresse** mais des codes propres : la station vous crée un compte là-bas. Ses codes s'affichent **une seule fois (1)** : notez-les. **Ouvrir « zen1 » (2)** mène à l'interface de cette UPlanet.
+3. Un **sélecteur d'UPlanet (1)** apparaît en haut de l'écran. Choisissez-y la nouvelle UPlanet : **sa caisse (2)** s'ouvre ici, sans changer d'adresse ni vous reconnecter. Vous y voyez ses comptes et leur solde, qui paie un hébergement d'ORIGIN, le bilan de la semaine et ses Ğ1Billets. Choisissez **ORIGIN** pour revenir à votre cockpit.
 
-   ![Les codes du compte, montrés une fois](img/pas/pas-uplanet-barre-3.webp)
+   ![Le sélecteur d'UPlanet ouvre sa caisse](img/pas/pas-uplanet-barre-3.webp)
 
-**Ce que vous devez voir.** Dans la colonne **Capitaine**, « vous » pour ORIGIN et votre adresse pour la nouvelle UPlanet. Depuis ORIGIN, vous émettez ses Ğ1Billets ([24](#m24)) et offrez ses portefeuilles ([22](#m22)).
+**Ce que vous devez voir.** Dans la colonne **Capitaine**, « vous » pour ORIGIN et votre adresse pour la nouvelle UPlanet ; le sélecteur d'UPlanet dans l'en-tête. Depuis ORIGIN, vous émettez ses Ğ1Billets ([24](#m24)) et offrez ses portefeuilles ([22](#m22)). Votre PASS est le même partout : le changer sur ORIGIN le change aussi là-bas.
 **Si ça ne marche pas.**
 
 - *« Constellation inconnue ou pas encore servie ».* La station n'a pas encore redémarré avec la nouvelle UPlanet : redémarrez-la, puis recommencez.
-- *Le bouton n'apparaît pas.* L'UPlanet a déjà un Capitaine. Pour confier la barre à quelqu'un d'autre, il passe par la page `/welcome` de cette UPlanet.
+- *La colonne Capitaine propose « Prendre la barre ».* L'UPlanet est servie par un autre processus que celle d'ORIGIN (pas par « astroportd planes ») : touchez le bouton. Vous en devenez le Capitaine avec la même adresse, mais des codes propres, affichés **une seule fois** : notez-les.
+- *Pas de sélecteur d'UPlanet.* Il n'apparaît que si vous tenez la barre d'au moins deux UPlanet de la station.
+- *Confier la barre à quelqu'un d'autre.* Il passe par la page `/welcome` de cette UPlanet.
 - *Logo, site et nom.* Ils se règlent dans **Ma station › Économie › Configuration coopérative**, sur l'interface de l'UPlanet. Le sigle « Â » est réservé à la coopérative Âstro.
 
 <a id="m22"></a>
@@ -643,9 +645,9 @@ Une même station peut tenir plusieurs monnaies. **ORIGIN**, le commun, garde le
 
    ![Avant l'accord, l'adresse qui sera donnée](img/pas/pas-accepter-portefeuille-2.webp)
 
-3. Le portefeuille apparaît dans **Moi › Mes Ẑen › Mes portefeuilles (1)**, avec son solde lu sur la blockchain Ğ1.
+3. Le portefeuille apparaît dans **Moi › Mes Ẑen › Mes autres monnaies (1)**, avec son solde lu sur la blockchain Ğ1. Vos comptes dans les autres UPlanet de votre propre station y figurent aussi, sans rien faire.
 
-   ![Mes portefeuilles : solde, monnaie, station](img/pas/pas-accepter-portefeuille-3.webp)
+   ![Mes autres monnaies : solde, monnaie, station](img/pas/pas-accepter-portefeuille-3.webp)
 
 **Ce que vous devez voir.** Le solde, la monnaie (« 12.50 Â Âstro ») et la station qui tient le compte.
 **Si ça ne marche pas.** *« Cette offre ne sert plus ».* Elle a déjà été utilisée, ou elle a expiré : demandez-en une autre. **Retirer de ma liste** n'efface pas le compte : il reste sur la station qui l'a ouvert. Pour dépenser, utilisez cette station, ou un Ğ1Billet.

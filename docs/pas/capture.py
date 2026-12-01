@@ -65,7 +65,10 @@ def main():
         servers[name] = f'http://127.0.0.1:{srv.server_address[1]}'
     with sync_playwright() as pw:
         br = pw.chromium.launch()
+        only = set(sys.argv[1:])  # `capture.py uplanet-barre …` : seulement ces procédures
         for proc, steps in S.PROCEDURES.items():
+            if only and proc not in only:
+                continue
             for i, step in enumerate(steps, 1):
                 S.SCENE.update(who=step.get('who', 'alice'), ask=step.get('ask', 'none'), calm=step.get('calm', False), nohost=step.get('nohost', False))
                 wide = step.get('wide')

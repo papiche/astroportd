@@ -240,7 +240,7 @@ class H(BaseHTTPRequestHandler):
         p = self.path.split('?')[0]
         if p == '/': return self.send(200, (WEB / 'index.html').read_bytes(), 'text/html')
         if p == '/register': return self.send(200, (WEB / 'register.html').read_bytes(), 'text/html')
-        if p == '/api/v1/register': return self.send(200, dict(open=True, constellation='ORIGIN', accounts=1, max_accounts=500))
+        if p == '/api/v1/register': return self.send(200, dict(open=True, constellation='ORIGIN', accounts=1, max_accounts=500, station='station.exemple.org', stations=5, uplanet=dict(ORIGIN_LOOK, astro=False, storage=True, logo=None, site=None)))
         # Présentation de la constellation (look.js) : ORIGIN par défaut ; `?look=zen` dans STATE pour une UPlanet privée renommée.
         if p == '/api/v1/look': return self.send(200, STATE.get('look') or dict(origin=True, name='ORIGIN', currency='Ẑen', symbol='Ẑ', style='kraft'))
         if p == '/stations': return self.send(200, (WEB / 'stations.html').read_bytes(), 'text/html')

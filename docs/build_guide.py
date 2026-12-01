@@ -97,6 +97,9 @@ def render(chunk: str) -> str:
     if not chunk.strip():
         return ""
     out = md.render(chunk)
+    # Ancre seule sur sa ligne (`<a id="m22"></a>`, cible d'un lien `#m22`) : le HTML brut reste désactivé, seule cette forme,
+    # au nom restreint, redevient une ancre au lieu d'un texte échappé.
+    out = re.sub(r"<p>&lt;a id=&quot;([A-Za-z0-9_-]+)&quot;&gt;&lt;/a&gt;</p>", r'<a id="\1"></a>', out)
     # Images seules dans un paragraphe → figure avec SVG en ligne.
     def fig(m):
         return inline_svg(m.group(2), html.unescape(m.group(1)))

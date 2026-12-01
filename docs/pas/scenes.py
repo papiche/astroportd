@@ -108,9 +108,14 @@ def _join_token(pg):
     pg.fill('textarea[aria-label="Jeton de parrainage ou swarm.key reçu"]', 'astro-join:v1|…')
 
 
-def _helm(pg):
-    M.STATE.pop('zen1_captain', None)
-    pg.wait_for_selector('main button:has-text("Prendre la barre")'); pg.click('main button:has-text("Prendre la barre")'); pg.wait_for_selector('main dl code')
+def _helm_auto(pg):
+    M.STATE['zen1_captain'] = 'alice@example.org'
+    pg.reload(); pg.wait_for_selector('main table td:has-text("alice@example.org")')
+
+
+def _desk(pg):
+    M.STATE['zen1_captain'] = 'alice@example.org'
+    pg.reload(); pg.wait_for_selector('#plane'); pg.wait_for_selector('main .up-head')
 
 
 def _offer_open(pg):
@@ -210,9 +215,10 @@ PROCEDURES = {
     'uplanet-barre': [
         dict(url='/#/planes', server='capitaine', wide=430, height=900, prep=_join_token, region=CARD_OF('Ajouter une constellation'),
              marks=['label:has(#pl-join)', 'textarea[aria-label="Jeton de parrainage ou swarm.key reçu"]', 'main button:has-text("Ajouter")']),
-        dict(url='/#/planes', server='capitaine', wide=430, height=900, prep=lambda pg: (M.STATE.pop('zen1_captain', None), pg.reload(), pg.wait_for_selector('main button:has-text("Prendre la barre")')),
-             region='main table', marks=['main button:has-text("Prendre la barre")']),
-        dict(url='/#/planes', server='capitaine', wide=430, height=900, prep=_helm, region='main dl >> xpath=..', marks=['main dl', 'main a:has-text("Ouvrir « zen1 »")']),
+        # Après le redémarrage, le Capitaine d'ORIGIN a pris la barre tout seul : son adresse dans la colonne Capitaine.
+        dict(url='/#/planes', server='capitaine', wide=430, height=900, prep=_helm_auto, region='main table', marks=['main table td:has-text("alice@example.org")']),
+        # Le sélecteur d'UPlanet de l'en-tête ouvre la caisse de zen1, dans l'interface d'ORIGIN.
+        dict(url='/#/uplanet?p=zen1', server='capitaine', wide=430, height=900, prep=_desk, marks=['#plane', 'main .up-head']),
     ],
     'offrir-portefeuille': [
         dict(url='/#/members', server='capitaine', wide=430, height=900, prep=_offer_open, region='details:has(summary:has-text("Offrir un portefeuille à un ami"))',

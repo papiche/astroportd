@@ -1,4 +1,4 @@
-## À venir — où l'on se trouve
+## 2.6.2 — une seule interface et un seul PASS pour toutes les UPlanet de la station
 
 - **Annuaire des stations** (`/stations`, `GET /api/v1/stations`) : une station muette depuis plus de **12 heures** en sort (8 jours auparavant). astroportd publie sa balise toutes les 6 h : deux balises manquées suffisent. Le legacy, qui ne publie qu'une fois par semaine, n'y figure plus (les doublons d'une station passée à astroportd disparaissent).
 - **Page d'inscription** (`/register`) : un bandeau dit sur quelle UPlanet l'on se trouve (nom, sigle, logo, ce qu'elle fait — ORIGIN range les fichiers, Âstro tient les comptes et paie l'hébergement, une caisse ne range pas de fichiers —, la station, le nombre de stations, le site) ; hors ORIGIN, un lien vers l'annuaire d'ORIGIN pour qui veut ranger ses fichiers. `GET /api/v1/register` rend `uplanet`, `station`, `stations` et `origin_stations`.
