@@ -593,11 +593,11 @@ Une même station peut tenir plusieurs monnaies. **ORIGIN**, le commun, garde le
 
    ![Constellations : rejoindre avec le jeton reçu](img/pas/pas-uplanet-barre-1.webp)
 
-2. Redémarrez la station quand l'écran le propose : la nouvelle UPlanet apparaît dans la liste, avec son sigle et sa monnaie (« Â Âstro »). Dans sa ligne, touchez **Prendre la barre (1)**.
+2. Redémarrez la station quand l'écran le propose : la nouvelle UPlanet apparaît dans la liste, avec son sigle et sa monnaie (« Â Âstro »). En moins d'une minute, vous en devenez **le Capitaine, avec la même adresse et le même PASS** : rien à faire. Si sa ligne propose encore **Prendre la barre (1)** (UPlanet servie par un autre processus), touchez-le.
 
    ![La nouvelle UPlanet attend son Capitaine](img/pas/pas-uplanet-barre-2.webp)
 
-3. Vous devenez son Capitaine, **avec la même adresse** : la station vous crée un compte là-bas. Ses codes s'affichent **une seule fois (1)** : notez-les. **Ouvrir « zen1 » (2)** mène à l'interface de cette UPlanet.
+3. Dans ce cas seulement, vous devenez son Capitaine **avec la même adresse** mais des codes propres : la station vous crée un compte là-bas. Ses codes s'affichent **une seule fois (1)** : notez-les. **Ouvrir « zen1 » (2)** mène à l'interface de cette UPlanet.
 
    ![Les codes du compte, montrés une fois](img/pas/pas-uplanet-barre-3.webp)
 

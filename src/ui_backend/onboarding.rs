@@ -92,6 +92,8 @@ impl<B: BlobStore> OnboardApi for OnboardBackend<B> {
                 out["stations"] = json!(list["stations"].as_array().map_or(0, Vec::len));
             }
         }
+        // UPlanet Ẑen ou Â sans inscription publique : la page oriente (s'inscrire sur ORIGIN, ouvrir un portefeuille reçu).
+        out["accounts_elsewhere"] = json!(!origin && !limits.open);
         if !origin {
             let relay = crate::coop_config::origin_relays(&svc.db, &svc.uplanet_name).await.into_iter().next();
             if let Some(host) = relay.as_deref().and_then(|r| r.strip_prefix("wss://")).map(|h| h.trim_end_matches('/')).filter(|h| !h.is_empty() && !h.contains(['/', ' '])) {

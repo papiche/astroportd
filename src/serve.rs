@@ -250,9 +250,13 @@ pub struct ServeArgs {
     /// Longitude de la station.
     #[arg(long, allow_hyphen_values = true, requires = "lat")]
     lon: Option<f64>,
-    /// Ferme l'inscription web d'un MULTIPASS (`/register`), ouverte par défaut.
+    /// Ferme l'inscription web d'un MULTIPASS (`/register`), ouverte par défaut sur ORIGIN.
     #[arg(long)]
     no_register: bool,
+    /// Ouvre l'inscription web sur une UPlanet Ẑen ou Â (fermée par défaut : on s'inscrit sur ORIGIN, les comptes d'une
+    /// UPlanet s'ouvrent par le Capitaine, le compte payeur ou le portefeuille offert). Sans effet sur ORIGIN.
+    #[arg(long)]
+    open_register: bool,
     /// Nombre maximal de MULTIPASS hébergés par cette station (0 = illimité).
     #[arg(long, default_value_t = 500)]
     max_accounts: u64,
@@ -1019,7 +1023,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         let secret = station.secret.clone();
         let publish = publish_fn(&event_publisher);
         let captain = station.discovered.as_ref().and_then(|d| d.captain()).map(|m| m.hex.clone());
-        let limits = astroportd::register::Limits { open: !a.no_register, max_accounts: a.max_accounts, per_ip_per_hour: a.register_per_hour };
+        let open = astroportd::register::public_register_open(uplanet_name == astroportd::init::ORIGIN_UPLANETNAME, a.no_register, a.open_register);
+        let limits = astroportd::register::Limits { open, max_accounts: a.max_accounts, per_ip_per_hour: a.register_per_hour };
         Arc::new(
             astroportd::register::Registrar::new(db.clone(), secrets_dir.clone(), uplanet_name.clone(), Arc::new(move |hex| astro_dav::auth::derive_dav_token(&secret, hex)), limits)
                 .with_captain(captain)
@@ -1041,15 +1046,59 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         })
     });
     astroportd::hosting_payer::open_guichet(&station_planes(&a.db).0, Arc::new(astroportd::hosting_payer::Guichet::new(registrar.clone(), db.clone()).with_billets(billet_fn.clone())));
+    // UPlanet Ẑen sans Capitaine : celui d'ORIGIN prend la barre tout seul (même email, même PASS), dès qu'ORIGIN tourne.
+    if uplanet_name != astroportd::init::ORIGIN_UPLANETNAME {
+        let (reg, own, bus, mut stop) = (registrar.clone(), db.clone(), activity.clone(), stop_watch.clone());
+        let label = station_planes(&a.db).0;
+        tokio::spawn(async move {
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_secs(15)) => {} // ORIGIN ouvre son guichet
+                _ = stop.changed() => return,
+            }
+            loop {
+                match astroportd::hosting_payer::inherit_captain(&own, &reg).await {
+                    Ok(astroportd::hosting_payer::Inherit::Settled) => return,
+                    Ok(astroportd::hosting_payer::Inherit::Taken { email, same_pass }) => {
+                        let pass = if same_pass { "même PASS qu'ORIGIN : le changer sur ORIGIN le change ici" } else { "PASS d'ORIGIN non partagé : ouvrez cette UPlanet depuis l'interface d'ORIGIN" };
+                        let line = format!("{email} tient aussi la barre de l'UPlanet « {label} » ({pass})");
+                        println!("⚓ {line}");
+                        bus.publish_to(astro_core::Audience::Captain, "system", "planes", line, None);
+                        return;
+                    }
+                    Ok(astroportd::hosting_payer::Inherit::Wait) => {}
+                    Err(e) => {
+                        // Une erreur de création se répéterait à chaque tour : on le dit une fois, « Prendre la barre » reste.
+                        let line = format!("le Capitaine d'ORIGIN n'a pas pu prendre la barre de « {label} » : {e} (Constellations › Prendre la barre)");
+                        eprintln!("⚠ {line}");
+                        bus.publish_to(astro_core::Audience::Captain, "system", "planes", line, None);
+                        return;
+                    }
+                }
+                tokio::select! {
+                    () = tokio::time::sleep(Duration::from_secs(60)) => {}
+                    _ = stop.changed() => return,
+                }
+            }
+        });
+    }
     // Station sans Capitaine : un code d'installation, écrit dans le journal seulement, ouvre la page /welcome.
     let setup_code = if registrar.awaiting_captain().await {
         let url = public_domain(&a).map_or_else(|| format!("http://{}", a.http_listen.unwrap_or_else(astroportd::station_domain::local_listen)), |d| format!("https://{d}"));
-        let code = astroportd::first_run::SetupCode::new(Box::new(move |code| println!("\n⚓ Station sans Capitaine : ouvrez {url}/welcome et saisissez le code d'installation {code}\n   (ou, sur cette machine : astroportd multipass create <votre@email> --captain)\n")))?;
+        // UPlanet Ẑen ou Â : le Capitaine d'ORIGIN en prend la barre tout seul quand ORIGIN tourne dans ce processus
+        // (`inherit_captain`) ; le code ne sert qu'à des plans servis par des processus séparés.
+        let origin = uplanet_name == astroportd::init::ORIGIN_UPLANETNAME;
+        let code = astroportd::first_run::SetupCode::new(Box::new(move |code| {
+            if origin {
+                println!("\n⚓ Station sans Capitaine : ouvrez {url}/welcome et saisissez le code d'installation {code}\n   (ou, sur cette machine : astroportd multipass create <votre@email> --captain)\n");
+            } else {
+                println!("\n⚓ UPlanet sans Capitaine : le Capitaine d'ORIGIN en prendra la barre tout seul (même adresse, même PASS) si ORIGIN tourne\n   dans ce processus (astroportd planes). Sinon : ouvrez {url}/welcome et saisissez le code d'installation {code}\n");
+            }
+        }))?;
         Some(Arc::new(code))
     } else {
         None
     };
-    println!("inscription web des MULTIPASS : {} (constellation {}, max {} comptes, {} par heure et par adresse) → /register", if a.no_register { "fermée" } else { "ouverte" }, registrar.constellation(), a.max_accounts, a.register_per_hour);
+    println!("inscription web des MULTIPASS : {} (constellation {}, max {} comptes, {} par heure et par adresse) → /register", if registrar.limits().open { "ouverte" } else { "fermée" }, registrar.constellation(), a.max_accounts, a.register_per_hour);
     // Annuaire des stations de l'UPlanet et balise 30850 (places libres, position, matériel) : relai local, `--relay`
     // et relai de la coopérative `wss://relay.<zone OVH>`. Sans clé du NODE, pas de balise, l'annuaire reste lisible.
     let stations = Arc::new(astroportd::beacon::Stations::new(db.clone(), uplanet_name.to_string(), services_peer.clone()));

@@ -33,7 +33,7 @@ function showUplanet(j) {
   meta.textContent = bits.join(' · ');
   const link = (href, text) => { const a = document.createElement('a'); a.href = href; a.textContent = text; a.rel = 'noopener'; meta.append(document.createElement('br'), a); };
   if (typeof u.site === 'string' && u.site.startsWith('https://')) link(u.site, 'Site de l’UPlanet →');
-  if (!u.storage && typeof j.origin_stations === 'string') link(j.origin_stations, 'Pour ranger vos fichiers : créer un MULTIPASS sur ORIGIN →');
+  if (!u.storage && !j.accounts_elsewhere && typeof j.origin_stations === 'string') link(j.origin_stations, 'Pour ranger vos fichiers : créer un MULTIPASS sur ORIGIN →');
   $('#up').hidden = false;
 }
 async function init() {
@@ -58,6 +58,18 @@ async function init() {
       $('#guest').parentElement.hidden = true; $('#code-box').hidden = false; $('#code').required = true;
       $('#info').textContent = (j.uplanet ? '' : 'Constellation ' + j.constellation + ' · ') + 'Première installation.'; $('#f').hidden = false; $('#code').focus();
     } else if (r.ok && j.open) { $('#info').textContent = (j.uplanet ? '' : 'Constellation ' + j.constellation + ' · ') + 'Inscription ouverte.'; $('#f').hidden = false; $('#email').focus(); }
+    else if (j.accounts_elsewhere) { // UPlanet Ẑen ou Â : on ne s'y inscrit pas, les comptes s'y ouvrent autrement
+      document.title = $('h1').textContent = 'Ouvrir un compte en ' + ((j.uplanet && j.uplanet.currency) || 'Ẑen');
+      $('.lead').textContent = 'On ne s’inscrit pas ici. Votre identité et vos fichiers vivent sur ORIGIN ; votre compte dans cette UPlanet s’y ajoute.';
+      const box = $('#info'); box.textContent = ''; box.classList.remove('muted');
+      const steps = document.createElement('ol'); steps.className = 'steps';
+      const li = (text, href, label) => { const e = document.createElement('li'); e.append(text); if (href) { const a = document.createElement('a'); a.href = href; a.textContent = label; e.append(' ', a); } steps.append(e); };
+      li('Pas encore de MULTIPASS ? Créez-le une fois, sur ORIGIN.', typeof j.origin_stations === 'string' ? j.origin_stations : null, 'Trouver une station ORIGIN →');
+      li('Le Capitaine vous a envoyé un lien ou un QR de portefeuille ? Ouvrez-le : vous l’acceptez depuis votre propre station.');
+      li('Votre hébergement peut être payé depuis ce compte : demandez-le au Capitaine de votre station.');
+      box.append(steps);
+      const foot = $('#const').parentElement, back = document.createElement('a'); back.href = '/'; back.textContent = 'Retour à la connexion'; foot.replaceChildren(back);
+    }
     else { // complète ou fermée : renvoi vers l'annuaire des stations de l'UPlanet
       $('#info').textContent = (j.error || 'Inscription fermée sur cette station.') + ' ';
       const a = document.createElement('a'); a.href = '/stations'; a.textContent = 'Trouver une station proche qui accueille encore →'; $('#info').append(a);

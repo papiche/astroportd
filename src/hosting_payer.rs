@@ -230,6 +230,69 @@ pub fn others(own: &Arc<Db>) -> Vec<(String, Arc<Guichet>)> {
     v
 }
 
+/// Issue de [`inherit_captain`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum Inherit {
+    /// Ce plan a déjà son Capitaine, ou c'est ORIGIN : plus rien à faire.
+    Settled,
+    /// Pas encore possible : ORIGIN ne tourne pas dans ce processus, ou n'a pas encore de Capitaine. À réessayer.
+    Wait,
+    /// Le Capitaine d'ORIGIN tient désormais aussi la barre de ce plan, sous l'adresse `email` ; `same_pass` : son code
+    /// PASS d'ORIGIN ouvre aussi ce compte.
+    Taken {
+        /// Identifiant du compte Capitaine dans ce plan (celui d'ORIGIN, ou sa variante `+station` s'il est pris ailleurs).
+        email: String,
+        /// Le PASS d'ORIGIN a été recopié.
+        same_pass: bool,
+    },
+}
+
+/// **Un seul Capitaine pour toutes les UPlanet de la station** : un plan Ẑen qui n'a pas encore de Capitaine (UPlanet
+/// rejointe par `plane-setup add --join`, ou créée) le reçoit d'ORIGIN, sans code d'installation ni « Prendre la barre ».
+///
+/// Le compte est créé **par le registre de ce plan, dans sa base** (ses clés sont dérivées pour cette UPlanet, comme pour
+/// tout MULTIPASS) avec l'email et la langue du Capitaine d'ORIGIN ; si une autre station de cette UPlanet tient déjà cet
+/// email, sa variante `+<texte>` proposée par le registre est prise. Son fichier `.pass` devient ensuite un **lien** vers
+/// celui du Capitaine d'ORIGIN : un seul code PASS pour toutes les UPlanet, et le changer sur ORIGIN le change partout.
+/// Chaque plan garde sa propre limite d'essais.
+///
+/// N'agit que si les plans tournent dans le même processus (guichets) ; sinon le Capitaine passe par « Prendre la barre ».
+///
+/// # Errors
+/// Création du compte refusée par le registre de ce plan (adresse invalide, station pleine, base injoignable).
+pub async fn inherit_captain(own: &Arc<Db>, registrar: &Registrar) -> Result<Inherit, crate::register::RegisterError> {
+    if registrar.uplanet_name() == crate::init::ORIGIN_UPLANETNAME || registrar.current_captain().await.is_some() {
+        return Ok(Inherit::Settled);
+    }
+    let Some(origin) = others(own).into_iter().map(|(_, g)| g).find(|g| g.registrar().uplanet_name() == crate::init::ORIGIN_UPLANETNAME) else {
+        return Ok(Inherit::Wait);
+    };
+    let Some((_, email)) = origin.captain().await else { return Ok(Inherit::Wait) };
+    let dir = origin.registrar().nostr_root().join(&email);
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+    let lang = read("LANG").filter(|l| matches!(l.as_str(), "fr" | "en" | "es")).unwrap_or_else(|| "fr".to_owned());
+    let shared = read(".pass").is_some_and(|p| matches!(p.len(), 4 | 6) && p.bytes().all(|b| b.is_ascii_digit()));
+    let reg = match registrar.register_captain(None, &email, &lang).await {
+        Err(crate::register::RegisterError::EmailElsewhere { suggestion, .. }) => registrar.register_captain(None, &suggestion, &lang).await?,
+        other => other?,
+    };
+    let same_pass = shared && share_pass(&dir.join(".pass"), &reg.account.dir.join(".pass")).is_ok();
+    Ok(Inherit::Taken { email: reg.account.email.clone(), same_pass })
+}
+
+/// Remplace le `.pass` du compte `own` par un lien vers `origin` (le PASS du Capitaine d'ORIGIN), sans jamais laisser le
+/// compte sans PASS : le lien est posé à côté, puis renommé par-dessus. Le fichier visé reste en 0600 (`doctor` le vérifie).
+fn share_pass(origin: &Path, own: &Path) -> std::io::Result<()> {
+    let origin = std::fs::canonicalize(origin)?;
+    let tmp = own.with_file_name(".pass.lien");
+    let _ = std::fs::remove_file(&tmp);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&origin, &tmp)?;
+    #[cfg(not(unix))]
+    std::fs::copy(&origin, &tmp)?; // sans liens : une copie (changer le PASS d'ORIGIN ne suivra pas)
+    std::fs::rename(&tmp, own)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

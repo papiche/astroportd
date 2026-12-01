@@ -43,6 +43,14 @@ pub struct Limits {
     pub per_ip_per_hour: usize,
 }
 
+/// L'inscription web publique (`/register`) est-elle ouverte ? Sur ORIGIN, oui sauf `--no-register`. Sur une UPlanet Ẑen ou Â,
+/// **non par défaut** : on s'inscrit une seule fois, sur ORIGIN (identité et fichiers), et les comptes d'une UPlanet s'ouvrent
+/// par d'autres chemins (Capitaine hérité, compte payeur, portefeuille offert), qui ne passent pas par elle ;
+/// `--open-register` la rouvre pour un collectif qui le veut vraiment.
+pub fn public_register_open(origin: bool, no_register: bool, open_register: bool) -> bool {
+    !no_register && (origin || open_register)
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Self { open: true, max_accounts: 500, per_ip_per_hour: 5 }
@@ -837,6 +845,15 @@ impl Registrar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_registration_is_for_origin_unless_a_zen_uplanet_reopens_it() {
+        assert!(public_register_open(true, false, false), "ORIGIN : ouverte");
+        assert!(!public_register_open(true, true, false), "ORIGIN : --no-register la ferme");
+        assert!(!public_register_open(false, false, false), "UPlanet Ẑen ou Â : fermée par défaut");
+        assert!(public_register_open(false, false, true), "--open-register la rouvre");
+        assert!(!public_register_open(false, true, true), "--no-register l'emporte");
+    }
 
     fn setup(tag: &str, limits: Limits) -> (PathBuf, Arc<Db>, Registrar) {
         let dir = std::env::temp_dir().join(format!("astroportd-register-{tag}-{}", std::process::id()));
