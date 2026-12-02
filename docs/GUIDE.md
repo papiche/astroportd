@@ -1587,7 +1587,7 @@ astroportd répond, sur **un seul hôte**, aux adresses qu'attendent les clients
 > 2. **retire** du réseau ce qui redevient privé (sorti de `/Public`, invitation révoquée…), après s'être assuré qu'il est sur le disque, et **désépingle** ce que plus rien ne référence ;
 > 3. **parcourt** peu à peu les fichiers privés (2 000 par passage, curseur `kv` `kubo_mirror_sweep`) : un ancien fichier privé qui ne vivait que dans Kubo revient sur le disque, puis quitte Kubo.
 >
-> L'état est dans la table `kubo_mirror` (état local : perdue, elle fait seulement republier). Kubo arrêté : le Capitaine est prévenu une fois, puis à son retour. Les anciens CID `Qm…` (CID v0) ne sont ni lus ni rapatriés. `pull-webdav` range les fichiers repris sur le disque, dans le dossier de blobs du plan (le bassin commun avec `planes`), et le miroir publie ensuite ceux qui sont publics ou partagés.
+> L'état est dans la table `kubo_mirror` (état local : perdue, elle fait seulement republier). Kubo arrêté : le Capitaine est prévenu une fois, puis à son retour. Les anciens CID `Qm…` (CID v0) ne sont ni lus ni rapatriés. `pull-webdav` range les fichiers repris sur le disque, dans le dossier de blobs du plan (celui d'ORIGIN, `pool`, avec `planes`), et le miroir publie ensuite ceux qui sont publics ou partagés.
 
 ## Plusieurs astroportd sur une machine : un seul bassin de fichiers
 
@@ -1623,7 +1623,7 @@ Chaque UPlanet ajoutée n'apporte qu'une **couche économique** (portefeuilles, 
 
 L'UPlanet **Â** (Âstro, l'infrastructure de la coopérative) ouvre en plus le partage de services entre stations (*Réseau › Partages*) et peut encaisser l'hébergement des membres. Une UPlanet Ẑen d'un commerçant ou d'une association est une **caisse**.
 
-![Une machine, plusieurs UPlanet : chaque plan a sa swarm.key, sa base et ses comptes ; les fichiers chiffrés vont dans un bassin commun ; ORIGIN vers ẐEN permis, ẐEN vers ORIGIN refusé, ẐEN vers ẐEN avec --cross-swarm.](img/plans.svg)
+![Une machine, plusieurs UPlanet : chaque plan a sa swarm.key, sa base et ses comptes ; les fichiers chiffrés des membres vivent sur ORIGIN, qui tient seul le port et le nœud libp2p ; ORIGIN vers ẐEN permis, ẐEN vers ORIGIN refusé, ẐEN vers ẐEN avec --cross-swarm.](img/plans.svg)
 
 **Configurer, au choix :**
 - **En ligne de commande** : `astroportd plane-setup list` · `plane-setup add` (pose les questions : fonder une UPlanet neuve — la station crée sa `swarm.key` et vous la montre pour la donner aux autres stations — ou rejoindre avec la clé reçue) · `plane-setup add --name zen1 --found` · `plane-setup add --name zen2 --swarm-key reçue.key` · `plane-setup add --name zen3 --join '<jeton de parrainage>'` · `plane-setup remove zen2`.
@@ -1649,7 +1649,7 @@ Un jeton d'ORIGIN (`parrainer` sans `--plane`) n'ouvre pas d'UPlanet ẐEN : il 
 
 > **À savoir.** Retirer un plan ne supprime aucune donnée, et ORIGIN reste dans sa base et son dossier actuels.
 
-> **Détails techniques.** Un **plan** est une UPlanet vue de cette machine : ORIGIN (sans `swarm.key`) ou une UPlanet privée (ZEN1, ZEN2…, avec sa `swarm.key`). Une seule commande les sert tous : même NODE (même `IPFSNODEID`), même bassin de blobs, **une base et un dossier de comptes par plan** ; l'étanchéité est structurelle.
+> **Détails techniques.** Un **plan** est une UPlanet vue de cette machine : ORIGIN (sans `swarm.key`) ou une UPlanet privée (ZEN1, ZEN2…, avec sa `swarm.key`). Une seule commande les sert tous : même NODE (même `IPFSNODEID`), **une base, un dossier de comptes et un dossier de blobs par plan** ; les fichiers des membres vivent dans celui d'ORIGIN (`pool`), une UPlanet Ẑen n'y garde que les manifestes de ses comptes et n'est jamais un pair du bassin d'ORIGIN ; l'étanchéité est structurelle.
 >
 > Dans les deux cas : clé écrite en `0600` sous `~/.zen/game/<plan>/swarm.key` sans jamais écraser une clé existante, **ORIGIN reste dans sa base et son dossier actuels (rien n'est déplacé)**, et **retirer un plan ne supprime aucune donnée**. Les règles du démarrage sont vérifiées dès l'ajout : une station sert toujours ORIGIN, Kubo n'appartient qu'à ORIGIN, pas deux plans avec la même clé ou la même base.
 >

@@ -7,10 +7,10 @@
 //! ([`crate::uplanet_mesh`]).
 //!
 //! Un plan = une UPlanet vue de cette machine : sa base (`uplanet.db`), son dossier de comptes, sa clé de réseau privé
-//! (`swarm.key`, absente pour ORIGIN). Tous partagent **le même NODE** (même `IPFSNODEID`, mêmes fichiers
-//! `secret.nostr` et `secret.NODE.dunikey`) et **le même bassin de blobs** (`astro_dav::pool`), chaque plan déclarant les bases
-//! des autres comme pairs du bassin : le disque n'est payé qu'une fois et un blob n'est supprimé que si plus aucun plan ne
-//! le référence.
+//! (`swarm.key`, absente pour ORIGIN). Tous partagent **le même NODE** (même `IPFSNODEID`, mêmes fichiers `secret.nostr` et
+//! `secret.NODE.dunikey`). Les fichiers des membres vivent dans le dossier de blobs d'ORIGIN (`pool`) ; une UPlanet Ẑen, qui
+//! n'héberge pas de fichiers, garde ses quelques blobs (manifestes de ses comptes) dans son propre dossier : elle n'est jamais
+//! un pair du bassin d'ORIGIN, et rien de ce qu'elle écrit ne dépend du ménage d'ORIGIN.
 //!
 //! Invariants vérifiés ici, avant de démarrer quoi que ce soit (I1 à I6 du plan, `docs/PLAN_DOUBLE_UPLANET.md`) :
 //! - **Kubo n'appartient qu'à ORIGIN** : un plan à `swarm.key` qui demande Kubo est refusé ;
@@ -58,7 +58,7 @@ fn rule(plane: &str, why: impl Into<String>) -> PlaneError {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanesFile {
-    /// Dossier de blobs commun (défaut : `<racine>/pool`).
+    /// Dossier de blobs d'ORIGIN (défaut : `<racine>/pool`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pool: Option<String>,
     /// Dossier `~/.zen/game` d'ORIGIN et du NODE (défaut : `~/.zen/game`).
@@ -180,7 +180,8 @@ pub fn plan(file: &PlanesFile, home: &Path) -> Result<Vec<Plane>, PlaneError> {
         if !games.insert(game.clone()) {
             return Err(rule(&s.name, format!("le dossier de comptes {} sert déjà un autre plan", game.display())));
         }
-        let mut args: Vec<String> = ["--db".into(), db.display().to_string(), "--blobs".into(), pool.display().to_string(), "--game-dir".into(), game.display().to_string()].to_vec();
+        let blobs = if origin { pool.clone() } else { dir.join("blobs") };
+        let mut args: Vec<String> = ["--db".into(), db.display().to_string(), "--blobs".into(), blobs.display().to_string(), "--game-dir".into(), game.display().to_string()].to_vec();
         // ORIGIN tient le port HTTP et le nœud libp2p de la station ; une UPlanet Ẑen n'a ni l'un ni l'autre.
         // Sans écoute écrite, ORIGIN décide comme `serve` : 8090 en local, ou 80/443 avec le domaine de son station.conf.
         let http = if origin {
@@ -207,13 +208,6 @@ pub fn plan(file: &PlanesFile, home: &Path) -> Result<Vec<Plane>, PlaneError> {
     }
     if origins == 0 {
         return Err(PlaneError::Config("une station sert toujours ORIGIN (le plan sans `swarm.key`) : c'est lui qui tient le stockage, le port et le nœud libp2p".into()));
-    }
-    // Chaque plan déclare les bases des autres comme pairs du bassin commun.
-    let all: Vec<PathBuf> = out.iter().map(|p| p.db.clone()).collect();
-    for p in &mut out {
-        for other in all.iter().filter(|d| **d != p.db) {
-            p.args.extend(["--pool-peer".into(), other.display().to_string()]);
-        }
     }
     Ok(out)
 }
@@ -498,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn origin_and_a_private_plane_share_one_pool_and_each_declares_the_other_as_peer() {
+    fn origin_keeps_its_pool_and_a_private_plane_its_own_blobs() {
         let planes = plan(
             &file(r#"{ "planes": [ { "name": "origin", "dir": "~/.zen/astroportd", "kubo": "http://127.0.0.1:5001" }, { "name": "zen1", "swarm_key": "~/.zen/game/zen1/swarm.key", "http_listen": "127.0.0.1:8091", "p2p_listen": ["/ip4/0.0.0.0/tcp/4102"] } ] }"#),
             &home(),
@@ -508,9 +502,8 @@ mod tests {
         assert!(o.origin && !z.origin);
         assert_eq!(o.db, PathBuf::from("/home/fred/.zen/astroportd/uplanet.db"), "ORIGIN garde sa base actuelle : aucune migration");
         assert_eq!(z.db, PathBuf::from("/home/fred/.zen/astroportd/zen1/uplanet.db"));
-        assert_eq!((arg_of(o, "--blobs"), arg_of(z, "--blobs")), (vec!["/home/fred/.zen/astroportd/pool".to_owned()], vec!["/home/fred/.zen/astroportd/pool".to_owned()]), "un seul bassin");
-        assert_eq!(arg_of(o, "--pool-peer"), [z.db.display().to_string()]);
-        assert_eq!(arg_of(z, "--pool-peer"), [o.db.display().to_string()]);
+        assert_eq!((arg_of(o, "--blobs"), arg_of(z, "--blobs")), (vec!["/home/fred/.zen/astroportd/pool".to_owned()], vec!["/home/fred/.zen/astroportd/zen1/blobs".to_owned()]), "ORIGIN garde son bassin, l'UPlanet Ẑen a le sien");
+        assert!(arg_of(o, "--pool-peer").is_empty() && arg_of(z, "--pool-peer").is_empty(), "aucun pair de bassin entre plans");
         assert_eq!(arg_of(o, "--game-dir"), ["/home/fred/.zen/game"]);
         assert_eq!(arg_of(z, "--game-dir"), ["/home/fred/.zen/game/zen1"]);
         assert!(arg_of(o, "--http-listen").is_empty(), "ORIGIN décide de son écoute comme `serve` (8090, ou 80/443 avec un domaine)");
@@ -610,12 +603,12 @@ mod tests {
         assert_eq!(take_plane_flag(argv(&["doctor", "--plane=zen1"])).0.as_deref(), Some("zen1"));
         assert_eq!(take_plane_flag(argv(&["doctor"])).0, None);
         let short = inject(&argv(&["pool-status"]), z, false);
-        assert_eq!(short, argv(&["pool-status", "--db", "/z/uplanet.db", "--blobs", "/home/fred/.zen/astroportd/pool", "--game-dir", "/home/fred/.zen/game/zen1", "--swarm-key", "/k1"]));
+        assert_eq!(short, argv(&["pool-status", "--db", "/z/uplanet.db", "--blobs", "/z/blobs", "--game-dir", "/home/fred/.zen/game/zen1", "--swarm-key", "/k1"]));
         let given = inject(&argv(&["pool-status", "--db", "/autre.db"]), z, false);
         assert!(given.windows(2).any(|w| w == ["--db", "/autre.db"]) && !given.contains(&"/z/uplanet.db".to_owned()), "une option donnée n'est jamais remplacée");
         let full = inject(&argv(&["serve"]), z, true);
-        assert!(full.windows(2).any(|w| w == ["--pool-peer", "/o/uplanet.db"]) && full.contains(&"--no-http".to_owned()) && full.contains(&"--no-p2p".to_owned()) && full.windows(2).any(|w| w == ["--swarm-key", "/k1"]), "serve reçoit toute la configuration du plan : {full:?}");
-        assert_eq!(without_flag(&short, "--swarm-key"), argv(&["pool-status", "--db", "/z/uplanet.db", "--blobs", "/home/fred/.zen/astroportd/pool", "--game-dir", "/home/fred/.zen/game/zen1"]));
+        assert!(!full.contains(&"--pool-peer".to_owned()) && full.contains(&"--no-http".to_owned()) && full.contains(&"--no-p2p".to_owned()) && full.windows(2).any(|w| w == ["--swarm-key", "/k1"]), "serve reçoit toute la configuration du plan : {full:?}");
+        assert_eq!(without_flag(&short, "--swarm-key"), argv(&["pool-status", "--db", "/z/uplanet.db", "--blobs", "/z/blobs", "--game-dir", "/home/fred/.zen/game/zen1"]));
     }
 
     #[test]

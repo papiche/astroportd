@@ -1970,7 +1970,7 @@ kind.7     = read=circle write=circle project=on
 <li><strong>retire</strong> du réseau ce qui redevient privé (sorti de <code>/Public</code>, invitation révoquée…), après s'être assuré qu'il est sur le disque, et <strong>désépingle</strong> ce que plus rien ne référence ;</li>
 <li><strong>parcourt</strong> peu à peu les fichiers privés (2 000 par passage, curseur <code>kv</code> <code>kubo_mirror_sweep</code>) : un ancien fichier privé qui ne vivait que dans Kubo revient sur le disque, puis quitte Kubo.</li>
 </ol>
-<p>L'état est dans la table <code>kubo_mirror</code> (état local : perdue, elle fait seulement republier). Kubo arrêté : le Capitaine est prévenu une fois, puis à son retour. Les anciens CID <code>Qm…</code> (CID v0) ne sont ni lus ni rapatriés. <code>pull-webdav</code> range les fichiers repris sur le disque, dans le dossier de blobs du plan (le bassin commun avec <code>planes</code>), et le miroir publie ensuite ceux qui sont publics ou partagés.</p></details>
+<p>L'état est dans la table <code>kubo_mirror</code> (état local : perdue, elle fait seulement republier). Kubo arrêté : le Capitaine est prévenu une fois, puis à son retour. Les anciens CID <code>Qm…</code> (CID v0) ne sont ni lus ni rapatriés. <code>pull-webdav</code> range les fichiers repris sur le disque, dans le dossier de blobs du plan (celui d'ORIGIN, <code>pool</code>, avec <code>planes</code>), et le miroir publie ensuite ceux qui sont publics ou partagés.</p></details>
 
 </section>
 <section id="plusieurs-astroportd-sur-une-machine-un-seul-bassin-de-fichiers" aria-labelledby="h-40">
@@ -2032,7 +2032,7 @@ astroportd serve --db ~/.zen/zen1/uplanet.db   --blobs ~/.zen/pool --pool-peer ~
 <text x="92" y="178" class="n m">🌐 ORIGIN</text>
 <text x="92" y="202" class="s m">pas de swarm.key</text>
 <text x="92" y="222" class="s m">réseau ouvert</text>
-<text x="92" y="242" class="s m">P2P 4101</text>
+<text x="92" y="242" class="s m">P2P 4101 · HTTP · visio</text>
 <text x="92" y="262" class="s m">sa base, ses comptes</text>
 <text x="92" y="282" class="s m">Kubo possible</text>
 <path class="ln" d="M92 300 V362"/>
@@ -2040,8 +2040,8 @@ astroportd serve --db ~/.zen/zen1/uplanet.db   --blobs ~/.zen/pool --pool-peer ~
 <rect class="okp" x="184" y="150" width="152" height="150" rx="12"/>
 <text x="260" y="178" class="n m">✨ ẐEN 1</text>
 <text x="260" y="202" class="s m">swarm.key A</text>
-<text x="260" y="222" class="s m">réseau privé A</text>
-<text x="260" y="242" class="s m">P2P 4102</text>
+<text x="260" y="222" class="s m">couche économique</text>
+<text x="260" y="242" class="s m">par le nœud d&#39;ORIGIN</text>
 <text x="260" y="262" class="s m">sa base, ses comptes</text>
 <text x="260" y="282" class="s m">sans Kubo</text>
 <path class="ln" d="M260 300 V362"/>
@@ -2049,20 +2049,20 @@ astroportd serve --db ~/.zen/zen1/uplanet.db   --blobs ~/.zen/pool --pool-peer ~
 <rect class="okp" x="352" y="150" width="152" height="150" rx="12"/>
 <text x="428" y="178" class="n m">✨ ẐEN 2</text>
 <text x="428" y="202" class="s m">swarm.key B</text>
-<text x="428" y="222" class="s m">réseau privé B</text>
-<text x="428" y="242" class="s m">P2P 4103</text>
+<text x="428" y="222" class="s m">couche économique</text>
+<text x="428" y="242" class="s m">par le nœud d&#39;ORIGIN</text>
 <text x="428" y="262" class="s m">sa base, ses comptes</text>
 <text x="428" y="282" class="s m">sans Kubo</text>
 <path class="ln" d="M428 300 V362"/>
 <circle cx="428" cy="331.0" r="13" style="fill:var(--bg);stroke:var(--line);stroke-width:1.5"/><text x="428" y="336.0" class="m" style="font-size:13px">🔒</text>
 <rect class="wat" x="24" y="362" width="472" height="70" rx="12"/>
-<text x="260.0" y="388" class="n m">🗄️ Bassin de fichiers commun (chiffrés)</text>
-<text x="260.0" y="410" class="s m">un fichier stocké une seule fois ; chaque plan ne sert</text>
-<text x="260.0" y="426" class="s m">aux autres stations que les fichiers de sa propre base</text>
+<text x="260.0" y="388" class="n m">🗄️ Fichiers des membres : sur ORIGIN (chiffrés)</text>
+<text x="260.0" y="410" class="s m">une UPlanet Ẑen n&#39;apporte qu&#39;une monnaie et un salon ;</text>
+<text x="260.0" y="426" class="s m">un seul port, un seul nœud libp2p : ceux d&#39;ORIGIN</text>
 <text x="260.0" y="484" class="s m">Les passages entre plans : astroportd bridge-copy --same-person</text>
 <g class="tok"><circle cx="92" cy="146" r="8" style="fill:var(--acc)"/><text x="92" y="150" class="m" style="font-size:10px;fill:var(--bg)">📄</text></g>
 </svg>
-<figcaption>Une machine, plusieurs UPlanet : chaque plan a sa swarm.key, sa base et ses comptes ; les fichiers chiffrés vont dans un bassin commun ; ORIGIN vers ẐEN permis, ẐEN vers ORIGIN refusé, ẐEN vers ẐEN avec --cross-swarm.</figcaption></figure>
+<figcaption>Une machine, plusieurs UPlanet : chaque plan a sa swarm.key, sa base et ses comptes ; les fichiers chiffrés des membres vivent sur ORIGIN, qui tient seul le port et le nœud libp2p ; ORIGIN vers ẐEN permis, ẐEN vers ORIGIN refusé, ẐEN vers ẐEN avec --cross-swarm.</figcaption></figure>
 <p><strong>Configurer, au choix :</strong></p>
 <ul>
 <li><strong>En ligne de commande</strong> : <code>astroportd plane-setup list</code> · <code>plane-setup add</code> (pose les questions : fonder une UPlanet neuve — la station crée sa <code>swarm.key</code> et vous la montre pour la donner aux autres stations — ou rejoindre avec la clé reçue) · <code>plane-setup add --name zen1 --found</code> · <code>plane-setup add --name zen2 --swarm-key reçue.key</code> · <code>plane-setup add --name zen3 --join '&lt;jeton de parrainage&gt;'</code> · <code>plane-setup remove zen2</code>.</li>
@@ -2081,7 +2081,7 @@ astroportd serve --db ~/.zen/zen1/uplanet.db   --blobs ~/.zen/pool --pool-peer ~
 <figure><img src="img/ui-plans.png" alt="Ma station › Réseau › UPlanet : ORIGIN et une UPlanet Â dans un seul processus, ce qu'il reste à faire, et le formulaire pour en rejoindre une." loading="lazy" decoding="async"><figcaption>Ma station › Réseau › UPlanet : ORIGIN et une UPlanet Â dans un seul processus, ce qu'il reste à faire, et le formulaire pour en rejoindre une.</figcaption></figure>
 <p><strong>Servir</strong> : <code>astroportd planes --check</code> vérifie la configuration sans rien lancer ; <code>astroportd planes</code> démarre tous les plans, à la place de <code>serve</code>. Ajouter un plan demande de relancer cette commande. Le domaine et le HTTPS se règlent une seule fois, pour ORIGIN (cockpit, <a href="#etape-7">étape 7</a>) : ils valent pour toutes les UPlanet de la station.</p>
 <div class="box note"><p><span class="lbl">À savoir</span> Retirer un plan ne supprime aucune donnée, et ORIGIN reste dans sa base et son dossier actuels.</p></div>
-<details class="tech"><summary>Détails techniques</summary><p>Un <strong>plan</strong> est une UPlanet vue de cette machine : ORIGIN (sans <code>swarm.key</code>) ou une UPlanet privée (ZEN1, ZEN2…, avec sa <code>swarm.key</code>). Une seule commande les sert tous : même NODE (même <code>IPFSNODEID</code>), même bassin de blobs, <strong>une base et un dossier de comptes par plan</strong> ; l'étanchéité est structurelle.</p>
+<details class="tech"><summary>Détails techniques</summary><p>Un <strong>plan</strong> est une UPlanet vue de cette machine : ORIGIN (sans <code>swarm.key</code>) ou une UPlanet privée (ZEN1, ZEN2…, avec sa <code>swarm.key</code>). Une seule commande les sert tous : même NODE (même <code>IPFSNODEID</code>), <strong>une base, un dossier de comptes et un dossier de blobs par plan</strong> ; les fichiers des membres vivent dans celui d'ORIGIN (<code>pool</code>), une UPlanet Ẑen n'y garde que les manifestes de ses comptes et n'est jamais un pair du bassin d'ORIGIN ; l'étanchéité est structurelle.</p>
 <p>Dans les deux cas : clé écrite en <code>0600</code> sous <code>~/.zen/game/&lt;plan&gt;/swarm.key</code> sans jamais écraser une clé existante, <strong>ORIGIN reste dans sa base et son dossier actuels (rien n'est déplacé)</strong>, et <strong>retirer un plan ne supprime aucune donnée</strong>. Les règles du démarrage sont vérifiées dès l'ajout : une station sert toujours ORIGIN, Kubo n'appartient qu'à ORIGIN, pas deux plans avec la même clé ou la même base.</p>
 <p><strong>Servir</strong> : <code>astroportd planes --check</code> valide <code>~/.zen/astroportd/planes.json</code> et prépare les dossiers (liens vers les fichiers du NODE) sans rien lancer ; <code>astroportd planes</code> démarre tous les plans, à la place de <code>serve</code>. ORIGIN est un <code>serve</code> complet, qui décide de son écoute comme <code>serve</code> : 8090 en local, ou 80/443 avec le domaine de son <code>station.conf</code>. Chaque UPlanet Ẑen tourne en <strong>couche économique</strong> (<code>--no-http --no-p2p</code>). Elle n'a ni port HTTP, ni STUN/TURN, ni nœud libp2p, ni <code>authorized_keys</code> à tenir. Elle ne lance pas non plus FaceCloud, la recherche, les sauvegardes, les envois, la discussion, la présence, les agents ni le bus de BRO : une station qui sert trois UPlanet Ẑen ne consomme presque rien de plus qu'ORIGIN seul. Ajouter un plan demande de relancer cette commande.</p>
 <ul>

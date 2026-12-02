@@ -85,7 +85,7 @@ fn two_planes_run_in_one_process_with_one_port_one_node_and_separate_databases()
     let root = r.home.join(".zen/astroportd");
     wait_for("la base de zen1 est créée", || root.join("zen1/uplanet.db").is_file());
     assert!(root.join("uplanet.db").is_file(), "ORIGIN garde sa base et son dossier actuels");
-    assert!(root.join("pool").is_dir());
+    assert!(root.join("pool").is_dir(), "le bassin d'ORIGIN");
     let link = std::fs::read_link(r.home.join(".zen/game/zen1/secret.nostr")).unwrap();
     assert_eq!(link, r.home.join(".zen/game/secret.nostr"), "même clé de NODE donc même IPFSNODEID");
 
@@ -119,7 +119,7 @@ fn the_plane_flag_fills_the_paths_of_a_command_and_refuses_an_unknown_plane() {
     assert!(ok, "{out}");
     let (ok, out) = astro(&r.home, &["pool-status", "--plane", "zen1"]);
     assert!(ok, "{out}");
-    assert!(out.contains("0 blob(s)") && out.contains(".zen/astroportd/pool"), "le bassin commun est celui du plan : {out}");
+    assert!(out.contains("0 blob(s)") && out.contains(".zen/astroportd/zen1/blobs"), "une UPlanet Ẑen a son propre dossier de blobs, hors du bassin d'ORIGIN : {out}");
     assert!(out.contains("zen1/uplanet.db"), "la base est celle du plan : {out}");
     let (ok, out) = astro(&r.home, &["pool-status", "--plane", "zen9"]);
     assert!(!ok && out.contains("plan inconnu") && out.contains("origin, zen1"), "{out}");
