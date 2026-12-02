@@ -2623,7 +2623,15 @@ async fn the_captain_opens_the_till_of_a_neighbour_uplanet_and_the_member_sees_h
             zsigned.lock().unwrap().push((captain, sha.clone()));
             Box::pin(async move { Ok(json!({ "version": "1.0", "sha256": sha })) })
         }),
+        // Sa constellation, vue par une de ses clés : l'écran Caisse est le même que celui d'ORIGIN.
+        constellation: Arc::new(move |viewer, ledger| Box::pin(async move { Ok(json!({ "plane": "zendesk", "viewer": viewer, "ledger": ledger.is_some() })) })),
     });
+    // La vision de sa constellation passe par son guichet, vue par la clé du Capitaine LÀ-BAS ; refusée à qui n'en tient pas la barre.
+    let (s, v) = b.get("/api/v1/constellation?plane=zendesk", &bob).await;
+    assert_eq!((s, v["plane"].as_str(), v["ledger"].as_bool()), (StatusCode::OK, Some("zendesk"), Some(false)), "{v}");
+    assert_ne!(v["viewer"].as_str(), Some(hex(&BOB).as_str()), "vue par la clé du Capitaine dans « zendesk », pas celle d'ORIGIN : {v}");
+    assert_eq!(b.get("/api/v1/constellation/ledger?plane=zendesk&since=0", &bob).await.1["ledger"], true);
+    assert_eq!(b.get("/api/v1/constellation?plane=zendesk", &basic("alice@example.org", &ALICE)).await.0, StatusCode::FORBIDDEN);
     // La liste des plans de la station rejoint « zendesk » à son guichet : rôle, comptes, ce qu'il reste à faire.
     assert_eq!(b.post("/api/v1/station/planes", &bob, json!({ "name": "zendesk" })).await.0, StatusCode::OK);
     let (_, pl) = b.get("/api/v1/station/planes", &bob).await;

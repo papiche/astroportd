@@ -45,6 +45,11 @@ pub trait CoopApi: Auth {
     fn member_history(&self, _who: &Principal, _after: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("historique des virements non disponible sur cette station")) }
     }
+    /// Vision de la constellation d'une **autre** UPlanet de la station (`plane`), pour le Capitaine qui en tient la barre : la
+    /// même que [`CoopApi::cooperative_view`], rendue par le guichet de ce plan et vue par la clé du Capitaine là-bas.
+    fn cooperative_view_of(&self, _who: &Principal, _plane: String, _ledger: Option<(u64, usize)>) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("cette station ne sert qu'une UPlanet")) }
+    }
     /// Vision de la constellation, pour tout membre : `None` = portefeuilles, soldes, nom, charte et état de l'historique ;
     /// `Some((depuis, au plus))` = historique des virements de la coopérative pour la carte animée.
     fn cooperative_view(&self, _who: &Principal, _ledger: Option<(u64, usize)>) -> impl Future<Output = Result<Value, ApiError>> + Send {
@@ -272,18 +277,26 @@ async fn coop_get<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Cap
     reply(st.backend.coop_config(&p).await)
 }
 
-async fn constellation_get<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
-    reply(st.backend.cooperative_view(&p, None).await)
+async fn constellation_get<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Query(q): Query<PlaneQuery>) -> Response {
+    match q.plane.filter(|n| !n.is_empty() && n.len() <= 64) {
+        Some(plane) => reply(st.backend.cooperative_view_of(&p, plane, None).await),
+        None => reply(st.backend.cooperative_view(&p, None).await),
+    }
 }
 
 #[derive(serde::Deserialize)]
 struct LedgerQuery {
     since: Option<u64>,
     limit: Option<usize>,
+    plane: Option<String>,
 }
 
 async fn constellation_ledger<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Query(q): Query<LedgerQuery>) -> Response {
-    reply(st.backend.cooperative_view(&p, Some((q.since.unwrap_or(0), q.limit.unwrap_or(5000).clamp(1, 20_000)))).await)
+    let window = Some((q.since.unwrap_or(0), q.limit.unwrap_or(5000).clamp(1, 20_000)));
+    match q.plane.filter(|n| !n.is_empty() && n.len() <= 64) {
+        Some(plane) => reply(st.backend.cooperative_view_of(&p, plane, window).await),
+        None => reply(st.backend.cooperative_view(&p, window).await),
+    }
 }
 
 #[derive(serde::Deserialize)]

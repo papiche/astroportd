@@ -20,13 +20,23 @@ pub(super) fn wire<B: astro_dav::BlobStore>(mut ui: StationUi<B>, db: &Arc<Db>, 
     });
     let view = constellation.clone();
     let accept = constellation.clone();
+    let for_desk = constellation.clone();
+    let desk_view: astroportd::ui_backend::ConstellationFn = Arc::new(move |viewer, ledger| {
+        let c = for_desk.clone();
+        Box::pin(async move {
+            match ledger {
+                None => c.overview(&viewer).await,
+                Some((since, limit)) => c.ledger(&viewer, since, limit).await,
+            }
+        })
+    });
     let charter: astroportd::ui_backend::CharterFn = Arc::new(move |captain, sha256| {
         let a = accept.clone();
         Box::pin(async move { a.accept_charter(&captain, &sha256).await })
     });
     // Le même bureau, au guichet de ce plan : ORIGIN y règle la coopérative d'une UPlanet voisine au nom du même Capitaine.
     if let Some(g) = astroportd::hosting_payer::own(db) {
-        g.attach_desk(astroportd::hosting_payer::Desk { coop_get: coop_get.clone(), coop_set: coop_set.clone(), charter: charter.clone() });
+        g.attach_desk(astroportd::hosting_payer::Desk { coop_get: coop_get.clone(), coop_set: coop_set.clone(), charter: charter.clone(), constellation: desk_view });
     }
     ui = ui.with_coop(coop_get, coop_set);
     ui = ui.with_constellation(

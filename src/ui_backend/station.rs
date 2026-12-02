@@ -35,12 +35,7 @@ impl<B: BlobStore> StationBackend<B> {
     /// Guichet d'une UPlanet **voisine** (servie par ce processus, autre que celle qui répond) dont le demandeur tient la barre :
     /// `(guichet, clé du Capitaine là-bas, son adresse)`. Seul le même Capitaine (même adresse) y voit ou règle quoi que ce soit.
     async fn neighbour_helm(&self, who: &Principal, name: &str) -> Result<(std::sync::Arc<crate::hosting_payer::Guichet>, String, String), ApiError> {
-        let g = crate::hosting_payer::guichet(name).filter(|g| !g.serves(&self.services.db)).ok_or_else(|| ApiError::not_found(format!("UPlanet « {name} » inconnue ou pas servie par ce processus")))?;
-        let mine = who.email.as_deref().map(str::to_ascii_lowercase);
-        match g.captain().await {
-            Some((hex, email)) if mine.is_some() && Some(email.to_ascii_lowercase()) == mine => Ok((g, hex, email)),
-            _ => Err(ApiError::forbidden(format!("vous ne tenez pas la barre de « {name} »"))),
-        }
+        super::neighbour_helm(&self.services.db, who, name).await
     }
     /// Ollama répond-il ? Résultat gardé 60 s.
     async fn ollama_probe(&self) -> Option<Result<(), String>> {

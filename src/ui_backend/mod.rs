@@ -665,6 +665,17 @@ fn register_error(e: crate::register::RegisterError) -> ApiError {
     }
 }
 
+/// Guichet d'une UPlanet **voisine** (servie par ce processus, autre que celle dont la base est `own`) dont le demandeur tient
+/// la barre : `(guichet, clé du Capitaine là-bas, son adresse)`. Seul le même Capitaine (même adresse) y voit ou règle quoi que ce soit.
+async fn neighbour_helm(own: &Arc<astro_db::Db>, who: &Principal, name: &str) -> Result<(Arc<crate::hosting_payer::Guichet>, String, String), ApiError> {
+    let g = crate::hosting_payer::guichet(name).filter(|g| !g.serves(own)).ok_or_else(|| ApiError::not_found(format!("UPlanet « {name} » inconnue ou pas servie par ce processus")))?;
+    let mine = who.email.as_deref().map(str::to_ascii_lowercase);
+    match g.captain().await {
+        Some((hex, email)) if mine.is_some() && Some(email.to_ascii_lowercase()) == mine => Ok((g, hex, email)),
+        _ => Err(ApiError::forbidden(format!("vous ne tenez pas la barre de « {name} »"))),
+    }
+}
+
 fn registered_json(reg: &crate::register::Registered) -> Value {
     let a = &reg.account;
     json!({

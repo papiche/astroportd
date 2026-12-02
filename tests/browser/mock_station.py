@@ -371,7 +371,14 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/billet/issued':  # Le Capitaine émet aussi dans les UPlanet de la station dont il tient la barre.
             zen = 'plane=zen1' in self.path
             return self.send(200, dict(billets=[], look=ASTRO if zen else ORIGIN_LOOK, **({} if zen else dict(planes=[dict(plane='zen1', look=ASTRO, captain=bool(STATE.get('zen1_captain')))]))))
-        # Caisse d'une UPlanet voisine (m-uplanet.js) : seulement si le Capitaine en tient la barre (smoke_uplanet.py).
+        # Caisse d'une UPlanet voisine (m-constellation.js `?plane=`) : seulement si le Capitaine en tient la barre (smoke_uplanet.py).
+        if p in ('/api/v1/constellation', '/api/v1/constellation/ledger') and 'plane=zen1' in self.path:
+            if STATE.get('zen1_captain') != 'alice@example.org': return self.send(403, dict(error='vous ne tenez pas la barre de « zen1 »'))
+            if p.endswith('/ledger'): return self.send(200, dict(events=[], nodes=[], truncated=False))
+            signed = bool(STATE.get('zen1_charter'))
+            return self.send(200, dict(chain=True, history=dict(partial=False), wallets=[dict(name='UPLANETNAME_G1', address='g1MaitreZen1xxxxxxxxxxxxxxxx', g1_cents=50000, zen_cents=None, primal='master'), dict(name='UPLANETNAME_TREASURY', address='g1TresorZen1xxxxxxxxxxxxxxxx', g1_cents=1200, zen_cents=12000, primal='verified')],
+                charter=dict(name='Âstro', version='2.0', custom=True, sha256='ab' * 32, signed_by='cd' * 32, text='# Charte Âstro\n\nOn **partage** les factures.\n\nVoir [le site](https://exemple.org).',
+                    signatories=dict(version='2.0', list=[dict(captain='alice@example.org', mine=True, here=True, current=signed, version='2.0' if signed else None, at=1 if signed else None)]))))
         # Membres : où vit chaque personne des caisses tenues (uCloud ici, ou portefeuille seul et MULTIPASS sur un autre Astroport).
         if p == '/api/v1/station/people':
             if STATE.get('zen1_captain') != 'alice@example.org': return self.send(200, dict(planes=[], people=[]))

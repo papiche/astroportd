@@ -2,6 +2,10 @@
 // « Ma UPlanet » : le nom et la charte, les portefeuilles de la coopérative avec leurs soldes, et l'économie rejouée en carte animée.
 // Visible de tous les membres ; seul le Capitaine modifie le nom et la charte (écran Configuration coopérative) et règle
 // la PAF de sa machine (dans la Régie 3×1/3).
+// **Le même écran pour toutes les UPlanet de la station** (Économie › Caisse, `?plane=<plan>` choisie au-dessus des sous-onglets) :
+// une UPlanet voisine dont le Capitaine tient la barre a la même carte, la même vigilance, les mêmes portefeuilles (rendus par son
+// guichet), plus ce qui lui est propre (ses comptes, son salon, l'offre de portefeuille, ses liens de contribution) ; la PAF, la
+// Régie et les dons OpenCollective d'ORIGIN restent ceux de la machine.
 import { flow, short } from '/ui/m-flow.js';
 
 const KIND = { wallet: 'portefeuille', master: 'maître', billets: 'billets', members: 'membres', outside: 'extérieur', intrus: 'intrusion' };
@@ -28,6 +32,47 @@ function svg(text, cls) {
 // Montant saisi en Ẑ (« 12 », « 12,5 », « 12.50 ») → centimes entiers, sans passer par un flottant ; NaN si illisible.
 export const toCents = s => { const m = /^\s*(\d{1,9})(?:[.,](\d{0,2}))?\s*$/.exec(s || ''); return m ? Number(m[1]) * 100 + Number((m[2] || '').padEnd(2, '0')) : NaN; };
 const zc = c => `${Math.trunc(c / 100)}.${String(Math.abs(c % 100)).padStart(2, '0')}`;
+// Liens de contribution OpenCollective d'une UPlanet voisine, dans l'ordre où on les propose.
+const GIVE = [['member', 'Adhérer (membre résident)'], ['cloud', 'Cloud'], ['satellite', 'Satellite'], ['constellation', 'Constellation (GPU)'], ['collective', 'Page du collectif']];
+
+// Ce qui est propre à une UPlanet voisine (`r` : `/api/v1/station/uplanet/<plan>`) : ses comptes, son salon, ses billets, son bilan.
+function tillCards(K, r, name) {
+  const { h, t } = K, l = r.look || {}, sym = l.symbol || 'Ẑ', money = c => (c == null ? '—' : `${(c / 100).toFixed(2)} ${sym}`), enc = encodeURIComponent(name);
+  const card = (title, ...kids) => h('section', { class: 'card' }, h('h2', {}, title), ...kids);
+  const accounts = r.accounts || [], known = accounts.filter(a => a.zen_cents != null), total = known.reduce((n, a) => n + a.zen_cents, 0);
+  const e = r.economy || {};
+  const bilan = e.kind === 'split' ? h('ul', { class: 'up-shares' }, e.shares.map(x => h('li', {}, h('strong', {}, t(x.name)), ` ${money(x.cents)} · ${x.pct} %`)))
+    : e.kind === 'drawdown' ? h('p', {}, t('Semaine en prélèvement sur la trésorerie : il manquait {0}.', money(e.gap_cents)))
+    : e.kind === 'volunteer' ? h('p', {}, t('Semaine bénévole : le Capitaine a couvert {0}.', money(e.gap_cents)))
+    : h('p', { class: 'muted' }, t('Pas encore de clôture hebdomadaire : la première a lieu à 20h12.'));
+  const oc = r.contribute || {}, give = GIVE.filter(([k]) => oc[k]?.startsWith?.('https://'));
+  return [
+    h('section', { class: 'card up-head' }, l.logo?.startsWith?.('data:image/') ? h('img', { src: l.logo, alt: '', width: 48, height: 48 }) : null,
+      h('div', {}, h('p', {}, h('strong', {}, `${sym} ${l.currency || ''}`), ' · ', t('Une monnaie : elle tient les comptes de ses membres ; les fichiers restent sur ORIGIN.')),
+        h('p', { class: 'muted' }, t('Vous en tenez la barre ({0}).', r.captain || '—'), l.site?.startsWith?.('https://') ? [' · ', h('a', { href: l.site, rel: 'noopener' }, t('Site'))] : null))),
+    h('div', { class: 'grid' },
+      card(t('Comptes'), h('p', { class: 'big' }, String(accounts.length), h('small', { class: 'muted' }, ' ' + t('compte(s)'))),
+        h('p', { class: 'muted' }, t('Total lu sur la chaîne : {0}', money(total)), known.length < accounts.length ? ` (${t('{0} solde(s) pas encore lu(s)', accounts.length - known.length)})` : '')),
+      card(t('Bilan de la semaine'), bilan, e.love?.total_cents ? h('p', { class: 'muted' }, t('Dons de temps et de matériel : {0}', money(e.love.total_cents))) : null),
+      card(t('Ğ1Billets'), r.billets ? h('p', {}, h('a', { class: 'ck-btn', href: '#/billets?plane=' + enc }, t('Mes Ğ1Billets en {0}', l.currency || sym))) : h('p', { class: 'muted' }, t('Les Ğ1Billets ne sont pas actifs sur cette UPlanet.'))),
+      // Le salon de l'UPlanet : tous ceux qui y ont un portefeuille, d'ici ou d'un autre Astroport.
+      card(t('Salon'), h('p', {}, t('Une conversation pour tous ceux qui ont un portefeuille dans cette UPlanet, d’ici ou d’un autre Astroport. Chacun peut ne plus lire certaines personnes.')),
+        h('p', {}, h('a', { class: 'ck-btn', href: '#/salon?plane=' + enc }, '🏛 ', t('Ouvrir le salon')))),
+      card(t('Ouvrir un compte'), h('p', {}, t('On ne s’inscrit pas sur cette UPlanet : offrez un portefeuille à un membre, ou confiez-lui la facture de son hébergement.')),
+        h('p', {}, h('a', { class: 'ck-btn', href: '#/members?offer=' + enc }, t('Offrir un portefeuille à un ami')))),
+      card(t('Alimenter les portefeuilles'), give.length
+        ? [h('p', {}, t('Un don au collectif OpenCollective de cette UPlanet devient des {0} sur le compte de la même adresse e-mail.', sym)),
+          h('p', { class: 'up-give' }, give.map(([k, label]) => h('a', { class: 'ck-btn', href: oc[k], rel: 'noopener', target: '_blank' }, t(label))))]
+        : h('p', { class: 'muted' }, t('Pas de collectif OpenCollective publié : la coopérative le renseigne dans sa configuration (OCSLUG, adresses de contribution).')),
+        !r.oc_ready && r.configurable ? h('p', {}, h('a', { class: 'ck-btn', href: '#/coop?plane=' + enc }, t('Brancher OpenCollective'))) : null)),
+    h('section', { class: 'card wide' }, h('h2', {}, t('Les comptes')),
+      accounts.length ? K.table(t('Comptes de cette UPlanet'), [t('Compte'), t('Solde'), t('Hébergement')], accounts.map(a => [
+        [a.email || a.hex.slice(0, 12), a.captain ? h('small', { class: 'muted' }, ' ⚓ ' + t('Capitaine')) : null],
+        money(a.zen_cents),
+        a.pays_hosting ? t('paie un hébergement d’ORIGIN') : '—',
+      ])) : h('p', { class: 'muted' }, t('Aucun compte pour l’instant.'))),
+  ];
+}
 
 // PAF de cette machine (Capitaine) : 1×PAF au NODE, 2×PAF à son MULTIPASS, estimée d'après ce que la machine apporte.
 function pafBlock(K, p, reload) {
@@ -48,13 +93,17 @@ function pafBlock(K, p, reload) {
 
 export default async function constellation(box, K, q) {
   const { h, t } = K;
-  // Économie › Caisse d'une autre UPlanet de la station (choisie au-dessus des sous-onglets) : sa caisse, ici.
-  if (q?.get('plane') || q?.get('p')) return (await K.mod('m-uplanet.js')).default(box, K, q);
+  // Économie › Caisse d'une autre UPlanet de la station (choisie au-dessus des sous-onglets) : le même écran, par son guichet.
+  const plane = q?.get('plane') || q?.get('p') || '', enc = encodeURIComponent(plane), qs = plane ? '?plane=' + enc : '';
   box.replaceChildren(h('h2', {}, t('Ma UPlanet')), h('p', { class: 'muted' }, t('Chargement…')));
   const link = h('link', { rel: 'stylesheet', href: '/ui/m-flow.css' }); document.head.append(link); K.cleanup(() => link.remove());
-  let ov, led;
-  try { [ov, led] = await Promise.all([K.api('/api/v1/constellation'), K.api('/api/v1/constellation/ledger').catch(() => null)]); }
-  catch (e) { box.replaceChildren(h('h2', {}, t('Ma UPlanet')), h('p', { class: 'err', role: 'alert' }, e.message)); return; }
+  let ov, led, till = null;
+  try {
+    [ov, led, till] = await Promise.all([K.api('/api/v1/constellation' + qs), K.api('/api/v1/constellation/ledger' + qs).catch(() => null), plane ? K.api('/api/v1/station/uplanet/' + enc) : null]);
+  } catch (e) {
+    box.replaceChildren(h('h2', {}, t('Ma UPlanet')), h('p', { class: 'err', role: 'alert' }, t(e.message)), ...(plane ? [h('p', {}, h('a', { href: '#/planes' }, t('Voir les UPlanet de la station')))] : []));
+    return;
+  }
   const me = await K.api('/api/v1/me').catch(() => ({})), c = ov.charter || {}, hist = ov.history || {};
   const total = ov.wallets.reduce((n, w) => n + (w.zen_cents || 0), 0);
 
@@ -73,9 +122,9 @@ export default async function constellation(box, K, q) {
     h('div', { class: 'cs-dep-row' }, qr, h('div', {}, h('p', {}, h('strong', {}, t('Adresse du Ğ1 maître'))),
       h('p', { class: 'cs-addr' }, h('code', {}, dp.address), ' ', h('button', { type: 'button', class: 'ghost', 'aria-label': t('Copier l\'adresse'), onclick: () => navigator.clipboard.writeText(dp.address).then(() => K.toast(t('Adresse copiée'), 1), e => K.toast(e.message)) }, '📋 ', t('Copier'))),
       h('p', {}, t('Solde du Ğ1 maître : {0} Ğ1', g1(dp.g1_cents))),
-      h('p', {}, h('button', { type: 'button', onclick: async () => (await K.mod('m-credit.js')).default(K, { to: me.hex }) }, t('Verser des Ẑen à un membre')))))) : null;
+      h('p', {}, h('button', { type: 'button', onclick: async () => (await K.mod('m-credit.js')).default(K, plane ? { plane, planeLabel: till?.look?.currency } : { to: me.hex }) }, t('Verser des Ẑen à un membre')))))) : null;
   // Dons OpenCollective (Capitaine) : ce qui est à créditer en Ẑen (l'`oc2uplanet.sh` du legacy). La station liste, le Capitaine confirme.
-  const oc = me.captain ? await K.api('/api/v1/station/oc/donations').catch(() => null) : null;
+  const oc = me.captain && !plane ? await K.api('/api/v1/station/oc/donations').catch(() => null) : null;
   const OCK = { usage: 'crédit d\'usage', satellite: 'part satellite', constellation: 'part constellation', labo: 'R&D' };
   const ocPending = (oc?.donations || []).filter(d => d.status === 'pending' || d.status === 'failed');
   const ocCard = oc?.configured ? h('section', { class: 'card wide' }, h('h2', {}, t('Dons OpenCollective')),
@@ -83,7 +132,7 @@ export default async function constellation(box, K, q) {
     h('p', {}, t('{0} don(s) déjà versé(s) ce mois-ci · {1} à créditer ({2} Ẑen)', oc.done || 0, oc.pending || 0, g1(oc.pending_zen_cents || 0)), oc.blocked ? ' · ' + t('{0} bloqué(s)', oc.blocked) : '', oc.elsewhere ? ' · ' + t('{0} pour une autre station', oc.elsewhere) : ''),
     ocPending.length ? h('ul', {}, ocPending.slice(0, 10).map(d => h('li', {}, `${d.email} : ${g1(d.zen_cents)} Ẑen (${t(OCK[d.kind] || d.kind)})`, d.detail ? ` — ${d.detail}` : ''))) : null,
     (oc.donations || []).some(d => d.status === 'blocked') ? h('details', {}, h('summary', {}, t('Dons bloqués')), h('ul', {}, oc.donations.filter(d => d.status === 'blocked').map(d => h('li', {}, `${d.email || '?'} : ${g1(d.zen_cents)} — ${d.detail}`)))) : null,
-    oc.pending ? K.sure(t('Créditer {0} don(s)', oc.pending), async () => { try { await K.api('/api/v1/station/oc/sync', { method: 'POST', body: { confirm: true } }); K.toast(t('Dons crédités'), 1); constellation(box, K); } catch (e) { K.toast(e.message); } }, t('{0} Ẑen quittent le Ğ1 maître vers les membres et la coopérative', g1(oc.pending_zen_cents))) : null,
+    oc.pending ? K.sure(t('Créditer {0} don(s)', oc.pending), async () => { try { await K.api('/api/v1/station/oc/sync', { method: 'POST', body: { confirm: true } }); K.toast(t('Dons crédités'), 1); constellation(box, K, q); } catch (e) { K.toast(e.message); } }, t('{0} Ẑen quittent le Ğ1 maître vers les membres et la coopérative', g1(oc.pending_zen_cents))) : null,
     h('p', { class: 'muted' }, oc.auto ? t('Crédit automatique activé (OC_AUTO_CREDIT) : la station verse seule.') : t('Crédit automatique désactivé : la station liste, vous confirmez (réglage OC_AUTO_CREDIT).'))) : null;
   // Ğ1Billets de l'UPlanet : suivi agrégé, visible de tous (aucun détail personnel).
   const bl = ov.billets, cell = (n, label) => h('div', {}, h('b', {}, String(n)), h('span', { class: 'muted' }, t(label)));
@@ -140,7 +189,9 @@ export default async function constellation(box, K, q) {
   const sg = c.signatories || {}, list = sg.list || [], mine = list.find(x => x.mine);
   const sign = h('button', { type: 'button', onclick: async ev => {
     ev.target.disabled = true;
-    try { await K.api('/api/v1/constellation/charter/accept', { method: 'POST', body: { sha256: c.sha256 } }); K.toast(t('Charte signée'), 1); constellation(box, K); } catch (e) { K.toast(e.message); ev.target.disabled = false; }
+    // Une UPlanet voisine : signée par la clé du Capitaine là-bas, par son guichet.
+    const url = plane ? `/api/v1/station/uplanet/${enc}/charter/accept` : '/api/v1/constellation/charter/accept';
+    try { await K.api(url, { method: 'POST', body: { sha256: c.sha256 } }); K.toast(t('Charte signée'), 1); constellation(box, K, q); } catch (e) { K.toast(e.message); ev.target.disabled = false; }
   } }, t('Je signe cette charte (v{0})', c.version || '1.0'));
   const signatories = h('div', {}, h('h3', {}, t('Capitaines signataires')),
     list.length ? h('ul', { class: 'cs-sign' }, list.map(x => h('li', {}, x.current ? '✅ ' : '⬜ ', h('code', {}, x.captain), x.here ? ' · ' + t('cette station') : '', ' — ',
@@ -152,9 +203,9 @@ export default async function constellation(box, K, q) {
     ...charterNodes(c.text || '', h),
     h('p', { class: 'muted' }, c.custom && c.signed_by ? t('Signée par la clé de la coopérative {0}… ; empreinte {1}…', c.signed_by.slice(0, 12), (c.sha256 || '').slice(0, 12)) : t('Texte proposé par défaut : le Capitaine peut le remplacer et le publier, signé par la coopérative.')),
     signatories,
-    me.captain ? h('p', {}, h('a', { href: '#/coop' }, t('Modifier le nom et la charte'))) : null);
+    me.captain ? h('p', {}, h('a', { href: '#/coop' + qs }, t('Modifier le nom et la charte'))) : null);
 
-  const [ec, paf] = me.captain ? await Promise.all([K.api('/api/v1/station/economy').catch(() => null), K.api('/api/v1/station/paf').catch(() => null)]) : [];
+  const [ec, paf] = me.captain && !plane ? await Promise.all([K.api('/api/v1/station/economy').catch(() => null), K.api('/api/v1/station/paf').catch(() => null)]) : [];
   const regie = ec && h('section', { class: 'card wide' }, h('h2', {}, t('Régie coopérative 3×1/3'), h('small', { class: 'muted' }, ec.week ? ` · ${t('semaine')} ${ec.week}` : '')),
     ec.kind === 'split' ? [h('div', { class: 'shares' }, ec.shares.map(x => h('div', {}, h('strong', {}, x.name), h('progress', { max: 100, value: x.pct, 'aria-label': `${x.name} ${x.pct} %` }), h('span', { class: 'muted' }, `${g1(x.cents)} Ẑ · ${x.pct} %`)))),
       h('p', { class: 'muted' }, t('Surplus réparti {0} Ẑ · provision fiscale {1} Ẑ · prime du Capitaine {2} Ẑ', g1(ec.allocation.surplus_cents), g1(ec.allocation.is_provision_cents), g1(ec.allocation.captain_bonus_cents)))]
@@ -162,8 +213,10 @@ export default async function constellation(box, K, q) {
       : h('p', { class: 'degraded' }, ec.kind === 'drawdown' ? t('Semaine {0} : trésorerie entamée ({1} Ẑ).', ec.week, g1(ec.gap_cents)) : t('Semaine {0} : bénévolat actif, apport du Capitaine de {1} Ẑ.', ec.week, g1(ec.gap_cents))),
     h('h3', {}, 'Love Ledger'), h('p', {}, t('{0} Ẑ donnés sur {1} semaine(s)', g1(ec.love.total_cents), ec.love.weeks)),
     h('p', {}, h('a', { class: 'ck-btn', href: '#/coop' }, t('Configuration coopérative'))),
-    paf ? pafBlock(K, paf, () => constellation(box, K)) : null);
+    paf ? pafBlock(K, paf, () => constellation(box, K, q)) : null);
 
   const banner2 = vg?.alert ? h('p', { class: 'card cs-alert down', role: 'alert' }, '🚨 ', vg.intruders?.length ? t('Des Ğ1 venus de l\'extérieur de cette UPlanet ont été renvoyés vers INTRUSION.') : t('INTRUSION détient des Ğ1 au-delà de sa réserve.'), ' ', h('button', { type: 'button', onclick: () => document.getElementById('cs-vigil')?.scrollIntoView({ behavior: 'smooth' }) }, t('Voir les intrus'))) : null;
-  box.replaceChildren(...[banner2, h('h2', {}, c.name || t('Ma UPlanet')), h('p', { class: 'muted' }, c.name ? t('Le nom de cette constellation') : t('Cette constellation n\'a pas encore de nom : le Capitaine le choisit dans la configuration coopérative.')), map, wallets, deposit, ocCard, billets, regie, charter].filter(Boolean));
+  const title = (plane && till?.look?.name) || c.name || plane || t('Ma UPlanet');
+  box.replaceChildren(...[banner2, h('h2', {}, title), h('p', { class: 'muted' }, c.name ? t('Le nom de cette constellation') : t('Cette constellation n\'a pas encore de nom : le Capitaine le choisit dans la configuration coopérative.')),
+    ...(till ? tillCards(K, till, plane) : []), map, wallets, deposit, ocCard, billets, regie, charter].filter(Boolean));
 }

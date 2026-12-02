@@ -1,4 +1,0 @@
-/* Caisse d'une autre UPlanet de la station (m-uplanet.js). */
-.up-head{display:flex;gap:1rem;align-items:flex-start;margin-bottom:1rem}.up-head img{flex:none;border-radius:.5rem;object-fit:contain}.up-head p{margin:.2rem 0}
-.up-shares{list-style:none;padding:0;margin:.3rem 0}.up-shares li{padding:.3rem 0;border-bottom:1px solid var(--line)}.up-shares li:last-child{border:0}
-.up-give{display:flex;flex-wrap:wrap;gap:.4rem}.up-charter{max-height:24rem;overflow:auto;padding:.2rem .6rem;border-left:3px solid var(--line)}.up-charter h3{margin:.8rem 0 .3rem}

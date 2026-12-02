@@ -1,11 +1,9 @@
 'use strict';
-// Dictionnaire es, écran m-uplanet.js.
+// Dictionnaire es, écran m-constellation.js (caisse d'une UPlanet voisine).
 export default {
 "Semaine en prélèvement sur la trésorerie : il manquait {0}.": "Semana cubierta por la tesorería: faltaban {0}.",
 "Semaine bénévole : le Capitaine a couvert {0}.": "Semana voluntaria: el Capitán cubrió {0}.",
 "Pas encore de clôture hebdomadaire : la première a lieu à 20h12.": "Aún no hay cierre semanal: el primero será a las 20:12.",
-"Elle tient les comptes et paie l’hébergement ; les fichiers restent sur ORIGIN.": "Lleva las cuentas y paga el alojamiento; los archivos se quedan en ORIGIN.",
-"Une caisse : elle tient les comptes de ses membres, sans ranger de fichiers.": "Una caja: lleva las cuentas de sus miembros, sin guardar archivos.",
 "Vous en tenez la barre ({0}).": "Usted está al timón ({0}).",
 "Site": "Sitio web",
 "compte(s)": "cuenta(s)",
@@ -13,7 +11,6 @@ export default {
 "{0} solde(s) pas encore lu(s)": "{0} saldo(s) aún sin leer",
 "Bilan de la semaine": "Balance de la semana",
 "Dons de temps et de matériel : {0}": "Donaciones de tiempo y material: {0}",
-"Imprimer des billets dans cette monnaie, voir ceux qui circulent.": "Imprimir billetes en esta moneda, ver los que circulan.",
 "Mes Ğ1Billets en {0}": "Mis Ğ1Billets en {0}",
 "Les Ğ1Billets ne sont pas actifs sur cette UPlanet.": "Los Ğ1Billets no están activos en esta UPlanet.",
 "Ouvrir un compte": "Abrir una cuenta",
@@ -31,15 +28,11 @@ export default {
 "Un don au collectif OpenCollective de cette UPlanet devient des {0} sur le compte de la même adresse e-mail.": "Una donación al OpenCollective de esta UPlanet se convierte en {0} en la cuenta con el mismo correo.",
 "Pas de collectif OpenCollective publié : la coopérative le renseigne dans sa configuration (OCSLUG, adresses de contribution).": "Ningún OpenCollective publicado: la cooperativa lo indica en su configuración (OCSLUG, direcciones de contribución).",
 "Charte": "Carta",
-"texte type": "texto modelo",
-"Lire la charte de {0}": "Leer la carta de {0}",
-"Empreinte : {0}…": "Huella: {0}…",
 "Voir les UPlanet de la station": "Ver las UPlanet de la estación",
 "signée": "firmada",
-"à signer": "por firmar",
 "Charte signée": "Carta firmada",
-"J’ai lu, je signe en tant que Capitaine": "La he leído, firmo como Capitán",
 "Salon": "Sala",
 "Une conversation pour tous ceux qui ont un portefeuille dans cette UPlanet, d’ici ou d’un autre Astroport. Chacun peut ne plus lire certaines personnes.": "Una conversación para todos los que tienen un monedero en esta UPlanet, de aquí o de otro Astroport. Cada uno puede dejar de leer a ciertas personas.",
 "Ouvrir le salon": "Abrir la sala",
+"Une monnaie : elle tient les comptes de ses membres ; les fichiers restent sur ORIGIN.": "Una moneda: lleva las cuentas de sus miembros; los archivos se quedan en ORIGIN.",
 };

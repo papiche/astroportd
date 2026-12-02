@@ -154,6 +154,9 @@ pub struct Desk {
     pub coop_set: crate::ui_backend::CoopSetFn,
     /// Signature de la charte courante : `(clé du Capitaine dans ce plan, empreinte)`.
     pub charter: crate::ui_backend::CharterFn,
+    /// Vision de sa constellation (portefeuilles, économie rejouée, vigilance), vue par une de ses clés : l'écran Caisse est le
+    /// même pour toutes les UPlanet de la station.
+    pub constellation: crate::ui_backend::ConstellationFn,
 }
 
 impl Guichet {

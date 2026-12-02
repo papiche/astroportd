@@ -1,11 +1,9 @@
 'use strict';
-// Dictionnaire en, écran m-uplanet.js.
+// Dictionnaire en, écran m-constellation.js (caisse d'une UPlanet voisine).
 export default {
 "Semaine en prélèvement sur la trésorerie : il manquait {0}.": "Week drawn from the treasury: {0} was missing.",
 "Semaine bénévole : le Capitaine a couvert {0}.": "Volunteer week: the Captain covered {0}.",
 "Pas encore de clôture hebdomadaire : la première a lieu à 20h12.": "No weekly closing yet: the first one happens at 20:12.",
-"Elle tient les comptes et paie l’hébergement ; les fichiers restent sur ORIGIN.": "It keeps the accounts and pays for hosting; files stay on ORIGIN.",
-"Une caisse : elle tient les comptes de ses membres, sans ranger de fichiers.": "A till: it keeps its members' accounts, without storing files.",
 "Vous en tenez la barre ({0}).": "You are at its helm ({0}).",
 "Site": "Website",
 "compte(s)": "account(s)",
@@ -13,7 +11,6 @@ export default {
 "{0} solde(s) pas encore lu(s)": "{0} balance(s) not read yet",
 "Bilan de la semaine": "This week's balance sheet",
 "Dons de temps et de matériel : {0}": "Gifts of time and equipment: {0}",
-"Imprimer des billets dans cette monnaie, voir ceux qui circulent.": "Print notes in this currency, see the ones in circulation.",
 "Mes Ğ1Billets en {0}": "My Ğ1Billets in {0}",
 "Les Ğ1Billets ne sont pas actifs sur cette UPlanet.": "Ğ1Billets are not active on this UPlanet.",
 "Ouvrir un compte": "Open an account",
@@ -31,15 +28,11 @@ export default {
 "Un don au collectif OpenCollective de cette UPlanet devient des {0} sur le compte de la même adresse e-mail.": "A donation to this UPlanet's OpenCollective becomes {0} on the account with the same email address.",
 "Pas de collectif OpenCollective publié : la coopérative le renseigne dans sa configuration (OCSLUG, adresses de contribution).": "No OpenCollective published: the cooperative sets it in its configuration (OCSLUG, contribution addresses).",
 "Charte": "Charter",
-"texte type": "template text",
-"Lire la charte de {0}": "Read the charter of {0}",
-"Empreinte : {0}…": "Fingerprint: {0}…",
 "Voir les UPlanet de la station": "See the station's UPlanets",
 "signée": "signed",
-"à signer": "to sign",
 "Charte signée": "Charter signed",
-"J’ai lu, je signe en tant que Capitaine": "I have read it, I sign as Captain",
 "Salon": "Room",
 "Une conversation pour tous ceux qui ont un portefeuille dans cette UPlanet, d’ici ou d’un autre Astroport. Chacun peut ne plus lire certaines personnes.": "One conversation for everyone with a wallet in this UPlanet, from here or from another Astroport. Anyone can stop reading some people.",
 "Ouvrir le salon": "Open the room",
+"Une monnaie : elle tient les comptes de ses membres ; les fichiers restent sur ORIGIN.": "A currency: it keeps its members’ accounts; files stay on ORIGIN.",
 };

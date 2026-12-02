@@ -172,6 +172,14 @@ impl<B: BlobStore> CoopApi for CoopBackend<B> {
             ApiError::internal("constellation indisponible")
         })
     }
+    async fn cooperative_view_of(&self, who: &Principal, plane: String, ledger: Option<(u64, usize)>) -> Result<Value, ApiError> {
+        let (g, captain_hex, _) = super::neighbour_helm(&self.services.db, who, &plane).await?;
+        let desk = g.desk().ok_or_else(|| ApiError::unavailable(format!("« {plane} » n'a pas encore câblé sa caisse (redémarrez la station)")))?;
+        (desk.constellation)(captain_hex, ledger).await.map_err(|e| {
+            eprintln!("interface : constellation de « {plane} » : {e}");
+            ApiError::internal("constellation indisponible")
+        })
+    }
     async fn charter_accept(&self, who: &Principal, sha256: &str) -> Result<Value, ApiError> {
         let f = self.charter.as_ref().ok_or_else(|| ApiError::unavailable("acceptation de la charte non activée"))?;
         let out = f(who.hex.clone(), sha256.to_owned()).await.map_err(ApiError::bad_request)?;
