@@ -234,6 +234,24 @@ impl Policy {
         KindRule { read, write: WriteRule::Circle, project: true }
     }
 
+    /// Relai réservé à son cercle : plus aucun kind n'est lisible sans authentification NIP-42 par une clé du cercle (relai
+    /// d'une UPlanet Ẑen offert sur le maillage d'ORIGIN, que seules ses stations sœurs lisent, avec la clé de la
+    /// coopérative). Les kinds adressés gardent leur règle (destinataires), un kind fermé le reste ; tout le reste, public,
+    /// N¹ ou ouvert par la matrice du Capitaine, devient « cercle ».
+    #[must_use]
+    pub fn members_only(mut self) -> Self {
+        let kinds: Vec<u32> = self.public_kinds.drain().chain(self.friend_kinds.drain()).collect();
+        for k in kinds {
+            self.rules.entry(k).or_insert(KindRule { read: ReadRule::Circle, write: WriteRule::Circle, project: true });
+        }
+        for r in self.rules.values_mut() {
+            if matches!(r.read, ReadRule::Public | ReadRule::Friends) {
+                r.read = ReadRule::Circle;
+            }
+        }
+        self
+    }
+
     /// Les événements de ce kind sont-ils projetés dans les tables dérivées ?
     pub fn projects(&self, kind: u32) -> bool {
         self.rule(kind).project
@@ -429,6 +447,25 @@ mod tests {
                 assert_eq!(p.filter_access(&f, &auth(&[member]), &c), ReadAccess::Open, "kind {k} membre {member}");
             }
         }
+    }
+
+    #[test]
+    fn a_members_only_relay_shows_nothing_to_anyone_outside_its_circle() {
+        let open = Policy::default().with_rules([(30_078, KindRule { read: ReadRule::Public, write: WriteRule::Circle, project: true }), (30_079, KindRule { read: ReadRule::Deny, write: WriteRule::Circle, project: true })]).unwrap();
+        let p = open.members_only();
+        let c = circle();
+        // Profils, contacts, DID (e-mail, clé Ğ1), balises, vidéos, et ce que la matrice ouvrait : rien sans authentification.
+        for k in [0, 1, 3, 21, 30_023, 30_078, 30_800, 30_850] {
+            let f = filter(Some(vec![k]));
+            assert_eq!(p.filter_access(&f, &AuthState::default(), &c), ReadAccess::NeedsAuth, "kind {k} anonyme");
+            assert_eq!(p.filter_access(&f, &auth(&[9]), &c), ReadAccess::Restricted, "kind {k} étranger authentifié");
+            assert_eq!(p.filter_access(&f, &auth(&[2]), &c), ReadAccess::Open, "kind {k} membre du cercle");
+        }
+        // Une souscription sans `kinds` est servie, mais rien n'en sort hors du cercle.
+        let profile = ev(1, 0, vec![]);
+        assert!(!p.can_read(&profile, &AuthState::default(), &c) && !p.can_read(&profile, &auth(&[9]), &c) && p.can_read(&profile, &auth(&[3]), &c));
+        assert_eq!(p.rule(30_079).read, ReadRule::Deny, "un kind fermé le reste");
+        assert_eq!(p.rule(1059).read, ReadRule::Addressed, "les kinds adressés gardent leurs destinataires");
     }
 
     #[test]

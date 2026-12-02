@@ -99,6 +99,7 @@ fn two_planes_run_in_one_process_with_one_port_one_node_and_separate_databases()
     assert!(said.contains("pas d'écoute HTTP propre"), "zen1 n'ouvre aucun port HTTP : {said}");
     assert!(!said.contains("visio : STUN") || said.matches("visio : STUN").count() == 1, "un seul STUN/TURN, celui d'ORIGIN : {said}");
     assert!(said.contains("couche économique sur le maillage d'ORIGIN") || said.contains("couche économique sans maillage"), "{said}");
+    assert!(said.contains("ni FaceCloud, ni recherche") && said.matches("FaceCloud actif").count() == 1, "FaceCloud ne tourne que pour ORIGIN : {said}");
 }
 
 /// Possède le processus d'essai : il est tué si le test échoue avant l'arrêt propre.

@@ -603,7 +603,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     // Carnet des pairs du service ai-index : le tunnel y note quelle station se cache derrière chaque connexion, et la file
     // équitable du service s'en sert pour servir les stations amies à tour de rôle.
     let ai_book: astro_p2p::tunnel::PeerBook = Arc::default();
-    if !a.no_index && !astro_index::Indexer::tasks(index_local.as_ref()).is_empty() {
+    if !a.no_index && !economy && !astro_index::Indexer::tasks(index_local.as_ref()).is_empty() {
         let book = ai_book.clone();
         let peer_of: astro_index::server::PeerOf = Arc::new(move |addr| book.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&addr).map(ToString::to_string));
         let (addr, _) = astro_index::server::spawn_loopback(index_local.clone(), 1, Duration::from_secs(600), Some(peer_of)).await?;
@@ -678,6 +678,9 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     let _refresher = circle.spawn_refresher(db.clone(), Duration::from_secs(15));
     let conf_path = a.db.parent().map_or_else(|| PathBuf::from("station.conf"), |d| d.join("station.conf"));
     let policy = astroportd::station_admin::initial_policy(&conf_path);
+    // Le relai d'une couche économique est offert à tout le maillage d'ORIGIN : il ne montre plus rien hors de son cercle (profils,
+    // DID, balises compris). Ses stations sœurs le lisent en s'authentifiant avec la clé de la coopérative (voir le crawl).
+    let policy = if economy { policy.members_only() } else { policy };
     // Le relai d'une couche économique n'est joint que par le maillage : le défi NIP-42 doit nommer `p2p://<PeerID>` de CETTE
     // station, sans quoi une signature obtenue ailleurs se rejouerait ici.
     let relay_url = if economy { mesh.as_ref().map(|h| format!("{}{}", astro_sync::peers::P2P_SCHEME, h.peer_id())) } else { None };
@@ -731,7 +734,10 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     // d'envoi à un ami partent vers la station d'accueil de l'ami (MeshOutbox), puis vers les relais de `--relay`.
     let relay_client = {
         let mut ws = WsClient::new(Duration::from_secs(30));
-        if let Some(s) = signer.clone() {
+        // Une couche économique lit ses stations sœurs avec la clé de la coopérative : elle seule (dérivée du secret) est dans
+        // leur cercle ; la clé du NODE n'y est pas.
+        let coop = if economy { astroportd::coop_config::coop_keys(&uplanet_name).ok().map(|(secret, _)| astro_sync::Signer::new(secret)) } else { None };
+        if let Some(s) = coop.or_else(|| signer.clone()) {
             ws = ws.with_signer(s);
         }
         let client = astroportd::p2p_relay::P2pRelayClient::new(ws, mesh.clone());
@@ -797,15 +803,20 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
             let face = for_pending.clone();
             Box::pin(async move { face.resolve_pending(&owner, &friend, accept).await.map_err(|e| e.to_string()) })
         }));
-        worker = Some(tokio::spawn(face.run_worker(Duration::from_secs(5), stop_rx)));
-        println!("FaceCloud actif ({})", face_label.as_deref().unwrap_or("moteur arrêté : réglable par le Capitaine"));
+        // Une couche économique n'a pas de fichiers : pas de visages à reconnaître.
+        worker = (!economy).then(|| tokio::spawn(face.run_worker(Duration::from_secs(5), stop_rx)));
+        if economy {
+            println!("UPlanet Ẑen : ni FaceCloud, ni recherche, ni sauvegardes, ni envois, ni discussion (tout cela vit sur ORIGIN)");
+        } else {
+            println!("FaceCloud actif ({})", face_label.as_deref().unwrap_or("moteur arrêté : réglable par le Capitaine"));
+        }
     }
     let inbox_blobs = blobs.clone();
     let backup_blobs = blobs.clone();
     let images_blobs = blobs.clone();
     let dav = Arc::new(DavState { db: db.clone(), blobs, replay, publisher: Some(publisher.clone()), config: dav_config, on_upload });
     // Lecture des documents (OCR) en tâche de fond : ici si la station a le moteur, sinon chez l'ami que chaque membre a accepté.
-    if !a.no_index {
+    if !a.no_index && !economy {
         let opener = p2p_handle.clone().map(ai_index_opener);
         astroportd::search_index::Worker::new(dav.clone(), index_local.clone(), opener, activity.clone(), Duration::from_secs(1)).spawn();
     }
@@ -896,7 +907,10 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
                 }
             })
         }));
-        background.push(tokio::spawn(bus.run(Duration::from_secs(a.bus_poll_secs.max(1)), stop_watch.clone())));
+        // Même clé de NODE qu'ORIGIN : seul ORIGIN répond aux commandes, sinon chaque message aurait plusieurs réponses.
+        if !economy {
+            background.push(tokio::spawn(bus.run(Duration::from_secs(a.bus_poll_secs.max(1)), stop_watch.clone())));
+        }
     }
     // Les alertes du Capitaine survivent à son absence et aux redémarrages : enregistrées, puis message privé.
     background.push(tokio::spawn(Arc::new(astroportd::captain_alerts::CaptainAlerts::new(db.clone(), notify.clone())).run(activity.clone(), stop_watch.clone())));
@@ -916,7 +930,9 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         if let Some(handle) = &p2p_handle {
             inbox = inbox.with_prefetch(blob_prefetch(handle, &local));
         }
-        background.push(tokio::spawn(Arc::new(inbox).run(Duration::from_secs(20), stop_watch.clone())));
+        if !economy {
+            background.push(tokio::spawn(Arc::new(inbox).run(Duration::from_secs(20), stop_watch.clone())));
+        }
         println!("partage : fichiers des proches reçus par le maillage (un passage toutes les 20 s)");
     }
     // Médiathèque des amis : leurs films et morceaux, lus chez eux au nom du membre (NIP-42), copiés à la demande au clic « Lire ».
@@ -928,7 +944,9 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         });
         Arc::new(astroportd::friends_media::FriendsMedia::new(db.clone(), media_keys, mesh_outbox.clone(), sharing.clone(), Some(fetch)))
     };
-    background.push(tokio::spawn(friends_media.clone().run(Duration::from_secs(30), stop_watch.clone())));
+    if !economy {
+        background.push(tokio::spawn(friends_media.clone().run(Duration::from_secs(30), stop_watch.clone())));
+    }
     // Réveil du crawl : un module qui demande une clé (secours d'un compte) n'attend pas le passage suivant.
     let crawl_nudge = Arc::new(tokio::sync::Notify::new());
     // Réplication à la demande : le site public y dépose les membres d'autres stations dont on lit le blog ici ; le crawler les rapatrie.
@@ -972,7 +990,9 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     };
     // Assistance entre Capitaines amis : demande, réponse ; l'accès n'est ouvert que lorsqu'un ami accepte.
     let assist = Arc::new(astroportd::assist::Assist::new(db.clone(), assist_keys, mesh_outbox.clone(), tunnel_policy.clone(), exposed_names.clone(), services_peer.clone(), activity.clone()).with_notify(notify.clone()));
-    background.push(tokio::spawn(assist.clone().run(Duration::from_secs(30), stop_watch.clone())));
+    if !economy {
+        background.push(tokio::spawn(assist.clone().run(Duration::from_secs(30), stop_watch.clone())));
+    }
     let parts = tasks::Parts {
         a: &a,
         db: db.clone(),
@@ -1003,21 +1023,30 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     // Adresses de la coopérative : la station et chaque MULTIPASS hébergé pointent vers leur espace IPNS (DNSLink OVH).
     let dnslink = Arc::new(astroportd::dnslink::Dnslink::new(db.clone(), uplanet_name.clone(), services_peer.clone(), astroportd::init::hostname(), activity.clone()));
     tasks::dnslink_sync(&parts, &dnslink, &mut background);
-    background.push(tokio::spawn(backup.clone().run(Duration::from_secs(60), stop_watch.clone())));
+    // Une couche économique ne tient ni fichiers, ni sauvegardes, ni envois : ces travailleurs restent à ORIGIN.
+    if !economy {
+        background.push(tokio::spawn(backup.clone().run(Duration::from_secs(60), stop_watch.clone())));
+    }
     // Le disque d'abord, Kubo en miroir (ORIGIN seulement : `--kubo` est refusé avec une swarm.key).
     if let Some(kubo) = local.kubo().cloned() {
         let mirror = Arc::new(astroportd::kubo_mirror::Mirror::new(db.clone(), local.fs().clone(), kubo));
         background.push(tokio::spawn(mirror.run_forever(Duration::from_secs(30), Duration::from_secs(60), activity.clone(), stop_watch.clone())));
         println!("kubo : miroir de publication sur le réseau IPFS d'ORIGIN (les fichiers vivent sur le disque ; Kubo arrêté ne rend rien illisible)");
     }
-    tasks::exif_backfill(&parts, &mut background);
-    tasks::life_packs(&parts, &mut background);
+    if !economy {
+        tasks::exif_backfill(&parts, &mut background);
+        tasks::life_packs(&parts, &mut background);
+    }
     // Documents demandés par `#upload` : rapatriés, chiffrés et déposés dans /Uploads (le demandeur est prévenu).
     tasks::crawl(&parts, &relay_client, &mut background);
     tasks::funds(&parts, funds_chain, &squid_urls, &mut background);
-    background.push(tokio::spawn(Arc::new(UploadWorker::new(dav.clone(), activity.clone(), notify)).run(Duration::from_secs(10), stop_watch.clone())));
+    if !economy {
+        background.push(tokio::spawn(Arc::new(UploadWorker::new(dav.clone(), activity.clone(), notify)).run(Duration::from_secs(10), stop_watch.clone())));
+    }
     println!("BRO : traitement des #upload actif (dépôt dans /Uploads)");
-    tasks::bro_sweep(&parts, &memory, &mut background);
+    if !economy {
+        tasks::bro_sweep(&parts, &memory, &mut background);
+    }
     let ui_wallets = Arc::new(astroportd::coop_wallets::Wallets::new(uplanet_name.to_string(), db.clone()));
     // Ğ1Billets : vérifier la valeur d'un billet papier et la transférer vers un compte de l'UPlanet (page publique /scan).
     let billets = billet_chain.map(|chain| {
@@ -1205,7 +1234,9 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         }
     };
     // Échéances des demandes (sans réponse, accord échu) : inscrites au journal d'audit et dites au membre.
-    background.push(tokio::spawn(agents.clone().run_lapses(Duration::from_secs(60), stop_watch.clone())));
+    if !economy {
+        background.push(tokio::spawn(agents.clone().run_lapses(Duration::from_secs(60), stop_watch.clone())));
+    }
     // Naviguer ensemble : un membre se fait aider par un ami sur un site (même navigateur jetable que les agents).
     let cosurf = {
         let data = a.db.parent().map_or_else(|| PathBuf::from("."), PathBuf::from);
@@ -1332,10 +1363,15 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         });
         // Présence visio (sur option, amis mutuels) : même remise aux stations des amis que le chat.
         let presence = Arc::new(astroportd::presence::Presence::new(db.clone(), chat_keys.clone(), activity.clone(), deliver.clone(), publish_local.clone()));
-        background.push(tokio::spawn(presence.clone().run(relay.subscribe(), stop_watch.clone())));
+        // Discussion et présence vivent sur ORIGIN : une couche économique n'a que son salon (servi par ORIGIN).
+        if !economy {
+            background.push(tokio::spawn(presence.clone().run(relay.subscribe(), stop_watch.clone())));
+        }
         // Un seul réveilleur (Web Push) pour la discussion et les salons : la pause entre deux réveils vaut pour les deux.
         let chat = Arc::new(astroportd::chat::Chat::new(db.clone(), chat_keys, deliver, publish_local, activity.clone()).with_people(people.clone()).with_turn_opt(turn).with_push(web_push.clone()));
-        background.push(tokio::spawn(chat.clone().run(Duration::from_secs(3), relay.subscribe(), stop_watch.clone())));
+        if !economy {
+            background.push(tokio::spawn(chat.clone().run(Duration::from_secs(3), relay.subscribe(), stop_watch.clone())));
+        }
         println!("chat : conversations privées 1 à 1 (NIP-17), réception dès l'arrivée (contrôle toutes les 3 s) ; présence visio sur option");
         (chat, presence)
     };
