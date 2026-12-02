@@ -139,6 +139,49 @@ pub fn cid_of(url: &str) -> Option<&str> {
     is_cid(cid).then_some(cid)
 }
 
+/// Réinscrit dans `public_blobs` les images de profil (`picture`, `banner` du dernier kind 0) des comptes hébergés ici, quand
+/// leurs octets sont sur le disque mais que la table les ignore : base reconstruite (`replay --from`, restauration) alors que
+/// `public_blobs` est de l'état local. `store` : le magasin **du disque** (jamais un magasin qui rapatrie ou lit Kubo). Seule une
+/// vraie image (octets magiques) est inscrite, au nom de son auteur ; un blob chiffré n'est jamais promu. Rend le nombre d'images
+/// réinscrites.
+pub async fn reclaim<S: BlobStore>(db: &Db, store: &S) -> Result<u64, String> {
+    let profiles: Vec<(String, String)> = db
+        .readers()
+        .read(|c| {
+            let mut st = c.prepare(
+                "SELECT e.pubkey, e.content FROM nostr_events e JOIN identities i ON i.hex = e.pubkey AND i.hosted = 1 \
+                 WHERE e.kind = 0 AND e.created_at = (SELECT MAX(created_at) FROM nostr_events WHERE kind = 0 AND pubkey = e.pubkey)",
+            )?;
+            let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut done = 0;
+    for (owner, content) in profiles {
+        let Ok(p) = serde_json::from_str::<serde_json::Value>(&content) else { continue };
+        for field in ["picture", "banner"] {
+            let Some(cid) = p[field].as_str().and_then(cid_of) else { continue };
+            if astro_dav::public::mime_of(db, cid).await.is_some() {
+                continue;
+            }
+            let Ok((mut reader, len)) = store.open(cid).await else { continue };
+            if len > astro_dav::public::MAX_PUBLIC_BYTES {
+                continue;
+            }
+            let mut head = Vec::with_capacity(16);
+            if (&mut reader).take(16).read_to_end(&mut head).await.is_err() {
+                continue;
+            }
+            let Some(mime) = astro_dav::public::sniff(&head) else { continue };
+            // Image déjà acceptée une fois : son quota n'est pas recontrôlé (elle compte de nouveau dans celui de son auteur).
+            astro_dav::public::register(db, cid, mime, len, Some(astro_dav::public::Owner { hex: &owner, quota: u64::MAX })).await?;
+            done += 1;
+        }
+    }
+    Ok(done)
+}
+
 async fn external(url: &str) -> Result<Vec<u8>, String> {
     let mut limits = FetchLimits::new(MAX_EXTERNAL);
     limits.timeout = std::time::Duration::from_secs(10);
@@ -216,6 +259,44 @@ mod tests {
         let unknown = "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku";
         assert!(images.get(unknown).await.is_none(), "inconnu et sans pairs");
         assert!(data_uri(None, &url_for("http://s.exemple", unknown), Kind::Picture).await.is_none(), "rien de rangé");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_rebuilt_base_serves_again_the_profile_images_found_on_disk_never_a_private_blob() {
+        use tokio::io::AsyncWriteExt;
+        let dir = std::env::temp_dir().join(format!("astroportd-profile-reclaim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Arc::new(Db::open(&dir.join("u.db"), 2).unwrap());
+        let disk = astro_dav::FsBlobStore::open(dir.join("blobs")).unwrap();
+        let put = |bytes: Vec<u8>| {
+            let disk = &disk;
+            async move {
+                let mut w = disk.begin().await.unwrap();
+                w.write_all(&bytes).await.unwrap();
+                astro_dav::blob::BlobWriter::commit(w).await.unwrap().cid
+            }
+        };
+        let picture = put(normalize(&png(400, 400), Kind::Picture).unwrap()).await;
+        let private = put(b"UENC\x02 octets chiffres".to_vec()).await;
+        let (member, secret) = ([0x31; 32], [0x32; 32]);
+        let (hex, other) = (astro_nostr_proto::pubkey_of(&member).unwrap(), astro_nostr_proto::pubkey_of(&secret).unwrap());
+        db.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'multipass', 'lea@example.org', 1)", vec![hex.clone().into()]).await.unwrap();
+        // Un membre hébergé (image + « bandeau » qui est un blob chiffré) et un inconnu qui désigne la même image.
+        for (key, content) in [
+            (member, format!(r#"{{"picture":"https://st.exemple/ipfs/{picture}","banner":"https://st.exemple/ipfs/{private}"}}"#)),
+            (secret, format!(r#"{{"picture":"https://st.exemple/ipfs/{picture}"}}"#)),
+        ] {
+            let e = astro_nostr_proto::UnsignedEvent { created_at: 1_800_000_000, kind: 0, tags: Vec::new(), content }.sign(&key).unwrap();
+            db.writer().transaction(move |tx| astro_db::events::insert_event(tx, &e).map(|_| ())).await.unwrap();
+        }
+        assert_eq!(reclaim(&db, &disk).await.unwrap(), 1, "l'image du membre seulement");
+        assert_eq!(astro_dav::public::mime_of(&db, &picture).await.as_deref(), Some("image/jpeg"));
+        assert_eq!(astro_dav::public::mime_of(&db, &private).await, None, "un blob chiffré n'est jamais promu");
+        let owner: String = db.readers().read(move |c| Ok(c.query_row("SELECT owner FROM public_blobs", [], |r| r.get(0))?)).await.unwrap();
+        assert!(owner == hex && owner != other, "inscrite au nom de son auteur (son quota)");
+        assert_eq!(reclaim(&db, &disk).await.unwrap(), 0, "rien à refaire");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

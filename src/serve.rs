@@ -890,6 +890,25 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         });
         Arc::new(astroportd::profile_image::PublicImages::new(db.clone(), images_blobs, public_fetch, Some(quota)))
     };
+    // Base reconstruite (`replay --from`, restauration) : les images de profil des membres, sur le disque, sont de nouveau servies.
+    {
+        let (db, activity, dir) = (db.clone(), activity.clone(), a.blobs.clone());
+        tokio::spawn(async move {
+            let done = match FsBlobStore::open(&dir) {
+                Ok(disk) => astroportd::profile_image::reclaim(&db, &disk).await,
+                Err(e) => Err(e.to_string()),
+            };
+            match done {
+                Ok(0) => {}
+                Ok(n) => {
+                    activity.publish("system", "astroportd", format!("{n} image(s) de profil de nouveau servie(s) en clair (base reconstruite)"), None);
+                }
+                Err(e) => {
+                    activity.publish("system", "astroportd", format!("images de profil : réinscription impossible ({e})"), None);
+                }
+            }
+        });
+    }
     // Reprise d'un dossier d'un autre serveur WebDAV (Nextcloud…), lancée depuis l'interface (onglet « Sources » du uCloud).
     let pull = astroportd::webdav_pull::PullService::new(dav.clone(), pull_keys, Some(activity.clone()));
     // Rangement du uCloud par type (Documents, Images, Musique, Vidéos, Archives), lancé depuis l'onglet « Ranger ».

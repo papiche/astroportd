@@ -1049,7 +1049,13 @@ async fn run(cli: Cli) -> Result<(), Failure> {
                         None => identity::resolve(game_dir.as_deref(), true)?.nostr_dir.ok_or("dossier des comptes introuvable : indiquer --secrets")?,
                     };
                     let store = FsBlobStore::open(blobs)?;
-                    replay_with_ucloud(&db, page_size, &store, &FileKeySource::new(secrets)).await?
+                    let stats = replay_with_ucloud(&db, page_size, &store, &FileKeySource::new(secrets)).await?;
+                    // `public_blobs` est de l'état local : une base reconstruite ne sait plus quelles images servir en clair.
+                    let images = astroportd::profile_image::reclaim(&db, &store).await?;
+                    if images > 0 {
+                        println!("images de profil : {images} de nouveau servies en clair");
+                    }
+                    stats
                 }
                 _ => replay_local(&db, page_size).await?,
             };
