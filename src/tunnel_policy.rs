@@ -6,8 +6,11 @@
 //! - `friends` : les Capitaines **amis réciproques** de ce Capitaine, plus la liste ;
 //! - `swarm` : tout membre du réseau (privé en ẐEN, ouvert en ORIGIN).
 //!
-//! Par défaut : `ssh` fermé en ẐEN et ouvert aux Capitaines amis en ORIGIN ; `ai-index` (cerveau partagé) fermé partout ;
-//! `comfyui`, `ollama` et les autres services aux Capitaines amis. Le relai Nostr n'est pas un tunnel réglable : il a son propre pare-feu social (NIP-42). La décision est reprise par le watchdog de session : retirer un accès coupe les sessions
+//! **SSH d'inspection** : fermé par défaut partout ; le Capitaine l'ouvre lui-même, à un ami nommé et pour une durée (ou par
+//! « S'entraider »), jamais à tout le réseau (`swarm` refusé). **Les autres services** (`comfyui`, `ollama`, `ai-index`, services
+//! partagés à chaud) ne s'ouvrent que sur une station qui sert l'UPlanet **Â** ([`crate::hosting_payer::astro_served`]) :
+//! ailleurs ils ne sont ni annoncés, ni servis, ni réglables. Sur une station Â : `ai-index` (cerveau partagé) fermé par
+//! défaut, `comfyui`, `ollama` aux Capitaines amis, un service partagé à chaud à personne tant qu'on ne le nomme. Le relai Nostr n'est pas un tunnel réglable : il a son propre pare-feu social (NIP-42). La décision est reprise par le watchdog de session : retirer un accès coupe les sessions
 //! ouvertes. L'accès SSH n'est jamais ouvert sans consentement visible : le Capitaine le règle ici, chaque ouverture de
 //! session SSH est journalisée, et `~/.ssh/authorized_keys` n'est touché que dans un bloc balisé `astroportd`.
 //!
@@ -154,7 +157,15 @@ pub struct TunnelPolicy {
     binds: Mutex<Option<Arc<LocalBinds>>>,
     /// Dernier sondage de chaque cible : service → (instant, répond ?), gardé [`ALIVE_TTL`].
     alive: Mutex<BTreeMap<String, (Instant, bool)>>,
+    /// Â imposée (tests) ; `None` : lue dans les guichets du processus ([`crate::hosting_payer::astro_served`]).
+    astro: Mutex<Option<bool>>,
 }
+
+/// Le service d'inspection, le seul qu'une station sans Â peut ouvrir.
+pub const INSPECTION: &str = "ssh";
+
+/// Refus d'un service autre que l'inspection sur une station sans Â.
+const NEEDS_ASTRO: &str = "partager des services entre stations est réservé aux stations de l'UPlanet Â ; sans elle, seul le SSH d'inspection s'ouvre";
 
 /// Durée pendant laquelle le sondage d'une cible (répond-elle ?) est réutilisé.
 const ALIVE_TTL: Duration = Duration::from_secs(30);
@@ -194,7 +205,7 @@ pub fn check_target(target: &str) -> Result<String, String> {
 }
 
 impl TunnelPolicy {
-    /// Charge les réglages conservés. `origin` : la station est en UPlanet ORIGIN (SSH ouvert aux Capitaines amis par défaut).
+    /// Charge les réglages conservés. `origin` : la station est en UPlanet ORIGIN.
     /// `ssh_dir` : dossier `~/.ssh` dont `authorized_keys` suit la politique de `ssh` ; `None` = ne jamais y toucher.
     pub async fn load(db: Arc<Db>, origin: bool, ssh_dir: Option<PathBuf>, activity: ActivityBus) -> Arc<Self> {
         let raw: Option<String> = db.readers().read(|c| Ok(c.query_row("SELECT value FROM kv WHERE scope = ?1 AND key = ?2", [SCOPE, KEY], |r| r.get(0)).optional()?)).await.ok().flatten();
@@ -207,7 +218,7 @@ impl TunnelPolicy {
             .filter(|(n, t)| valid_service(n) && check_target(t).is_ok())
             .take(MAX_SHARED)
             .collect();
-        Arc::new(Self { db, origin, ssh_dir, activity, rules: Mutex::new(rules), shared: Mutex::new(shared), retired: Mutex::default(), mesh: Mutex::new(None), live: Mutex::default(), fixed: Mutex::default(), ai_default: Mutex::new(Mode::Off), answers: Mutex::new(None), fixed_targets: Mutex::default(), binds: Mutex::new(None), alive: Mutex::default() })
+        Arc::new(Self { db, origin, ssh_dir, activity, rules: Mutex::new(rules), shared: Mutex::new(shared), retired: Mutex::default(), mesh: Mutex::new(None), live: Mutex::default(), fixed: Mutex::default(), ai_default: Mutex::new(Mode::Off), answers: Mutex::new(None), fixed_targets: Mutex::default(), binds: Mutex::new(None), alive: Mutex::default(), astro: Mutex::new(None) })
     }
 
     /// Note la cible d'un service offert au démarrage (`--p2p-ollama 127.0.0.1:11434`…) : elle sert à l'anti-cascade et au
@@ -394,11 +405,27 @@ impl TunnelPolicy {
         *self.ai_default.lock().unwrap_or_else(PoisonError::into_inner) = if friends { Mode::Friends } else { Mode::Off };
     }
 
+    /// Cette station sert-elle l'UPlanet Â ? Sinon, seul le SSH d'inspection peut s'ouvrir.
+    pub fn astro(&self) -> bool {
+        self.astro.lock().unwrap_or_else(PoisonError::into_inner).unwrap_or_else(crate::hosting_payer::astro_served)
+    }
+
+    /// Impose la réponse de [`TunnelPolicy::astro`] (tests, station simulée).
+    #[doc(hidden)]
+    pub fn force_astro(&self, on: bool) {
+        *self.astro.lock().unwrap_or_else(PoisonError::into_inner) = Some(on);
+    }
+
+    /// `service` peut-il s'ouvrir sur cette station ? Le SSH d'inspection toujours ; le reste seulement avec Â.
+    pub fn available(&self, service: &str) -> bool {
+        service == INSPECTION || self.astro()
+    }
+
     /// Mode par défaut d'un service.
     pub fn default_mode(&self, service: &str) -> Mode {
         match service {
-            "ssh" if self.origin => Mode::Friends,
-            "ssh" => Mode::Off,
+            // L'inspection s'ouvre à la demande, à quelqu'un de nommé : jamais d'office.
+            INSPECTION => Mode::Off,
             // Prêter sa puissance de calcul fait recevoir les photos des autres (en mémoire) : le Capitaine l'ouvre lui-même.
             AI_INDEX => *self.ai_default.lock().unwrap_or_else(PoisonError::into_inner),
             // Un service ajouté par le Capitaine n'est ouvert à personne tant qu'il ne choisit pas qui.
@@ -456,12 +483,13 @@ impl TunnelPolicy {
 
     /// `peer` peut-il ouvrir `service` maintenant ?
     pub async fn permits(&self, peer: &str, service: &str, at: i64) -> bool {
-        if self.retired.lock().unwrap_or_else(PoisonError::into_inner).contains(service) || self.relayed(service) {
+        if !self.available(service) || self.retired.lock().unwrap_or_else(PoisonError::into_inner).contains(service) || self.relayed(service) {
             return false;
         }
         match self.rule(service).mode {
             Mode::Off => false,
-            Mode::Swarm => true,
+            // Un ancien réglage « swarm » sur le SSH ne l'ouvre plus à tout le réseau.
+            Mode::Swarm => service != INSPECTION,
             Mode::Listed | Mode::Friends => self.named_peers(service, at).await.iter().any(|(p, _)| p == peer),
         }
     }
@@ -487,7 +515,7 @@ impl TunnelPolicy {
     pub async fn view(&self, exposed: &[String], at: i64) -> Value {
         let mut services = Vec::new();
         let shared = self.shared_targets();
-        for name in &self.services(exposed) {
+        for name in self.services(exposed).iter().filter(|n| self.available(n)) {
             let rule = self.rule(name);
             let named = self.named_peers(name, at).await.len();
             services.push(json!({
@@ -503,6 +531,7 @@ impl TunnelPolicy {
         let friends = self.friends().await.into_iter().map(|(peer, label)| json!({ "peer": peer, "label": label })).collect::<Vec<_>>();
         json!({
             "origin": self.origin,
+            "astro": self.astro(),
             "modes": ["off", "listed", "friends", "swarm"],
             "services": services,
             "friends": friends,
@@ -516,6 +545,9 @@ impl TunnelPolicy {
     /// Rend la nouvelle vue.
     pub async fn set(self: &Arc<Self>, body: &Value, exposed: &[String], at: i64) -> Result<Value, String> {
         if let Some(s) = body.get("share").filter(|s| s.is_object()) {
+            if !self.astro() {
+                return Err(NEEDS_ASTRO.into());
+            }
             let note = self.share(s, exposed).await?;
             self.audit(note);
             return Ok(self.view(exposed, at).await);
@@ -529,6 +561,9 @@ impl TunnelPolicy {
         if !self.services(exposed).contains(&service) {
             return Err(format!("« {service} » n'est pas un service exposé par cette station"));
         }
+        if !self.available(&service) {
+            return Err(NEEDS_ASTRO.into());
+        }
         let mut rule = self.rule(&service);
         let mut reset = false;
         let note;
@@ -537,6 +572,9 @@ impl TunnelPolicy {
             note = format!("{service} : réglage par défaut rétabli");
         } else if let Some(mode) = body["mode"].as_str() {
             rule.mode = Mode::parse(mode)?;
+            if service == INSPECTION && rule.mode == Mode::Swarm {
+                return Err("le SSH d'inspection ne s'ouvre qu'à des Capitaines nommés ou amis, jamais à tout le réseau".into());
+            }
             note = format!("{service} : accès « {} »", rule.mode.name());
         } else if let Some(g) = body.get("grant").filter(|g| g.is_object()) {
             let peer = g["peer"].as_str().ok_or("PeerID manquant")?;
@@ -736,6 +774,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let db = Arc::new(Db::open(&dir.join("u.db"), 2).unwrap());
         let p = TunnelPolicy::load(db.clone(), origin, Some(dir.join("ssh")), ActivityBus::new()).await;
+        p.force_astro(true); // station Â : tous les services sont réglables (le cas sans Â a son propre test)
         (dir, db, p)
     }
 
@@ -744,10 +783,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ssh_is_closed_by_default_in_zen_and_open_to_captain_friends_in_origin() {
+    async fn ssh_is_closed_by_default_everywhere() {
         let (d1, _, zen) = policy("zen", false).await;
         let (d2, _, origin) = policy("origin", true).await;
-        assert_eq!((zen.rule("ssh").mode, origin.rule("ssh").mode), (Mode::Off, Mode::Friends));
+        assert_eq!((zen.rule("ssh").mode, origin.rule("ssh").mode), (Mode::Off, Mode::Off), "l'inspection s'ouvre à la demande");
         assert!(!zen.permits(PEER, "ssh", 0).await, "fermé : même un pair connu est refusé");
         assert!(!zen.permits(PEER, "ollama", 0).await, "ni ami ni liste : refusé");
         assert_eq!((zen.rule(AI_INDEX).mode, origin.rule(AI_INDEX).mode), (Mode::Off, Mode::Off), "le cerveau partagé s'ouvre à la main");
@@ -756,6 +795,33 @@ mod tests {
         for d in [d1, d2] {
             let _ = std::fs::remove_dir_all(d);
         }
+    }
+
+    #[tokio::test]
+    async fn without_astro_only_the_inspection_ssh_can_open() {
+        let (d, _, p) = policy("no-astro", true).await;
+        p.force_astro(false);
+        let ex = exposed();
+        let v = p.view(&ex, 0).await;
+        assert_eq!(v["astro"], false);
+        let names: Vec<&str> = v["services"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["ssh"], "ComfyUI et Ollama ne sont ni montrés ni réglables");
+        let err = p.set(&json!({ "service": "ollama", "mode": "friends" }), &ex, 0).await.unwrap_err();
+        assert!(err.contains("Â"), "{err}");
+        assert!(p.set(&json!({ "share": { "name": "vnc", "target": "127.0.0.1:5900" } }), &ex, 0).await.is_err(), "pas de partage à chaud sans Â");
+        let err = p.set(&json!({ "service": "ssh", "mode": "swarm" }), &ex, 0).await.unwrap_err();
+        assert!(err.contains("jamais à tout le réseau"), "{err}");
+        p.set(&json!({ "service": "ollama", "grant": { "peer": PEER } }), &ex, 0).await.unwrap_err();
+        p.set(&json!({ "service": "ssh", "grant": { "peer": PEER, "hours": 2 } }), &ex, 0).await.unwrap();
+        assert!(p.permits(PEER, "ssh", 0).await, "l'inspection s'ouvre à l'ami nommé");
+        assert!(!p.permits(PEER, "ssh", 3 * 3600).await, "puis se referme d'elle-même");
+        // Une station qui rejoint Â retrouve ses réglages ; celle qui la quitte les voit suspendus, pas effacés.
+        p.force_astro(true);
+        p.set(&json!({ "service": "ollama", "grant": { "peer": PEER } }), &ex, 0).await.unwrap();
+        assert!(p.permits(PEER, "ollama", 0).await);
+        p.force_astro(false);
+        assert!(!p.permits(PEER, "ollama", 0).await, "sans Â, plus rien d'autre que l'inspection");
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[tokio::test]
@@ -839,8 +905,9 @@ mod tests {
         }
         let friends = p.friends().await;
         assert_eq!(friends.iter().map(|(peer, _)| peer.as_str()).collect::<Vec<_>>(), [PEER], "{friends:?}");
-        assert!(p.permits(PEER, "ssh", 0).await, "ORIGIN : les Capitaines amis passent");
-        assert!(!p.permits(OTHER, "ssh", 0).await, "un simple membre ou un suivi à sens unique ne passe pas");
+        assert!(p.permits(PEER, "ollama", 0).await, "les Capitaines amis passent");
+        assert!(!p.permits(PEER, "ssh", 0).await, "pas l'inspection : elle s'ouvre à la demande");
+        assert!(!p.permits(OTHER, "ollama", 0).await, "un simple membre ou un suivi à sens unique ne passe pas");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

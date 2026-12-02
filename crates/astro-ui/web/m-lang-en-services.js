@@ -10,8 +10,6 @@ export default {
 "Accès retiré": "Access withdrawn",
 "Réglage par défaut rétabli": "Default setting restored",
 "Rétablir le défaut": "Restore the default",
-"Constellation ORIGIN : le SSH est ouvert par défaut aux Capitaines amis (suivi réciproque).": "Constellation ORIGIN: SSH is open by default to friend Captains (mutual follow).",
-"Constellation ẐEN : le SSH est fermé par défaut. Vous le rouvrez pour un ami le temps qu'il vous aide, ou pour tous vos Capitaines amis.": "Constellation ẐEN: SSH is closed by default. You reopen it for a friend while they help you, or for all your friend Captains.",
 "Le réglage s'applique tout de suite, y compris aux sessions déjà ouvertes (vérifié chaque minute).": "The setting applies immediately, including to sessions already open (checked every minute).",
 "{0} ami(s) sollicité(s)": "{0} friend(s) asked",
 "Service à ouvrir": "Service to open",
@@ -93,4 +91,7 @@ export default {
 "Vos Capitaines amis (suivi réciproque), plus les amis ajoutés ci-dessous.": "Your friend Captains (mutual follow), plus the friends added below.",
 "Toute station de la constellation peut l'utiliser.": "Any station of the constellation can use it.",
 "Autre station (PeerID)…": "Other station (PeerID)…",
+"Le SSH est fermé par défaut. Ouvrez-le à un Capitaine ami, le temps qu'il inspecte ou répare cette station : l'accès se referme seul à la fin de la durée choisie.": "SSH is closed by default. Open it to a friend Captain while they inspect or repair this station: access closes by itself at the end of the chosen time.",
+"Inspection de cette station": "Inspection of this station",
+"Partager d'autres services entre stations (IA, bureau à distance, films…) est réservé aux stations de l'UPlanet Â.": "Sharing other services between stations (AI, remote desktop, films…) is reserved for stations of the UPlanet Â.",
 };

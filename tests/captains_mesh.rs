@@ -87,6 +87,7 @@ async fn following_a_captain_shows_only_what_his_station_opens_to_us_and_unfollo
         }
     });
     let policy_b = TunnelPolicy::load(db_b.clone(), false, None, ActivityBus::new()).await;
+    policy_b.force_astro(true); // station de l'UPlanet Â : le partage de services y est ouvert
     let fixed = vec!["ollama".to_owned()];
     policy_b.attach(&nb.handle, &fixed);
     policy_b.set(&json!({ "share": { "name": "bureau-vnc", "target": echo_addr, "mode": "friends" } }), &fixed, 0).await.unwrap();

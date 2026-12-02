@@ -288,7 +288,7 @@ const sure = (label, run, why, attrs) => {
 // Bulle d'aide « ? » et titre de carte qui la porte : partagés par tous les écrans (une seule apparence, un seul comportement).
 const tip = (...x) => h('details', { class: 'tip' }, h('summary', { 'aria-label': t('Aide'), title: t('Aide') }, '?'), h('div', { class: 'tip-body' }, x.map(p => h('p', {}, p))));
 const head = (title, ...x) => h('div', { class: 'ac-head' }, h('h2', {}, title), x.length ? tip(...x) : null);
-const K = { look: LOOK, cur, tip, head, req, auth: authHeader, sure, mod, t, lang, setLang, login: (u, p) => store.set('basic', btoa(`${u}:${p}`)), h, api, toast, when, bytes, span, pill, table, open, blob: blobUrl, tiles, every, enc, del, picker, mark, photos, dav: v => { if (v) dav = v; }, davRoot: () => dav, cleanup: f => cleanups.push(f), planeHref: (n, hash) => planeHref && planeHref(n, hash), listen: f => { listeners.add(f); cleanups.push(() => listeners.delete(f)); }, chatUnread: n => badge(n), badge: () => refreshBadge(), feed, listeners };
+const K = { look: LOOK, cur, tip, head, req, auth: authHeader, sure, mod, t, lang, setLang, login: (u, p) => store.set('basic', btoa(`${u}:${p}`)), h, api, toast, when, bytes, span, pill, table, open, blob: blobUrl, tiles, every, enc, del, picker, mark, photos, dav: v => { if (v) dav = v; }, davRoot: () => dav, cleanup: f => cleanups.push(f), me: () => me, listen: f => { listeners.add(f); cleanups.push(() => listeners.delete(f)); }, chatUnread: n => badge(n), badge: () => refreshBadge(), feed, listeners };
 const lazyView = f => async (root, q) => (await mod(f)).default(root, K, q);
 let me = null, shell = null;
 async function route() {

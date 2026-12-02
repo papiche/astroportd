@@ -34,9 +34,71 @@ impl<B: BlobStore> AccountBackend<B> {
         self.dav.config.public_base_url.clone().map(|b| b.trim_end_matches('/').to_owned()).or_else(|| self.services.info.domain.as_ref().map(|d| format!("https://{d}")))
     }
 
-    /// Plans voisins qui peuvent régler la facture d'un compte d'ici : les UPlanet Ẑen servies par la station.
+    /// Plans voisins qui peuvent régler la facture d'un compte d'ici : les UPlanet Ẑen servies par la station dont l'empreinte
+    /// est inscrite dans le code ([`crate::coop_config::takes_hosting`] : Â, et celles que la coopérative y ajoute).
     fn payer_siblings(&self) -> Vec<crate::person_keys::Sibling> {
-        self.people.as_ref().map(|p| p.siblings().iter().filter(|s| !s.origin).cloned().collect()).unwrap_or_default()
+        let takes = |name: &str| crate::hosting_payer::guichet(name).is_some_and(|g| crate::coop_config::takes_hosting(g.registrar().uplanet_name()));
+        self.people.as_ref().map(|p| p.siblings().iter().filter(|s| !s.origin && takes(&s.name)).cloned().collect()).unwrap_or_default()
+    }
+
+    /// Qui règle l'hébergement du compte `hex` : ce plan (`plane` absent), ou le compte de la même personne dans une UPlanet
+    /// voisine qui encaisse l'hébergement, créé s'il n'existe pas. `captain` : le Capitaine qui le décide pour un membre (il
+    /// doit tenir la barre de l'UPlanet pour y créer un compte) ; `None` : le membre lui-même, pour son propre compte.
+    async fn set_payer(&self, captain: Option<&Principal>, hex: String, plane: Option<String>, lang: String) -> Result<Value, ApiError> {
+        let siblings = self.payer_siblings();
+        if siblings.is_empty() {
+            return Err(ApiError::unavailable("aucune UPlanet de cette station n'encaisse l'hébergement (Â, ou une UPlanet inscrite par la coopérative)"));
+        }
+        let h = hex.clone();
+        let email: String = self
+            .services
+            .db
+            .readers()
+            .read(move |c| Ok(rusqlite::OptionalExtension::optional(c.query_row("SELECT email FROM identities WHERE hex = ?1 AND hosted = 1 AND role = 'multipass'", [h], |r| r.get::<_, Option<String>>(0)))?.flatten()))
+            .await
+            .map_err(db_err)?
+            .ok_or_else(|| ApiError::not_found("MULTIPASS hébergé ici introuvable (le Capitaine ne paie pas d'hébergement)"))?;
+        let short = email.split('@').next().unwrap_or(&email).to_owned();
+        let w = self.services.db.writer();
+        let Some(plane) = plane else {
+            w.execute("DELETE FROM kv WHERE scope = ?1 AND key = ?2", vec![crate::hosting_payer::SCOPE.to_owned().into(), hex.clone().into()]).await.map_err(db_err)?;
+            self.services.activity.publish_to(astro_core::Audience::Captain, "quota", "hosting", format!("Hébergement de {short} : de nouveau réglé dans cette UPlanet (premier prélèvement dans une semaine)"), None);
+            return Ok(json!({ "hex": hex, "payer": null }));
+        };
+        let sibling = siblings.into_iter().find(|s| s.name == plane).ok_or_else(|| ApiError::not_found(format!("« {plane} » n'est pas une UPlanet Ẑen servie par cette station")))?;
+        let (s, e) = (sibling.clone(), email.clone());
+        let found = tokio::task::spawn_blocking(move || crate::hosting_payer::hosted_by_email(&s, &e)).await.ok().flatten();
+        let mut created = Value::Null;
+        let payer = match found {
+            Some(h) => h,
+            None => {
+                // Le compte payeur est créé par le registre de SON plan (son écrivain, sa base) et par le même Capitaine.
+                let g = crate::hosting_payer::guichet(&plane).ok_or_else(|| ApiError::unavailable(format!("{short} n'a pas encore de compte dans « {plane} », et ce plan ne tourne pas dans le même processus : démarrez la station avec « astroportd planes », ou créez le compte depuis « {plane} »")))?;
+                if let Some(who) = captain {
+                    let mine = who.email.as_deref().map(str::to_ascii_lowercase);
+                    if mine.is_none() || g.captain_email().await.map(|e| e.to_ascii_lowercase()) != mine {
+                        return Err(ApiError::forbidden(format!("seul le Capitaine de « {plane} » peut y créer un compte")));
+                    }
+                }
+                let reg = g.registrar().register_for_captain(&email, &lang).await.map_err(register_error)?;
+                if !reg.account.email.eq_ignore_ascii_case(&email) {
+                    return Err(ApiError::conflict(format!("le compte créé dans « {plane} » ({}) n'a pas la même adresse : lien refusé", reg.account.email)));
+                }
+                created = json!({ "email": reg.account.email, "pass": reg.account.pass, "token": reg.token, "card": reg.card, "card_svg": astro_ui::qr::svg(&reg.card), "constellation": reg.constellation });
+                reg.account.hex.clone()
+            }
+        };
+        // Choisir de nouveau le même payeur ne repousse pas la première facture.
+        w.execute(
+            "INSERT INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE kv.value IS NOT excluded.value",
+            vec![crate::hosting_payer::SCOPE.to_owned().into(), hex.clone().into(), crate::hosting_payer::encode(&plane, &payer).into(), now_secs().into()],
+        )
+        .await
+        .map_err(db_err)?;
+        let look = Self::plane_look(&plane).await;
+        let name = look["name"].as_str().unwrap_or(&plane).to_owned();
+        self.services.activity.publish_to(astro_core::Audience::Captain, "quota", "hosting", format!("Hébergement de {short} : réglé par son compte {name} (premier prélèvement là-bas dans une semaine)"), None);
+        Ok(json!({ "hex": hex, "payer": { "plane": plane, "hex": payer, "look": look }, "created": created }))
     }
 
     /// Nom, monnaie et symbole d'un plan voisin (par son guichet) ; à défaut, son nom de plan.
@@ -656,58 +718,10 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
         Ok(json!({ "accounts": out, "payers": payers }))
     }
     async fn account_payer(&self, who: &Principal, hex: String, plane: Option<String>, lang: String) -> Result<Value, ApiError> {
-        let siblings = self.payer_siblings();
-        if siblings.is_empty() {
-            return Err(ApiError::unavailable("cette station ne sert aucune UPlanet Ẑen à côté de celle-ci"));
-        }
-        let h = hex.clone();
-        let email: String = self
-            .services
-            .db
-            .readers()
-            .read(move |c| Ok(rusqlite::OptionalExtension::optional(c.query_row("SELECT email FROM identities WHERE hex = ?1 AND hosted = 1 AND role = 'multipass'", [h], |r| r.get::<_, Option<String>>(0)))?.flatten()))
-            .await
-            .map_err(db_err)?
-            .ok_or_else(|| ApiError::not_found("MULTIPASS hébergé ici introuvable (le Capitaine ne paie pas d'hébergement)"))?;
-        let short = email.split('@').next().unwrap_or(&email).to_owned();
-        let w = self.services.db.writer();
-        let Some(plane) = plane else {
-            w.execute("DELETE FROM kv WHERE scope = ?1 AND key = ?2", vec![crate::hosting_payer::SCOPE.to_owned().into(), hex.clone().into()]).await.map_err(db_err)?;
-            self.services.activity.publish_to(astro_core::Audience::Captain, "quota", "hosting", format!("Hébergement de {short} : de nouveau réglé dans cette UPlanet (premier prélèvement dans une semaine)"), None);
-            return Ok(json!({ "hex": hex, "payer": null }));
-        };
-        let sibling = siblings.into_iter().find(|s| s.name == plane).ok_or_else(|| ApiError::not_found(format!("« {plane} » n'est pas une UPlanet Ẑen servie par cette station")))?;
-        let (s, e) = (sibling.clone(), email.clone());
-        let found = tokio::task::spawn_blocking(move || crate::hosting_payer::hosted_by_email(&s, &e)).await.ok().flatten();
-        let mut created = Value::Null;
-        let payer = match found {
-            Some(h) => h,
-            None => {
-                // Le compte payeur est créé par le registre de SON plan (son écrivain, sa base) et par le même Capitaine.
-                let g = crate::hosting_payer::guichet(&plane).ok_or_else(|| ApiError::unavailable(format!("{short} n'a pas encore de compte dans « {plane} », et ce plan ne tourne pas dans le même processus : démarrez la station avec « astroportd planes », ou créez le compte depuis « {plane} »")))?;
-                let mine = who.email.as_deref().map(str::to_ascii_lowercase);
-                if mine.is_none() || g.captain_email().await.map(|e| e.to_ascii_lowercase()) != mine {
-                    return Err(ApiError::forbidden(format!("seul le Capitaine de « {plane} » peut y créer un compte")));
-                }
-                let reg = g.registrar().register_for_captain(&email, &lang).await.map_err(register_error)?;
-                if !reg.account.email.eq_ignore_ascii_case(&email) {
-                    return Err(ApiError::conflict(format!("le compte créé dans « {plane} » ({}) n'a pas la même adresse : lien refusé", reg.account.email)));
-                }
-                created = json!({ "email": reg.account.email, "pass": reg.account.pass, "token": reg.token, "card": reg.card, "card_svg": astro_ui::qr::svg(&reg.card), "constellation": reg.constellation });
-                reg.account.hex.clone()
-            }
-        };
-        // Choisir de nouveau le même payeur ne repousse pas la première facture.
-        w.execute(
-            "INSERT INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE kv.value IS NOT excluded.value",
-            vec![crate::hosting_payer::SCOPE.to_owned().into(), hex.clone().into(), crate::hosting_payer::encode(&plane, &payer).into(), now_secs().into()],
-        )
-        .await
-        .map_err(db_err)?;
-        let look = Self::plane_look(&plane).await;
-        let name = look["name"].as_str().unwrap_or(&plane).to_owned();
-        self.services.activity.publish_to(astro_core::Audience::Captain, "quota", "hosting", format!("Hébergement de {short} : réglé par son compte {name} (premier prélèvement là-bas dans une semaine)"), None);
-        Ok(json!({ "hex": hex, "payer": { "plane": plane, "hex": payer, "look": look }, "created": created }))
+        self.set_payer(Some(who), hex, plane, lang).await
+    }
+    async fn my_payer(&self, who: &Principal, plane: Option<String>, lang: String) -> Result<Value, ApiError> {
+        self.set_payer(None, who.hex.clone(), plane, lang).await
     }
     async fn wallet_offers(&self, _who: &Principal) -> Result<Value, ApiError> {
         let mut v = self.wallet_service()?.list().await.map_err(offer_error)?;
@@ -784,7 +798,16 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
                 }
             }
         }
-        Ok(json!({ "wallets": list }))
+        // Les monnaies dans lesquelles il peut régler son hébergement (Â, et les UPlanet inscrites par la coopérative), et celle
+        // qui le règle aujourd'hui (`null` : ici, en Ẑ). Le Capitaine ne paie pas d'hébergement : pas de choix pour lui.
+        let mut choices = Vec::new();
+        if !who.captain {
+            for s in self.payer_siblings() {
+                choices.push(json!({ "plane": s.name, "look": Self::plane_look(&s.name).await }));
+            }
+        }
+        let paying = self.payer_view(&who.hex).await;
+        Ok(json!({ "wallets": list, "hosting": { "choices": choices, "payer": paying.get("plane").cloned().unwrap_or(Value::Null) } }))
     }
     async fn my_wallet_join(&self, who: &Principal, url: String, confirm: bool, lang: String) -> Result<Value, ApiError> {
         let h = who.hex.clone();
@@ -840,6 +863,9 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
             Some(f) => f(None, "is_issuer", who_body(who, Value::Null)).await.map(|v| v["issuer"] == true).unwrap_or(false),
             None => false,
         }
+    }
+    fn astro_active(&self) -> bool {
+        crate::hosting_payer::astro_served()
     }
     async fn plants_offered(&self, who: &Principal) -> bool {
         crate::plant_fiche::offered(&self.services.db, &self.services.uplanet_name, &who.hex).await

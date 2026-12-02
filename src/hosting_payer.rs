@@ -326,6 +326,13 @@ pub fn others(own: &Arc<Db>) -> Vec<(String, Arc<Guichet>)> {
     v
 }
 
+/// L'UPlanet **Â** est-elle servie par cette station (son guichet est ouvert dans ce processus) ? C'est ce qui dévoile au
+/// Capitaine le partage de services entre stations (Réseau › Partages) : sans Â, une station ORIGIN n'ouvre que son SSH
+/// d'inspection, à la demande.
+pub fn astro_served() -> bool {
+    guichets().lock().unwrap_or_else(PoisonError::into_inner).values().any(|g| crate::coop_config::is_astro(g.registrar().uplanet_name()))
+}
+
 /// Base d'ORIGIN, quand elle tourne dans ce processus à côté de la base `own` (une UPlanet Ẑen) ; `None` pour ORIGIN elle-même.
 pub fn origin_db(own: &Arc<Db>) -> Option<Arc<Db>> {
     others(own).into_iter().map(|(_, g)| g).find(|g| g.registrar().uplanet_name() == crate::init::ORIGIN_UPLANETNAME).map(|g| g.db().clone())

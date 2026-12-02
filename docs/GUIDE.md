@@ -1079,14 +1079,18 @@ Le Capitaine fixe, par MULTIPASS hébergé, un **quota** et un **prix hebdomadai
 
 ### Faire régler l'hébergement par une UPlanet Ẑen
 
-Quand la station sert aussi une UPlanet Ẑen (`astroportd planes`, par exemple l'UPlanet **Â** de la coopérative), le Capitaine peut confier la facture d'un membre d'ORIGIN à **son compte dans cette UPlanet** : colonne *Hébergement* de *Ma station › Membres*, choix **Réglé en Âstro · …** (ou en créant le compte, à côté de l'adresse). **Rien ne déménage** : le uCloud, les amis, les partages et les accès WebDAV du membre restent dans ORIGIN ; seul le portefeuille qui paie change.
+Seules les UPlanet dont l'empreinte est **inscrite dans le code** encaissent l'hébergement : l'UPlanet **Â** de la coopérative, et celles que la coopérative ajoute à `coop_config::HOSTING_FINGERPRINTS`. Les autres UPlanet Ẑen restent des caisses (comptes, billets, salon).
+
+**Le membre choisit lui-même**, dans *Moi › Mes Ẑen › Régler mon hébergement* : *En Ẑen, ici*, ou *Â …*. Son compte dans l'UPlanet est ouvert s'il n'existe pas, et il entre au passage dans son **salon**.
+
+Quand la station sert aussi une telle UPlanet (`astroportd planes`), le Capitaine peut aussi confier la facture d'un membre d'ORIGIN à **son compte dans cette UPlanet** : colonne *Hébergement* de *Ma station › Membres*, choix **Réglé en Âstro · …** (ou en créant le compte, à côté de l'adresse). **Rien ne déménage** : le uCloud, les amis, les partages et les accès WebDAV du membre restent dans ORIGIN ; seul le portefeuille qui paie change.
 
 - Si le membre n'a pas encore de compte dans l'UPlanet Ẑen, il est créé avec **la même adresse** ; ses codes s'affichent **une seule fois**, à lui remettre.
 - La première facture tombe là-bas à la date où la suivante serait tombée ici : jamais deux factures pour la même période, au plus quelques jours offerts au changement.
 - Le membre le voit dans *Moi › Compte › Mon espace* (« Votre espace est réglé par votre compte Âstro… »), avec un retard éventuel, qui ne coupe jamais rien.
-- **Réglé ici** remet la facture dans ORIGIN, au même rythme.
+- **Réglé ici** (ou *En Ẑen, ici* côté membre) remet la facture dans ORIGIN, au même rythme.
 
-> **Détails techniques.** ORIGIN note seulement le lien `kv('hosting_payer', <hex>) = "<plan>:<hex du payeur>"` et cesse de prélever ce compte. Le plan Ẑen lit ce lien **en lecture seule** et prélève avec **sa** clé, vers **son** compte technique : le loyer entre dans **sa** clôture 3×1/3, et l'argent d'une UPlanet ne quitte jamais son plan. Il ne prélève que si les deux comptes ont **le même email** (une base voisine altérée ne peut pas faire payer quelqu'un d'autre). ORIGIN n'est jamais payeur. Le compte payeur est créé par le registre de son propre plan (guichet en mémoire, `src/hosting_payer.rs`), par le Capitaine de ce plan seulement, et seulement si les plans tournent dans le même processus. Un compte sociétaire (`cooperative_member`) ne paie rien, pas plus pour son espace voisin que pour le sien.
+> **Détails techniques.** ORIGIN note seulement le lien `kv('hosting_payer', <hex>) = "<plan>:<hex du payeur>"` et cesse de prélever ce compte. Le plan Ẑen lit ce lien **en lecture seule** et prélève avec **sa** clé, vers **son** compte technique : le loyer entre dans **sa** clôture 3×1/3, et l'argent d'une UPlanet ne quitte jamais son plan. Il ne prélève que si les deux comptes ont **le même email** (une base voisine altérée ne peut pas faire payer quelqu'un d'autre). ORIGIN n'est jamais payeur. Le compte payeur est créé par le registre de son propre plan (guichet en mémoire, `src/hosting_payer.rs`) : par le Capitaine de ce plan pour un membre, ou par le membre lui-même pour son propre compte (`POST /api/v1/me/payer`), et seulement si les plans tournent dans le même processus. Un compte sociétaire (`cooperative_member`) ne paie rien, pas plus pour son espace voisin que pour le sien.
 
 ### Offrir un portefeuille à un ami
 
@@ -1343,7 +1347,7 @@ Grâce à Y-Level, la clé SSH d'une station **se déduit de son identité IPFS*
 Sur la station qui **offre** son accès SSH :
 
 ```bash
-astroportd serve ... [--swarm-key ./swarm.key]   # maillage actif sur 4101 par défaut ; le SSH est fermé par défaut en ẐEN, ouvert aux Capitaines amis en ORIGIN : réglage dans Ma station › Réseau › Partages
+astroportd serve ... [--swarm-key ./swarm.key]   # maillage actif sur 4101 par défaut ; le SSH est fermé par défaut partout (ouverture à la demande, à un ami nommé) : réglage dans Ma station › Réseau › Inspection
 ```
 
 Sur la station qui **rejoint** (le PeerID est celui de l'hôte, visible avec `astroportd ylevel`) :
@@ -1484,7 +1488,15 @@ Il n'y a **plus de mode** à choisir (Forteresse, Village, Place publique ont di
 
 ## Partages et réglages du Capitaine : services, entraide, visages
 
-L'écran **Ma station › Réseau › Partages** réunit tout ce qui circule entre stations amies, rangé par tâche :
+**Sans l'UPlanet Â, l'écran s'appelle *Inspection*** et ne garde que deux choses :
+- le **SSH de la station**, fermé par défaut, que vous ouvrez à un Capitaine ami pour une durée, le temps qu'il inspecte ou répare la machine ;
+- **S'entraider**, limité à ce SSH.
+
+Partager d'autres services entre stations (IA, bureau à distance, films, ports de la machine) est **réservé aux stations de l'UPlanet Â**. La station le refuse aussi côté serveur : ces services ne sont ni annoncés, ni servis, ni réglables. Une station qui quitte Â garde ses réglages, mais ils sont suspendus.
+
+Le SSH ne s'ouvre **jamais** à tout le réseau : un ancien réglage *Toute la constellation* ne l'ouvre plus. Dans *Réseau › Essaim*, la fiche d'un Capitaine ami a un bouton 📹 pour l'appeler en visio.
+
+Sur une station Â, l'écran **Ma station › Réseau › Partages** réunit tout ce qui circule entre stations amies, rangé par tâche :
 
 - **Chez mes amis** : les services que les autres stations vous ouvrent (une IA, un bureau à distance, des films…). *Utiliser* crée une adresse sur votre station (127.0.0.1), à copier ; *Fermer* la retire (elle se ferme seule après 8 heures).
 - **Sur cette machine** : ce que votre station prête. Pour chaque service, un seul choix, *qui peut l'utiliser* — *Personne*, *Seulement les amis ajoutés*, *Tous mes Capitaines amis* ou *Toute la constellation* — puis *+ Ajouter un ami* pour une durée. *+ Partager un service de cette machine* liste **les ports TCP qui écoutent sur la machine** (avec le programme qui les tient quand il est connu) : un clic suffit ; un autre port, ou un appareil du réseau local, se saisit à la main (`5900` ou `192.168.1.20:8123`).

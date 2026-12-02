@@ -38,4 +38,5 @@ export default {
 "Écrire au Capitaine": "Write to the Captain",
 "Candidate ẐEN": "ẐEN candidate",
 "Il s'est fait connaître par la candidature de sa station.": "They made themselves known through their station's candidacy.",
+"Visio avec {0}": "Video call with {0}",
 };

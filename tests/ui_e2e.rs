@@ -1217,6 +1217,8 @@ async fn the_captain_entrusts_a_members_bill_to_her_account_in_a_zen_uplanet() {
     let zdb = Arc::new(Db::open(&zdir.join("uplanet.db"), 2).unwrap());
     zdb.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'captain', 'bob@example.org', 1)", vec![V::Text("b3".repeat(32))]).await.unwrap();
     let zreg = Arc::new(astroportd::register::Registrar::new(zdb.clone(), zdir.join("nostr"), "ab".repeat(32), Arc::new(|hex| derive_dav_token(SECRET, hex)), astroportd::register::Limits::default()));
+    // Cette UPlanet d'essai tient lieu de Â : seules les UPlanet inscrites dans le code encaissent l'hébergement.
+    astroportd::coop_config::admit_hosting_for_tests(&"ab".repeat(32));
     astroportd::hosting_payer::open_guichet("zenpayer", Arc::new(astroportd::hosting_payer::Guichet::new(zreg, zdb.clone())));
     let zen = astroportd::person_keys::Sibling { name: "zenpayer".into(), db: zdir.join("uplanet.db"), game: None, origin: false };
     let b = bench_planes("payer", None, |_| {}, None, vec![zen]).await;
@@ -1259,6 +1261,17 @@ async fn the_captain_entrusts_a_members_bill_to_her_account_in_a_zen_uplanet() {
     let (s, r) = b.post(&url, &bob, json!({ "plane": null })).await;
     assert_eq!((s, r["payer"].is_null()), (StatusCode::OK, true));
     assert!(b.get("/api/v1/me/footprint", &alice).await.1["hosting"]["payer"].is_null());
+
+    // Le membre choisit lui-même, pour son seul compte : ses choix sont listés, son lien est posé, puis retiré.
+    let wl = b.get("/api/v1/me/wallets", &alice).await.1;
+    assert_eq!((wl["hosting"]["choices"][0]["plane"].as_str(), wl["hosting"]["payer"].is_null()), (Some("zenpayer"), true), "{wl}");
+    let (s, r) = b.post("/api/v1/me/payer", &alice, json!({ "plane": "zenpayer" })).await;
+    assert_eq!((s, r["payer"]["hex"].as_str(), r["created"].is_null()), (StatusCode::OK, Some(payer.as_str()), true), "{r}");
+    assert_eq!(b.get("/api/v1/me/wallets", &alice).await.1["hosting"]["payer"], "zenpayer");
+    assert_eq!(b.post("/api/v1/me/payer", &alice, json!({ "plane": "zen-inconnue" })).await.0, StatusCode::NOT_FOUND);
+    let (s, r) = b.post("/api/v1/me/payer", &alice, json!({ "plane": null })).await;
+    assert_eq!((s, r["payer"].is_null()), (StatusCode::OK, true));
+    assert!(b.get("/api/v1/me/wallets", &bob).await.1["hosting"]["choices"].as_array().is_some_and(Vec::is_empty), "le Capitaine ne paie pas d'hébergement");
 
     // Seul le Capitaine de l'UPlanet Ẑen peut y créer un compte.
     zdb.writer().execute("DELETE FROM identities WHERE role = 'multipass'", vec![]).await.unwrap();

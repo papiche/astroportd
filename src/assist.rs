@@ -104,6 +104,9 @@ impl<O: Outbox> Assist<O> {
         if !valid_service(service) || !self.policy.services(&self.exposed).iter().any(|s| s == service) {
             return Err(format!("« {service} » n'est pas un service que cette station offre"));
         }
+        if !self.policy.available(service) {
+            return Err("sans l'UPlanet Â, on ne demande de l'aide que par le SSH d'inspection".into());
+        }
         if !(1..=MAX_HOURS).contains(&hours) {
             return Err(format!("durée : 1 à {MAX_HOURS} heures"));
         }
@@ -229,7 +232,7 @@ impl<O: Outbox> Assist<O> {
                 outgoing.push(json!({ "id": id, "service": service, "hours": hours, "note": note, "exclusive": exclusive == 1, "created_at": created_at, "recipients": [{ "label": label(&other), "status": status }] }));
             }
         }
-        Ok(json!({ "services": self.policy.services(&self.exposed), "friends": friends.iter().map(|f| json!({ "hex": f.0, "label": f.2 })).collect::<Vec<_>>(), "incoming": incoming, "outgoing": outgoing }))
+        Ok(json!({ "services": self.policy.services(&self.exposed).into_iter().filter(|s| self.policy.available(s)).collect::<Vec<_>>(), "friends": friends.iter().map(|f| json!({ "hex": f.0, "label": f.2 })).collect::<Vec<_>>(), "incoming": incoming, "outgoing": outgoing }))
     }
 
     /// Un passage de réception sur les demandes et réponses adressées au Capitaine.

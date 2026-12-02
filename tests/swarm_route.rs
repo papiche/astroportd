@@ -84,6 +84,7 @@ async fn provider(node: &P2pNode, tag: &str, mode: &str) -> std::path::PathBuf {
     let dir = tmp(tag);
     let db = Arc::new(Db::open(&dir.join("u.db"), 2).unwrap());
     let policy = TunnelPolicy::load(db, false, None, ActivityBus::new()).await;
+    policy.force_astro(true); // station de l'UPlanet Â : le partage de services y est ouvert
     let fixed = vec!["ollama".to_owned()];
     policy.attach(&node.handle, &fixed);
     policy.set(&json!({ "service": "ollama", "mode": mode }), &fixed, 0).await.unwrap();
@@ -247,6 +248,7 @@ async fn a_station_never_republishes_a_friends_service_it_opened_locally() {
     let da = tmp("casc-a");
     let dba = Arc::new(Db::open(&da.join("u.db"), 2).unwrap());
     let policy = TunnelPolicy::load(dba, false, None, ActivityBus::new()).await;
+    policy.force_astro(true); // station de l'UPlanet Â : le partage de services y est ouvert
     let binds = Arc::new(LocalBinds::default());
     policy.watch_binds(binds.clone());
     let (p, dead) = (free_port(), free_port());
@@ -350,6 +352,7 @@ async fn local_access_ports_are_stable_per_service_and_friend() {
     let da = tmp("stable");
     let db = Arc::new(Db::open(&da.join("u.db"), 2).unwrap());
     let policy = TunnelPolicy::load(db.clone(), false, None, ActivityBus::new()).await;
+    policy.force_astro(true); // station de l'UPlanet Â : le partage de services y est ouvert
     policy.note_target("ollama", "localhost:11434");
     let stations = Arc::new(Stations::new(db, UP.into(), Some(na.handle.peer_id().to_string())));
     let route = SwarmRoute::new(stations, Some(na.handle.clone()), Arc::new(f), None).with_policy(policy);

@@ -53,7 +53,8 @@ const R = [
   ['/options', 'm-options.js', 'station', 'health', 'Réglages', null, 'Réglages'],
   ['/members', 'm-members.js', 'station', 'members', null, null, 'Membres'],
   ['/mesh', 'm-mesh.js', 'station', 'net', 'Essaim', null, 'Essaim et pairs'],
-  // Tous les services entre stations, dans les deux sens, et l'entraide : un seul écran.
+  // Tous les services entre stations, dans les deux sens, et l'entraide : un seul écran. Sans l'UPlanet Â (`me.astro`), il ne
+  // garde que le SSH d'inspection et l'entraide, et s'appelle « Inspection » (voir `ALT`).
   ['/services', 'm-services.js', 'station', 'net', 'Partages', null, 'Partages'],
   ['/planes', 'm-planes.js', 'station', 'net', 'UPlanet', null, 'Mes UPlanet'],
   // Économie : Caisse (`/constellation`), Coopérative et Île Ğ1 de l'UPlanet choisie au-dessus des sous-onglets (`?plane=`,
@@ -62,6 +63,9 @@ const R = [
   ['/ile', 'm-island.js', 'station', 'eco', 'Île Ğ1', null, 'Île Ğ1'],
 ];
 // `need` : drapeau de `/api/v1/me` sans lequel le sous-onglet n'est pas montré (l'adresse, elle, reste ouverte).
+// Nom d'un sous-onglet selon un drapeau de `/api/v1/me` : [drapeau, nom sans lui].
+const ALT = { '/services': ['astro', 'Inspection'] };
+const segOf = (r, me) => (ALT[r.path] && !me?.[ALT[r.path][0]] ? ALT[r.path][1] : r.seg);
 export const ROUTES = R.map(([path, file, space, tab, seg, parent, title, need]) => ({ path, file, space, tab, seg, parent, title, need }));
 // Les adresses d'avant la refonte continuent de marcher.
 export const ALIASES = { '/chiffres': '/money', '/station': '/cockpit', '/contacts': '/people', '/sort': '/people/tri', '/tunnels': '/services', '/replication': '/backup', '/uplanet': '/constellation' };
@@ -79,13 +83,13 @@ export function resolve(path, me, last = 'me') {
   if (!r || (r.space === 'station' && !me?.captain)) r = find('/');
   const space = r.space === 'both' ? (me?.captain && last === 'station' ? 'station' : 'me') : r.space;
   const x = r.space === 'both' ? BOTH[space] : r;
-  return { route: r, space, tab: x.tab, parent: x.parent, seg: x.seg };
+  return { route: r, space, tab: x.tab, parent: x.parent, seg: x.seg, alt: !!ALT[r.path] && !me?.[ALT[r.path][0]] };
 }
 
 // Sous-onglets de l'onglet courant (au moins deux, sinon rien).
 export function segments(res, me) {
   const entry = TABS[res.space].find(t => t[0] === res.tab)?.[3];
-  const all = ROUTES.filter(r => r.space === res.space && r.tab === res.tab && r.seg && (!r.need || me?.[r.need])).map(r => ({ path: r.path, label: r.seg }));
+  const all = ROUTES.filter(r => r.space === res.space && r.tab === res.tab && r.seg && (!r.need || me?.[r.need])).map(r => ({ path: r.path, label: segOf(r, me) }));
   // Les routes « both » rangées sous cet onglet de la Station y restent visibles depuis ses autres sous-onglets.
   if (res.space === 'station' && BOTH.station.tab === res.tab) all.push(...ROUTES.filter(r => r.space === 'both').map(r => ({ path: r.path, label: BOTH.station.seg })));
   all.sort((a, b) => (b.path === entry) - (a.path === entry));
@@ -94,4 +98,4 @@ export function segments(res, me) {
 
 // Où ramène « ← retour » : le parent déclaré, sinon rien.
 export const parentOf = res => (res.parent ? { path: res.parent, title: find(res.parent).title } : null);
-export const titleOf = res => (res.route.space === 'both' && res.space === 'station' ? 'Caisse' : res.route.title);
+export const titleOf = res => (res.route.space === 'both' && res.space === 'station' ? 'Caisse' : res.alt ? ALT[res.route.path][1] : res.route.title);

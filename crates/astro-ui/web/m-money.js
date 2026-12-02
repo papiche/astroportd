@@ -11,6 +11,28 @@ export default async function money(root, K, q) {
     if (!root.contains(hist)) root.append(hist);
     hist.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   };
+  const label = l => `${l?.symbol || 'Ẑ'} ${l?.name || l?.currency || ''}`.trim();
+  const hosting = ho => {
+    const sel = h('select', { id: 'mz-payer', 'aria-label': t('Monnaie qui règle mon hébergement') },
+      h('option', { value: '', selected: !ho.payer }, t('En Ẑen, ici')), ho.choices.map(c => h('option', { value: c.plane, selected: c.plane === ho.payer }, label(c.look))));
+    const out = h('div', { role: 'status' });
+    const save = async ev => {
+      ev.target.disabled = true;
+      try {
+        const r = await api('/api/v1/me/payer', { method: 'POST', body: { plane: sel.value || null, lang: document.documentElement.lang?.slice(0, 2) || 'fr' } });
+        const row = (k, v) => [h('dt', {}, k), h('dd', {}, h('code', {}, v))];
+        const c = r.created;
+        out.replaceChildren(...(c ? [h('p', { class: 'degraded' }, t('Votre compte {0} est ouvert. Notez ces codes : ils ne seront plus affichés.', label(r.payer.look))),
+          h('dl', {}, row(t('Identifiant'), c.email), row(t('Code PASS'), c.pass), row(t('Jeton de connexion'), c.token), row(t('Clé de secours'), c.card))] : []));
+        K.toast(r.payer ? t('Hébergement réglé en {0} dès la semaine prochaine', label(r.payer.look)) : t('Hébergement réglé en Ẑen, ici'), 1);
+        if (!c) await draw();
+      } catch (e) { K.toast(e.message); } finally { ev.target.disabled = false; }
+    };
+    return h('section', { class: 'card' }, h('h2', {}, t('Régler mon hébergement')),
+      h('p', { class: 'muted' }, t('Vos fichiers restent sur cette station : seule la monnaie qui paie votre espace change. Choisir une UPlanet vous fait entrer dans son salon.')),
+      h('p', {}, h('label', { for: 'mz-payer' }, t('Payé en')), ' ', sel, ' ', h('button', { type: 'button', onclick: save }, t('Enregistrer'))),
+      ho.payer ? h('p', {}, h('a', { href: '#/salon?plane=' + encodeURIComponent(ho.payer) }, t('Salons des UPlanet'))) : null, out);
+  };
   const draw = async () => {
     const [d, fp, me, isle, wl] = await Promise.all([api('/api/v1/dashboard'), api('/api/v1/me/footprint'), api('/api/v1/me'), api('/api/v1/island').catch(() => null), api('/api/v1/me/wallets').catch(() => null)]);
     // Île : réseau Ğ1 coupé, ou des promesses encore à régler. Rien à voir sinon.
@@ -52,6 +74,9 @@ export default async function money(root, K, q) {
               ev.target.disabled = true;
               try { await api('/api/v1/me/wallets/forget', { method: 'POST', body: { g1pub: x.g1pub } }); K.toast(t('Retiré de votre liste : le portefeuille reste sur {0}.', x.host), 1); await draw(); } catch (e) { K.toast(e.message); ev.target.disabled = false; }
             } }, t('Retirer de ma liste')))))))] : []),
+        // Régler son hébergement : en Ẑ ici, ou dans une UPlanet qui l'encaisse (Â…). Les fichiers ne bougent pas : seule la
+        // monnaie qui paie change ; on entre au passage dans le salon de cette UPlanet.
+        ...(wl?.hosting?.choices?.length ? [hosting(wl.hosting)] : []),
         card('Mes parts de matériel',
           cx.assets.length ? [big(zen(cx.net_cents), t('Ẑen nets')), h('p', { class: 'muted' }, t('Valeur {0} · amortis {1}', zen(cx.value_cents), zen(cx.amortized_cents))), h('ul', { class: 'muted' }, cx.assets.map(a => h('li', {}, `${a.label || a.id} : ${zen(a.net_cents)} Ẑ`)))]
             : h('p', { class: 'muted' }, cx.zencard ? t('Aucune part à votre nom pour l\'instant.') : t('Une ZenCard fait de vous sociétaire : le matériel financé reste votre capital.')))),

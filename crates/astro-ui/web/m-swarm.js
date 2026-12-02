@@ -22,6 +22,7 @@ export default function swarm(K, cs, c, reload) {
   };
   const shared = cap => (!cap.friend ? (cap.i_follow ? t('En attente : il doit vous suivre aussi pour partager.') : null)
     : cap.services?.error ? t('Station injoignable : {0}', cap.services.error)
+    : !K.me()?.astro ? null // sans l'UPlanet Â, pas de partage de services entre stations
     : cap.services?.length ? [t('{0} service(s) partagé(s) avec vous', cap.services.length), ' · ', h('a', { href: '#/services' }, t('Utiliser'))] : t('Rien de partagé avec vous pour l\'instant.'));
 
   // ── Fiche d'une station ──
@@ -35,7 +36,9 @@ export default function swarm(K, cs, c, reload) {
     const hw = [n.cpu_cores && t('{0} cœurs', n.cpu_cores), n.ram_gb && t('{0} Go de mémoire', n.ram_gb), n.gpu_gb > 0 && t('{0} Go de carte graphique', n.gpu_gb)].filter(Boolean).join(' · ');
     body.replaceChildren(
       h('section', { class: 'ms-capbox' }, h('h3', {}, t('Capitaine')),
-        cap ? h('div', { class: 'ms-cap' }, h('div', { class: 'ms-who' }, h('span', {}, h('strong', {}, cap.label), ' ', pill(cap)), h('small', { class: 'muted' }, shared(cap))), follow(cap))
+        cap ? h('div', { class: 'ms-cap' }, h('div', { class: 'ms-who' }, h('span', {}, h('strong', {}, cap.label), ' ', pill(cap)), h('small', { class: 'muted' }, shared(cap))), follow(cap),
+          // Entre Capitaines amis : la visio en un geste (la sonnerie sonne chez lui s’il est en ligne).
+          cap.friend ? h('button', { type: 'button', class: 'ghost', title: t('Visio avec {0}', cap.label), 'aria-label': t('Visio avec {0}', cap.label), onclick: () => { dlg.close(); K.mod('m-call.js').then(m => m.call(K, cap.hex, cap.label), e => K.toast(e.message)); } }, '📹') : null)
           : n.contact && !n.self ? h('p', { class: 'muted' }, t('Il s\'est fait connaître par la candidature de sa station.'))
           : h('p', { class: 'muted' }, n.self ? t('C\'est votre station.') : t('Son Capitaine n\'est pas encore connu ici : il apparaît dès que sa station a publié son profil sur un relai commun.')),
         // Candidate : écrire à son Capitaine (pour lui envoyer un jeton de parrainage).

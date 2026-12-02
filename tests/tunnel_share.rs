@@ -60,6 +60,7 @@ async fn a_captain_shares_a_desktop_port_live_a_named_friend_reaches_it_and_unsh
     std::fs::create_dir_all(&dir).unwrap();
     let db = Arc::new(Db::open(&dir.join("u.db"), 2).unwrap());
     let policy = TunnelPolicy::load(db.clone(), false, None, ActivityBus::new()).await;
+    policy.force_astro(true); // station de l'UPlanet Â : le partage de services y est ouvert
     let ((a, a_addr), (b, _), (c, _)) = (node(41).await, node(42).await, node(43).await);
     b.handle.dial(a_addr.clone()).await.unwrap();
     c.handle.dial(a_addr).await.unwrap();
@@ -83,6 +84,7 @@ async fn a_captain_shares_a_desktop_port_live_a_named_friend_reaches_it_and_unsh
 
     // Gardé en base : une station relancée retrouve le service et son réglage.
     let again = TunnelPolicy::load(db.clone(), false, None, ActivityBus::new()).await;
+    again.force_astro(true); // station de l'UPlanet Â : le partage de services y est ouvert
     assert_eq!(again.shared_targets(), vec![("bureau-vnc".to_owned(), target.clone())]);
     assert!(again.permits(&b.handle.peer_id().to_string(), "bureau-vnc", now).await);
 

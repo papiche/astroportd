@@ -10,7 +10,6 @@ export default {
 "Vous regardez la page de {0}.": "You are watching {0}'s page.",
 "Ce que {0} peut faire": "What {0} can do",
 "{0} : {1}": "{0}: {1}",
-"Appeler {0} en visio": "Video call {0}",
 "Terminer": "End",
 "Navigation partagée terminée": "Shared browsing ended",
 "La page se ferme pour tout le monde.": "The page closes for everyone.",
@@ -34,4 +33,5 @@ export default {
 "Venez naviguer avec moi sur {0}": "Come browse {0} with me",
 "Un ami vous aide sur un site, en direct : vous voyez tous les deux la même page, il peut vous montrer où cliquer ou le faire pour vous. Vous pouvez aussi vous appeler en visio.": "A friend helps you on a website, live: you both see the same page, and they can show you where to click or do it for you. You can also talk by video.",
 "La page s'ouvre dans un navigateur neuf : connectez-vous au site dedans si besoin. Tout est effacé à la fin.": "The page opens in a fresh browser: sign in to the site there if needed. Everything is erased at the end.",
+"Appeler {0} en visio": "Video call {0}",
 };

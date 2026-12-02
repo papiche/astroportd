@@ -158,6 +158,7 @@ async fn two_fresh_stations_without_dns_discover_their_captains_and_only_a_click
     tokio::spawn(async move { while echo.accept().await.is_ok() {} });
     b.caps.act(&json!({ "follow": a.captain })).await.unwrap();
     let policy_b = TunnelPolicy::load(b.db.clone(), false, None, ActivityBus::new()).await;
+    policy_b.force_astro(true); // station de l'UPlanet Â : le partage de services y est ouvert
     policy_b.attach(&b.node.handle, &[]);
     policy_b.set(&json!({ "share": { "name": "bureau-vnc", "target": echo_addr, "mode": "friends" } }), &[], 0).await.unwrap();
     // A suit B : B entre dans son N¹ et A lui demande aussi ses kinds privés. Le relai de B ne compte pas le NODE de A dans son

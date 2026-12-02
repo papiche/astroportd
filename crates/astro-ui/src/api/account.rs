@@ -98,6 +98,11 @@ pub trait AccountApi: Auth {
     fn account_payer(&self, _who: &Principal, _hex: String, _plane: Option<String>, _lang: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("cette station ne sert qu'une UPlanet")) }
     }
+    /// Le membre choisit lui-même qui règle son hébergement : cette UPlanet (`plane` absent), ou son compte dans une UPlanet
+    /// voisine qui encaisse l'hébergement (Â…), ouvert s'il n'existe pas (la réponse porte alors ses codes, une seule fois).
+    fn my_payer(&self, _who: &Principal, _plane: Option<String>, _lang: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("cette station ne sert qu'une UPlanet")) }
+    }
     /// Offres de portefeuille en cours et portefeuilles ouverts (Capitaine).
     fn wallet_offers(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("portefeuilles offerts non disponibles sur cette station")) }
@@ -167,6 +172,11 @@ pub trait AccountApi: Auth {
     fn billet_issuer(&self, _who: &Principal) -> impl Future<Output = bool> + Send {
         async { false }
     }
+    /// La station sert-elle l'UPlanet Â ? Elle dévoile au Capitaine le partage de services entre stations (Réseau › Partages)
+    /// et aux membres le choix de régler leur hébergement en Â.
+    fn astro_active(&self) -> bool {
+        false
+    }
 }
 
 pub(super) fn routes<B: AccountApi>() -> Router<Arc<UiState<B>>> {
@@ -209,6 +219,7 @@ pub(super) fn routes<B: AccountApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/station/wallet-offers/{token}/revoke", post(wallet_offer_revoke::<B>))
         .route("/api/v1/me/wallets", get(my_wallets::<B>).post(my_wallet_join::<B>))
         .route("/api/v1/me/wallets/forget", post(my_wallet_forget::<B>))
+        .route("/api/v1/me/payer", post(my_payer::<B>))
 }
 
 async fn footprint<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
@@ -289,6 +300,14 @@ async fn wallet_offer_create<B: AccountApi>(State(st): State<Arc<UiState<B>>>, C
 
 async fn wallet_offer_revoke<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Path(token): Path<String>) -> Response {
     reply(st.backend.wallet_offer_revoke(&p, token).await)
+}
+
+async fn my_payer<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<PayerBody>) -> Response {
+    let lang = if body.lang.is_empty() { "fr".into() } else { body.lang };
+    // Un compte ouvert ici rend ses codes une seule fois : jamais en cache.
+    let mut r = reply(st.backend.my_payer(&p, body.plane.filter(|s| !s.is_empty()), lang).await);
+    r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    r
 }
 
 async fn my_wallets<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
@@ -537,5 +556,5 @@ async fn feedback<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): A
 }
 
 async fn me<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
-    private(Json(json!({ "hex": p.hex, "email": p.email, "captain": p.captain, "ai": st.backend.ai_declared(&p).await, "plants": st.backend.plants_offered(&p).await, "billet_issuer": st.backend.billet_issuer(&p).await })).into_response())
+    private(Json(json!({ "hex": p.hex, "email": p.email, "captain": p.captain, "ai": st.backend.ai_declared(&p).await, "plants": st.backend.plants_offered(&p).await, "billet_issuer": st.backend.billet_issuer(&p).await, "astro": st.backend.astro_active() })).into_response())
 }

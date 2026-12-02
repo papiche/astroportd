@@ -10,7 +10,6 @@ export default {
 "Vous regardez la page de {0}.": "Está mirando la página de {0}.",
 "Ce que {0} peut faire": "Lo que {0} puede hacer",
 "{0} : {1}": "{0}: {1}",
-"Appeler {0} en visio": "Videollamar a {0}",
 "Terminer": "Terminar",
 "Navigation partagée terminée": "Navegación compartida terminada",
 "La page se ferme pour tout le monde.": "La página se cierra para todos.",
@@ -34,4 +33,5 @@ export default {
 "Venez naviguer avec moi sur {0}": "Ven a navegar conmigo en {0}",
 "Un ami vous aide sur un site, en direct : vous voyez tous les deux la même page, il peut vous montrer où cliquer ou le faire pour vous. Vous pouvez aussi vous appeler en visio.": "Un amigo le ayuda en un sitio web, en directo: ambos ven la misma página y puede mostrarle dónde hacer clic o hacerlo por usted. También pueden hablar por videollamada.",
 "La page s'ouvre dans un navigateur neuf : connectez-vous au site dedans si besoin. Tout est effacé à la fin.": "La página se abre en un navegador nuevo: inicie sesión en el sitio allí si hace falta. Todo se borra al final.",
+"Appeler {0} en visio": "Videollamar a {0}",
 };

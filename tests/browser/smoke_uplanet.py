@@ -148,6 +148,13 @@ with sync_playwright() as pw:
         w = page.inner_text('main .mz-wallets')
         check('120.00 Â' in w and 'Sur cette station · UPlanet Monnaie libre' in w and 'paie votre hébergement' in w, f'{tag} : Mes autres monnaies montre le compte de la station ({w!r})')
         check(page.locator('main .mz-wallets button').count() == 0, f'{tag} : rien à retirer pour un compte de cette station')
+        # Le membre choisit lui-même la monnaie de son hébergement : Â, puis de nouveau le Ẑen d'ici.
+        page.select_option('#mz-payer', 'zen1'); page.locator('main section', has_text='Régler mon hébergement').get_by_role('button', name='Enregistrer').click()
+        page.wait_for_selector('main a[href="#/salon?plane=zen1"]')
+        check(STATE.get('my_payer') == 'zen1', f'{tag} : hébergement réglé en Â par le membre lui-même')
+        page.select_option('#mz-payer', ''); page.locator('main section', has_text='Régler mon hébergement').get_by_role('button', name='Enregistrer').click()
+        page.wait_for_function("!document.querySelector('main a[href=\"#/salon?plane=zen1\"]')")
+        check(STATE.get('my_payer') is None, f'{tag} : de retour en Ẑen, ici')
         noscroll('Mes Ẑen')
         page.screenshot(path=str(OUT / f'uplanet-money-{tag}.png'), full_page=True)
         ctx.close()

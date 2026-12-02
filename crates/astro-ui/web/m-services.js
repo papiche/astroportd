@@ -5,6 +5,8 @@
 //     parmi les ports TCP qui écoutent ici (lus par la station, sans les siens) ou saisi à la main.
 //  3. « S'entraider » : demander de l'aide à un ami, ou en donner — l'accès s'ouvre d'un bouton, sans ligne de commande.
 // Les API sont celles d'avant (tunnels, route, captains, assist) : le rangement change, pas les règles.
+// Sans l'UPlanet Â, l'écran se réduit à l'**inspection** : le SSH de cette station, ouvert à la demande à un ami nommé, et
+// « S'entraider » ; partager d'autres services entre stations est réservé aux stations Â (le serveur le refuse aussi).
 const NAMES = { ssh: 'Console à distance (SSH)', ollama: 'IA de discussion (Ollama)', comfyui: 'Images par IA (ComfyUI)', 'ai-index': 'Lecture de documents (IA)', 'bureau-vnc': 'Bureau à distance (VNC)', 'bureau-rdp': 'Bureau à distance (RDP)', jellyfin: 'Films et musique (Jellyfin)', 'open-webui': 'IA en discussion (Open WebUI)', 'home-assistant': 'Maison (Home Assistant)', imprimante: 'Imprimantes (CUPS)' };
 const MODES = { off: 'Personne', listed: 'Seulement les amis ajoutés', friends: 'Tous mes Capitaines amis', swarm: 'Toute la constellation' };
 const WHY = { off: 'Personne ne peut l\'utiliser.', listed: 'Seuls les amis ajoutés ci-dessous, pour la durée choisie.', friends: 'Vos Capitaines amis (suivi réciproque), plus les amis ajoutés ci-dessous.', swarm: 'Toute station de la constellation peut l\'utiliser.' };
@@ -19,6 +21,7 @@ export default async function services(root, K) {
   const [tun, rt, caps, asst] = await Promise.all([get('tunnels'), get('route'), get('captains'), get('assist')]);
   const again = () => services(root, K), open = root._open ||= new Set(), reached = root._reached ||= {};
   const nm = n => t(NAMES[n] || n);
+  const astro = (tun.error ? rt.astro : tun.astro) !== false;
   const { tip } = K;
   const head = (title, ...x) => h('div', { class: 'sv-head' }, h('h2', {}, title), x.length ? tip(...x) : null);
   // Un bouton occupé pendant l'action ; l'écran se redessine après.
@@ -63,7 +66,7 @@ export default async function services(root, K) {
     const idle = sv => sv.up === false && sv.name !== 'ssh' && !sv.shared && !sv.customized && !sv.grants.length;
     const absent = tun.services.filter(idle);
     const mine = sv => {
-      const mode = h('select', { 'aria-label': t('Qui peut utiliser {0}', nm(sv.name)) }, tun.modes.map(m => h('option', { value: m, selected: m === sv.mode }, t(MODES[m]) + (m === sv.default_mode ? ' ' + t('(défaut)') : ''))));
+      const mode = h('select', { 'aria-label': t('Qui peut utiliser {0}', nm(sv.name)) }, tun.modes.filter(m => !(sv.name === 'ssh' && m === 'swarm')).map(m => h('option', { value: m, selected: m === sv.mode }, t(MODES[m]) + (m === sv.default_mode ? ' ' + t('(défaut)') : ''))));
       mode.onchange = () => apply({ service: sv.name, mode: mode.value }, t('{0} : accès modifié', nm(sv.name)));
       const named = sv.mode === 'listed' || sv.mode === 'friends';
       const who = h('select', { 'aria-label': t('Capitaine ami') }, h('option', { value: '' }, t('Choisir un ami…')), tun.friends.map(f => h('option', { value: f.peer }, f.label)), h('option', { value: '*' }, t('Autre station (PeerID)…')));
@@ -103,9 +106,14 @@ export default async function services(root, K) {
       h('p', { class: 'sv-chips' }, h('button', { class: 'ghost', onclick: busy(async () => {}) }, t('Actualiser la liste'))),
       h('p', { class: 'muted' }, t('Bureau à distance : démarrez d\'abord un serveur VNC (wayvnc, x11vnc) ou RDP. Un service ajouté n\'est ouvert à personne tant que vous n\'avez pas choisi qui.')));
     const svs = tun.services.filter(sv => !idle(sv));
-    outbound = h('section', { class: 'card wide' }, head(t('Sur cette machine'), t('Ce que cette station prête aux autres. Pour chaque service, choisissez qui peut l\'utiliser ; un ami ajouté peut l\'être pour une durée limitée.'), tun.origin ? t('Constellation ORIGIN : le SSH est ouvert par défaut aux Capitaines amis (suivi réciproque).') : t('Constellation ẐEN : le SSH est fermé par défaut. Vous le rouvrez pour un ami le temps qu\'il vous aide, ou pour tous vos Capitaines amis.'), t('Le réglage s\'applique tout de suite, y compris aux sessions déjà ouvertes (vérifié chaque minute).')),
-      svs.length ? h('ul', { class: 'sv-list' }, svs.map(mine)) : h('p', { class: 'muted' }, t('Rien n\'est partagé pour l\'instant.')),
-      absent.length ? h('p', { class: 'muted', role: 'note' }, t('Non détectés : {0}.', absent.map(sv => `${nm(sv.name)} (${sv.target})`).join(', '))) : null, adder);
+    const sshTip = t('Le SSH est fermé par défaut. Ouvrez-le à un Capitaine ami, le temps qu\'il inspecte ou répare cette station : l\'accès se referme seul à la fin de la durée choisie.');
+    outbound = astro
+      ? h('section', { class: 'card wide' }, head(t('Sur cette machine'), t('Ce que cette station prête aux autres. Pour chaque service, choisissez qui peut l\'utiliser ; un ami ajouté peut l\'être pour une durée limitée.'), sshTip, t('Le réglage s\'applique tout de suite, y compris aux sessions déjà ouvertes (vérifié chaque minute).')),
+        svs.length ? h('ul', { class: 'sv-list' }, svs.map(mine)) : h('p', { class: 'muted' }, t('Rien n\'est partagé pour l\'instant.')),
+        absent.length ? h('p', { class: 'muted', role: 'note' }, t('Non détectés : {0}.', absent.map(sv => `${nm(sv.name)} (${sv.target})`).join(', '))) : null, adder)
+      : h('section', { class: 'card wide' }, head(t('Inspection de cette station'), sshTip, t('Le réglage s\'applique tout de suite, y compris aux sessions déjà ouvertes (vérifié chaque minute).')),
+        h('ul', { class: 'sv-list' }, tun.services.filter(sv => sv.name === 'ssh').map(mine)),
+        h('p', { class: 'muted', role: 'note' }, t('Partager d\'autres services entre stations (IA, bureau à distance, films…) est réservé aux stations de l\'UPlanet Â.'), ' ', h('a', { href: '#/planes' }, t('Mes UPlanet'))));
   }
 
   // ── 3. S'entraider ──
@@ -136,9 +144,9 @@ export default async function services(root, K) {
 
   // En tête : l'essentiel d'un coup d'œil.
   const mineN = tun.error ? 0 : tun.services.filter(s => s.mode !== 'off').length;
-  const sum = h('p', { class: 'sv-sum' }, h('span', { class: 'sv-chip' }, t('{0} utilisé(s) chez mes amis', usedN)), h('span', { class: 'sv-chip' }, t('{0} ouvert(s) aux autres', mineN)),
+  const sum = h('p', { class: 'sv-sum' }, astro ? h('span', { class: 'sv-chip' }, t('{0} utilisé(s) chez mes amis', usedN)) : null, h('span', { class: 'sv-chip' }, t('{0} ouvert(s) aux autres', mineN)),
     pending ? h('span', { class: 'sv-chip warn' }, t('{0} demande(s) d\'aide en attente', pending)) : null);
-  root.replaceChildren(sum, ...[pending ? help : null, inbound, outbound, pending ? null : help].filter(Boolean));
+  root.replaceChildren(sum, ...[pending ? help : null, astro ? inbound : null, outbound, pending ? null : help].filter(Boolean));
 
   // Les demandes d'aide arrivent d'une autre station : redessin seul, sans écraser une saisie en cours.
   root._asstKey = JSON.stringify([asst.incoming, asst.outgoing]);

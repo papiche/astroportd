@@ -217,6 +217,7 @@ POST /api/v1/me/rooms/mute anon=401 member=400
 POST /api/v1/me/rooms/send anon=401 member=400
 POST /api/v1/me/wallets anon=401 member=422
 POST /api/v1/me/wallets/forget anon=401 member=422
+POST /api/v1/me/payer anon=401 member=501
 POST /api/v1/me/zen/preview anon=401 member=501
 POST /api/v1/me/zen/recipients anon=401 member=501
 POST /api/v1/me/zen/send anon=401 member=501

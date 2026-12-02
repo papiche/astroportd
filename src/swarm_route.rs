@@ -77,6 +77,11 @@ impl SwarmRoute {
         self
     }
 
+    /// `service` d'un ami peut-il être ouvert d'ici ? (sans politique branchée : tout, comme avant)
+    fn available(&self, service: &str) -> bool {
+        self.policy.as_ref().is_none_or(|p| p.available(service))
+    }
+
     /// Les autres stations de l'UPlanet (sans leurs services) et la position de celle-ci.
     async fn known(&self) -> Result<(Vec<Known>, Option<(f64, f64)>), String> {
         let list = self.stations.list(u64::try_from(now()).unwrap_or(0)).await?;
@@ -147,6 +152,7 @@ impl SwarmRoute {
                 let services = match answer {
                     Ok(list) => json!(list
                         .iter()
+                        .filter(|s| self.available(s))
                         .map(|s| {
                             let open = self.forwards.list(at).into_iter().find(|o| o.0 == local_id(&c.node_id, s));
                             json!({ "name": s, "local": open.map(|o| json!({ "addr": o.1.to_string(), "until": o.2 })) })
@@ -157,7 +163,7 @@ impl SwarmRoute {
                 json!({ "peer": c.node_id, "name": k.name, "power_score": c.power_score, "distance_km": distance, "services": services })
             })
             .collect();
-        Ok(json!({ "mesh": self.handle.is_some(), "stations": rows }))
+        Ok(json!({ "mesh": self.handle.is_some(), "astro": self.policy.as_ref().is_none_or(|p| p.astro()), "stations": rows }))
     }
 
     /// Section d'administration (écran *Réseau › Services ouverts par la constellation* et `astroportd tunnel …` par `control.sock`) :
@@ -172,6 +178,14 @@ impl SwarmRoute {
     /// Actions : `{ route: { service, mode? } }`, `{ connect: { service, peer?, mode?, port?, hours? } }` (sans `peer` : la
     /// station choisie par le routage ; sans `port` : port stable), `{ disconnect: { service, peer? } }`. Sans action : la vue.
     pub async fn act(&self, b: &Value) -> Result<Value, String> {
+        // Sans l'UPlanet Â, on n'ouvre chez un ami que son SSH d'inspection (pour l'aider) : le reste du partage est à Â.
+        for k in ["route", "connect"] {
+            if let Some(service) = b.get(k).and_then(|r| r["service"].as_str()) {
+                if !self.available(service) {
+                    return Err("ouvrir les services d'une station amie est réservé aux stations de l'UPlanet Â ; sans elle, seul le SSH d'inspection s'ouvre".into());
+                }
+            }
+        }
         if let Some(r) = b.get("route").filter(|r| r.is_object()) {
             let service = r["service"].as_str().unwrap_or_default();
             let mode = r["mode"].as_str().map_or(Ok(Mode::Power), str::parse::<Mode>)?;

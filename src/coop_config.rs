@@ -45,10 +45,33 @@ pub struct Section {
 pub const LEVELS: &[&str] = &["essential", "money", "rules", "services", "legacy"];
 
 /// Empreinte de l'UPlanet **Â** (« Âstro », la coopérative) : SHA-256 du secret de sa `swarm.key` (son `UPLANETNAME`). Publique :
-/// elle ne permet pas de retrouver la clé. Avec ORIGIN, Â est la seule UPlanet qui **héberge les fichiers** (uCloud, stockage)
-/// pour ses membres ; les autres UPlanet Ẑen sont des caisses (collectifs, associations, commerçants) : elles tiennent des
-/// comptes et peuvent avoir un domaine d'accès, mais les fichiers de leurs membres vivent sur ORIGIN.
+/// elle ne permet pas de retrouver la clé. Â est l'UPlanet de l'infrastructure : une station qui la sert peut partager ses
+/// services avec les autres stations Â et encaisser l'hébergement de ses membres. Comme toute UPlanet Ẑen, elle n'apporte
+/// qu'une couche économique et un salon : **les fichiers vivent sur ORIGIN** ([`hosts_files`]).
 pub const ASTRO_FINGERPRINT: &str = "b70bc59fa4da4991ac2b6051b807a0b87b2f6bc66afffdddc2dbcd215d941636";
+/// Empreintes des UPlanet Ẑen qui peuvent **encaisser l'hébergement** des membres d'une station : Â, et celles que la
+/// coopérative inscrit ici (décision du 2026-12-02). Une UPlanet absente de cette liste reste une caisse : comptes, billets,
+/// salon, jamais la facture d'hébergement.
+pub const HOSTING_FINGERPRINTS: &[&str] = &[ASTRO_FINGERPRINT];
+
+/// Cette UPlanet peut-elle régler l'hébergement des membres ? ([`HOSTING_FINGERPRINTS`])
+pub fn takes_hosting(uplanet_name: &str) -> bool {
+    let f = fingerprint(uplanet_name);
+    HOSTING_FINGERPRINTS.contains(&f.as_str()) || admitted().lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&f)
+}
+
+fn admitted() -> &'static std::sync::Mutex<Vec<String>> {
+    static A: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> = std::sync::OnceLock::new();
+    A.get_or_init(std::sync::Mutex::default)
+}
+
+/// Fait encaisser l'hébergement à une UPlanet hors de [`HOSTING_FINGERPRINTS`], dans ce processus seulement (tests, station
+/// simulée) : aucun réglage, aucune requête ne peut l'appeler, la liste de la coopérative reste celle du code.
+#[doc(hidden)]
+pub fn admit_hosting_for_tests(uplanet_name: &str) {
+    admitted().lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(fingerprint(uplanet_name));
+}
+
 /// Sigle réservé à l'UPlanet Â.
 pub const ASTRO_SYMBOL: &str = "Â";
 /// Taille maximale du logo d'une UPlanet (`UPLANET_LOGO`, image en `data:` base64) : il voyage dans la configuration.

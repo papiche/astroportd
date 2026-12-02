@@ -60,6 +60,10 @@ TUNNELS = dict(origin=False, modes=['off', 'listed', 'friends', 'swarm'], max_sh
                           dict(port=8096, target='127.0.0.1:8096', local_only=False, program='jellyfin', name='jellyfin', label='Films et musique (Jellyfin)'),
                           dict(port=7070, target='127.0.0.1:7070', local_only=True, program='navidrome', name='navidrome', label=None)])
 ADMIN['tunnels'] = TUNNELS
+def tunnels_view():
+    """Comme `TunnelPolicy::view` : sans l'UPlanet Â (`STATE['astro']` faux), seul le SSH d'inspection est montré."""
+    astro = STATE.get('astro', True)
+    return dict(TUNNELS, astro=astro, services=[x for x in TUNNELS['services'] if astro or x['name'] == 'ssh'])
 # Capitaines : Marie est aussi dans l'annuaire (pas de doublon attendu) ; Paul n'y est pas (son service doit apparaître quand même).
 ADMIN['captains'] = dict(captains=[dict(label='Marie', hex='dd' * 32, friend=True, i_follow=True, follows_me=True, peer='12D3KooWAmiLyon', services=[dict(name='ollama', local=None)]),
                                    dict(label='Paul', hex='ee' * 32, friend=True, i_follow=True, follows_me=True, peer='12D3KooWPaulHorsAnnuaire', services=[dict(name='jellyfin', local=None)]),
@@ -265,7 +269,7 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/station/wallet-offers': return self.send(200, dict(offers=WALLETS['offers'], wallets=WALLETS['wallets'], planes=[dict(plane=x['plane'], look=x['look'], here=True) for x in PAYERS]))
         if p == f'/api/v1/wallet-offer/{WTOKEN}' and not WALLETS['taken']: return self.send(200, dict(plane='zen1', look=PAYERS[0]['look'], label='Bienvenue au marché', expires_at=1793000000))
         if p.startswith('/api/v1/wallet-offer/'): return self.send(410, dict(error='cette offre ne sert plus (utilisée, expirée ou retirée)', code='invite_gone'))
-        if p == '/api/v1/me/wallets': return self.send(200, dict(wallets=WALLETS['mine']))
+        if p == '/api/v1/me/wallets': return self.send(200, dict(wallets=WALLETS['mine'], hosting=dict(choices=[dict(plane='zen1', look=ASTRO)], payer=STATE.get('my_payer'))))
         if p == '/scan': return self.send(200, (WEB / 'scan.html').read_bytes(), 'text/html')  # Ğ1Billets : lecteur partagé avec « Payer »
         if p.startswith('/i/'): return self.send(200, (WEB / 'invite.html').read_bytes(), 'text/html')
         if p == '/api/v1/invites': return self.send(200, INVITES)
@@ -312,7 +316,7 @@ class H(BaseHTTPRequestHandler):
             return
         if p == '/api/v1/me':
             if not (self.headers.get('Authorization') or '').startswith(('Basic ', 'Nostr ')): self.send(401, dict(error='authentification requise'))
-            return self.send(200, dict(hex='aa' * 32, email='alice@example.org', captain=True, ai=STATE.get('ai', True), plants=True, billet_issuer=STATE.get('billet_issuer', False)))
+            return self.send(200, dict(hex='aa' * 32, email='alice@example.org', captain=True, ai=STATE.get('ai', True), plants=True, billet_issuer=STATE.get('billet_issuer', False), astro=STATE.get('astro', True)))
         if p == '/api/v1/me/meet/code':
             proof = f'{int(__import__("time").time()) // 120}.' + 'ab' * 64
             url = f'http://127.0.0.1:{self.server.server_port}/#/rencontre?to={"aa" * 32}&m={proof}'
@@ -355,6 +359,7 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/me/footprint': return self.send(200, dict(disk=dict(used_bytes=2_400_000_000, files=5321, quota_bytes=10_000_000_000, unlimited=False, tier='Basic', by_kind=dict(ucloud=dict(photo=1_500_000_000, video=600_000_000, music=120_000_000, doc=40_000_000, other=20_000_000), public=dict(photo=90_000_000, doc=30_000_000)), spread=STATE.get('spread')), hosting=STATE.get('hosting', dict(weekly_zen=1, lifecycle=None, payer=None)),
                                                                     opex=dict(total_28d_cents=400, weekly_rent_cents=100, rent_28d_cents=400), capex=dict(assets=[], zencard=False, net_cents=0, value_cents=0, amortized_cents=0)))  # Mes Ẑen (m-money.js)
         if p == '/api/v1/station/constellation': return self.send(200, CONSTELLATION)
+        if p == '/api/v1/station/admin/tunnels': return self.send(200, tunnels_view())
         if p.startswith('/api/v1/station/admin/'): k = p.rsplit('/', 1)[1]; return self.send(200, ADMIN[k]) if k in ADMIN else self.send(404, dict(error='non simulé'))
         if p == '/api/v1/faces/folders': return self.send(200, dict(folders=[dict(dir='/Images/2026/10', faces=12, todo=9), dict(dir='/Images/2026/09', faces=4, todo=0)]))
         if p == '/api/v1/faces/board':
@@ -594,6 +599,9 @@ class H(BaseHTTPRequestHandler):
             w = dict(origin='http://127.0.0.1', host='marche.example.org', plane='zen1', hex='a7' * 32, g1pub='5' + 'Ab' * 22, email='alice@example.org', name=look['name'], currency=look['currency'], symbol=look['symbol'], label='Bienvenue au marché', added_at=1790000000, zen_cents=1250)
             WALLETS['mine'] = [w]; WALLETS['wallets'] = [dict(plane='zen1', hex=w['hex'], holder='aa' * 32, name='Alice', at=1790000000)]
             return self.send(200, dict(wallet=w, created=dict(email='alice@example.org', token='jeton-bons', card='astro-share:v1|bons', card_svg=None, **{'pass': '2468'})))
+        if p == '/api/v1/me/payer':  # le membre choisit la monnaie de son hébergement (comme set_payer, compte déjà ouvert)
+            STATE['my_payer'] = body.get('plane')
+            return self.send(200, dict(hex='aa' * 32, payer=dict(plane='zen1', hex='ee' * 32, look=ASTRO) if body.get('plane') else None, created=None))
         if p == '/api/v1/me/wallets/forget': WALLETS['mine'] = []; return self.send(200, dict(forgotten=body.get('g1pub')))
         if p == '/api/v1/chat/send':
             q = next((x for x in STATE['chat'] if x['id'] == body.get('reply')), None)
@@ -718,7 +726,7 @@ class H(BaseHTTPRequestHandler):
                 if 'grant' in body: s['grants'].append(dict(peer=body['grant']['peer'], label=body['grant'].get('label') or '', until=None if not body['grant'].get('hours') else 1791000000, expired=False))
                 if 'revoke' in body: s['grants'] = [g for g in s['grants'] if g['peer'] != body['revoke']]
                 if body.get('reset'): s.update(mode=s['default_mode'], customized=False, grants=[])
-            return self.send(200, TUNNELS)
+            return self.send(200, tunnels_view())
         if p == '/api/v1/station/admin/assist':
             r = next((x for x in ADMIN['assist']['incoming'] if x['id'] == body.get('id')), None)
             if body.get('action') == 'respond' and r: r['status'] = 'accepted' if body['accept'] else 'declined'

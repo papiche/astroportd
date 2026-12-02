@@ -43,6 +43,7 @@ async fn a_zen_uplanet_counts_the_origin_captain_friends_as_its_own() {
     let (odb, oreg) = plane(&root, "origin", astroportd::init::ORIGIN_UPLANETNAME.to_owned());
     let (zdb, zreg) = plane(&root, "zen1", "cd".repeat(32));
     let zen = TunnelPolicy::load(zdb.clone(), false, None, ActivityBus::new()).await;
+    zen.force_astro(true); // station de l'UPlanet Â : le partage de services y est ouvert
     befriend(&odb, &"aa".repeat(32), [0x0B; 32]).await;
 
     // ORIGIN pas encore dans ce processus : la UPlanet Ẑen n'a pas d'amis à elle.
@@ -62,6 +63,7 @@ async fn a_zen_uplanet_counts_the_origin_captain_friends_as_its_own() {
 
     // ORIGIN ne lit rien chez les autres.
     let origin = TunnelPolicy::load(odb.clone(), true, None, ActivityBus::new()).await;
+    origin.force_astro(true); // station de l'UPlanet Â : le partage de services y est ouvert
     assert_eq!(origin.friends().await.len(), 1);
     let _ = std::fs::remove_dir_all(&root);
 }

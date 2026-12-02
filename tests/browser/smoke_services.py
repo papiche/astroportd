@@ -87,6 +87,23 @@ with sync_playwright() as pw:
     check('Tunnels' not in page.inner_text('main') and page.locator('main a[href="#/services"]').count() == 1, 'Réglages renvoie vers Partages')
     page.goto(f'http://127.0.0.1:{port}/#/tunnels'); page.wait_for_selector('.sv-sum')
     check(page.url.endswith('#/services'), 'l\'ancienne adresse #/tunnels mène à Partages')
+
+    # Station sans l'UPlanet Â : l'écran devient « Inspection » — le SSH de la station et l'entraide, rien d'autre.
+    STATE['astro'] = False
+    page.set_viewport_size(dict(width=1280, height=900)); page.emulate_media(color_scheme='light')
+    page.reload(); page.wait_for_selector('.sv-sum'); page.wait_for_timeout(300)
+    segs = page.locator('.strip nav.segs a').all_inner_texts()
+    check(segs == ['Essaim', 'Inspection', 'UPlanet'], f'sans Â, le sous-onglet s\'appelle Inspection : {segs}')
+    heads = page.locator('.sv-head h2').all_inner_texts()
+    check('Chez mes amis' not in heads and 'Inspection de cette station' in heads, f'sans Â, ni services des amis ni partage : {heads}')
+    names = page.locator('.sv-card .sv-main strong').all_inner_texts()
+    check(names == ['Console à distance (SSH)'], f'seul le SSH d\'inspection se règle : {names}')
+    opts = page.locator('.sv-card', has_text='SSH').locator('select').first.locator('option').all_inner_texts()
+    check(not any('constellation' in o for o in opts), f'le SSH ne s\'ouvre jamais à toute la constellation : {opts}')
+    check(page.locator('summary', has_text='Partager un service de cette machine').count() == 0, 'pas d\'ajout de service sans Â')
+    check(page.locator('main a[href="#/planes"]').count() == 1, 'un lien mène à Mes UPlanet pour rejoindre Â')
+    page.screenshot(path=str(OUT / 'services-inspection.png'), full_page=True)
+    STATE['astro'] = True
     br.close()
 
 srv.shutdown()
