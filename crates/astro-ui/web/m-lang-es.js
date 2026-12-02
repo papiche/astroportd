@@ -731,4 +731,6 @@ export default {
 "Virer des Ẑ dans {0}": "Transferir Ẑ en {0}",
 "Le virement part de la caisse de l’UPlanet {0} vers un portefeuille de la même UPlanet. Il est définitif.": "La transferencia sale de la caja de la UPlanet {0} hacia un monedero de la misma UPlanet. Es definitiva.",
 "Nouveau message dans un salon": "Nuevo mensaje en una sala",
+"Trésorerie": "Tesorería",
+"R&D": "I+D",
 };

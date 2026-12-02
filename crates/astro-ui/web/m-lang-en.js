@@ -730,4 +730,6 @@ export default {
 "Virer des Ẑ dans {0}": "Transfer Ẑ in {0}",
 "Le virement part de la caisse de l’UPlanet {0} vers un portefeuille de la même UPlanet. Il est définitif.": "The transfer goes from the till of the UPlanet {0} to a wallet of the same UPlanet. It is final.",
 "Nouveau message dans un salon": "New message in a room",
+"Trésorerie": "Treasury",
+"R&D": "R&D",
 };
