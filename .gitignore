@@ -33,3 +33,5 @@ secret.*
 /tmp/
 
 __pycache__/
+# Captures des tests navigateur (tests/browser/smoke_*.py) : jamais versionnées
+/*.png

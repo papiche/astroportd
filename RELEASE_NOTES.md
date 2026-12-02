@@ -1,5 +1,33 @@
-## À venir
+## 3.0.0 — une station, un port, ORIGIN d'abord : les UPlanet Ẑen deviennent des couches économiques
 
+Version majeure : les ports 8091+ (HTTP) et 4102+ (libp2p) des UPlanet Ẑen disparaissent. Aucune station n'étant en
+production, aucune migration n'est prévue pour les anciens `planes.json` à plusieurs ports.
+
+- **Une station démarre toujours sur ORIGIN**, qui tient seul le stockage et le réseau : un port HTTP, un nœud libp2p
+  (4101), un STUN/TURN, une interface. `astroportd serve` lance aussi les UPlanet Ẑen de `planes.json` dans le même
+  processus (`--no-planes` pour s'en passer) ; `init --systemd` écrit `serve`, et ajouter une UPlanet ne demande plus
+  qu'un redémarrage (plus de bascule systemd vers `planes`).
+- **Une UPlanet Ẑen n'est qu'une couche économique** (`serve --no-http --no-p2p`) : comptes, caisse, salon. Ni FaceCloud,
+  ni recherche, ni sauvegardes, ni envois, ni bus BRO ; ses quelques blobs dans `<plan>/blobs`, jamais dans le bassin
+  d'ORIGIN. Son relai est offert sur le nœud d'ORIGIN (`/x/strfry-<empreinte>`), ses stations sœurs se trouvent par
+  l'étiquette `uplanet:serves` des balises 30850. Ce relai est **réservé à son cercle** (`Policy::members_only` : rien de
+  lisible sans authentification NIP-42) ; le crawl s'y authentifie avec la clé de la coopérative.
+- **Seule ORIGIN héberge les fichiers des membres** (uCloud, IPFS public, N1/N2, sauvegarde chez les amis).
+- **Une seule clé de secours** : le compte d'un membre dans une UPlanet Ẑen de sa station est dérivé de son MULTIPASS
+  ORIGIN (mêmes SALT et PEPPER, formule isolée) ; même PASS, et la carte ORIGIN retrouve tous ses portefeuilles Ẑen.
+- **Le membre choisit la monnaie de son hébergement** (*Mes Ẑen › Régler mon hébergement*) : en Â, ou dans toute UPlanet
+  Ẑen inscrite dans le code (`HOSTING_FINGERPRINTS`).
+- **Partages du Capitaine** : sans l'UPlanet Â, seule l'« Inspection » (SSH, fermée par défaut, jamais ouverte à tout le
+  réseau) ; les autres services ne se partagent qu'avec Â.
+- **Un seul écran Caisse** pour toutes les UPlanet (`m-constellation.js`, `?plane=`), traduit en anglais et en espagnol.
+- **ORIGIN ne publie plus aucun secret** : son nom est public, un secret « chiffré » dans sa configuration y était lisible
+  par tous. Clés OVH, jeton de forge, OpenCollective, Mailjet restent dans l'état local de la station ; un secret encore
+  publié est rapatrié au démarrage puis retiré, et le journal demande de le révoquer. Le plugin `dnslink` (`ovh-me`) lit
+  la base de chaque plan et ces secrets locaux.
+- **Images de profil après une base reconstruite** (`replay --from`, restauration) : celles qui sont sur le disque sont de
+  nouveau servies en clair (`profile_image::reclaim`, à la fin de `replay --blobs` et au démarrage).
+- Retirés : les domaines, ports et certificats HTTPS par plan (`planes --front/--tls`, routes `planes/{domain,https,origin}`),
+  la pause d'ORIGIN et `m-uplanet`.
 - **Paquets Debian** : chaque release publie `astroportd_<version>_{amd64,arm64,armhf}.deb` (`packaging/build-deb.sh`), à installer par `sudo apt install ./astroportd_….deb`.
 - **macOS retiré de la CI et des releases** : les machines macOS de GitHub n'étaient presque jamais disponibles (tâches annulées). Une archive Mac se fabrique sur le Mac avec `./build-all.sh` (docs/MACOS.md).
 
