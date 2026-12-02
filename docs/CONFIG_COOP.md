@@ -61,7 +61,7 @@ Puis cliquez **Tester la connexion OVH** sous la section : l'essai est en lectur
 | `P2P_RELAYS` | Une adresse de station relais par ligne (8 au plus). |
 | `ORIGIN_RELAY` | Les relais Nostr où une station ẐEN ouverte (Village, Place publique) annonce aussi sa balise, pour apparaître sur la carte des UPlanet : un par ligne, 4 au plus. Chaque Capitaine peut y **ajouter le relai de sa station** à côté de celui de la coopérative. **Vide** : `wss://relay.qo-op.com`. `none` seul : ne rien annoncer hors de la constellation. |
 
-**Le plus simple** : sur la station dont le port est ouvert, *Réseau* (`#/mesh`) › *Ma station* › **Devenir station relais** construit l'adresse et l'ajoute à la liste. Le port proposé est le **vrai port d'écoute de l'UPlanet affichée** : 4101 par défaut, mais 4102, 4103… quand plusieurs UPlanet partagent la machine (`astroportd planes`). Si la box redirige un **autre port public** vers lui, corrigez le champ *port*.
+**Le plus simple** : sur la station dont le port est ouvert, *Réseau* (`#/mesh`) › *Ma station* › **Devenir station relais** construit l'adresse et l'ajoute à la liste. Le port proposé est le **vrai port d'écoute du nœud de la station** (4101 par défaut) : les UPlanet ajoutées (`astroportd planes`) passent par ce même nœud. Si la box redirige un **autre port public** vers lui, corrigez le champ *port*.
 
 **À la main**, l'adresse a la forme :
 

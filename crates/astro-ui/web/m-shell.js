@@ -64,12 +64,9 @@ export default function shell(K, me) {
     return h('form', { class: 'find', role: 'search', onsubmit: ev => { ev.preventDefault(); const v = q.value.trim(); if (!v) return; qs.set('q', v); location.hash = '#/find?' + qs; } },
       q, h('button', { 'aria-label': t('Chercher'), title: t('Chercher') }, '🔍'));
   };
-  // UPlanet de la station dont le Capitaine tient la barre (ORIGIN d'abord), demandées une fois. Derrière un domaine par plan
-  // (`--front`), `K.plane` dit lequel sert cette adresse.
+  // UPlanet de la station dont le Capitaine tient la barre (ORIGIN d'abord), demandées une fois.
   let planes = null;
   const held = () => (planes ??= K.api('/api/v1/station/planes').then(r => {
-    const host = location.hostname, first = host.split('.')[0];
-    if (r.front) K.plane = host.includes('.') && r.planes.some(p => p.name === first) ? first : (r.planes.find(p => p.origin) || r.planes[0]).name;
     const mine = (me.email || '').toLowerCase();
     return r.planes.filter(p => p.here || (p.served && (p.captain || '').toLowerCase() === mine)).sort((a, b) => b.here - a.here);
   }, () => []));

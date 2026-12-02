@@ -1447,7 +1447,7 @@ async fn an_origin_station_joins_a_zen_uplanet_with_a_sponsorship_token() {
     let mhome = m.dir.join("home");
     let (file, _) = astroportd::plane::load(&astroportd::plane::default_path(&mhome), &mhome).unwrap();
     let planes = astroportd::plane::plan(&file, &mhome).unwrap();
-    let offer = astroportd::sponsor::offer_for_plane(planes.iter().find(|p| p.name == "bons").unwrap(), Some("station.test"), "12D3KooWTest").unwrap();
+    let offer = astroportd::sponsor::offer_for_plane(planes.iter().find(|p| p.name == "bons").unwrap(), &astroportd::plane::origin_p2p(&planes), Some("station.test"), "12D3KooWTest").unwrap();
     let token = astroportd::sponsor::create(&m.db, &origin, &offer, 1).await.unwrap();
     let (s, v) = c.post("/api/v1/station/planes", &bob, json!({ "name": "bons", "swarm_key": token })).await;
     assert_eq!((s, v["from"].as_str()), (StatusCode::OK, Some("station.test")), "{v}");
@@ -1483,7 +1483,7 @@ async fn the_captain_sets_up_planes_from_the_web_and_nobody_else_can() {
     // Fonder une UPlanet : une clé neuve est rendue (à copier), le plan attend un redémarrage.
     let (s, v) = b.post("/api/v1/station/planes", &bob, json!({ "name": "zen1" })).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    assert!(v["created_key"].as_str().unwrap().contains("/key/swarm/psk/1.0.0/") && v["http"] == "127.0.0.1:8091");
+    assert!(v["created_key"].as_str().unwrap().contains("/key/swarm/psk/1.0.0/") && v.get("http").is_none() && v.get("p2p").is_none(), "une UPlanet Ẑen n'a ni port HTTP ni port libp2p : {v}");
     let (_, v) = b.get("/api/v1/station/planes", &bob).await;
     assert_eq!((v["configured"].as_bool(), v["planes"].as_array().unwrap().len(), v["restart_needed"].as_bool()), (Some(true), 2, Some(true)));
     // Démarrage automatique : sans unité, rien à signaler ; une unité qui lance encore `serve` alors que deux plans sont

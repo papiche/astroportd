@@ -1,7 +1,8 @@
 'use strict';
-// Mes UPlanet (Réseau › UPlanet) : ORIGIN range, Â facture, les autres sont des caisses. Une ligne par UPlanet : ce qu'elle fait, ses
-// comptes, ce qu'il reste à faire (chaque point avec son geste), l'écran où la gérer. Puis rejoindre (le geste courant, avec la
-// candidature), fonder (rare, replié) ; les adresses publiques et certificats, utiles aux seules stations d'accueil, sont repliés.
+// Mes UPlanet (Réseau › UPlanet) : ORIGIN tient les fichiers, le réseau et l'interface ; chaque UPlanet ajoutée n'apporte qu'une
+// monnaie, ses comptes et un salon (Â ouvre en plus le partage de services entre stations). Une ligne par UPlanet : ce qu'elle
+// fait, ses comptes, ce qu'il reste à faire (chaque point avec son geste), l'écran où la gérer. Puis rejoindre (le geste courant,
+// avec la candidature), fonder (rare, replié). Aucun port, aucun domaine propre : tout passe par ORIGIN.
 // Rien n'est jamais supprimé : retirer une UPlanet ne touche ni à sa base, ni à ses comptes, ni à sa clé.
 export default async function planes(root, K) {
   const { h, t } = K;
@@ -30,17 +31,6 @@ export default async function planes(root, K) {
     ? h('p', {}, K.sure(t('Redémarrer la station'), async () => {
       try { await K.api('/api/v1/station/restart', { method: 'POST' }); K.toast(t('Redémarrage demandé : la page se rechargera au retour de la station.'), 1); back(); } catch (e) { K.toast(e.message); }
     }, t('La station sera indisponible quelques secondes.'))) : null;
-  // ORIGIN en pause (une station passée en Â seul avant que les rôles soient séparés) : la seule porte de sortie gardée.
-  // ORIGIN range les fichiers et Â facture : les deux vont ensemble, la bascule ne se propose plus.
-  const paused = r => !r.origin_paused ? null : h('div', { class: 'card degraded' }, h('h3', {}, t('ORIGIN en pause')),
-    h('p', {}, t('Cette station ne sert plus ORIGIN : les fichiers, les amis et les partages des membres ne sont plus accessibles. Ses données sont gardées.')),
-    h('p', {}, K.sure(t('Remettre ORIGIN'), async () => {
-      try { await K.api('/api/v1/station/planes/origin', { method: 'POST', body: { action: 'restore' } }); K.toast(t('ORIGIN reviendra au prochain démarrage'), 1); draw(); } catch (e) { K.toast(e.message); }
-    }, t('ORIGIN sera de nouveau servi au prochain démarrage.'))));
-  // Après un réglage pris au redémarrage (domaine, HTTPS) : le bouton, ou la commande hors systemd.
-  const applied = (x, msg) => result.replaceChildren(h('p', { class: 'ok', role: 'status' }, msg), x.restart
-    ? h('p', {}, K.sure(t('Redémarrer la station'), async () => { try { await K.api('/api/v1/station/restart', { method: 'POST' }); K.toast(t('Redémarrage demandé : la page se rechargera au retour de la station.'), 1); back(); } catch (e) { K.toast(e.message); } }, t('La station sera indisponible quelques secondes.')))
-    : h('p', {}, t('Puis redémarrez la station sur la machine :'), ' ', h('code', {}, x.restart_command)));
   // Parrainer une station dans une UPlanet ẐEN de celle-ci : un jeton à usage unique, où la swarm.key voyage chiffrée.
   const sponsor = p => h('button', { type: 'button', class: 'ghost', onclick: async ev => {
     ev.target.disabled = true;
@@ -66,25 +56,6 @@ export default async function planes(root, K) {
       h('p', {}, h('label', { for: 'pl-cand' }, on, ' ', t('Ma station est candidate pour rejoindre une UPlanet ẐEN'))),
       h('p', {}, h('label', { for: 'pl-cand-note' }, t('Un mot pour les Capitaines (facultatif)'), ' ', note), ' ', h('button', { type: 'button', class: 'ghost', onclick: save }, t('Enregistrer'))));
   };
-  // Domaine public d'une constellation (`--public-domain`) : vérifié par le DNS, écrit dans son station.conf.
-  const domain = p => {
-    const cell = h('span', {}), inp = h('input', { value: p.domain || '', placeholder: p.origin ? 'station.mondomaine.org' : `${p.name}.mondomaine.org`, inputMode: 'url', spellcheck: false, maxlength: 253, 'aria-label': t('Domaine public de « {0} »', p.name) });
-    const save = async v => {
-      try { const x = await K.api('/api/v1/station/planes/domain', { method: 'POST', body: { name: p.name, domain: v } }); applied(x, x.domain ? t('« {0} » : {1} pointe vers {2}.', p.name, x.domain, x.ips.join(', ')) : t('« {0} » n\'a plus de domaine propre.', p.name)); draw(); } catch (e) { K.toast(e.message); }
-    };
-    const edit = () => cell.replaceChildren(inp, ' ', h('button', { type: 'button', onclick: () => save(inp.value) }, t('Vérifier et enregistrer')), ...(p.domain ? [' ', h('button', { type: 'button', class: 'ghost', onclick: () => save(null) }, t('Retirer'))] : []));
-    cell.append(p.domain ? h('a', { href: `https://${p.domain}/`, target: '_blank', rel: 'noopener' }, p.domain) : h('span', { class: 'muted' }, '—'), ' ', h('button', { type: 'button', class: 'ghost', onclick: edit, 'aria-label': t('Régler le domaine de « {0} »', p.name) }, '✎'));
-    return cell;
-  };
-  // Certificats : la station les obtient elle-même (Let's Encrypt, ports 80/443, tous les domaines ci-dessus), ou un reverse proxy les tient.
-  const https = r => {
-    const on = !!r.https, mail = h('input', { type: 'email', value: r.https?.email || '', placeholder: t('capitaine@exemple.org (facultatif)'), maxlength: 254, 'aria-label': t('Contact Let\'s Encrypt') });
-    const set = async v => { try { const x = await K.api('/api/v1/station/planes/https', { method: 'POST', body: { on: v, email: mail.value } }); applied(x, v ? t('HTTPS par la station : certificats demandés au redémarrage.') : t('HTTPS confié à votre reverse proxy.')); x.warnings.forEach(w => result.append(h('p', { class: 'degraded' }, w))); draw(); } catch (e) { K.toast(e.message); } };
-    return h('div', { class: 'card' }, h('h3', {}, t('Certificats HTTPS')),
-      h('p', { class: on ? 'ok' : 'muted' }, on ? t('La station obtient et renouvelle seule les certificats de tous les domaines ci-dessus (ports 80 et 443 de la box vers cette machine).') + (r.front_tls ? '' : ' ' + t('Pris en compte au prochain démarrage.')) : t('Chaque constellation écoute en clair sur son port : votre reverse proxy (Nginx Proxy Manager…) tient les certificats.')),
-      h('p', {}, h('label', {}, t('Contact Let\'s Encrypt'), ' ', mail)),
-      h('p', {}, on ? h('button', { type: 'button', class: 'ghost', onclick: () => set(false) }, t('Confier à mon reverse proxy')) : h('button', { type: 'button', onclick: () => set(true) }, t('La station gère les certificats')), on ? h('button', { type: 'button', class: 'ghost', onclick: () => set(true) }, t('Enregistrer le contact')) : null));
-  };
   // Capitaine d'une constellation ajoutée : celui d'ici en prend aussi la barre (même adresse), sans code d'installation.
   const helm = async (ev, p) => {
     ev.target.disabled = true;
@@ -95,7 +66,7 @@ export default async function planes(root, K) {
         h('p', { class: 'degraded', role: 'status' }, t('Ces codes ouvrent votre compte dans cette constellation. Notez-les : ils ne seront plus affichés.')),
         h('dl', {}, row(t('Identifiant'), c.email), row(t('Code PASS'), c.pass), row(t('Jeton de connexion'), c.token), row(t('Clé de secours'), c.card)),
         h('p', { class: 'muted' }, t('Depuis ici, vous émettez ses Ğ1Billets (Mes Ğ1Billets) et offrez ses portefeuilles (Membres).')),
-        h('p', {}, h('a', { href: p.domain ? `https://${p.domain}/` : `http://${p.http}/`, target: '_blank', rel: 'noopener' }, t('Ouvrir « {0} »', p.name))));
+        h('p', {}, h('a', { href: eco(p, '/constellation') }, t('Ouvrir la caisse'))));
       draw(); result.scrollIntoView?.({ behavior: 'smooth' });
     } catch (e) { K.toast(e.message); ev.target.disabled = false; }
   };
@@ -108,7 +79,7 @@ export default async function planes(root, K) {
         l.site ? [' · ', h('a', { href: l.site, target: '_blank', rel: 'noopener' }, t('site') + ' ↗')] : null));
   };
   // Ce qu'elle fait, dans le partage des rôles : ORIGIN range, Â facture, les autres tiennent une caisse.
-  const ROLE = { origin: 'Range les fichiers, les amis et les partages', astro: 'Facture l’hébergement', till: 'Caisse' };
+  const ROLE = { origin: 'Fichiers, réseau et interface', astro: 'Monnaie de l’infrastructure : partages entre stations, hébergement', till: 'Caisse' };
   // Sous le rôle, qui tient la barre : la confirmation attendue après l'attribution automatique.
   const role = p => h('span', {}, p.role ? t(ROLE[p.role]) : h('span', { class: 'muted' }, t('Pas encore servie')), h('br'),
     p.mine ? h('small', { class: 'ok' }, '⚓ ' + t('vous en êtes Capitaine')) : p.captain ? h('small', { class: 'muted' }, t('tenue par {0}', p.captain)) : null);
@@ -131,15 +102,6 @@ export default async function planes(root, K) {
       K.sure(t('Retirer'), async () => {
         try { await K.api('/api/v1/station/planes/remove', { method: 'POST', body: { name: p.name } }); K.toast(t('UPlanet retirée'), 1); draw(); } catch (e) { K.toast(e.message); }
       }, t('Retirer « {0} » de cette station ? Sa base, ses comptes et sa clé restent sur le disque.', p.name)))]);
-  // Station d'accueil (marraine, gîte, hôtel) : chaque UPlanet a alors sa propre adresse publique et ses certificats.
-  const hosting = r => {
-    const open = !!r.https || r.planes.some(p => !p.origin && p.domain);
-    return h('details', { class: 'pl-host', open }, h('summary', {}, h('strong', {}, t('Station d’accueil (gîte, hôtel)')), ' · ', h('small', { class: 'muted' }, t('domaines, ports, certificats'))),
-      h('p', { class: 'muted' }, t('Seule une station qui accueille une constellation (marraine, gîte, hôtel) donne une adresse publique à chaque UPlanet. Sinon, rien à régler ici : tout passe par ORIGIN.')),
-      K.table(t('Adresses des UPlanet'), [t('UPlanet'), t('Domaine public'), t('Adresse'), t('Base')],
-        r.planes.map(p => [h('strong', {}, p.origin ? 'ORIGIN' : p.name), domain(p), `http://${p.http}`, p.db_exists ? t('créée') : t('pas encore créée')])),
-      https(r));
-  };
   const draw = async () => {
     const r = await K.api('/api/v1/station/planes');
     const several = r.planes.length > 1;
@@ -148,10 +110,9 @@ export default async function planes(root, K) {
       ...[service(r.service)].filter(Boolean),
       ...(several && !r.multi_process ? [h('p', { class: 'degraded', role: 'status' }, t('Cette station ne sert pour l\'instant que ORIGIN (astroportd serve). Pour servir aussi les UPlanet ajoutées, lancez « astroportd planes » à la place.'))] : []),
       ...(r.pending.length ? [h('p', { class: 'degraded', role: 'status' }, t('Redémarrez « astroportd planes » pour servir : {0}.', r.pending.join(', ')))] : []),
-      ...(r.stopping?.length ? [h('p', { class: 'degraded', role: 'status' }, t('Redémarrez la station pour arrêter : {0}.', r.stopping.join(', ')))] : []), ...[restart(r), paused(r)].filter(Boolean),
+      ...(r.stopping?.length ? [h('p', { class: 'degraded', role: 'status' }, t('Redémarrez la station pour arrêter : {0}.', r.stopping.join(', ')))] : []), ...[restart(r)].filter(Boolean),
       K.table(t('UPlanet de cette station'), [t('UPlanet'), t('Rôle'), t('Comptes'), t('À faire'), ''],
-        r.planes.map(p => [ident(p), role(p), p.accounts ?? '—', todo(p), actions(p)])),
-      hosting(r));
+        r.planes.map(p => [ident(p), role(p), p.accounts ?? '—', todo(p), actions(p)])));
   };
 
   // ── Rejoindre (le geste courant), puis fonder (rare, replié) ──
@@ -165,7 +126,7 @@ export default async function planes(root, K) {
       const sv = r.service?.state, note = sv === 'switched' ? [h('p', { class: 'ok' }, t('Le démarrage automatique lance maintenant toutes les constellations : redémarrez la station pour servir la nouvelle.'))]
         : sv === 'error' ? [h('p', { class: 'err', role: 'alert' }, t('Démarrage automatique non mis à jour : {0}', r.service.error))] : [];
       out.replaceChildren(h('p', { class: 'ok', role: 'status' }, r.created_key ? t('UPlanet fondée. Redémarrez la station pour la servir.') : t('Ajoutée. Au redémarrage, vous en devenez Capitaine, avec le même PASS.')),
-        ...note, ...(created ? [created] : []), h('p', { class: 'muted' }, t('Écoute HTTP {0} · libp2p {1} · clé enregistrée dans {2}', r.http, r.p2p, r.swarm_key_path)));
+        ...note, ...(created ? [created] : []), h('p', { class: 'muted' }, t('Clé enregistrée dans {0}', r.swarm_key_path)));
       reset(); draw();
     } catch (e) { K.toast(e.message); } finally { btn.disabled = false; }
   };
@@ -185,7 +146,7 @@ export default async function planes(root, K) {
       h('p', {}, h('label', {}, t('Nom'), ' ', fName), ' ', fBtn), fOut));
 
   root.replaceChildren(h('h2', {}, t('Mes UPlanet')),
-    h('p', { class: 'muted' }, t('ORIGIN range les fichiers, les amis et les partages de tous. Chaque UPlanet ajoutée tient ses comptes à côté : Â facture l’hébergement, les autres sont des caisses.')),
+    h('p', { class: 'muted' }, t('ORIGIN tient les fichiers, le réseau et l’interface de tous. Chaque UPlanet ajoutée n’apporte qu’une monnaie, ses comptes et un salon : Â ouvre en plus le partage de services entre stations et peut encaisser l’hébergement.')),
     h('div', { class: 'grid' }, h('section', { class: 'card wide' }, state, result)),
     h('div', { class: 'grid pl-two' }, joinForm, await candidacy().catch(() => null)), foundForm);
   try { await draw(); } catch (e) { state.replaceChildren(h('p', { class: 'err', role: 'alert' }, e.message)); }

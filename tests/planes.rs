@@ -1,5 +1,5 @@
-//! Plusieurs plans, un seul processus : deux UPlanet (ORIGIN et ZEN1) servies par `astroportd planes`, même NODE, bases séparées, routage par
-//! nom d'hôte, arrêt propre ; et `--plane` qui remplit les chemins d'une commande.
+//! Plusieurs plans, un seul processus : deux UPlanet (ORIGIN et ZEN1) servies par `astroportd planes`, même NODE, bases séparées, un
+//! seul port HTTP et un seul nœud (ceux d'ORIGIN), arrêt propre ; et `--plane` qui remplit les chemins d'une commande.
 
 #![allow(clippy::unwrap_used)]
 
@@ -60,36 +60,31 @@ fn rig(tag: &str) -> Rig {
 }
 
 #[test]
-fn two_planes_run_in_one_process_with_one_node_separate_databases_and_host_routing() {
+fn two_planes_run_in_one_process_with_one_port_one_node_and_separate_databases() {
     let r = rig("run");
-    let (o_port, z_port, front_port, p2p) = (free_port(), free_port(), free_port(), free_port());
-    // L'assistant fonde ZEN1 (clé neuve) ; ORIGIN garde ses ports d'essai.
-    let (ok, out) = astro(&r.home, &["plane-setup", "add", "--name", "zen1", "--found", "--http-listen", &format!("127.0.0.1:{z_port}"), "--p2p-port", &p2p.to_string()]);
-    assert!(ok && out.contains("plan « zen1 » ajouté"), "{out}");
+    let o_port = free_port();
+    // L'assistant fonde ZEN1 (clé neuve) : aucun port à choisir, elle passera par ceux d'ORIGIN.
+    let (ok, out) = astro(&r.home, &["plane-setup", "add", "--name", "zen1", "--found"]);
+    assert!(ok && out.contains("plan « zen1 » ajouté") && out.contains("couche économique"), "{out}");
     let cfg = r.home.join(".zen/astroportd/planes.json");
     let mut file: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+    assert!(file["planes"][1].get("http_listen").is_none() && file["planes"][1].get("p2p_listen").is_none(), "{file}");
     file["planes"][0]["http_listen"] = format!("127.0.0.1:{o_port}").into();
     file["planes"][0].as_object_mut().unwrap().remove("kubo"); // pas de Kubo dans l'essai
     std::fs::write(&cfg, file.to_string()).unwrap();
     let (ok, out) = astro(&r.home, &["planes", "--check"]);
-    assert!(ok && out.contains("configuration valide : 2 plan(s)"), "{out}");
+    assert!(ok && out.contains("configuration valide : 2 plan(s)") && out.contains("plan zen1 (UPlanet Ẑen, couche économique sans port)"), "{out}");
 
-    let mut proc = Proc(Command::new(BIN).args(["planes", "--front", &format!("127.0.0.1:{front_port}")]).env("HOME", &r.home).env_remove("ASTRO_GAME_DIR").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap());
-    let (o, z, f): (SocketAddr, SocketAddr, SocketAddr) = (format!("127.0.0.1:{o_port}").parse().unwrap(), format!("127.0.0.1:{z_port}").parse().unwrap(), format!("127.0.0.1:{front_port}").parse().unwrap());
-    wait_for("les deux plans répondent", || get(o, "x", "/api/v1/register").is_some_and(|r| r.0 == 200) && get(z, "x", "/api/v1/register").is_some_and(|r| r.0 == 200));
-
-    // Chaque plan a sa constellation : ORIGIN ouverte, ZEN1 privée ; le nom d'hôte choisit le plan sur le port commun.
-    let reg = |addr, host: &str| serde_json::from_str::<serde_json::Value>(&get(addr, host, "/api/v1/register").unwrap().1).unwrap()["constellation"].as_str().unwrap().to_owned();
-    let (origin, zen) = (reg(o, "x"), reg(z, "x"));
-    assert_ne!(origin, zen, "deux plans, deux constellations : {origin} / {zen}");
-    wait_for("le routage par hôte répond", || get(f, "station.localhost", "/api/v1/register").is_some_and(|r| r.0 == 200));
-    assert_eq!(reg(f, "station.localhost"), origin, "le nom nu va à ORIGIN");
-    assert_eq!(reg(f, &format!("zen1.localhost:{front_port}")), zen, "zen1.<domaine> va au plan zen1");
-    assert_eq!(reg(f, "inconnu.localhost"), origin, "un nom inconnu va à ORIGIN, jamais à un plan au hasard");
+    let mut proc = Proc(Command::new(BIN).arg("planes").env("HOME", &r.home).env_remove("ASTRO_GAME_DIR").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap());
+    let o: SocketAddr = format!("127.0.0.1:{o_port}").parse().unwrap();
+    wait_for("ORIGIN répond", || get(o, "x", "/api/v1/register").is_some_and(|r| r.0 == 200));
+    let reg = serde_json::from_str::<serde_json::Value>(&get(o, "x", "/api/v1/register").unwrap().1).unwrap();
+    assert_eq!(reg["constellation"], "ORIGIN", "une seule interface, celle d'ORIGIN : {reg}");
 
     // Deux bases, un seul bassin de blobs, un seul NODE (liens vers les fichiers d'ORIGIN).
     let root = r.home.join(".zen/astroportd");
-    assert!(root.join("uplanet.db").is_file() && root.join("zen1/uplanet.db").is_file(), "une base par plan ; ORIGIN garde sa base et son dossier actuels");
+    wait_for("la base de zen1 est créée", || root.join("zen1/uplanet.db").is_file());
+    assert!(root.join("uplanet.db").is_file(), "ORIGIN garde sa base et son dossier actuels");
     assert!(root.join("pool").is_dir());
     let link = std::fs::read_link(r.home.join(".zen/game/zen1/secret.nostr")).unwrap();
     assert_eq!(link, r.home.join(".zen/game/secret.nostr"), "même clé de NODE donc même IPFSNODEID");
@@ -99,6 +94,11 @@ fn two_planes_run_in_one_process_with_one_node_separate_databases_and_host_routi
     assert!(Command::new("kill").args(["-INT", &pid]).status().unwrap().success());
     wait_for("arrêt du processus", || proc.0.try_wait().unwrap().is_some());
     assert!(proc.0.wait().unwrap().success(), "arrêt propre");
+    let mut said = String::new();
+    proc.0.stdout.take().unwrap().read_to_string(&mut said).unwrap();
+    assert!(said.contains("pas d'écoute HTTP propre"), "zen1 n'ouvre aucun port HTTP : {said}");
+    assert!(!said.contains("visio : STUN") || said.matches("visio : STUN").count() == 1, "un seul STUN/TURN, celui d'ORIGIN : {said}");
+    assert!(said.contains("couche économique sur le maillage d'ORIGIN") || said.contains("couche économique sans maillage"), "{said}");
 }
 
 /// Possède le processus d'essai : il est tué si le test échoue avant l'arrêt propre.

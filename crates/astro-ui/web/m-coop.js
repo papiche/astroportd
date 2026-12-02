@@ -155,7 +155,7 @@ export default async function coop(box, K, q) {
       return lv === 'essential' ? h('section', {}, h('h3', {}, t(title), count), ...body) : h('details', { class: 'coop-' + lv, open: !!open }, h('summary', {}, h('strong', {}, t(title)), count), ...body);
     });
     form.append(...groups.filter(Boolean), warn, summary, h('p', {}, go));
-    const which = plane ? (v.look?.name || plane) : K.plane;
+    const which = plane ? (v.look?.name || plane) : (K.look()?.origin === false ? K.look().name : 'ORIGIN');
     box.replaceChildren(
       h('h2', {}, t('Configuration coopérative'), ' ', which ? h('span', { class: 'pill ok', title: t('Constellation modifiée par cet écran') }, which) : null, ' ', h('small', {}, v.exists ? t('modifiée le {0}', K.when(v.updated_at)) : t('pas encore publiée'))),
       h('p', { class: 'muted' }, t('Un réglage pour toute la constellation. « ? » : où trouver les valeurs.'), ' ', h('small', {}, t('Identité : {0}… · kind 30800.', v.did.slice(0, 22)))), form,

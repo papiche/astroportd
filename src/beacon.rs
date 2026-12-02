@@ -417,6 +417,14 @@ impl<P: Publisher> Beacon<P> {
         if !currencies.is_empty() {
             add(CURRENCIES_TAG, currencies.join("|"));
         }
+        // Les UPlanet Ẑen que cette station sert, par leur empreinte courte : leurs stations sœurs y trouvent le relai de chacune
+        // sur le nœud d'ORIGIN ([`crate::uplanet_mesh`]). Seule ORIGIN l'annonce : c'est sa balise que tout le maillage lit.
+        if crate::init::is_origin(&self.stations.uplanet_name) {
+            let served: Vec<String> = crate::hosting_payer::others(&self.db).into_iter().map(|(_, g)| g.registrar().uplanet_name().to_owned()).collect();
+            if let Some(v) = crate::uplanet_mesh::serves_value(served.iter().map(String::as_str)) {
+                add(crate::uplanet_mesh::SERVES_TAG, v);
+            }
+        }
         if let Some(u) = self.public_url.as_ref().filter(|u| u.starts_with("https://") || u.starts_with("http://")) {
             let u = u.trim_end_matches('/').to_owned();
             add("url", u.clone());

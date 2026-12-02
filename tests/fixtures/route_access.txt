@@ -262,9 +262,6 @@ POST /api/v1/station/oc/sync anon=401 member=403
 POST /api/v1/station/paf anon=401 member=403
 POST /api/v1/station/planes anon=401 member=403
 POST /api/v1/station/planes/captain anon=401 member=403
-POST /api/v1/station/planes/domain anon=401 member=403
-POST /api/v1/station/planes/https anon=401 member=403
-POST /api/v1/station/planes/origin anon=401 member=403
 POST /api/v1/station/planes/remove anon=401 member=403
 POST /api/v1/station/planes/service anon=401 member=403
 POST /api/v1/station/planes/sponsor anon=401 member=403

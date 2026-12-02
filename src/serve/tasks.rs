@@ -27,6 +27,9 @@ pub(super) struct Parts<'a> {
     pub beacon_nudge: Arc<tokio::sync::Notify>,
     /// Membres dont le site public demande les événements (blog lu ici, hébergé ailleurs) : consommé par le crawl.
     pub site_wants: std::sync::Mutex<Option<SiteWants>>,
+    /// Couche économique d'une UPlanet Ẑen : ses stations sœurs (`p2p://<PeerID>`), trouvées par les balises d'ORIGIN
+    /// ([`astroportd::uplanet_mesh`]) ; `None` : les cartes du dossier swarm.
+    pub sisters: Option<Arc<std::sync::Mutex<Vec<String>>>>,
 }
 
 type Background = Vec<tokio::task::JoinHandle<()>>;
@@ -149,10 +152,13 @@ pub(super) fn crawl(p: &Parts<'_>, relay_client: &Arc<astroportd::p2p_relay::P2p
         let client = astroportd::p2p_relay::SharedRelayClient(relay_client.clone());
         let swarm = a.swarm_dir.clone().or_else(default_swarm_dir);
         let own = services_peer.clone();
-        let source: astro_sync::RelaySource = Arc::new(move || {
-            let peers = swarm.as_deref().map(astro_sync::read_peers).unwrap_or_default();
-            peers.iter().filter(|p| Some(&p.node_id) != own.as_ref()).map(astro_sync::Peer::target).collect()
-        });
+        let source: astro_sync::RelaySource = match p.sisters.clone() {
+            Some(sisters) => Arc::new(move || sisters.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()),
+            None => Arc::new(move || {
+                let peers = swarm.as_deref().map(astro_sync::read_peers).unwrap_or_default();
+                peers.iter().filter(|p| Some(&p.node_id) != own.as_ref()).map(astro_sync::Peer::target).collect()
+            }),
+        };
         // Pont maillage → Nostr : le Capitaine annoncé par la carte d'une station du maillage est synchronisé (profil, contacts,
         // DID) depuis cette station. Il n'est suivi par personne : seul le Capitaine humain décide de le suivre.
         let captains_on_mesh = astroportd::swarm_cards::captain_keys(a.swarm_dir.clone().or_else(default_swarm_dir), services_peer.clone());

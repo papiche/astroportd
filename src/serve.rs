@@ -149,6 +149,10 @@ pub struct ServeArgs {
     /// Couper le maillage P2P (ni tunnels, ni partage entre stations, ni services des Capitaines amis).
     #[arg(long)]
     no_p2p: bool,
+    /// Couche économique d'une UPlanet Ẑen servie par `astroportd planes` : ni port HTTP, ni STUN/TURN ; avec `--no-p2p`, son
+    /// relai passe par le nœud d'ORIGIN du même processus ([`astroportd::uplanet_mesh`]).
+    #[arg(long, hide = true)]
+    no_http: bool,
     /// Pairs à joindre au démarrage (`…/p2p/<PeerID>`).
     #[arg(long = "p2p-bootstrap")]
     p2p_bootstrap: Vec<Multiaddr>,
@@ -568,6 +572,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     // une station ORIGIN d'Astroport.ONE peut être lancée avec la swarm.key à zéros de son kubo.
     let uplanet_name = astroportd::init::uplanet_name_of(a.swarm_key.as_deref())?;
     let origin = astroportd::init::is_origin(&uplanet_name);
+    // Une UPlanet Ẑen lancée par `planes` : une couche économique, sans port ni nœud à elle, sur le maillage d'ORIGIN.
+    let economy = !origin && a.no_http;
     // Étanchéité des constellations : les CID d'une UPlanet privée ne sortent jamais de son essaim (même règle que `planes`).
     if !origin && a.kubo.is_some() {
         return Err("--kubo n'appartient qu'à ORIGIN : une UPlanet privée (--swarm-key) n'a jamais de Kubo (ses CID ne doivent pas sortir de son essaim)".into());
@@ -586,7 +592,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     let activity = ActivityBus::new();
     activity.publish("system", "astroportd", format!("station démarrée (v{})", env!("CARGO_PKG_VERSION")), None);
     // Politique des tunnels : qui ouvre quel service (SSH fermé par défaut, sauf en ORIGIN), réglée par le Capitaine.
-    let ssh_managed = a.p2p_ssh != "none";
+    // Seul ORIGIN tient `authorized_keys` : une couche économique n'ouvre aucun tunnel.
+    let ssh_managed = a.p2p_ssh != "none" && !economy;
     let ssh_dir = ssh_managed.then(|| a.ssh_dir.clone().or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".ssh")))).flatten();
     let tunnel_policy = TunnelPolicy::load(db.clone(), origin, ssh_dir, activity.clone()).await;
     tunnel_policy.set_ai_index_default(a.ai_index == "friends");
@@ -627,6 +634,17 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     let local_binds = Arc::new(astroportd::forwards::LocalBinds::default());
     tunnel_policy.watch_binds(local_binds.clone());
     let (mut p2p_guards, p2p_handle, p2p_role) = p2p::start(&a, station.p2p_seed, &coop_relays, &local, &tunnel_policy, &mut exposed_names, &ai_book).await?;
+    // Le nœud unique de la station : celui d'ORIGIN, que les couches économiques des UPlanet Ẑen empruntent.
+    if origin {
+        astroportd::uplanet_mesh::set_origin_mesh(p2p_handle.clone());
+    }
+    let mesh = if economy { astroportd::uplanet_mesh::origin_mesh(Duration::from_secs(90)).await } else { p2p_handle.clone() };
+    if economy {
+        match &mesh {
+            Some(h) => println!("UPlanet Ẑen : couche économique sur le maillage d'ORIGIN ({}), relai offert sous « {} »", h.peer_id(), astroportd::uplanet_mesh::relay_service(&uplanet_name)),
+            None => println!("UPlanet Ẑen : couche économique sans maillage (ORIGIN n'a pas de nœud P2P) : ses stations sœurs ne seront pas jointes"),
+        }
+    }
     let blobs = Arc::new(match &p2p_handle {
         Some(h) => P2pBlobStore::new(local.clone(), h.clone(), vec![]),
         None => P2pBlobStore::local_only(local.clone()),
@@ -660,16 +678,22 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     let _refresher = circle.spawn_refresher(db.clone(), Duration::from_secs(15));
     let conf_path = a.db.parent().map_or_else(|| PathBuf::from("station.conf"), |d| d.join("station.conf"));
     let policy = astroportd::station_admin::initial_policy(&conf_path);
-    let relay = Relay::new(db.clone(), circle.clone(), RelayConfig { projection: Some(Arc::new(Projector::plan_lossy)), policy, ..RelayConfig::default() });
+    // Le relai d'une couche économique n'est joint que par le maillage : le défi NIP-42 doit nommer `p2p://<PeerID>` de CETTE
+    // station, sans quoi une signature obtenue ailleurs se rejouerait ici.
+    let relay_url = if economy { mesh.as_ref().map(|h| format!("{}{}", astro_sync::peers::P2P_SCHEME, h.peer_id())) } else { None };
+    let relay = Relay::new(db.clone(), circle.clone(), RelayConfig { projection: Some(Arc::new(Projector::plan_lossy)), policy, relay_url, ..RelayConfig::default() });
     if let Some(handle) = &p2p_handle {
         p2p::offer_relay(&a, handle, &relay, &mut p2p_guards).await?;
     }
+    if let (true, Some(handle)) = (economy, &mesh) {
+        p2p::offer_uplanet_relay(handle, &relay, &uplanet_name, &mut p2p_guards).await?;
+    }
     let mut dav_config = DavConfig::new(station_secret);
-    // Seules ORIGIN et Â hébergent des fichiers : une autre UPlanet Ẑen est une caisse (collectif, commerçant). Elle peut avoir son domaine d'accès.
+    // Seule ORIGIN héberge des fichiers : une UPlanet Ẑen (Â comprise) est une couche économique.
     if !astroportd::coop_config::hosts_files(&uplanet_name) {
         use astroportd::coop_config::{CASHBOX_MAX_FILE, CASHBOX_QUOTA};
         (dav_config.max_file_multipass, dav_config.max_file_zencard, dav_config.quota_multipass, dav_config.quota_zencard) = (CASHBOX_MAX_FILE, CASHBOX_MAX_FILE, CASHBOX_QUOTA, CASHBOX_QUOTA);
-        println!("uCloud : UPlanet « caisse » (ni ORIGIN ni Â) : pas d'hébergement de fichiers ({} Mio par fichier, {} Mio par compte) ; les fichiers des membres vivent sur ORIGIN", CASHBOX_MAX_FILE >> 20, CASHBOX_QUOTA >> 20);
+        println!("uCloud : UPlanet Ẑen : pas d'hébergement de fichiers ({} Mio par fichier, {} Mio par compte) ; les fichiers des membres vivent sur ORIGIN", CASHBOX_MAX_FILE >> 20, CASHBOX_QUOTA >> 20);
     }
     // Un fichier qui ne se déchiffre plus pendant son envoi (blob altéré ou illisible) est dit au Capitaine, jamais tu.
     let read_bus = activity.clone();
@@ -710,7 +734,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         if let Some(s) = signer.clone() {
             ws = ws.with_signer(s);
         }
-        Arc::new(astroportd::p2p_relay::P2pRelayClient::new(ws, p2p_handle.clone()))
+        let client = astroportd::p2p_relay::P2pRelayClient::new(ws, mesh.clone());
+        Arc::new(if economy { client.with_service(astroportd::uplanet_mesh::relay_service(&uplanet_name)) } else { client })
     };
     let mesh_outbox = Arc::new(astroportd::mesh_outbox::MeshOutbox::new(db.clone(), relay_client.clone(), a.relays.clone(), a.swarm_dir.clone().or_else(default_swarm_dir)));
     let sharing_keys = keys.clone();
@@ -968,6 +993,11 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         crawl_nudge: crawl_nudge.clone(),
         beacon_nudge: beacon_nudge.clone(),
         site_wants: std::sync::Mutex::new(Some(site_want_rx)),
+        sisters: economy.then(|| {
+            let (list, task) = astroportd::uplanet_mesh::spawn_sisters(db.clone(), uplanet_name.clone(), mesh.as_ref().map(|h| h.peer_id().to_string()), stop_watch.clone());
+            background.push(task);
+            list
+        }),
     };
     tasks::ssh_sync(&parts, &tunnel_policy, &mut background);
     // Adresses de la coopérative : la station et chaque MULTIPASS hébergé pointent vers leur espace IPNS (DNSLink OVH).
@@ -1256,7 +1286,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         // Derrière un proxy, la visio doit rester joignable de dehors (même port, en UDP), même si l'interface écoute en local.
         if a.public_domain.is_some() && local.ip().is_loopback() { SocketAddr::new(std::net::Ipv4Addr::UNSPECIFIED.into(), local.port()) } else { local }
     };
-    let stun_port = match (!a.no_stun).then(|| a.stun_listen.unwrap_or_else(stun_default)) {
+    let stun_port = match (!a.no_stun && !a.no_http).then(|| a.stun_listen.unwrap_or_else(stun_default)) {
         Some(addr) => match astroportd::turn::bind(addr).await {
             Ok(socks) => {
                 let bound: Vec<String> = socks.iter().filter_map(|s| s.local_addr().ok()).map(|a| a.to_string()).collect();
@@ -1517,8 +1547,12 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     // a vue, pas la sienne.
     let app = if a.domains.is_empty() && a.public_domain.is_some() { app.layer(axum::middleware::from_fn(astroportd::station_domain::client_ip_from_proxy)) } else { app };
 
-    // Écoute : HTTPS automatique avec un domaine, sinon HTTP en clair.
-    let frontend = if a.domains.is_empty() {
+    // Écoute : HTTPS automatique avec un domaine, sinon HTTP en clair ; aucune pour une couche économique (ORIGIN sert).
+    let frontend = if a.no_http {
+        drop(app);
+        println!("UPlanet Ẑen : pas d'écoute HTTP propre, tout passe par l'interface d'ORIGIN");
+        None
+    } else if a.domains.is_empty() {
         let addr = a.http_listen.unwrap_or_else(astroportd::station_domain::local_listen);
         let listener = tokio::net::TcpListener::bind(addr).await?;
         match &a.public_domain {

@@ -121,30 +121,28 @@ pub fn open(token: &Token, sealed: &str) -> Result<Payload, String> {
 }
 
 /// Offre de parrainage pour le plan Ẑen `plane` de cette station (`parrainer --plane`, bouton « Parrainer une station » de
-/// l'écran Constellations) : sa `swarm.key`, ses adresses P2P (le domaine du plan, sinon celui de la station, et les ports
-/// libp2p du plan) et, si le plan a son propre domaine, son relai. `peer` : PeerID du NODE (le même pour tous les plans).
+/// Mes UPlanet) : sa `swarm.key` et l'adresse du **nœud d'ORIGIN** de la station (son domaine, ses ports libp2p, 4101 par
+/// défaut), par lequel passe le relai de chaque UPlanet ([`crate::uplanet_mesh`]). `origin_p2p` : les écoutes libp2p d'ORIGIN ;
+/// `peer` : PeerID du NODE (le même pour tous les plans).
 ///
 /// # Errors
-/// ORIGIN, clé illisible, ni domaine ni port P2P (la filleule ne saurait pas joindre le plan).
-pub fn offer_for_plane(plane: &crate::plane::Plane, station_domain: Option<&str>, peer: &str) -> Result<Payload, String> {
+/// ORIGIN, clé illisible, pas de domaine (la filleule ne saurait pas joindre la station).
+pub fn offer_for_plane(plane: &crate::plane::Plane, origin_p2p: &[String], station_domain: Option<&str>, peer: &str) -> Result<Payload, String> {
     if plane.origin {
         return Err("ORIGIN n'a pas de swarm.key : son parrainage se fait sans --plane".into());
     }
-    let values = |flag: &str| plane.args.windows(2).filter(|w| w[0] == flag).map(|w| w[1].clone()).collect::<Vec<_>>();
-    let key_path = values("--swarm-key").into_iter().next().ok_or_else(|| format!("plan « {} » : swarm.key introuvable dans planes.json", plane.name))?;
+    let key_path = plane.args.windows(2).find(|w| w[0] == "--swarm-key").map(|w| w[1].clone()).ok_or_else(|| format!("plan « {} » : swarm.key introuvable dans planes.json", plane.name))?;
     let key = std::fs::read_to_string(&key_path).map_err(|e| format!("{key_path} : {e}"))?;
     astro_p2p::parse_swarm_key(&key).map_err(|e| format!("swarm.key du plan « {} » invalide : {e}", plane.name))?;
-    let own = crate::plane::public_domain(plane);
-    let domain = own.clone().or_else(|| station_domain.map(str::to_owned));
-    let ports: Vec<u16> = values("--p2p-listen").iter().filter_map(|a| a.rsplit('/').next().and_then(|p| p.parse().ok())).collect();
-    let bootstrap: Vec<String> = match &domain {
-        Some(d) => ports.iter().map(|p| format!("/dns4/{d}/tcp/{p}/p2p/{peer}")).collect(),
-        None => Vec::new(),
-    };
-    if bootstrap.is_empty() {
-        return Err(format!("plan « {} » : ni domaine ni port libp2p connu, la station filleule ne saurait pas le joindre (réglez le domaine de la station)", plane.name));
+    let mut ports: Vec<u16> = origin_p2p.iter().filter_map(|a| a.rsplit('/').next().and_then(|p| p.parse().ok())).collect();
+    if ports.is_empty() {
+        ports.push(4_101);
     }
-    Ok(Payload { from: domain.unwrap_or_else(|| plane.name.clone()), swarm_key: Some(key), bootstrap, relay: own.map(|d| format!("wss://{d}")) })
+    let Some(domain) = station_domain else {
+        return Err(format!("plan « {} » : la station n'a pas de domaine, la station filleule ne saurait pas la joindre (réglez le domaine de la station)", plane.name));
+    };
+    let bootstrap = ports.iter().map(|p| format!("/dns4/{domain}/tcp/{p}/p2p/{peer}")).collect();
+    Ok(Payload { from: domain.to_owned(), swarm_key: Some(key), bootstrap, relay: None })
 }
 
 /// Côté station **déjà installée** qui ajoute une UPlanet Ẑen à côté de la sienne (`plane-setup add --join`, écran

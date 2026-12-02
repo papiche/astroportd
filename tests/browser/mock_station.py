@@ -408,9 +408,9 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/station/planes':
             z1 = STATE.get('zen1_captain'); mine = z1 == 'alice@example.org'
             z1_todo = ['captain'] if not z1 else ([] if not mine else [x for x in ('charter', 'oc') if not STATE.get('zen1_' + x)])
-            return self.send(200, dict(configured=True, multi_process=True, front=True, planes=[
-                dict(name='origin', origin=True, http='127.0.0.1:8090', db='/x/uplanet.db', db_exists=True, running=True, domain='station.exemple.org', served=True, here=True, captain='alice@example.org', mine=True, look=ORIGIN_LOOK, role='origin', accounts=3, todo=[], configurable=True),
-                dict(name='zen1', origin=False, http='127.0.0.1:8091', db='/x/zen1/uplanet.db', db_exists=False, running=False, domain=None, served=True, here=False, captain=z1, mine=mine, look=ASTRO, role='astro', accounts=3 if z1 else 0, todo=z1_todo, configurable=True)], front_tls=False, https=None, restart_needed=True, pending=['zen1'], path='/x/planes.json', service=dict(unit=STATE.get('unit', 'serve'), path='/h/.config/systemd/user/astroportd.service', command='/usr/bin/astroportd planes', mismatch=STATE.get('unit', 'serve') == 'serve', restart=True)))
+            return self.send(200, dict(configured=True, multi_process=True, planes=[
+                dict(name='origin', origin=True, http='127.0.0.1:8090', db='/x/uplanet.db', db_exists=True, running=True, served=True, here=True, captain='alice@example.org', mine=True, look=ORIGIN_LOOK, role='origin', accounts=3, todo=[], configurable=True),
+                dict(name='zen1', origin=False, http=None, db='/x/zen1/uplanet.db', db_exists=False, running=False, served=True, here=False, captain=z1, mine=mine, look=ASTRO, role='astro', accounts=3 if z1 else 0, todo=z1_todo, configurable=True)], restart_needed=True, pending=['zen1'], path='/x/planes.json', service=dict(unit=STATE.get('unit', 'serve'), path='/h/.config/systemd/user/astroportd.service', command='/usr/bin/astroportd planes', mismatch=STATE.get('unit', 'serve') == 'serve', restart=True)))
         if p.startswith('/api/v1/book'):
             STATE.setdefault('gets', []).append(self.path)
             lea = dict(name='Léa Martin', given='Léa', family='Martin', org='Atelier', title='', phones=[dict(kind='mobile', value='+33 6 12 34 56 78')], emails=[dict(kind='home', value='lea@example.org')], addresses=[], birthday='', note='', urls=[], groups=['Famille'], about='', picture='', nip05='', lud16='')
@@ -538,7 +538,7 @@ class H(BaseHTTPRequestHandler):
             if op == 'auto': ISLAND_STATION['auto_after_secs'] = None if body.get('minutes') is None else body['minutes'] * 60
             return self.send(200, dict(ok=True))
         if p == '/api/v1/faces/thumbs': return self.send(200, dict(thumbs={str(i): thumb(i) for i in body['ids']}, failed=[]))
-        if p == '/api/v1/station/planes': return self.send(200, dict(name=body['name'], http='127.0.0.1:8092', p2p='/ip4/0.0.0.0/tcp/4102', swarm_key_path='/x/zen2/swarm.key', created_key='/key/swarm/psk/1.0.0/\\n/base16/\\n' + 'ab' * 32))
+        if p == '/api/v1/station/planes': return self.send(200, dict(name=body['name'], swarm_key_path='/x/zen2/swarm.key', created_key='/key/swarm/psk/1.0.0/\\n/base16/\\n' + 'ab' * 32))
         if p == '/api/v1/me/ai':
             STATE['ai'] = bool(body.get('ollama_url') or body.get('provider')); return self.send(200, dict(ollama_url=body.get('ollama_url'), provider=body.get('provider'), has_key=False, model=None, declared=STATE['ai']))
         if p == '/api/v1/bro/stream':
@@ -696,7 +696,7 @@ class H(BaseHTTPRequestHandler):
             if body.get('values', {}).get('OCSLUG'): STATE['zen1_oc'] = True
             return self.send(200, dict(COOP, look=ASTRO))
         if p == '/api/v1/station/planes/sponsor':
-            return self.send(200, dict(token='astro-join:v1|https://station.exemple.org|' + 'd4' * 16 + '|' + 'K' * 43, plane=body['name'], hours=24, fingerprint='ab12cd34', bootstrap=['/dns4/station.exemple.org/tcp/4102/p2p/12D3KooWMaStation']))
+            return self.send(200, dict(token='astro-join:v1|https://station.exemple.org|' + 'd4' * 16 + '|' + 'K' * 43, plane=body['name'], hours=24, fingerprint='ab12cd34', bootstrap=['/dns4/station.exemple.org/tcp/4101/p2p/12D3KooWMaStation']))
         if p == '/api/v1/station/planes/service': STATE['unit'] = 'planes'; return self.send(200, dict(state='switched', unit='/h/u', command='x', backup='/h/u.bak-1', carried=[], carried_to=None, to_carry=[], unreadable=False))
         if p == '/api/v1/station/admin/visio':  # comme VisioDiag::run
             STATE['visio_post'] = body

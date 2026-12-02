@@ -87,7 +87,9 @@ pub(super) async fn start(a: &ServeArgs, p2p_seed: Option<[u8; 32]>, coop_relays
             let opts = ExposeOpts { gate: Some(Arc::new(PolicyGate::new(tunnel_policy.clone()))), peers, ..ExposeOpts::default() };
             tunnel_policy.note_target(name, target);
             let mode = tunnel_policy.rule(name).mode;
-            println!("P2P : {name} exposé, accès « {mode:?} » (réglable dans l'interface du Capitaine)");
+            // Les guichets des UPlanet s'ouvrent après le nœud : on dit la règle, pas un état qui n'est pas encore connu.
+            let astro = if name == astroportd::tunnel_policy::INSPECTION { "" } else { ", seulement si la station sert l'UPlanet Â" };
+            println!("P2P : {name} exposé, accès « {mode:?} »{astro} (réglable dans l'interface du Capitaine)");
             p2p_guards.push(Box::new(expose(&handle, name, target.to_owned(), opts)?));
         }
         // Les services que le Capitaine partage à chaud depuis l'écran Options (gardés en base) rejoignent le maillage.
@@ -154,5 +156,17 @@ pub(super) async fn offer_relay(a: &ServeArgs, handle: &astro_p2p::P2pHandle, re
         p2p_guards.push(Box::new(expose(handle, astro_sync::peers::RELAY_SERVICE, local.to_string(), ExposeOpts::default())?));
         println!("P2P : relai Nostr offert au maillage (/x/{}-{})", astro_sync::peers::RELAY_SERVICE, handle.peer_id());
     }
+    Ok(())
+}
+
+/// Relai d'une UPlanet Ẑen (couche économique) offert sur le nœud d'ORIGIN, sous son propre nom de service
+/// ([`astroportd::uplanet_mesh::relay_service`]) : ses stations sœurs le lisent par là. La garde reste le pare-feu du relai.
+pub(super) async fn offer_uplanet_relay(handle: &astro_p2p::P2pHandle, relay: &Arc<Relay>, uplanet_name: &str, p2p_guards: &mut Guards) -> Result<(), Failure> {
+    let service = astroportd::uplanet_mesh::relay_service(uplanet_name);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let local = listener.local_addr()?;
+    tokio::spawn(astro_relay::serve(listener, relay.clone()));
+    p2p_guards.push(Box::new(expose(handle, &service, local.to_string(), ExposeOpts::default())?));
+    println!("P2P : relai de l'UPlanet offert au maillage d'ORIGIN (/x/{service}-{})", handle.peer_id());
     Ok(())
 }

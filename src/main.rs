@@ -745,12 +745,6 @@ enum PlaneSetupAction {
         /// Fonde une UPlanet neuve : crée sa `swarm.key` (à copier ensuite sur chaque station qui la rejoint).
         #[arg(long)]
         found: bool,
-        /// Écoute HTTP (défaut : la première libre à partir de `127.0.0.1:8090`).
-        #[arg(long)]
-        http_listen: Option<String>,
-        /// Port libp2p (défaut : le premier libre à partir de 4101).
-        #[arg(long)]
-        p2p_port: Option<u16>,
     },
     /// Retire un plan de la configuration (ses données, ses comptes et sa clé restent sur le disque).
     Remove {
@@ -785,10 +779,11 @@ async fn plane_setup_cmd(args: PlaneSetupArgs) -> Result<(), Failure> {
                 println!("aucun planes.json : la station tourne avec un seul plan, ORIGIN (astroportd serve)");
             }
             for p in plane::describe(&file, &home)? {
-                println!("{:<12} {:<14} http://{}  base {}{}", p.name, if p.origin { "ORIGIN" } else { "UPlanet privée" }, p.http, p.db, if p.db_exists { "" } else { "  (pas encore créée)" });
+                let what = p.http.as_ref().map_or_else(|| "couche économique".to_owned(), |h| format!("http://{h}"));
+                println!("{:<12} {:<14} {what}  base {}{}", p.name, if p.origin { "ORIGIN" } else { "UPlanet Ẑen" }, p.db, if p.db_exists { "" } else { "  (pas encore créée)" });
             }
         }
-        PlaneSetupAction::Add { name, swarm_key, found, http_listen, p2p_port, join } => {
+        PlaneSetupAction::Add { name, swarm_key, found, join } => {
             let name = match name {
                 Some(n) => n,
                 None => ask("Nom du plan (lettres minuscules, chiffres, tirets ; ex. zen1) :", None)?,
@@ -818,14 +813,14 @@ async fn plane_setup_cmd(args: PlaneSetupArgs) -> Result<(), Failure> {
                 }
             };
             let (bootstrap, relays) = offer.map_or_else(|| (Vec::new(), Vec::new()), |o| (o.bootstrap, o.relay.into_iter().collect()));
-            let added = plane::add(&mut file, &plane::NewPlane { name: name.clone(), swarm_key: key_text, http_listen, p2p_port, bootstrap, relays }, &home)?;
+            let added = plane::add(&mut file, &plane::NewPlane { name: name.clone(), swarm_key: key_text, bootstrap, relays }, &home)?;
             plane::save(&path, &file)?;
             let planes = plane::plan(&file, &home)?;
             let node_game = file.game_dir.as_deref().map_or_else(|| home.join(".zen/game"), |g| g.strip_prefix("~/").map_or_else(|| PathBuf::from(g), |r| home.join(r)));
             if let Some(p) = planes.iter().find(|p| p.name == name) {
                 plane::prepare(p, &node_game)?;
             }
-            println!("plan « {name} » ajouté : http://{} · libp2p {} · clé {}", added.http_listen, added.p2p_listen, added.swarm_key_path.display());
+            println!("plan « {name} » ajouté (couche économique, par le port et le nœud libp2p d'ORIGIN) · clé {}", added.swarm_key_path.display());
             if let Some(key) = &added.created_key {
                 println!("\nVoici la swarm.key de cette UPlanet : donnez-la (par un canal sûr) à chaque station qui doit la rejoindre ; sans elle personne n'y entre.\n{key}");
             }
@@ -873,20 +868,6 @@ struct PlanesArgs {
     /// Vérifie la configuration, prépare les dossiers et affiche ce qui serait lancé, sans rien démarrer.
     #[arg(long)]
     check: bool,
-    /// Écoute commune qui route par **nom d'hôte** : `<plan>.<domaine>` va au plan du même nom, le nom nu à ORIGIN (ex. `127.0.0.1:18000`).
-    /// HTTP en clair : à placer derrière le terminateur TLS (Nginx Proxy Manager) ou à utiliser en local (`zen1.localhost`).
-    #[arg(long)]
-    front: Option<std::net::SocketAddr>,
-    /// HTTPS par la station elle-même pour tous les plans, sans reverse proxy (comme `"https": {}` dans `planes.json`) : ports 80 et 443,
-    /// un certificat Let's Encrypt pour le domaine de chaque plan (réglé dans l'écran des constellations ou par `--public-domain`).
-    #[arg(long)]
-    tls: bool,
-    /// Écoute HTTPS du front (`--tls`).
-    #[arg(long, default_value = "0.0.0.0:443")]
-    https_listen: std::net::SocketAddr,
-    /// Écoute HTTP du front (`--tls`) : défi ACME et redirection vers HTTPS.
-    #[arg(long, default_value = "0.0.0.0:80")]
-    http_listen: std::net::SocketAddr,
 }
 
 /// Options de `pool-status`.
@@ -1495,7 +1476,7 @@ async fn parrainer(url: Option<String>, p2p: Vec<String>, hours: u32, home: Opti
     for b in &bootstrap {
         b.parse::<astro_p2p::Multiaddr>().map_err(|e| format!("adresse P2P invalide « {b} » : {e}"))?;
     }
-    // `--plane <plan Ẑen>` : l'offre fait rejoindre ce plan (sa clé, ses ports, son domaine), pas ORIGIN.
+    // `--plane <plan Ẑen>` : l'offre fait rejoindre ce plan (sa clé, par le nœud d'ORIGIN de la station), pas ORIGIN.
     let payload = match &plane_key {
         Some(key) => {
             let user_home = PathBuf::from(std::env::var_os("HOME").ok_or("$HOME introuvable")?);
@@ -1503,7 +1484,7 @@ async fn parrainer(url: Option<String>, p2p: Vec<String>, hours: u32, home: Opti
             let same = |a: &str| std::path::Path::new(a) == key.as_path() || std::fs::canonicalize(a).ok() == std::fs::canonicalize(key).ok();
             let planes = astroportd::plane::plan(&file, &user_home)?;
             let plane = planes.iter().find(|p| p.args.windows(2).any(|w| w[0] == "--swarm-key" && same(&w[1]))).ok_or("cette swarm.key n'est celle d'aucun plan de planes.json : utilisez --plane <plan>")?;
-            let mut offer = astroportd::sponsor::offer_for_plane(plane, domain.as_deref(), &peer)?;
+            let mut offer = astroportd::sponsor::offer_for_plane(plane, &astroportd::plane::origin_p2p(&planes), domain.as_deref(), &peer)?;
             if given_p2p {
                 offer.bootstrap.clone_from(&bootstrap);
             }
@@ -1753,26 +1734,18 @@ async fn planes_cmd(args: PlanesArgs) -> Result<(), Failure> {
             println!("plan {} : {linked} relié au NODE de {} (même IPFSNODEID)", p.name, node_game.display());
         }
         let a = PlaneServe::try_parse_from(std::iter::once("astroportd serve".to_owned()).chain(p.args.iter().cloned())).map_err(|e| format!("plan « {} » : {e}", p.name))?;
-        println!("plan {} ({}) : http://{}, base {}", p.name, if p.origin { "ORIGIN" } else { "UPlanet privée" }, p.http, p.db.display());
+        match &p.http {
+            Some(h) => println!("plan {} (ORIGIN) : http://{h}, base {}", p.name, p.db.display()),
+            None => println!("plan {} (UPlanet Ẑen, couche économique sans port) : base {}", p.name, p.db.display()),
+        }
         parsed.push((p.name.clone(), a.serve));
     }
     if args.check {
         println!("configuration valide : {} plan(s)", planes.len());
         return Ok(());
     }
-    // Domaine propre de chaque plan (`station.conf` du plan ou `--public-domain`) : routé par le front, couvert par son certificat.
-    let domains = astroportd::plane::front_domains(&planes)?;
-    for (d, n) in &domains {
-        println!("plan {n} : domaine public {d}");
-    }
-    let tls = args.tls.then(astroportd::plane::HttpsFront::default).or_else(|| file.https.clone());
-    if tls.is_some() && domains.is_empty() {
-        return Err("HTTPS des plans demandé, mais aucun plan n'a de domaine public : réglez-le dans Ma station › Constellations (ou `--public-domain` dans planes.json), puis redémarrez".into());
-    }
     astroportd::plane::set_running(planes.iter().map(|p| p.name.clone()).collect());
-    astroportd::plane::set_front(args.front.is_some() || tls.is_some());
-    astroportd::plane::set_front_tls(tls.is_some());
-    // Le bouton « Redémarrer » du cockpit vaut aussi ici : tous les plans s'arrêtent, systemd relance le processus (nouveaux domaines).
+    // Le bouton « Redémarrer » du cockpit vaut aussi ici : tous les plans s'arrêtent, systemd relance le processus.
     astroportd::station_domain::arm();
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
@@ -1782,32 +1755,6 @@ async fn planes_cmd(args: PlanesArgs) -> Result<(), Failure> {
         }
         let _ = stop_tx.send(true);
     });
-    let routes: Vec<(String, String)> = planes.iter().map(|p| (p.name.clone(), format!("http://{}", p.http))).collect();
-    let default = planes.iter().find(|p| p.origin).or(planes.first()).map(|p| format!("http://{}", p.http)).ok_or("aucun plan")?;
-    let mut https_front = None;
-    if let Some(h) = &tls {
-        // Le certificat et le compte ACME vivent dans une petite base à part : jamais de seconde connexion d'écriture sur celle d'un plan.
-        let front_db = Arc::new(Db::open(&path.with_file_name("front.db"), 1)?);
-        let names: Vec<String> = domains.iter().map(|(d, _)| d.clone()).collect();
-        let origin_conf = planes.iter().find(|p| p.origin).map(astroportd::plane::conf_of);
-        let email = h.email.clone().or_else(|| origin_conf.as_deref().and_then(astroportd::station_domain::domain_from_conf).and_then(|(_, e)| e));
-        let mut acme = astro_ui::AcmeConfig::new(names.clone(), email);
-        acme.directory_url = (if h.staging { astro_ui::acme::LETS_ENCRYPT_STAGING } else { astro_ui::acme::LETS_ENCRYPT }).to_owned();
-        let manager = astro_ui::AcmeManager::new(acme, astro_ui::KvCertStore::new(front_db));
-        let app = astro_ui::proxy::host_router(routes.clone(), domains.clone(), &default, Duration::from_secs(60));
-        let front = astro_ui::Frontend::start(manager, app, args.http_listen, args.https_listen).await.map_err(|e| format!("front HTTPS des plans : {e} (ports 80/443 pris par un autre programme, ou interdits : sudo setcap 'cap_net_bind_service=+ep' sur le binaire)"))?;
-        println!("front HTTPS des plans : HTTP {} (défi ACME + redirection) et HTTPS {} pour {}", front.http_addr, front.https_addr, names.join(", "));
-        https_front = Some(front);
-    }
-    if let Some(addr) = args.front {
-        let app = astro_ui::proxy::host_router(routes, domains, &default, Duration::from_secs(60));
-        let listener = tokio::net::TcpListener::bind(addr).await?;
-        println!("routage par nom d'hôte sur http://{} : <plan>.<domaine> → son plan, le nom nu → {default}", listener.local_addr()?);
-        let mut rx = stop_rx.clone();
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(async move { let _ = rx.wait_for(|s| *s).await; }).await;
-        });
-    }
     let runs = parsed.into_iter().map(|(name, a)| {
         let mut rx = stop_rx.clone();
         async move {
@@ -1824,9 +1771,6 @@ async fn planes_cmd(args: PlanesArgs) -> Result<(), Failure> {
             eprintln!("plan {name} : arrêté sur erreur : {e}");
             failed += 1;
         }
-    }
-    if let Some(f) = https_front {
-        f.shutdown();
     }
     if failed > 0 {
         return Err(format!("{failed} plan(s) arrêté(s) sur erreur").into());

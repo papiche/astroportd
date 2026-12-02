@@ -104,20 +104,8 @@ pub trait StationApi: Auth {
     fn plane_add(&self, _who: &Principal, _name: String, _swarm_key: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("configuration des plans non disponible sur cette station")) }
     }
-    /// Règle (ou retire, `None`) le domaine public d'un plan : vérifié par le DNS, pris au redémarrage (Capitaine).
-    fn plane_domain(&self, _who: &Principal, _name: String, _domain: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
-        async { Err(ApiError::unavailable("configuration des plans non disponible sur cette station")) }
-    }
-    /// HTTPS par la station pour tous ses plans (`Some(email)`, vide permis) ou derrière un reverse proxy (`None`) (Capitaine).
-    fn planes_https(&self, _who: &Principal, _on: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
-        async { Err(ApiError::unavailable("configuration des plans non disponible sur cette station")) }
-    }
     /// Retire un plan de la configuration, sans toucher à ses données (Capitaine).
     fn plane_remove(&self, _who: &Principal, _name: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
-        async { Err(ApiError::unavailable("configuration des plans non disponible sur cette station")) }
-    }
-    /// Bascule en ẐEN (`stop` : ORIGIN n'est plus servi, ses données restent) ou remet ORIGIN (`restore`) (Capitaine).
-    fn plane_origin(&self, _who: &Principal, _action: String, _heir: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("configuration des plans non disponible sur cette station")) }
     }
     /// Met l'unité systemd d'accord avec `planes.json` : elle lance `planes` au lieu de `serve` (Capitaine).
@@ -149,10 +137,7 @@ pub(super) fn routes<B: StationApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/station/update", get(update_info::<B>).post(update_start::<B>))
         .route("/api/v1/station/planes", get(planes::<B>).post(plane_add::<B>))
         .route("/api/v1/station/planes/remove", post(plane_remove::<B>))
-        .route("/api/v1/station/planes/domain", post(plane_domain::<B>))
-        .route("/api/v1/station/planes/https", post(planes_https::<B>))
         .route("/api/v1/station/planes/service", post(plane_service::<B>))
-        .route("/api/v1/station/planes/origin", post(plane_origin::<B>))
         .route("/api/v1/station/planes/sponsor", post(plane_sponsor::<B>))
         .route("/api/v1/station/planes/captain", post(plane_captain::<B>))
         .route("/api/v1/station/uplanet/{name}", get(uplanet_desk::<B>))
@@ -349,34 +334,6 @@ struct PlaneBody {
     swarm_key: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct PlaneDomainBody {
-    name: String,
-    /// Vide ou absent : le plan n'a plus de domaine propre.
-    domain: Option<String>,
-}
-
-async fn plane_domain<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Json(body): Json<PlaneDomainBody>) -> Response {
-    if body.name.len() > 64 || body.domain.as_ref().is_some_and(|d| d.len() > 253) {
-        return reply(Err(ApiError::bad_request("nom ou domaine trop long")));
-    }
-    reply(st.backend.plane_domain(&p, body.name, body.domain).await)
-}
-
-#[derive(Deserialize)]
-struct PlanesHttpsBody {
-    on: bool,
-    /// Contact Let's Encrypt (facultatif).
-    email: Option<String>,
-}
-
-async fn planes_https<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Json(body): Json<PlanesHttpsBody>) -> Response {
-    if body.email.as_ref().is_some_and(|e| e.len() > 254) {
-        return reply(Err(ApiError::bad_request("adresse trop longue")));
-    }
-    reply(st.backend.planes_https(&p, body.on.then(|| body.email.unwrap_or_default())).await)
-}
-
 async fn planes<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain) -> Response {
     reply(st.backend.planes(&p).await)
 }
@@ -386,27 +343,6 @@ async fn plane_add<B: StationApi>(State(st): State<Arc<UiState<B>>>, headers: He
         Ok(p) => match captain_only(&p) {
             Ok(()) if body.name.len() <= 64 && body.swarm_key.as_ref().is_none_or(|k| k.len() <= 1024) => reply(st.backend.plane_add(&p, body.name, body.swarm_key.filter(|k| !k.trim().is_empty())).await),
             Ok(()) => reply(Err(ApiError::bad_request("nom ou clé trop long"))),
-            Err(r) => r,
-        },
-        Err(r) => r,
-    }
-}
-
-#[derive(Deserialize)]
-struct OriginBody {
-    /// `stop` (basculer en ẐEN) ou `restore` (remettre ORIGIN). Facultatif au décodage : le compte est vérifié avant le contenu.
-    #[serde(default)]
-    action: String,
-    /// Constellation ẐEN qui reprend l'adresse HTTP d'ORIGIN (obligatoire s'il y en a plusieurs).
-    #[serde(default)]
-    heir: Option<String>,
-}
-
-async fn plane_origin<B: StationApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap, method: Method, uri: Uri, Json(body): Json<OriginBody>) -> Response {
-    match who(&st, &headers, &method, &uri).await {
-        Ok(p) => match captain_only(&p) {
-            Ok(()) if matches!(body.action.as_str(), "stop" | "restore") => reply(st.backend.plane_origin(&p, body.action, body.heir.filter(|h| h.len() <= 64)).await),
-            Ok(()) => reply(Err(ApiError::bad_request("action attendue : stop ou restore"))),
             Err(r) => r,
         },
         Err(r) => r,

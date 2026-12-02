@@ -170,7 +170,7 @@ PUT  /domain/zone/*
 </tr>
 </tbody>
 </table></div>
-<p><strong>Le plus simple</strong> : sur la station dont le port est ouvert, <em>Réseau</em> (<code>#/mesh</code>) › <em>Ma station</em> › <strong>Devenir station relais</strong> construit l'adresse et l'ajoute à la liste. Le port proposé est le <strong>vrai port d'écoute de l'UPlanet affichée</strong> : 4101 par défaut, mais 4102, 4103… quand plusieurs UPlanet partagent la machine (<code>astroportd planes</code>). Si la box redirige un <strong>autre port public</strong> vers lui, corrigez le champ <em>port</em>.</p>
+<p><strong>Le plus simple</strong> : sur la station dont le port est ouvert, <em>Réseau</em> (<code>#/mesh</code>) › <em>Ma station</em> › <strong>Devenir station relais</strong> construit l'adresse et l'ajoute à la liste. Le port proposé est le <strong>vrai port d'écoute du nœud de la station</strong> (4101 par défaut) : les UPlanet ajoutées (<code>astroportd planes</code>) passent par ce même nœud. Si la box redirige un <strong>autre port public</strong> vers lui, corrigez le champ <em>port</em>.</p>
 <p><strong>À la main</strong>, l'adresse a la forme :</p>
 <div class="code"><pre><code>/dns4/&lt;nom ou DynDNS&gt;/tcp/4101/p2p/&lt;PeerID&gt;
 /ip4/&lt;IP publique&gt;/tcp/4101/p2p/&lt;PeerID&gt;

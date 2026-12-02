@@ -21,6 +21,8 @@ pub mod assist;
 pub mod chat;
 pub mod link_preview;
 pub mod local_ports;
+/// Une UPlanet Ẑen sur le maillage d'ORIGIN : son relai par le nœud unique, ses stations sœurs par les balises.
+pub mod uplanet_mesh;
 pub mod web_push;
 pub mod coop_config;
 pub mod delegation;

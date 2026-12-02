@@ -50,6 +50,8 @@ fn now() -> u64 {
 pub struct P2pRelayClient {
     ws: WsClient,
     p2p: Option<P2pHandle>,
+    /// Service DRAGON du relai visé chez les pairs : `strfry` (ORIGIN), ou celui d'une UPlanet Ẑen ([`crate::uplanet_mesh`]).
+    service: String,
     forwards: tokio::sync::Mutex<HashMap<String, (SocketAddr, Forward)>>,
     routes: Mutex<HashMap<String, RouteState>>,
 }
@@ -57,7 +59,14 @@ pub struct P2pRelayClient {
 impl P2pRelayClient {
     /// `p2p` : le maillage de cette station (absent : seules les adresses publiques servent).
     pub fn new(ws: WsClient, p2p: Option<P2pHandle>) -> Self {
-        Self { ws, p2p, forwards: tokio::sync::Mutex::new(HashMap::new()), routes: Mutex::new(HashMap::new()) }
+        Self { ws, p2p, service: RELAY_SERVICE.to_owned(), forwards: tokio::sync::Mutex::new(HashMap::new()), routes: Mutex::new(HashMap::new()) }
+    }
+
+    /// Vise chez les pairs le relai offert sous `service` (celui d'une UPlanet Ẑen) au lieu de `strfry`.
+    #[must_use]
+    pub fn with_service(mut self, service: String) -> Self {
+        self.service = service;
+        self
     }
 
     /// Dernière voie de chaque cible, triée par cible.
@@ -79,7 +88,7 @@ impl P2pRelayClient {
         }
         let id: PeerId = peer.parse().map_err(|e| ClientError::Connection(format!("PeerID illisible « {peer} » : {e}")))?;
         let bind = SocketAddr::from(([127, 0, 0, 1], 0));
-        let fwd = forward(handle, bind, id, RELAY_SERVICE).await.map_err(|e| ClientError::Connection(format!("tunnel vers {peer} : {e}")))?;
+        let fwd = forward(handle, bind, id, &self.service).await.map_err(|e| ClientError::Connection(format!("tunnel vers {peer} : {e}")))?;
         let addr = fwd.local_addr;
         forwards.insert(peer.to_owned(), (addr, fwd));
         Ok(addr)

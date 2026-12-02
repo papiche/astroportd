@@ -1,7 +1,13 @@
 //! **Plans** d'une station : ORIGIN et les UPlanet privées (ZEN1, ZEN2…) servis par **un seul processus**.
 //!
+//! **Une station démarre toujours sur ORIGIN** : c'est là que vivent le stockage (uCloud, IPFS public, N¹/N², sauvegardes)
+//! et le réseau (port HTTP unique, nœud libp2p unique sur 4101, STUN/TURN, tunnels). Une UPlanet Ẑen n'y ajoute qu'une
+//! **couche économique** (portefeuilles, facturation, régie, billets, île) et un salon : elle tourne sans port HTTP
+//! (`--no-http`) ni nœud libp2p (`--no-p2p`) ; son relai passe par le nœud d'ORIGIN sous son propre nom de service
+//! ([`crate::uplanet_mesh`]).
+//!
 //! Un plan = une UPlanet vue de cette machine : sa base (`uplanet.db`), son dossier de comptes, sa clé de réseau privé
-//! (`swarm.key`, absente pour ORIGIN), son port. Tous partagent **le même NODE** (même `IPFSNODEID`, mêmes fichiers
+//! (`swarm.key`, absente pour ORIGIN). Tous partagent **le même NODE** (même `IPFSNODEID`, mêmes fichiers
 //! `secret.nostr` et `secret.NODE.dunikey`) et **le même bassin de blobs** (`astro_dav::pool`), chaque plan déclarant les bases
 //! des autres comme pairs du bassin : le disque n'est payé qu'une fois et un blob n'est supprimé que si plus aucun plan ne
 //! le référence.
@@ -9,7 +15,7 @@
 //! Invariants vérifiés ici, avant de démarrer quoi que ce soit (I1 à I6 du plan, `docs/PLAN_DOUBLE_UPLANET.md`) :
 //! - **Kubo n'appartient qu'à ORIGIN** : un plan à `swarm.key` qui demande Kubo est refusé ;
 //! - **au plus un ORIGIN** (le plan sans `swarm.key`), et deux plans n'ont jamais la même `swarm.key`, ni la même base,
-//!   ni le même dossier de comptes, ni le même port : l'étanchéité est **structurelle**, aucune requête ne peut mélanger
+//!   ni le même dossier de comptes : l'étanchéité est **structurelle**, aucune requête ne peut mélanger
 //!   deux plans ;
 //! - les noms sont des mots simples (`a-z`, `0-9`, `-`) : ils servent de sous-domaine et de nom de dossier.
 //!
@@ -19,7 +25,7 @@
 //! { "pool": "~/.zen/astroportd/pool", "game_dir": "~/.zen/game",
 //!   "planes": [
 //!     { "name": "origin", "dir": "~/.zen/astroportd", "http_listen": "127.0.0.1:8090", "kubo": "http://127.0.0.1:5001" },
-//!     { "name": "zen1", "swarm_key": "~/.zen/game/zen1/swarm.key", "http_listen": "127.0.0.1:8091", "p2p_listen": ["/ip4/0.0.0.0/tcp/4101"] }
+//!     { "name": "zen1", "swarm_key": "~/.zen/game/zen1/swarm.key" }
 //!   ] }
 //! ```
 
@@ -63,22 +69,10 @@ pub struct PlanesFile {
     pub root: Option<String>,
     /// Les plans.
     pub planes: Vec<PlaneSpec>,
-    /// HTTPS par la station elle-même pour tous ses plans (ports 80 et 443, certificat Let's Encrypt qui couvre le domaine de
-    /// chaque plan) : plus besoin de reverse proxy. Absent : chaque plan écoute en clair sur son port (derrière un proxy).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub https: Option<HttpsFront>,
-}
-
-/// Réglages du front HTTPS des plans (`"https": { "email": "…" }` dans `planes.json`).
-#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct HttpsFront {
-    /// Contact Let's Encrypt (prévenu avant l'expiration d'un certificat) ; défaut : `captain_email` du `station.conf` d'ORIGIN.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub email: Option<String>,
-    /// Autorité de test de Let's Encrypt (certificats non reconnus, quotas larges) : pour essayer sans risquer le quota.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub staging: bool,
+    /// Ancien front HTTPS des plans (un domaine par UPlanet) : **ignoré**. ORIGIN tient seul l'adresse publique et ses
+    /// certificats (`serve --domain`). Gardé pour qu'un ancien fichier reste lisible.
+    #[serde(default, skip_serializing)]
+    pub https: Option<serde_json::Value>,
 }
 
 /// Un plan tel que l'écrit le Capitaine.
@@ -96,10 +90,10 @@ pub struct PlaneSpec {
     /// Clé de réseau privé : sa présence fait de ce plan une UPlanet privée ; absente, c'est ORIGIN.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swarm_key: Option<String>,
-    /// Écoute HTTP du plan (défaut : `127.0.0.1:8090` + rang).
+    /// Écoute HTTP d'ORIGIN (défaut : `127.0.0.1:8090`). **Ignorée pour une UPlanet Ẑen**, qui n'a pas de port.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http_listen: Option<String>,
-    /// Écoutes libp2p du plan.
+    /// Écoutes libp2p d'ORIGIN. **Ignorées pour une UPlanet Ẑen**, qui passe par le nœud d'ORIGIN.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub p2p_listen: Vec<String>,
     /// API de Kubo : **réservé à ORIGIN**.
@@ -121,8 +115,8 @@ pub struct Plane {
     pub db: PathBuf,
     /// Dossier `game` du plan.
     pub game: PathBuf,
-    /// Écoute HTTP.
-    pub http: String,
+    /// Écoute HTTP : celle d'ORIGIN ; `None` pour une UPlanet Ẑen (couche économique sans port).
+    pub http: Option<String>,
     /// Arguments de `astroportd serve` (sans le nom du programme).
     pub args: Vec<String>,
 }
@@ -152,21 +146,10 @@ pub fn plan(file: &PlanesFile, home: &Path) -> Result<Vec<Plane>, PlaneError> {
     let root = file.root.as_deref().map_or_else(|| home.join(".zen/astroportd"), |r| expand(r, home));
     let pool = file.pool.as_deref().map_or_else(|| root.join("pool"), |p| expand(p, home));
     let game_root = file.game_dir.as_deref().map_or_else(|| home.join(".zen/game"), |g| expand(g, home));
-    let (mut names, mut dbs, mut games, mut ports, mut keys) = (HashSet::new(), HashSet::new(), HashSet::new(), HashSet::new(), HashSet::new());
+    let (mut names, mut dbs, mut games, mut keys) = (HashSet::new(), HashSet::new(), HashSet::new(), HashSet::new());
     let mut out = Vec::new();
     let mut origins = 0;
-    // Maillage actif par défaut : un plan sans écoute libp2p reçoit le premier port libre à partir de 4101, jamais celui
-    // d'un autre plan (deux plans ne partagent ni réseau privé ni port).
-    let mut p2p_used: HashSet<u16> = HashSet::new();
     for s in &file.planes {
-        for port in s.p2p_listen.iter().filter_map(|l| port_of(l)) {
-            if !p2p_used.insert(port) {
-                return Err(rule(&s.name, format!("le port libp2p {port} sert déjà un autre plan")));
-            }
-        }
-    }
-    let mut next_p2p = 4_101u16;
-    for (rank, s) in file.planes.iter().enumerate() {
         if !valid_name(&s.name) {
             return Err(rule(&s.name, "nom invalide (lettres minuscules, chiffres et tirets, 32 caractères au plus)"));
         }
@@ -197,34 +180,33 @@ pub fn plan(file: &PlanesFile, home: &Path) -> Result<Vec<Plane>, PlaneError> {
         if !games.insert(game.clone()) {
             return Err(rule(&s.name, format!("le dossier de comptes {} sert déjà un autre plan", game.display())));
         }
-        let http = s.http_listen.clone().unwrap_or_else(|| format!("127.0.0.1:{}", 8_090 + rank));
-        if !ports.insert(http.clone()) {
-            return Err(rule(&s.name, format!("l'écoute {http} sert déjà un autre plan")));
-        }
-        let mut args: Vec<String> = ["--db".into(), db.display().to_string(), "--blobs".into(), pool.display().to_string(), "--game-dir".into(), game.display().to_string(), "--http-listen".into(), http.clone()].to_vec();
+        let mut args: Vec<String> = ["--db".into(), db.display().to_string(), "--blobs".into(), pool.display().to_string(), "--game-dir".into(), game.display().to_string()].to_vec();
+        // ORIGIN tient le port HTTP et le nœud libp2p de la station ; une UPlanet Ẑen n'a ni l'un ni l'autre.
+        // Sans écoute écrite, ORIGIN décide comme `serve` : 8090 en local, ou 80/443 avec le domaine de son station.conf.
+        let http = if origin {
+            if let Some(h) = &s.http_listen {
+                args.extend(["--http-listen".into(), h.clone()]);
+            }
+            let http = s.http_listen.clone().unwrap_or_else(|| "127.0.0.1:8090".to_owned());
+            for l in &s.p2p_listen {
+                args.extend(["--p2p-listen".into(), l.clone()]);
+            }
+            Some(http)
+        } else {
+            args.extend(["--no-http".into(), "--no-p2p".into()]);
+            None
+        };
         if let Some(k) = &s.swarm_key {
             args.extend(["--swarm-key".into(), expand(k, home).display().to_string()]);
-        }
-        // Les cartes des stations d'une constellation ne se mêlent pas à celles d'une autre : ORIGIN garde `~/.zen/tmp/swarm`
-        // (celui qu'Astroport.ONE lit aussi), chaque autre plan a le sien.
-        if !origin && !s.args.iter().any(|x| x == "--swarm-dir" || x.starts_with("--swarm-dir=")) {
-            args.extend(["--swarm-dir".into(), dir.join("swarm").display().to_string()]);
         }
         if let Some(k) = &s.kubo {
             args.extend(["--kubo".into(), k.clone()]);
         }
-        for l in &s.p2p_listen {
-            args.extend(["--p2p-listen".into(), l.clone()]);
-        }
-        if s.p2p_listen.is_empty() && !s.args.iter().any(|x| x == "--no-p2p") {
-            while p2p_used.contains(&next_p2p) {
-                next_p2p = next_p2p.checked_add(1).ok_or_else(|| rule(&s.name, "aucun port libp2p libre"))?;
-            }
-            p2p_used.insert(next_p2p);
-            args.extend(["--p2p-listen".into(), format!("/ip4/0.0.0.0/tcp/{next_p2p}")]);
-        }
         args.extend(s.args.iter().cloned());
         out.push(Plane { name: s.name.clone(), origin, db, game, http, args });
+    }
+    if origins == 0 {
+        return Err(PlaneError::Config("une station sert toujours ORIGIN (le plan sans `swarm.key`) : c'est lui qui tient le stockage, le port et le nœud libp2p".into()));
     }
     // Chaque plan déclare les bases des autres comme pairs du bassin commun.
     let all: Vec<PathBuf> = out.iter().map(|p| p.db.clone()).collect();
@@ -263,6 +245,14 @@ pub fn inject(raw: &[String], plane: &Plane, full: bool) -> Vec<String> {
         let value = plane.args.get(i + 1).cloned();
         i += 2;
         let wanted = full || matches!(flag, "--db" | "--blobs" | "--game-dir" | "--swarm-key");
+        // Options sans valeur (`--no-http`, `--no-p2p`) : un seul mot.
+        if matches!(flag, "--no-http" | "--no-p2p") {
+            i -= 1;
+            if full && !given(flag) {
+                out.push(flag.to_owned());
+            }
+            continue;
+        }
         // `--pool-peer` et `--p2p-listen` se répètent ; les autres sont uniques.
         let repeatable = matches!(flag, "--pool-peer" | "--p2p-listen");
         if wanted && (repeatable || !given(flag)) && !(repeatable && given(flag) && !full) {
@@ -302,18 +292,6 @@ pub fn running() -> &'static [String] {
     RUNNING.get().map_or(&[], Vec::as_slice)
 }
 
-static FRONT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-
-/// Note que ce processus route par nom d'hôte (`planes --front`) : l'interface peut alors proposer le changement de plan.
-pub fn set_front(on: bool) {
-    let _ = FRONT.set(on);
-}
-
-/// Ce processus route-t-il par nom d'hôte ?
-pub fn front() -> bool {
-    FRONT.get().copied().unwrap_or(false)
-}
-
 /// Dossier de blobs du plan dont la base est `db`, d'après `planes.json` s'il existe (le bassin commun des plans) ; `None` sans
 /// fichier, ou si aucun plan n'a cette base. Pour qu'une commande hors `serve` (`pull-webdav`) écrive là où le plan lit.
 pub fn blobs_for_db(home: &Path, db: &Path) -> Option<PathBuf> {
@@ -335,7 +313,7 @@ pub fn load(path: &Path, home: &Path) -> Result<(PlanesFile, bool), PlaneError> 
     match std::fs::read_to_string(path) {
         Ok(text) => Ok((parse(&text)?, true)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let origin = PlaneSpec { name: "origin".into(), dir: Some("~/.zen/astroportd".into()), game: None, swarm_key: None, http_listen: Some("127.0.0.1:8090".into()), p2p_listen: Vec::new(), kubo: Some(crate::init::DEFAULT_KUBO.into()), args: Vec::new() };
+            let origin = PlaneSpec { name: "origin".into(), dir: Some("~/.zen/astroportd".into()), game: None, swarm_key: None, http_listen: None, p2p_listen: Vec::new(), kubo: Some(crate::init::DEFAULT_KUBO.into()), args: Vec::new() };
             let _ = home;
             Ok((PlanesFile { pool: None, game_dir: None, root: None, planes: vec![origin], https: None }, false))
         }
@@ -360,11 +338,7 @@ pub struct NewPlane {
     pub name: String,
     /// Contenu d'une `swarm.key` reçue d'un Capitaine ; `None` : en créer une neuve (on fonde cette UPlanet).
     pub swarm_key: Option<String>,
-    /// Écoute HTTP ; défaut : la première libre à partir de `127.0.0.1:8090`.
-    pub http_listen: Option<String>,
-    /// Port libp2p ; défaut : le premier libre à partir de 4101.
-    pub p2p_port: Option<u16>,
-    /// Stations à joindre au démarrage du plan (`…/p2p/<PeerID>`), par exemple la marraine d'un jeton de parrainage.
+    /// Stations à joindre (`…/p2p/<PeerID>`), par exemple la marraine d'un jeton de parrainage : jointes par le nœud d'ORIGIN.
     pub bootstrap: Vec<String>,
     /// Relais Nostr du plan (celui de la marraine) : `--relay` de son `serve`.
     pub relays: Vec<String>,
@@ -377,18 +351,10 @@ pub struct Added {
     pub swarm_key_path: PathBuf,
     /// Contenu de la clé **si elle vient d'être créée** : à copier sur chaque station qui rejoindra cette UPlanet.
     pub created_key: Option<String>,
-    /// Écoute HTTP choisie.
-    pub http_listen: String,
-    /// Écoute libp2p choisie.
-    pub p2p_listen: String,
 }
 
-fn port_of(addr: &str) -> Option<u16> {
-    addr.rsplit([':', '/']).next().and_then(|p| p.parse().ok())
-}
-
-/// Ajoute un plan à `file` : nom, clé de réseau privé (créée ou reçue, écrite en 0600 sous `<game>/<nom>/swarm.key`, jamais écrasée),
-/// ports libres. L'ensemble est **validé comme au démarrage** ; en cas de refus, rien n'est laissé sur le disque.
+/// Ajoute un plan à `file` : nom et clé de réseau privé (créée ou reçue, écrite en 0600 sous `<game>/<nom>/swarm.key`, jamais
+/// écrasée). Aucun port : l'UPlanet passe par ceux d'ORIGIN. L'ensemble est **validé comme au démarrage** ; en cas de refus, rien n'est laissé sur le disque.
 pub fn add(file: &mut PlanesFile, new: &NewPlane, home: &Path) -> Result<Added, PlaneError> {
     let name = new.name.trim();
     let game_root = file.game_dir.as_deref().map_or_else(|| home.join(".zen/game"), |g| expand(g, home));
@@ -402,12 +368,6 @@ pub fn add(file: &mut PlanesFile, new: &NewPlane, home: &Path) -> Result<Added, 
     if key_path.exists() {
         return Err(rule(name, format!("{} existe déjà : on n'écrase jamais une clé de réseau privé", key_path.display())));
     }
-    let used_http: HashSet<u16> = file.planes.iter().enumerate().filter_map(|(i, p)| p.http_listen.as_deref().and_then(port_of).or(u16::try_from(8_090 + i).ok())).collect();
-    let used_p2p: HashSet<u16> = file.planes.iter().flat_map(|p| p.p2p_listen.iter().filter_map(|a| port_of(a))).collect();
-    let free = |start: u16, used: &HashSet<u16>| (start..start + 200).find(|p| !used.contains(p));
-    let http = new.http_listen.clone().or_else(|| free(8_090, &used_http).map(|p| format!("127.0.0.1:{p}"))).ok_or_else(|| rule(name, "aucun port HTTP libre"))?;
-    let p2p_port = new.p2p_port.or_else(|| free(4_101, &used_p2p)).ok_or_else(|| rule(name, "aucun port libp2p libre"))?;
-    let p2p = format!("/ip4/0.0.0.0/tcp/{p2p_port}");
     let (text, created) = match &new.swarm_key {
         Some(t) => (t.trim().to_owned() + "\n", None),
         None => {
@@ -427,7 +387,7 @@ pub fn add(file: &mut PlanesFile, new: &NewPlane, home: &Path) -> Result<Added, 
         }
         args.extend(["--relay".to_owned(), r.clone()]);
     }
-    let spec = PlaneSpec { name: name.to_owned(), dir: None, game: None, swarm_key: Some(key_path.display().to_string()), http_listen: Some(http.clone()), p2p_listen: vec![p2p.clone()], kubo: None, args };
+    let spec = PlaneSpec { name: name.to_owned(), dir: None, game: None, swarm_key: Some(key_path.display().to_string()), http_listen: None, p2p_listen: Vec::new(), kubo: None, args };
     let mut candidate = file.clone();
     candidate.planes.push(spec.clone());
     plan(&candidate, home)?; // mêmes règles qu'au démarrage, avant d'écrire quoi que ce soit
@@ -440,103 +400,16 @@ pub fn add(file: &mut PlanesFile, new: &NewPlane, home: &Path) -> Result<Added, 
     };
     write().map_err(|e| rule(name, format!("clé non écrite : {e}")))?;
     file.planes.push(spec);
-    Ok(Added { swarm_key_path: key_path, created_key: created, http_listen: http, p2p_listen: p2p })
+    Ok(Added { swarm_key_path: key_path, created_key: created })
 }
 
 /// Retire un plan de la configuration. **Ne supprime aucune donnée** (base, comptes, clé) ; ORIGIN n'est jamais retiré.
 pub fn remove(file: &mut PlanesFile, name: &str) -> Result<(), PlaneError> {
     let i = file.planes.iter().position(|p| p.name == name).ok_or_else(|| rule(name, "plan inconnu"))?;
     if file.planes[i].swarm_key.is_none() {
-        return Err(rule(name, "ORIGIN est le plan de base de la station : il n'est pas retiré (pour ne servir que ẐEN : « Basculer en ẐEN »)"));
+        return Err(rule(name, "ORIGIN est le plan de base de la station : il n'est jamais retiré"));
     }
     file.planes.remove(i);
-    Ok(())
-}
-
-/// Où garder la description d'ORIGIN pendant une bascule en ẐEN seul (à côté de `planes.json`, pour que celui-ci reste lisible
-/// par les versions qui refusent les champs inconnus).
-pub fn paused_origin_path(planes_path: &Path) -> PathBuf {
-    planes_path.with_file_name("planes.origin-paused.json")
-}
-
-/// ORIGIN mis en pause par [`stop_origin`] : sa description, et la constellation ẐEN qui a repris son adresse HTTP.
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct PausedOrigin {
-    /// Description d'ORIGIN (ports figés).
-    pub origin: PlaneSpec,
-    /// Plan qui a repris l'adresse HTTP d'ORIGIN.
-    pub heir: Option<String>,
-    /// Adresse HTTP qu'avait ce plan avant, rendue par [`restore_origin`].
-    pub heir_http: Option<String>,
-    /// Écoutes libp2p qu'avait ce plan avant, rendues par [`restore_origin`].
-    #[serde(default)]
-    pub heir_p2p: Vec<String>,
-}
-
-/// Écrit dans chaque plan ses ports **effectifs** (HTTP et libp2p) : un port par défaut dépend du rang du plan, et retirer ou
-/// remettre ORIGIN décalerait les rangs, donc les ports (une constellation changerait de port P2P et ses adresses de relais
-/// deviendraient fausses).
-fn freeze(file: &mut PlanesFile, home: &Path) -> Result<(), PlaneError> {
-    let planes = plan(file, home)?;
-    for (spec, p) in file.planes.iter_mut().zip(planes) {
-        spec.http_listen = Some(p.http.clone());
-        if spec.p2p_listen.is_empty() && !spec.args.iter().any(|x| x == "--no-p2p") {
-            // Les écoutes ajoutées par défaut précèdent les arguments libres du plan.
-            let auto = &p.args[..p.args.len() - spec.args.len()];
-            spec.p2p_listen = auto.windows(2).filter(|w| w[0] == "--p2p-listen").map(|w| w[1].clone()).collect();
-        }
-    }
-    Ok(())
-}
-
-/// **Bascule en ẐEN** : ORIGIN n'est plus servi au prochain démarrage et la constellation `heir` (la seule constellation ẐEN
-/// si `None`) **prend sa place** : son adresse HTTP (le DNS et le proxy mènent à elle) et son port libp2p (la redirection de
-/// la box sert telle quelle). Les autres plans gardent leurs ports. Rien n'est effacé : base, comptes et dossier d'ORIGIN
-/// restent sur le disque.
-pub fn stop_origin(file: &mut PlanesFile, home: &Path, heir: Option<&str>) -> Result<PausedOrigin, PlaneError> {
-    let Some(i) = file.planes.iter().position(|p| p.swarm_key.is_none()) else { return Err(rule("origin", "ORIGIN n'est déjà plus servi")) };
-    let zen: Vec<String> = file.planes.iter().filter(|p| p.swarm_key.is_some()).map(|p| p.name.clone()).collect();
-    let heir = match (heir, zen.as_slice()) {
-        (_, []) => return Err(rule("origin", "ajoutez d'abord une constellation ẐEN (sa swarm.key) : sans elle, la station ne servirait plus rien")),
-        (Some(h), _) if zen.iter().any(|z| z == h) => h.to_owned(),
-        (Some(h), _) => return Err(rule(h, "pas une constellation ẐEN de cette station")),
-        (None, [one]) => one.clone(),
-        (None, _) => return Err(rule("origin", format!("plusieurs constellations ẐEN ({}) : choisissez celle qui reprend l'adresse d'ORIGIN", zen.join(", ")))),
-    };
-    freeze(file, home)?;
-    let origin = file.planes.remove(i);
-    let h = file.planes.iter_mut().find(|p| p.name == heir).ok_or_else(|| rule(&heir, "plan inconnu"))?;
-    let heir_http = std::mem::replace(&mut h.http_listen, origin.http_listen.clone());
-    // Une station sans P2P côté ORIGIN (`--no-p2p`) n'a pas de port à céder : l'héritière garde le sien.
-    let heir_p2p = if origin.p2p_listen.is_empty() { h.p2p_listen.clone() } else { std::mem::replace(&mut h.p2p_listen, origin.p2p_listen.clone()) };
-    plan(file, home)?;
-    Ok(PausedOrigin { origin, heir: Some(heir), heir_http, heir_p2p })
-}
-
-/// Remet ORIGIN en service, en tête, avec ses ports d'avant ; la constellation qui avait repris son adresse HTTP retrouve la
-/// sienne. Sans description gardée : celle d'une station neuve. Refusé si ORIGIN est déjà servi.
-pub fn restore_origin(file: &mut PlanesFile, home: &Path, kept: Option<PausedOrigin>) -> Result<(), PlaneError> {
-    if file.planes.iter().any(|p| p.swarm_key.is_none()) {
-        return Err(rule("origin", "ORIGIN est déjà servi"));
-    }
-    freeze(file, home)?;
-    let kept = kept.filter(|k| k.origin.swarm_key.is_none());
-    let spec = kept.as_ref().map_or_else(|| PlaneSpec { name: "origin".into(), dir: Some("~/.zen/astroportd".into()), game: None, swarm_key: None, http_listen: Some("127.0.0.1:8090".into()), p2p_listen: Vec::new(), kubo: Some(crate::init::DEFAULT_KUBO.into()), args: Vec::new() }, |k| k.origin.clone());
-    if file.planes.iter().any(|p| p.name == spec.name) {
-        return Err(rule(&spec.name, "un plan porte déjà ce nom"));
-    }
-    if let Some(k) = &kept {
-        if let Some(h) = file.planes.iter_mut().find(|p| Some(&p.name) == k.heir.as_ref()) {
-            if h.http_listen == spec.http_listen {
-                h.http_listen.clone_from(&k.heir_http);
-            }
-            if !spec.p2p_listen.is_empty() && h.p2p_listen == spec.p2p_listen {
-                h.p2p_listen.clone_from(&k.heir_p2p);
-            }
-        }
-    }
-    file.planes.insert(0, spec);
-    plan(file, home)?;
     Ok(())
 }
 
@@ -547,22 +420,20 @@ pub struct PlaneInfo {
     pub name: String,
     /// ORIGIN ?
     pub origin: bool,
-    /// Écoute HTTP.
-    pub http: String,
+    /// Écoute HTTP (ORIGIN seulement).
+    pub http: Option<String>,
     /// Base.
     pub db: String,
     /// La base existe déjà (le plan a déjà tourné).
     pub db_exists: bool,
     /// Servi par ce processus.
     pub running: bool,
-    /// Domaine public du plan ([`public_domain`]).
-    pub domain: Option<String>,
 }
 
 /// Décrit les plans de `file` (sans rien créer).
 pub fn describe(file: &PlanesFile, home: &Path) -> Result<Vec<PlaneInfo>, PlaneError> {
     let served = running();
-    Ok(plan(file, home)?.into_iter().map(|p| PlaneInfo { running: served.contains(&p.name) || (served.is_empty() && p.origin), db_exists: p.db.exists(), domain: public_domain(&p), name: p.name, origin: p.origin, http: p.http, db: p.db.display().to_string() }).collect())
+    Ok(plan(file, home)?.into_iter().map(|p| PlaneInfo { running: served.contains(&p.name) || (served.is_empty() && p.origin), db_exists: p.db.exists(), name: p.name, origin: p.origin, http: p.http, db: p.db.display().to_string() }).collect())
 }
 
 /// `station.conf` d'un plan : celui de son dossier (là où `serve` le lit, à côté de sa base).
@@ -570,33 +441,9 @@ pub fn conf_of(p: &Plane) -> PathBuf {
     p.db.parent().map_or_else(|| PathBuf::from("station.conf"), |d| d.join("station.conf"))
 }
 
-/// Domaine public d'un plan : `--public-domain` de ses arguments, sinon `domain` de son `station.conf` (réglé depuis son cockpit
-/// ou depuis l'écran des constellations). Un plan écoute toujours en clair sur son port : ce domaine lui arrive par le front
-/// HTTPS des plans ou par un reverse proxy.
-pub fn public_domain(p: &Plane) -> Option<String> {
-    let mut it = p.args.iter();
-    while let Some(a) = it.next() {
-        let v = if a == "--public-domain" { it.next().cloned() } else { a.strip_prefix("--public-domain=").map(str::to_owned) };
-        if let Some(d) = v.and_then(|v| crate::station_domain::normalize_domain(&v).ok()) {
-            return Some(d);
-        }
-    }
-    crate::station_domain::domain_from_conf(&conf_of(p)).map(|(d, _)| d)
-}
-
-/// Domaines servis par le front, `(domaine, plan)`. Deux plans ne partagent jamais un domaine : le plan est connu par le nom
-/// d'hôte **avant** toute authentification.
-pub fn front_domains(planes: &[Plane]) -> Result<Vec<(String, String)>, PlaneError> {
-    let mut out: Vec<(String, String)> = Vec::new();
-    for p in planes {
-        if let Some(d) = public_domain(p) {
-            if let Some((_, other)) = out.iter().find(|(x, _)| *x == d) {
-                return Err(rule(&p.name, format!("le domaine {d} sert déjà le plan « {other} »")));
-            }
-            out.push((d, p.name.clone()));
-        }
-    }
-    Ok(out)
+/// Écoutes libp2p d'ORIGIN (`--p2p-listen`), celles du seul nœud de la station : vide = port choisi au démarrage (4101 d'abord).
+pub fn origin_p2p(planes: &[Plane]) -> Vec<String> {
+    planes.iter().filter(|p| p.origin).flat_map(|p| p.args.windows(2).filter(|w| w[0] == "--p2p-listen").map(|w| w[1].clone()).collect::<Vec<_>>()).collect()
 }
 
 /// `UPLANETNAME` d'un plan : 64 zéros pour ORIGIN, sinon le secret de sa `swarm.key` (`None` : clé illisible).
@@ -606,39 +453,6 @@ pub fn uplanet_name(p: &Plane) -> Option<String> {
     }
     let key = p.args.iter().position(|a| a == "--swarm-key").and_then(|i| p.args.get(i + 1))?;
     crate::init::uplanet_name_of(Some(Path::new(key))).ok()
-}
-
-/// Règle (ou retire, `None`) le domaine public du plan `name` : ligne `domain` de son `station.conf`, prise au redémarrage.
-pub fn set_domain(file: &PlanesFile, home: &Path, name: &str, domain: Option<&str>) -> Result<Option<String>, PlaneError> {
-    let planes = plan(file, home)?;
-    let p = planes.iter().find(|p| p.name == name).ok_or_else(|| PlaneError::Config(format!("plan « {name} » inconnu")))?;
-    if p.args.iter().any(|a| a == "--public-domain" || a.starts_with("--public-domain=")) {
-        return Err(rule(name, "son domaine est fixé par `--public-domain` dans planes.json : changez-le là"));
-    }
-    let domain = domain.map(str::trim).filter(|d| !d.is_empty()).map(crate::station_domain::normalize_domain).transpose().map_err(|e| rule(name, e))?;
-    if let Some(d) = &domain
-        && let Some(other) = planes.iter().filter(|o| o.name != name).find(|o| public_domain(o).as_deref() == Some(d))
-    {
-        return Err(rule(name, format!("le domaine {d} sert déjà le plan « {} »", other.name)));
-    }
-    let conf = conf_of(p);
-    if let Some(dir) = conf.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| PlaneError::Config(format!("{} : {e}", dir.display())))?;
-    }
-    crate::station_domain::set_conf_value(&conf, "domain", domain.as_deref().unwrap_or("")).map_err(|e| PlaneError::Config(format!("{} : {e}", conf.display())))?;
-    Ok(domain)
-}
-
-static FRONT_TLS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-
-/// Note que ce processus sert lui-même HTTPS pour ses plans (`planes.json` → `https`).
-pub fn set_front_tls(on: bool) {
-    let _ = FRONT_TLS.set(on);
-}
-
-/// Ce processus sert-il HTTPS pour ses plans ? (Le cockpit ne parle alors ni de reverse proxy ni de ports pris.)
-pub fn front_tls() -> bool {
-    FRONT_TLS.get().copied().unwrap_or(false)
 }
 
 /// Prépare le dossier `game` d'un plan : il reçoit, par **liens symboliques**, les fichiers du NODE d'ORIGIN (`secret.nostr`,
@@ -686,7 +500,7 @@ mod tests {
     #[test]
     fn origin_and_a_private_plane_share_one_pool_and_each_declares_the_other_as_peer() {
         let planes = plan(
-            &file(r#"{ "planes": [ { "name": "origin", "dir": "~/.zen/astroportd", "kubo": "http://127.0.0.1:5001" }, { "name": "zen1", "swarm_key": "~/.zen/game/zen1/swarm.key", "http_listen": "127.0.0.1:8091", "p2p_listen": ["/ip4/0.0.0.0/tcp/4101"] } ] }"#),
+            &file(r#"{ "planes": [ { "name": "origin", "dir": "~/.zen/astroportd", "kubo": "http://127.0.0.1:5001" }, { "name": "zen1", "swarm_key": "~/.zen/game/zen1/swarm.key", "http_listen": "127.0.0.1:8091", "p2p_listen": ["/ip4/0.0.0.0/tcp/4102"] } ] }"#),
             &home(),
         )
         .unwrap();
@@ -699,20 +513,13 @@ mod tests {
         assert_eq!(arg_of(z, "--pool-peer"), [o.db.display().to_string()]);
         assert_eq!(arg_of(o, "--game-dir"), ["/home/fred/.zen/game"]);
         assert_eq!(arg_of(z, "--game-dir"), ["/home/fred/.zen/game/zen1"]);
-        assert_eq!(arg_of(o, "--http-listen"), ["127.0.0.1:8090"]);
+        assert!(arg_of(o, "--http-listen").is_empty(), "ORIGIN décide de son écoute comme `serve` (8090, ou 80/443 avec un domaine)");
+        assert_eq!((o.http.as_deref(), z.http.as_deref()), (Some("127.0.0.1:8090"), None));
         assert_eq!((arg_of(o, "--kubo").len(), arg_of(z, "--kubo").len()), (1, 0));
-        assert_eq!(arg_of(z, "--p2p-listen"), ["/ip4/0.0.0.0/tcp/4101"]);
-        assert_eq!(arg_of(o, "--p2p-listen"), ["/ip4/0.0.0.0/tcp/4102"], "maillage actif par défaut, sur un port que nul autre plan ne prend");
+        assert!(arg_of(z, "--p2p-listen").is_empty() && arg_of(z, "--http-listen").is_empty(), "une UPlanet Ẑen n'a ni port HTTP ni port libp2p, même écrits");
+        assert!(z.args.contains(&"--no-http".to_owned()) && z.args.contains(&"--no-p2p".to_owned()));
+        assert!(!o.args.contains(&"--no-http".to_owned()) && !o.args.contains(&"--no-p2p".to_owned()), "ORIGIN tient le port et le nœud de la station");
         assert_eq!(arg_of(z, "--swarm-key"), ["/home/fred/.zen/game/zen1/swarm.key"]);
-    }
-
-    #[test]
-    fn each_plane_gets_its_own_mesh_port_unless_it_opts_out() {
-        let planes = plan(&file(r#"{ "planes": [ { "name": "origin" }, { "name": "zen1", "swarm_key": "/k1" }, { "name": "zen2", "swarm_key": "/k2", "args": ["--no-p2p"] }, { "name": "zen3", "swarm_key": "/k3", "p2p_listen": ["/ip4/0.0.0.0/tcp/4102"] } ] }"#), &home()).unwrap();
-        let ports: Vec<Vec<String>> = planes.iter().map(|p| arg_of(p, "--p2p-listen")).collect();
-        assert_eq!(ports, [vec!["/ip4/0.0.0.0/tcp/4101".to_owned()], vec!["/ip4/0.0.0.0/tcp/4103".to_owned()], vec![], vec!["/ip4/0.0.0.0/tcp/4102".to_owned()]]);
-        let e = plan(&file(r#"{ "planes": [ { "name": "origin", "p2p_listen": ["/ip4/0.0.0.0/tcp/4101"] }, { "name": "zen1", "swarm_key": "/k1", "p2p_listen": ["/ip4/0.0.0.0/tcp/4101"] } ] }"#), &home()).unwrap_err().to_string();
-        assert!(e.contains("4101"), "{e}");
     }
 
     #[test]
@@ -722,7 +529,6 @@ mod tests {
         assert!(e(r#"{ "planes": [ { "name": "a" }, { "name": "b" } ] }"#).contains("un seul plan sans `swarm.key`"));
         assert!(e(r#"{ "planes": [ { "name": "z1", "swarm_key": "/k" }, { "name": "z2", "swarm_key": "/k" } ] }"#).contains("ne partagent jamais leur réseau privé"));
         assert!(e(r#"{ "planes": [ { "name": "z1", "swarm_key": "/k1", "dir": "/d" }, { "name": "z2", "swarm_key": "/k2", "dir": "/d" } ] }"#).contains("sert déjà un autre plan"));
-        assert!(e(r#"{ "planes": [ { "name": "z1", "swarm_key": "/k1", "http_listen": "127.0.0.1:1" }, { "name": "z2", "swarm_key": "/k2", "http_listen": "127.0.0.1:1" } ] }"#).contains("l'écoute 127.0.0.1:1"));
         assert!(e(r#"{ "planes": [ { "name": "Zen 1", "swarm_key": "/k" } ] }"#).contains("nom invalide"));
         assert!(e(r#"{ "planes": [ { "name": "z", "swarm_key": "/k" }, { "name": "z", "swarm_key": "/k2" } ] }"#).contains("nom déjà pris"));
         assert!(e(r#"{ "planes": [] }"#).contains("aucun plan"));
@@ -730,41 +536,12 @@ mod tests {
     }
 
     #[test]
-    fn origin_can_be_paused_for_zen_and_restored_exactly() {
-        let home = Path::new("/h");
-        let mut f = file(r#"{ "planes": [ { "name": "origin", "dir": "/o", "kubo": "http://127.0.0.1:5001", "args": ["--lat", "43.6"] } ] }"#);
-        assert!(stop_origin(&mut f, home, None).unwrap_err().to_string().contains("constellation ẐEN"), "seul : la station ne servirait plus rien");
-        // Ports par défaut (rang) : ORIGIN 8090 / 4101, zen1 8091 / 4102.
-        let mut f = file(r#"{ "planes": [ { "name": "origin", "dir": "/o", "kubo": "http://127.0.0.1:5001", "args": ["--lat", "43.6"] }, { "name": "zen1", "swarm_key": "/k1" } ] }"#);
-        let before = plan(&f, home).unwrap();
-        assert_eq!((before[1].http.as_str(), arg_of(&before[1], "--p2p-listen")), ("127.0.0.1:8091", vec!["/ip4/0.0.0.0/tcp/4102".to_owned()]));
-        let kept = stop_origin(&mut f, home, None).unwrap();
-        let after = plan(&f, home).unwrap();
-        assert_eq!(after.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["zen1"]);
-        assert_eq!(after[0].http, "127.0.0.1:8090", "zen1 reprend l'adresse HTTP d'ORIGIN : DNS et proxy inchangés");
-        assert_eq!(arg_of(&after[0], "--p2p-listen"), ["/ip4/0.0.0.0/tcp/4101"], "et son port P2P : la redirection 4101 de la box sert telle quelle");
-        assert!(stop_origin(&mut f, home, None).is_err(), "déjà arrêté");
-        restore_origin(&mut f, home, Some(kept)).unwrap();
-        let back = plan(&f, home).unwrap();
-        assert_eq!(back.iter().map(|p| (p.name.as_str(), p.http.as_str())).collect::<Vec<_>>(), [("origin", "127.0.0.1:8090"), ("zen1", "127.0.0.1:8091")], "chacun retrouve son adresse");
-        assert_eq!((arg_of(&back[0], "--p2p-listen"), arg_of(&back[1], "--p2p-listen")), (vec!["/ip4/0.0.0.0/tcp/4101".to_owned()], vec!["/ip4/0.0.0.0/tcp/4102".to_owned()]));
-        assert_eq!((f.planes[0].dir.as_deref(), f.planes[0].args.clone()), (Some("/o"), vec!["--lat".to_owned(), "43.6".to_owned()]), "ORIGIN remis tel quel");
-        assert!(restore_origin(&mut f, home, None).is_err(), "déjà servi");
-        // Plusieurs constellations ẐEN : il faut dire laquelle reprend l'adresse.
-        let mut g = file(r#"{ "planes": [ { "name": "origin" }, { "name": "zen1", "swarm_key": "/k1" }, { "name": "zen2", "swarm_key": "/k2" } ] }"#);
-        assert!(stop_origin(&mut g, home, None).unwrap_err().to_string().contains("choisissez"));
-        assert!(stop_origin(&mut g, home, Some("origin")).is_err(), "ORIGIN n'est pas une héritière");
-        stop_origin(&mut g, home, Some("zen2")).unwrap();
-        let zen = plan(&g, home).unwrap();
-        assert_eq!(zen.iter().map(|p| (p.name.as_str(), p.http.as_str())).collect::<Vec<_>>(), [("zen1", "127.0.0.1:8091"), ("zen2", "127.0.0.1:8090")]);
-        assert_eq!((arg_of(&zen[0], "--p2p-listen"), arg_of(&zen[1], "--p2p-listen")), (vec!["/ip4/0.0.0.0/tcp/4102".to_owned()], vec!["/ip4/0.0.0.0/tcp/4101".to_owned()]), "seule l'héritière change de port");
-    }
-
-    #[test]
-    fn a_zen_plane_only_station_needs_no_origin_and_no_kubo() {
-        let planes = plan(&file(r#"{ "planes": [ { "name": "zen1", "swarm_key": "/k1" }, { "name": "zen2", "swarm_key": "/k2" } ] }"#), &home()).unwrap();
-        assert!(planes.iter().all(|p| !p.origin && arg_of(p, "--kubo").is_empty()));
-        assert_eq!(arg_of(&planes[1], "--http-listen"), ["127.0.0.1:8091"]);
+    fn a_station_always_starts_on_origin() {
+        let e = plan(&file(r#"{ "planes": [ { "name": "zen1", "swarm_key": "/k1" }, { "name": "zen2", "swarm_key": "/k2" } ] }"#), &home()).unwrap_err().to_string();
+        assert!(e.contains("toujours ORIGIN"), "{e}");
+        // Un ancien fichier (front HTTPS, ports d'une UPlanet Ẑen) reste lisible : ces réglages sont ignorés.
+        let old = plan(&file(r#"{ "https": { "email": "cap@exemple.org" }, "planes": [ { "name": "origin" }, { "name": "zen1", "swarm_key": "/k1", "http_listen": "127.0.0.1:8091", "p2p_listen": ["/ip4/0.0.0.0/tcp/4102"] } ] }"#), &home()).unwrap();
+        assert_eq!(old[1].http, None);
     }
 
     #[test]
@@ -774,17 +551,17 @@ mod tests {
         let path = default_path(&home);
         let (mut file, existed) = load(&path, &home).unwrap();
         assert!(!existed && file.planes.len() == 1 && file.planes[0].name == "origin", "sans fichier : la station actuelle, ORIGIN seul");
-        // Fonder une UPlanet : clé neuve, ports libres après ORIGIN (8090).
+        // Fonder une UPlanet : clé neuve, aucun port (elle passe par ceux d'ORIGIN).
         let a = add(&mut file, &NewPlane { name: "zen1".into(), ..NewPlane::default() }, &home).unwrap();
-        assert_eq!((a.http_listen.as_str(), a.p2p_listen.as_str()), ("127.0.0.1:8091", "/ip4/0.0.0.0/tcp/4101"));
+        assert!(file.planes[1].http_listen.is_none() && file.planes[1].p2p_listen.is_empty());
         let key = a.created_key.clone().unwrap();
         assert_eq!(std::fs::read_to_string(&a.swarm_key_path).unwrap(), key);
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&a.swarm_key_path).unwrap().permissions()) & 0o777, 0o600, "clé de réseau en 0600");
-        // Rejoindre une UPlanet existante avec la clé reçue ; ports suivants.
+        // Rejoindre une UPlanet existante avec la clé reçue.
         let other = astro_p2p::generate_swarm_key().unwrap();
         let b = add(&mut file, &NewPlane { name: "zen2".into(), swarm_key: Some(other.clone()), ..NewPlane::default() }, &home).unwrap();
-        assert_eq!((b.http_listen.as_str(), b.p2p_listen.as_str(), b.created_key), ("127.0.0.1:8092", "/ip4/0.0.0.0/tcp/4102", None));
+        assert_eq!(b.created_key, None);
         assert_eq!(std::fs::read_to_string(&b.swarm_key_path).unwrap().trim(), other.trim());
         // Refus : doublon, nom invalide, clé illisible (rien n'est écrit), clé existante jamais écrasée.
         assert!(add(&mut file, &NewPlane { name: "zen1".into(), ..NewPlane::default() }, &home).unwrap_err().to_string().contains("nom déjà pris"));
@@ -795,16 +572,18 @@ mod tests {
         let boot = "/dns4/marraine.example.org/tcp/4102/p2p/12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN".to_owned();
         let bad_boot = add(&mut file, &NewPlane { name: "zen4".into(), swarm_key: Some(astro_p2p::generate_swarm_key().unwrap()), bootstrap: vec!["pas une adresse".into()], ..NewPlane::default() }, &home).unwrap_err().to_string();
         assert!(bad_boot.contains("adresse d'amorçage invalide") && !home.join(".zen/game/zen4").exists(), "{bad_boot}");
-        let c = add(&mut file, &NewPlane { name: "zen5".into(), swarm_key: Some(astro_p2p::generate_swarm_key().unwrap()), bootstrap: vec![boot.clone()], relays: vec!["wss://marraine.example.org".into()], ..NewPlane::default() }, &home).unwrap();
+        let c = add(&mut file, &NewPlane { name: "zen5".into(), swarm_key: Some(astro_p2p::generate_swarm_key().unwrap()), bootstrap: vec![boot.clone()], relays: vec!["wss://marraine.example.org".into()] }, &home).unwrap();
         let spec = file.planes.iter().find(|p| p.name == "zen5").unwrap();
         assert_eq!(spec.args, ["--p2p-bootstrap", boot.as_str(), "--relay", "wss://marraine.example.org"]);
-        // Le même plan, décrit comme au démarrage, fait une offre de parrainage : sa clé, son port libp2p, le domaine donné.
+        // Le même plan, décrit comme au démarrage, fait une offre de parrainage : sa clé, et le nœud d'ORIGIN de la station.
         let planes = plan(&file, &home).unwrap();
-        let offer = crate::sponsor::offer_for_plane(planes.iter().find(|p| p.name == "zen5").unwrap(), Some("bons.example.org"), "12D3KooWTest").unwrap();
+        let zen5 = planes.iter().find(|p| p.name == "zen5").unwrap();
+        let offer = crate::sponsor::offer_for_plane(zen5, &origin_p2p(&planes), Some("bons.example.org"), "12D3KooWTest").unwrap();
         assert_eq!(offer.swarm_key.as_deref().map(str::trim), std::fs::read_to_string(&c.swarm_key_path).ok().as_deref().map(str::trim));
-        assert_eq!(offer.bootstrap, [format!("/dns4/bons.example.org/tcp/{}/p2p/12D3KooWTest", c.p2p_listen.rsplit('/').next().unwrap())]);
-        assert_eq!(offer.relay, None, "sans domaine propre, pas de relai annoncé (ce serait celui d'ORIGIN)");
-        assert!(crate::sponsor::offer_for_plane(&planes[0], Some("bons.example.org"), "12D3KooWTest").is_err(), "ORIGIN n'a pas de clé à donner");
+        assert_eq!(offer.bootstrap, ["/dns4/bons.example.org/tcp/4101/p2p/12D3KooWTest"], "le port libp2p d'ORIGIN, 4101 par défaut");
+        assert_eq!(offer.relay, None, "le relai de l'UPlanet se joint par le maillage");
+        assert!(crate::sponsor::offer_for_plane(zen5, &origin_p2p(&planes), None, "12D3KooWTest").is_err(), "sans domaine, la filleule ne saurait pas joindre la station");
+        assert!(crate::sponsor::offer_for_plane(&planes[0], &[], Some("bons.example.org"), "12D3KooWTest").is_err(), "ORIGIN n'a pas de clé à donner");
         remove(&mut file, "zen5").unwrap();
         assert_eq!(file.planes.len(), 3);
         // Enregistrement puis relecture identiques, et description.
@@ -824,7 +603,7 @@ mod tests {
 
     #[test]
     fn plane_flag_is_taken_out_and_its_paths_are_added_without_replacing_what_was_given() {
-        let planes = plan(&file(r#"{ "planes": [ { "name": "origin", "dir": "/o" }, { "name": "zen1", "swarm_key": "/k1", "dir": "/z", "p2p_listen": ["/ip4/0.0.0.0/tcp/4101"] } ] }"#), &home()).unwrap();
+        let planes = plan(&file(r#"{ "planes": [ { "name": "origin", "dir": "/o" }, { "name": "zen1", "swarm_key": "/k1", "dir": "/z" } ] }"#), &home()).unwrap();
         let z = &planes[1];
         let argv = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         assert_eq!(take_plane_flag(argv(&["doctor", "--plane", "zen1", "-x"])), (Some("zen1".into()), argv(&["doctor", "-x"])));
@@ -835,7 +614,7 @@ mod tests {
         let given = inject(&argv(&["pool-status", "--db", "/autre.db"]), z, false);
         assert!(given.windows(2).any(|w| w == ["--db", "/autre.db"]) && !given.contains(&"/z/uplanet.db".to_owned()), "une option donnée n'est jamais remplacée");
         let full = inject(&argv(&["serve"]), z, true);
-        assert!(full.windows(2).any(|w| w == ["--pool-peer", "/o/uplanet.db"]) && full.windows(2).any(|w| w == ["--p2p-listen", "/ip4/0.0.0.0/tcp/4101"]) && full.contains(&"--http-listen".to_owned()), "serve reçoit toute la configuration du plan");
+        assert!(full.windows(2).any(|w| w == ["--pool-peer", "/o/uplanet.db"]) && full.contains(&"--no-http".to_owned()) && full.contains(&"--no-p2p".to_owned()) && full.windows(2).any(|w| w == ["--swarm-key", "/k1"]), "serve reçoit toute la configuration du plan : {full:?}");
         assert_eq!(without_flag(&short, "--swarm-key"), argv(&["pool-status", "--db", "/z/uplanet.db", "--blobs", "/home/fred/.zen/astroportd/pool", "--game-dir", "/home/fred/.zen/game/zen1"]));
     }
 
@@ -847,7 +626,7 @@ mod tests {
         std::fs::create_dir_all(&node).unwrap();
         std::fs::write(node.join("secret.nostr"), "NSEC=…").unwrap();
         std::fs::write(node.join("secret.NODE.dunikey"), "pub: …").unwrap();
-        let p = Plane { name: "zen1".into(), origin: false, db: dir.join("zen1/uplanet.db"), game: node.join("zen1"), http: "127.0.0.1:8091".into(), args: Vec::new() };
+        let p = Plane { name: "zen1".into(), origin: false, db: dir.join("zen1/uplanet.db"), game: node.join("zen1"), http: None, args: Vec::new() };
         assert_eq!(prepare(&p, &node).unwrap(), ["secret.nostr", "secret.NODE.dunikey"]);
         assert_eq!(std::fs::read_link(p.game.join("secret.nostr")).unwrap(), node.join("secret.nostr"), "même clé de NODE : même IPFSNODEID");
         assert!(p.game.join("nostr").is_dir() && dir.join("zen1").is_dir());
@@ -857,38 +636,5 @@ mod tests {
         prepare(&p, &node).unwrap();
         assert_eq!(std::fs::read_to_string(p.game.join("secret.nostr")).unwrap(), "propre à ce plan", "un fichier existant n'est jamais remplacé");
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn each_plane_has_its_own_public_domain_and_two_planes_never_share_one() {
-        let dir = std::env::temp_dir().join(format!("astroportd-plane-dom-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let f = file(&format!(r#"{{ "root": "{}", "planes": [ {{ "name": "origin" }}, {{ "name": "zen1", "swarm_key": "/k1" }}, {{ "name": "zen2", "swarm_key": "/k2", "args": ["--public-domain", "Zen2.Exemple.org"] }} ] }}"#, dir.display()));
-        let planes = plan(&f, &home()).unwrap();
-        assert_eq!(public_domain(&planes[2]).as_deref(), Some("zen2.exemple.org"), "--public-domain des arguments, normalisé");
-        assert_eq!(public_domain(&planes[1]), None);
-        // Réglé depuis l'interface : écrit dans le station.conf du plan, relu par `serve` et par le front.
-        assert_eq!(set_domain(&f, &home(), "origin", Some("https://origin.exemple.org/")).unwrap().as_deref(), Some("origin.exemple.org"));
-        assert_eq!(public_domain(&planes[0]).as_deref(), Some("origin.exemple.org"));
-        assert_eq!(front_domains(&planes).unwrap(), [("origin.exemple.org".to_owned(), "origin".to_owned()), ("zen2.exemple.org".to_owned(), "zen2".to_owned())]);
-        assert!(set_domain(&f, &home(), "origin", Some("zen2.exemple.org")).unwrap_err().to_string().contains("sert déjà le plan « zen2 »"));
-        assert!(set_domain(&f, &home(), "zen2", Some("autre.org")).unwrap_err().to_string().contains("--public-domain"));
-        assert!(set_domain(&f, &home(), "origin", Some("pas un domaine")).is_err());
-        // Une caisse (UPlanet Ẑen qui n'est pas Â) a aussi son domaine d'accès : seul l'hébergement des fichiers lui est refusé.
-        let key = dir.join("k-caisse");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(&key, astro_p2p::generate_swarm_key().unwrap()).unwrap();
-        let g = file(&format!(r#"{{ "root": "{}", "planes": [ {{ "name": "origin" }}, {{ "name": "zen1", "swarm_key": "{}" }} ] }}"#, dir.display(), key.display()));
-        assert!(!crate::coop_config::hosts_files(&uplanet_name(&plan(&g, &home()).unwrap()[1]).unwrap()), "une caisse n'héberge pas de fichiers");
-        assert_eq!(set_domain(&g, &home(), "zen1", Some("caisse.exemple.org")).unwrap().as_deref(), Some("caisse.exemple.org"));
-        assert_eq!(set_domain(&g, &home(), "zen1", None).unwrap(), None);
-        // Retiré : plus de domaine.
-        assert_eq!(set_domain(&f, &home(), "origin", None).unwrap(), None);
-        assert_eq!(public_domain(&planes[0]), None);
-        // Le bloc `https` de planes.json se relit et se réécrit à l'identique.
-        let g = parse(r#"{ "https": { "email": "cap@exemple.org" }, "planes": [ { "name": "origin" } ] }"#).unwrap();
-        assert_eq!(g.https, Some(HttpsFront { email: Some("cap@exemple.org".into()), staging: false }));
-        assert_eq!(serde_json::to_value(&g).unwrap()["https"], serde_json::json!({ "email": "cap@exemple.org" }));
-        let _ = std::fs::remove_dir_all(dir);
     }
 }
