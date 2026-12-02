@@ -1,6 +1,8 @@
 name: Release
 
-# Un tag `vX.Y.Z` construit les 7 cibles de build-all.sh (dont 2 macOS, au mieux) et publie les archives + SHA256SUMS dans une release GitHub.
+# Un tag `vX.Y.Z` construit les 5 cibles Linux de build-all.sh, les paquets .deb (amd64, arm64, armhf, packaging/build-deb.sh)
+# et publie archives + paquets + SHA256SUMS dans une release GitHub. macOS n'est plus construit ici (machines GitHub
+# indisponibles) : une archive Mac se fabrique sur un Mac avec build-all.sh (docs/MACOS.md).
 # Un tag avec suffixe (`v0.2.0-beta`, `v0.2.0-rc1`) est marqué « préversion ».
 
 on:
@@ -18,7 +20,7 @@ jobs:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os || 'ubuntu-latest' }}
     # Les cibles gnu sont compilées sur ubuntu-22.04 (glibc 2.35) : elles tournent sur Debian 12, Ubuntu 22.04 et plus récents.
-    # Les cibles statiques (musl) et macOS sont « au mieux » : leur échec ne bloque pas la publication des autres.
+    # Les cibles statiques (musl) sont « au mieux » : leur échec ne bloque pas la publication des autres.
     continue-on-error: ${{ matrix.experimental == true }}
     strategy:
       fail-fast: false
@@ -27,12 +29,15 @@ jobs:
           - target: x86_64-unknown-linux-gnu
             apt: ''
             os: ubuntu-22.04
+            deb: amd64
           - target: aarch64-unknown-linux-gnu
             apt: gcc-aarch64-linux-gnu libc6-dev-arm64-cross
             os: ubuntu-22.04
+            deb: arm64
           - target: armv7-unknown-linux-gnueabihf
             apt: gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
             os: ubuntu-22.04
+            deb: armhf
           - target: x86_64-unknown-linux-musl
             apt: musl-tools
             experimental: true
@@ -40,15 +45,6 @@ jobs:
           - target: aarch64-unknown-linux-musl
             apt: ''
             zig: true
-            experimental: true
-          # macOS : « au mieux » tant qu'une compilation n'a pas réussi sur ces cibles (voir docs/MACOS.md).
-          - target: aarch64-apple-darwin
-            apt: ''
-            os: macos-15
-            experimental: true
-          - target: x86_64-apple-darwin
-            apt: ''
-            os: macos-15
             experimental: true
     steps:
       - uses: actions/checkout@v4
@@ -71,6 +67,15 @@ jobs:
           name: astroportd-${{ matrix.target }}
           path: dist/astroportd-*-${{ matrix.target }}.tar.gz
           if-no-files-found: error
+      - name: Paquet .deb (packaging/build-deb.sh)
+        if: matrix.deb
+        run: packaging/build-deb.sh target/${{ matrix.target }}/release/astroportd ${{ matrix.deb }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.deb
+        with:
+          name: astroportd-deb-${{ matrix.deb }}
+          path: dist/astroportd_*_${{ matrix.deb }}.deb
+          if-no-files-found: error
 
   publish:
     name: Publication
@@ -87,12 +92,13 @@ jobs:
       - name: SHA256SUMS agrégé
         working-directory: dist
         run: |
-          sha256sum astroportd-*.tar.gz | sort -k2 > SHA256SUMS
+          sha256sum astroportd-*.tar.gz astroportd_*.deb | sort -k2 > SHA256SUMS
           cat SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/astroportd-*.tar.gz
+            dist/astroportd_*.deb
             dist/SHA256SUMS
           body_path: RELEASE_NOTES.md
           generate_release_notes: true

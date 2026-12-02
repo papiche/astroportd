@@ -1,3 +1,8 @@
+## À venir
+
+- **Paquets Debian** : chaque release publie `astroportd_<version>_{amd64,arm64,armhf}.deb` (`packaging/build-deb.sh`), à installer par `sudo apt install ./astroportd_….deb`.
+- **macOS retiré de la CI et des releases** : les machines macOS de GitHub n'étaient presque jamais disponibles (tâches annulées). Une archive Mac se fabrique sur le Mac avec `./build-all.sh` (docs/MACOS.md).
+
 ## 2.6.3 — une seule régie pour toutes les UPlanet, un salon par UPlanet
 
 - **Monnaies coopératives dans la balise** : la balise d'une station (kind 30850) annonce les monnaies des autres UPlanet qu'elle sert dans le même processus, ORIGIN exclue (étiquette `uplanet:currencies`, « Â Âstro|☕ Café »), et l'annuaire (`GET /api/v1/stations`) les rend (`currencies: [{ symbol, name }]`). La carte map.astroport.one ne liste plus les UPlanet Ẑen à part : elle montre ces monnaies sur chaque station ORIGIN.

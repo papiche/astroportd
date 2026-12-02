@@ -97,7 +97,7 @@ Si la commande est introuvable : `export PATH="$HOME/.local/bin:$PATH"`. **Pour 
 
 > **À savoir.** L'installeur ne fonctionne que sous **Linux** (Android sous Termux compris, voir la fin du guide). Sur un **Mac**, téléchargez l'archive à la main (colonne Navigateur ci-contre, et [MACOS.md](MACOS.md)).
 
-**Autres façons d'installer.** Sur Debian ou Ubuntu, `packaging/build-deb.sh` fabrique un paquet `.deb` (le binaire, plus une unité `astroportd@.service` : `sudo systemctl enable --now astroportd@votrecompte`). Avec Docker, `docker compose run --rm station init --proxy --topology gite` puis `docker compose up -d` : les données vivent dans le volume `/data`, à sauvegarder comme `~/.zen/astroportd`. Dans les deux cas, `astroportd init` puis `astroportd setup` restent la suite.
+**Autres façons d'installer.** Sur Debian ou Ubuntu, chaque release publie un paquet `.deb` (amd64, arm64, armhf : `sudo apt install ./astroportd_<version>_amd64.deb`) ; `packaging/build-deb.sh` le fabrique aussi depuis un binaire compilé (le binaire, plus une unité `astroportd@.service` : `sudo systemctl enable --now astroportd@votrecompte`). Avec Docker, `docker compose run --rm station init --proxy --topology gite` puis `docker compose up -d` : les données vivent dans le volume `/data`, à sauvegarder comme `~/.zen/astroportd`. Dans les deux cas, `astroportd init` puis `astroportd setup` restent la suite.
 
 **L'installeur examine votre machine et recommande un profil** :
 
@@ -134,7 +134,7 @@ Ouvrez la page des versions : [https://github.com/papiche/astroportd/releases](h
 - `armv7-unknown-linux-gnueabihf` : Raspberry Pi 2/3, Pi OS 32 bits ;
 - `x86_64-unknown-linux-musl` : binaire statique, sans dépendance ;
 - `aarch64-unknown-linux-musl` : binaire statique ARM 64 bits (Android sous Termux, Pi, NAS) ;
-- `aarch64-apple-darwin` et `x86_64-apple-darwin` : **Mac** (Apple Silicon, Intel). *Bêta* : jamais compilé sur un Mac avant la 0.5.0, voir [MACOS.md](MACOS.md).
+- `aarch64-apple-darwin` et `x86_64-apple-darwin` : **Mac** (Apple Silicon, Intel). Pas d'archive publiée : `./build-all.sh` sur le Mac la fabrique, voir [MACOS.md](MACOS.md).
 
 Téléchargez aussi `SHA256SUMS`. Décompressez l'archive avec votre gestionnaire de fichiers et copiez `astroportd` dans `~/.local/bin`. Comparez l'empreinte (ligne de commande : `sha256sum archive.tar.gz`) avec celle de `SHA256SUMS`.
 

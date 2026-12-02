@@ -266,7 +266,7 @@ date       # l'année doit être 2026 ou plus
 </code></pre></div>
 <p>Si la commande est introuvable : <code>export PATH=&quot;$HOME/.local/bin:$PATH&quot;</code>. <strong>Pour mettre à jour</strong>, relancez le même <code>install.sh</code> : vos réglages et l'identité de la station sont gardés.</p>
 <div class="box note"><p><span class="lbl">À savoir</span> L'installeur ne fonctionne que sous <strong>Linux</strong> (Android sous Termux compris, voir la fin du guide). Sur un <strong>Mac</strong>, téléchargez l'archive à la main (colonne Navigateur ci-contre, et <a href="MACOS.html">MACOS.md</a>).</p></div>
-<p><strong>Autres façons d'installer.</strong> Sur Debian ou Ubuntu, <code>packaging/build-deb.sh</code> fabrique un paquet <code>.deb</code> (le binaire, plus une unité <code>astroportd@.service</code> : <code>sudo systemctl enable --now astroportd@votrecompte</code>). Avec Docker, <code>docker compose run --rm station init --proxy --topology gite</code> puis <code>docker compose up -d</code> : les données vivent dans le volume <code>/data</code>, à sauvegarder comme <code>~/.zen/astroportd</code>. Dans les deux cas, <code>astroportd init</code> puis <code>astroportd setup</code> restent la suite.</p>
+<p><strong>Autres façons d'installer.</strong> Sur Debian ou Ubuntu, chaque release publie un paquet <code>.deb</code> (amd64, arm64, armhf : <code>sudo apt install ./astroportd_&lt;version&gt;_amd64.deb</code>) ; <code>packaging/build-deb.sh</code> le fabrique aussi depuis un binaire compilé (le binaire, plus une unité <code>astroportd@.service</code> : <code>sudo systemctl enable --now astroportd@votrecompte</code>). Avec Docker, <code>docker compose run --rm station init --proxy --topology gite</code> puis <code>docker compose up -d</code> : les données vivent dans le volume <code>/data</code>, à sauvegarder comme <code>~/.zen/astroportd</code>. Dans les deux cas, <code>astroportd init</code> puis <code>astroportd setup</code> restent la suite.</p>
 <p><strong>L'installeur examine votre machine et recommande un profil</strong> :</p>
 <div class="tw"><table>
 <thead>
@@ -318,7 +318,7 @@ curl -fsSL https://raw.githubusercontent.com/papiche/astroportd/main/install.sh 
 <li><code>armv7-unknown-linux-gnueabihf</code> : Raspberry Pi 2/3, Pi OS 32 bits ;</li>
 <li><code>x86_64-unknown-linux-musl</code> : binaire statique, sans dépendance ;</li>
 <li><code>aarch64-unknown-linux-musl</code> : binaire statique ARM 64 bits (Android sous Termux, Pi, NAS) ;</li>
-<li><code>aarch64-apple-darwin</code> et <code>x86_64-apple-darwin</code> : <strong>Mac</strong> (Apple Silicon, Intel). <em>Bêta</em> : jamais compilé sur un Mac avant la 0.5.0, voir <a href="MACOS.html">MACOS.md</a>.</li>
+<li><code>aarch64-apple-darwin</code> et <code>x86_64-apple-darwin</code> : <strong>Mac</strong> (Apple Silicon, Intel). Pas d'archive publiée : <code>./build-all.sh</code> sur le Mac la fabrique, voir <a href="MACOS.html">MACOS.md</a>.</li>
 </ul>
 <p>Téléchargez aussi <code>SHA256SUMS</code>. Décompressez l'archive avec votre gestionnaire de fichiers et copiez <code>astroportd</code> dans <code>~/.local/bin</code>. Comparez l'empreinte (ligne de commande : <code>sha256sum archive.tar.gz</code>) avec celle de <code>SHA256SUMS</code>.</p>
 </div>

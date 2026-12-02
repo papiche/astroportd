@@ -116,7 +116,9 @@ les outils du système (ffmpeg, poppler, Kubo en ORIGIN, démarrage avec la mach
 | `aarch64-unknown-linux-gnu` | Raspberry Pi 4/5, Pi Zero 2 W (inférence locale incluse) |
 | `armv7-unknown-linux-gnueabihf` | Raspberry Pi 2/3, 32 bits |
 | `x86_64-unknown-linux-musl` · `aarch64-unknown-linux-musl` | binaires statiques (Termux, NAS) ; visages et mémoire calculés par une autre machine |
-| `aarch64-apple-darwin` · `x86_64-apple-darwin` | macOS, au mieux ([docs/MACOS.md](docs/MACOS.md)) |
+| `aarch64-apple-darwin` · `x86_64-apple-darwin` | macOS : à compiler sur le Mac avec `build-all.sh` ([docs/MACOS.md](docs/MACOS.md)) |
+
+Chaque release publie aussi les paquets Debian/Ubuntu `astroportd_<version>_{amd64,arm64,armhf}.deb` (`sudo apt install ./astroportd_….deb`, puis `astroportd init`).
 
 Compiler soi-même : `cargo build --release` (Rust ≥ 1.85 et un compilateur C) ; voir [docs/DEVELOPPER.md](docs/DEVELOPPER.md#m4).
 

@@ -191,7 +191,7 @@ astroportd face-check                                          # dit ce qui manq
 <li><strong>Mac Intel</strong> : VRAM à 0, sauf <code>ASTRO_VRAM_GB</code>.</li>
 </ul>
 <h3>Portabilité et vérification automatique</h3>
-<p>Le code est portable (POSIX, <code>rustix</code>, aucun <code>/proc</code> obligatoire). La vérification automatique Mac est la tâche <code>macos</code> de <code>.github/workflows/ci.yml</code> ; elle est non bloquante tant qu'elle n'a pas réussi une première fois. Les archives <code>*-apple-darwin</code> (<code>aarch64-apple-darwin</code> pour Apple Silicon, <code>x86_64-apple-darwin</code> pour Mac Intel) sont « au mieux » ; elles sont construites avec l'inférence locale (<code>--features onnx</code>), la bibliothèque <code>libonnxruntime.dylib</code> étant chargée à l'exécution.</p>
+<p>Le code est portable (POSIX, <code>rustix</code>, aucun <code>/proc</code> obligatoire). La CI ne compile plus sur Mac (les machines macOS de GitHub étaient trop rarement disponibles) et les releases ne publient pas d'archive Mac. Les archives <code>*-apple-darwin</code> (<code>aarch64-apple-darwin</code> pour Apple Silicon, <code>x86_64-apple-darwin</code> pour Mac Intel) se fabriquent sur le Mac avec <code>./build-all.sh</code> ; elles sont construites avec l'inférence locale (<code>--features onnx</code>), la bibliothèque <code>libonnxruntime.dylib</code> étant chargée à l'exécution.</p>
 
 <p class="back"><a href="index.html">Accueil</a> · <a href="guide.html">Guide du Capitaine</a></p>
 </main>

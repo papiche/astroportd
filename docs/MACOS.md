@@ -135,4 +135,4 @@ Ou bien *Réglages Système › Batterie / Économie d'énergie*.
 
 ### Portabilité et vérification automatique
 
-Le code est portable (POSIX, `rustix`, aucun `/proc` obligatoire). La vérification automatique Mac est la tâche `macos` de `.github/workflows/ci.yml` ; elle est non bloquante tant qu'elle n'a pas réussi une première fois. Les archives `*-apple-darwin` (`aarch64-apple-darwin` pour Apple Silicon, `x86_64-apple-darwin` pour Mac Intel) sont « au mieux » ; elles sont construites avec l'inférence locale (`--features onnx`), la bibliothèque `libonnxruntime.dylib` étant chargée à l'exécution.
+Le code est portable (POSIX, `rustix`, aucun `/proc` obligatoire). La CI ne compile plus sur Mac (les machines macOS de GitHub étaient trop rarement disponibles) et les releases ne publient pas d'archive Mac. Les archives `*-apple-darwin` (`aarch64-apple-darwin` pour Apple Silicon, `x86_64-apple-darwin` pour Mac Intel) se fabriquent sur le Mac avec `./build-all.sh` ; elles sont construites avec l'inférence locale (`--features onnx`), la bibliothèque `libonnxruntime.dylib` étant chargée à l'exécution.
