@@ -88,12 +88,13 @@ pub fn is_astro(uplanet_name: &str) -> bool {
     fingerprint(uplanet_name) == ASTRO_FINGERPRINT
 }
 
-/// Cette constellation héberge-t-elle les fichiers de ses membres (uCloud, stockage) ? ORIGIN et Â seulement.
+/// Cette constellation héberge-t-elle les fichiers de ses membres (uCloud, stockage) ? **ORIGIN seulement** : stockage et réseau
+/// vivent sur ORIGIN, partagés en N¹/N² et sauvegardés chez les amis ; une UPlanet Ẑen (Â comprise) tient des comptes.
 pub fn hosts_files(uplanet_name: &str) -> bool {
-    crate::init::is_origin(uplanet_name) || is_astro(uplanet_name)
+    crate::init::is_origin(uplanet_name)
 }
 
-/// Plafonds du uCloud d'une UPlanet « caisse » (ni ORIGIN ni Â) : de quoi garder carnet, agenda et petits fichiers des
+/// Plafonds du uCloud d'une UPlanet Ẑen (qui n'héberge pas de fichiers) : de quoi garder carnet, agenda et petits fichiers des
 /// services, jamais un uCloud (2 Mio par fichier, 64 Mio par compte).
 pub const CASHBOX_MAX_FILE: u64 = 2 * 1024 * 1024;
 /// Voir [`CASHBOX_MAX_FILE`].
