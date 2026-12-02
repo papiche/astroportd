@@ -16,18 +16,8 @@ export default async function planes(root, K) {
       await new Promise(ok => setTimeout(ok, 2000));
     }
   };
-  // Démarrage automatique : une unité systemd qui lance encore « serve » ne servirait que ORIGIN au prochain démarrage.
-  const service = sv => !sv ? null
-    : sv.mismatch ? h('div', { class: 'degraded', role: 'alert' }, h('p', {}, t('Le démarrage automatique lance encore « serve » : au prochain démarrage, seule la constellation ORIGIN sera servie.')),
-        h('p', {}, t('Faites-lui lancer :'), ' ', h('code', {}, sv.command), ' ', t('(« astroportd init --systemd » le fait pour vous).')),
-        h('p', {}, K.sure(t('Basculer le service en multi-constellations'), async () => {
-          try { const x = await K.api('/api/v1/station/planes/service', { method: 'POST', body: {} }); K.toast(x.state === 'switched' ? t('Démarrage automatique basculé sur « planes »') : t('Rien à basculer'), 1); draw(); } catch (e) { K.toast(e.message); }
-        }, t('L\'unité systemd sera réécrite (l\'ancienne est gardée à côté).'))))
-    : sv.unit === 'planes' ? h('p', { class: 'ok' }, t('Démarrage automatique : toutes les constellations sont lancées (« astroportd planes »).'))
-    : sv.unit === 'serve' ? h('p', { class: 'muted' }, t('Démarrage automatique : « astroportd serve » (la constellation ORIGIN seule).'))
-    : sv.unit === 'foreign' ? h('p', { class: 'muted' }, t('Une unité systemd personnalisée est installée ({0}) : faites-lui lancer « astroportd planes ».', sv.path))
-    : h('p', { class: 'muted' }, t('Pas de démarrage automatique (systemd) : « astroportd init --systemd » l\'installe.'));
-  const restart = r => r.restart_needed && r.service?.restart && !r.service.mismatch
+  // `astroportd serve` sert aussi les UPlanet ajoutées : un redémarrage suffit, sans rien changer au démarrage automatique.
+  const restart = r => r.restart_needed && r.service?.restart
     ? h('p', {}, K.sure(t('Redémarrer la station'), async () => {
       try { await K.api('/api/v1/station/restart', { method: 'POST' }); K.toast(t('Redémarrage demandé : la page se rechargera au retour de la station.'), 1); back(); } catch (e) { K.toast(e.message); }
     }, t('La station sera indisponible quelques secondes.'))) : null;
@@ -106,12 +96,9 @@ export default async function planes(root, K) {
       }, t('Retirer « {0} » de cette station ? Sa base, ses comptes et sa clé restent sur le disque.', p.name)))]);
   const draw = async () => {
     const r = await K.api('/api/v1/station/planes');
-    const several = r.planes.length > 1;
     state.replaceChildren(
-      // D'abord ce qui empêche de servir les UPlanet ajoutées : le démarrage automatique, un redémarrage en attente.
-      ...[service(r.service)].filter(Boolean),
-      ...(several && !r.multi_process ? [h('p', { class: 'degraded', role: 'status' }, t('Cette station ne sert pour l\'instant que ORIGIN (astroportd serve). Pour servir aussi les UPlanet ajoutées, lancez « astroportd planes » à la place.'))] : []),
-      ...(r.pending.length ? [h('p', { class: 'degraded', role: 'status' }, t('Redémarrez « astroportd planes » pour servir : {0}.', r.pending.join(', ')))] : []),
+      // D'abord ce qui empêche de servir les UPlanet ajoutées : un redémarrage en attente.
+      ...(r.pending.length ? [h('p', { class: 'degraded', role: 'status' }, t('Redémarrez la station pour servir : {0}.', r.pending.join(', ')))] : []),
       ...(r.stopping?.length ? [h('p', { class: 'degraded', role: 'status' }, t('Redémarrez la station pour arrêter : {0}.', r.stopping.join(', ')))] : []), ...[restart(r)].filter(Boolean),
       K.table(t('UPlanet de cette station'), [t('UPlanet'), t('Rôle'), t('Comptes'), t('À faire'), ''],
         r.planes.map(p => [ident(p), role(p), p.accounts ?? '—', todo(p), actions(p)])));
@@ -125,10 +112,8 @@ export default async function planes(root, K) {
       K.toast(r.from ? t('UPlanet « {0} » ajoutée : offre de {1}', r.name, r.from) : t('UPlanet « {0} » ajoutée', r.name), 1);
       const created = r.created_key ? h('div', {}, h('p', { class: 'degraded' }, t('Voici la swarm.key de cette constellation : donnez-la, par un canal sûr, à chaque station qui doit la rejoindre. Sans elle personne n\'y entre.')),
         h('textarea', { rows: 4, readOnly: true, 'aria-label': 'swarm.key', onfocus: ev2 => ev2.target.select() }, r.created_key)) : null;
-      const sv = r.service?.state, note = sv === 'switched' ? [h('p', { class: 'ok' }, t('Le démarrage automatique lance maintenant toutes les constellations : redémarrez la station pour servir la nouvelle.'))]
-        : sv === 'error' ? [h('p', { class: 'err', role: 'alert' }, t('Démarrage automatique non mis à jour : {0}', r.service.error))] : [];
       out.replaceChildren(h('p', { class: 'ok', role: 'status' }, r.created_key ? t('UPlanet fondée. Redémarrez la station pour la servir.') : t('Ajoutée. Au redémarrage, vous en devenez Capitaine, avec le même PASS.')),
-        ...note, ...(created ? [created] : []), h('p', { class: 'muted' }, t('Clé enregistrée dans {0}', r.swarm_key_path)));
+        ...(created ? [created] : []), h('p', { class: 'muted' }, t('Clé enregistrée dans {0}', r.swarm_key_path)));
       reset(); draw();
     } catch (e) { K.toast(e.message); } finally { btn.disabled = false; }
   };

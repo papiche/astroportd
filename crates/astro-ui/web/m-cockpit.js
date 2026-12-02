@@ -22,7 +22,6 @@ export function analyze({ health, cs, ec, ac, tun, tk, dash, dns, en, al, up, pl
   else if (cs && !others.length) add('info', 'mesh', 'Vous êtes seul dans l\'essaim', 'Aucune autre station n\'est vue : rejoignez une constellation ou indiquez un dossier de pairs (--swarm-dir).', 'Rejoindre', '#/planes');
   // Les UPlanet de la station, ORIGIN compris : chacune se règle d'ici (Économie, UPlanet choisie au-dessus des sous-onglets).
   const eco = (p, path) => '#' + path + (p.here ? '' : '?plane=' + encodeURIComponent(p.name)), nm = p => (p.origin ? 'ORIGIN' : p.look?.name || p.name);
-  if (pl?.service?.mismatch) add('degraded', 'planes', 'Le démarrage automatique ne servira que ORIGIN', 'L\'unité systemd lance encore « serve » : après un redémarrage, vos autres UPlanet ne seraient plus servies.', 'Régler', '#/planes');
   if (pl?.pending?.length) add('degraded', 'planes', ['Redémarrez la station pour servir : {0}', pl.pending.join(', ')], 'Une UPlanet ajoutée n\'est servie qu\'après un redémarrage.', 'Mes UPlanet', '#/planes');
   for (const p of pl?.planes || []) {
     if (p.todo?.includes('captain') && p.served) add('info', 'planes', ['« {0} » n\'a pas de Capitaine', nm(p)], 'Personne ne tient sa caisse : prenez la barre, avec le même PASS.', 'Mes UPlanet', '#/planes');

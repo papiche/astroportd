@@ -153,6 +153,10 @@ pub struct ServeArgs {
     /// relai passe par le nœud d'ORIGIN du même processus ([`astroportd::uplanet_mesh`]).
     #[arg(long, hide = true)]
     no_http: bool,
+    /// Ne pas lancer les UPlanet Ẑen de `~/.zen/astroportd/planes.json` à côté d'ORIGIN (par défaut, `serve` les sert dans ce
+    /// processus, en couches économiques : plus besoin de remplacer `serve` par `planes`).
+    #[arg(long)]
+    no_planes: bool,
     /// Pairs à joindre au démarrage (`…/p2p/<PeerID>`).
     #[arg(long = "p2p-bootstrap")]
     p2p_bootstrap: Vec<Multiaddr>,
@@ -489,16 +493,73 @@ async fn watch_relay(mut live: tokio::sync::broadcast::Receiver<Arc<Event>>, act
     }
 }
 
-/// Lance le démon complet.
+/// Enveloppe pour relire les options de `serve` d'une UPlanet Ẑen de `planes.json`.
+#[derive(clap::Parser)]
+struct PlaneArgs {
+    #[command(flatten)]
+    serve: ServeArgs,
+}
+
+/// UPlanet Ẑen de `planes.json` à servir à côté de cet ORIGIN : `(nom, options)`. Rien si ce `serve` n'est pas ORIGIN, s'il est
+/// déjà une couche économique, avec `--no-planes`, ou sans `planes.json`.
+fn economy_planes(a: &ServeArgs) -> Result<(String, Vec<(String, ServeArgs)>), Failure> {
+    let origin = astroportd::init::uplanet_name_of(a.swarm_key.as_deref()).is_ok_and(|n| astroportd::init::is_origin(&n));
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return Ok((String::new(), Vec::new())) };
+    let path = astroportd::plane::default_path(&home);
+    if !origin || a.no_http || a.no_planes || !path.is_file() {
+        return Ok((String::new(), Vec::new()));
+    }
+    let (file, _) = astroportd::plane::load(&path, &home)?;
+    let node_game = file.game_dir.as_deref().map_or_else(|| home.join(".zen/game"), |g| g.strip_prefix("~/").map_or_else(|| PathBuf::from(g), |r| home.join(r)));
+    let (mut out, mut origin_name) = (Vec::new(), "origin".to_owned());
+    for p in astroportd::plane::plan(&file, &home)? {
+        if p.origin {
+            origin_name = p.name;
+            continue;
+        }
+        astroportd::plane::prepare(&p, &node_game)?;
+        let parsed = <PlaneArgs as clap::Parser>::try_parse_from(std::iter::once("astroportd serve".to_owned()).chain(p.args.iter().cloned())).map_err(|e| format!("plan « {} » : {e}", p.name))?;
+        println!("UPlanet {} : couche économique servie par ce processus (base {})", p.name, p.db.display());
+        out.push((p.name, parsed.serve));
+    }
+    Ok((origin_name, out))
+}
+
+/// Lance le démon complet : ORIGIN, et les UPlanet Ẑen de `planes.json` dans le même processus.
 pub async fn run(a: ServeArgs) -> Result<(), Failure> {
     astroportd::station_domain::arm();
-    run_until(a, async {
+    let (origin_name, planes) = economy_planes(&a)?;
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}
             () = astroportd::station_domain::RESTART.notified() => {}
         }
-    })
-    .await?;
+        let _ = stop_tx.send(true);
+    });
+    let until = |mut rx: tokio::sync::watch::Receiver<bool>| async move {
+        let _ = rx.wait_for(|stop| *stop).await;
+    };
+    if planes.is_empty() {
+        run_until(a, until(stop_rx)).await?;
+    } else {
+        astroportd::plane::set_running(std::iter::once(origin_name.clone()).chain(planes.iter().map(|(n, _)| n.clone())).collect());
+        let mut runs = vec![Box::pin(async { (origin_name, run_until(a, until(stop_rx.clone())).await) }) as std::pin::Pin<Box<dyn std::future::Future<Output = (String, Result<(), Failure>)>>>];
+        for (name, pa) in planes {
+            let rx = stop_rx.clone();
+            runs.push(Box::pin(async move { (name, run_until(pa, until(rx)).await) }));
+        }
+        let mut failed = Vec::new();
+        for (name, r) in futures_util::future::join_all(runs).await {
+            if let Err(e) = r {
+                eprintln!("plan {name} : arrêté sur erreur : {e}");
+                failed.push(name);
+            }
+        }
+        if !failed.is_empty() {
+            return Err(format!("arrêté(s) sur erreur : {}", failed.join(", ")).into());
+        }
+    }
     if astroportd::station_domain::restart_requested() {
         // Code d'échec voulu : systemd (Restart=on-failure) relance la station avec sa nouvelle configuration.
         return Err("redémarrage demandé depuis le cockpit : systemd relance la station".into());

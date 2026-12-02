@@ -144,7 +144,8 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
         let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("astroportd"));
         let service = json!({
             "unit": state.as_str(), "path": unit.display().to_string(), "command": crate::systemd_unit::planes_exec(&exe, None),
-            "mismatch": info.len() > 1 && state == crate::systemd_unit::UnitState::Serve,
+            // `serve` sert aussi les UPlanet de planes.json : une unité qui le lance n'est plus en désaccord.
+            "mismatch": false,
             "restart": crate::station_domain::restart_available(),
         });
         // Capitaine et devise de chaque plan servi ici (son guichet) : celui qui n'a pas de Capitaine attend que celui-ci en prenne la barre.
@@ -409,14 +410,9 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
                 plane::prepare(p, &node_game).map_err(|e| ApiError::internal(format!("dossier du plan : {e}")))?;
             }
         }
-        self.services.activity.publish_to(astro_core::Audience::Captain, "system", "ui:planes", format!("plan « {} » ajouté (redémarrage de `astroportd planes` nécessaire)", name.trim()), None);
-        // Comme `plane-setup add` : une unité qui lance encore `serve` passe à `planes`, sinon le nouveau plan ne démarrerait jamais.
-        // Un échec ici n'annule pas l'ajout : il est dit, et le bouton de l'écran permet de réessayer.
-        let service = match crate::systemd_unit::apply(home, &self.unit_exe(), &path, &mut file, unix_now()) {
-            Ok(r) => r.to_json(),
-            Err(e) => json!({ "state": "error", "error": e }),
-        };
-        Ok(json!({ "name": name.trim(), "swarm_key_path": added.swarm_key_path.display().to_string(), "created_key": added.created_key, "service": service, "from": from }))
+        self.services.activity.publish_to(astro_core::Audience::Captain, "system", "ui:planes", format!("UPlanet « {} » ajoutée : elle sera servie au prochain redémarrage de la station", name.trim()), None);
+        // `serve` sert aussi les UPlanet de planes.json : un redémarrage suffit, l'unité systemd n'est plus touchée.
+        Ok(json!({ "name": name.trim(), "swarm_key_path": added.swarm_key_path.display().to_string(), "created_key": added.created_key, "from": from }))
     }
     async fn plane_service(&self, _who: &Principal) -> Result<Value, ApiError> {
         let home = self.planes_home()?;

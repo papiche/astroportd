@@ -1486,37 +1486,18 @@ async fn the_captain_sets_up_planes_from_the_web_and_nobody_else_can() {
     assert!(v["created_key"].as_str().unwrap().contains("/key/swarm/psk/1.0.0/") && v.get("http").is_none() && v.get("p2p").is_none(), "une UPlanet Ẑen n'a ni port HTTP ni port libp2p : {v}");
     let (_, v) = b.get("/api/v1/station/planes", &bob).await;
     assert_eq!((v["configured"].as_bool(), v["planes"].as_array().unwrap().len(), v["restart_needed"].as_bool()), (Some(true), 2, Some(true)));
-    // Démarrage automatique : sans unité, rien à signaler ; une unité qui lance encore `serve` alors que deux plans sont
-    // configurés est dite en désaccord (elle ne servirait que ORIGIN) ; une fois sur `planes`, le désaccord disparaît.
+    // Démarrage automatique : `serve` sert aussi les UPlanet de planes.json. Une unité qui le lance n'est jamais en désaccord,
+    // et ajouter une UPlanet ne la réécrit pas : un redémarrage suffit.
     assert_eq!((v["service"]["unit"].as_str(), v["service"]["mismatch"].as_bool()), (Some("absent"), Some(false)));
-    assert!(v["service"]["command"].as_str().unwrap().ends_with(" planes"));
     let unit = b.dir.join("home/.config/systemd/user/astroportd.service");
     std::fs::create_dir_all(unit.parent().unwrap()).unwrap();
-    std::fs::write(&unit, "[Service]\nExecStart=/usr/bin/astroportd serve --db /x/uplanet.db\n").unwrap();
+    let serve_unit = "[Service]\nExecStart=/usr/bin/astroportd serve --db /x/uplanet.db --lat 43.6\n";
+    std::fs::write(&unit, serve_unit).unwrap();
     let (_, v) = b.get("/api/v1/station/planes", &bob).await;
-    assert_eq!((v["service"]["unit"].as_str(), v["service"]["mismatch"].as_bool()), (Some("serve"), Some(true)));
-    // Le bouton de l'écran : bascule l'unité (Capitaine seulement), garde l'ancienne à côté, et ne refait rien la seconde fois.
-    assert_eq!(b.post("/api/v1/station/planes/service", &alice, json!({})).await.0, StatusCode::FORBIDDEN);
-    let (s, v) = b.post("/api/v1/station/planes/service", &bob, json!({})).await;
-    assert_eq!((s, v["state"].as_str()), (StatusCode::OK, Some("switched")), "{v}");
-    assert!(std::path::Path::new(v["backup"].as_str().unwrap()).is_file());
-    assert!(std::fs::read_to_string(&unit).unwrap().contains(" planes"));
-    let (_, v) = b.get("/api/v1/station/planes", &bob).await;
-    assert_eq!((v["service"]["unit"].as_str(), v["service"]["mismatch"].as_bool()), (Some("planes"), Some(false)));
-    assert_eq!(b.post("/api/v1/station/planes/service", &bob, json!({})).await.1["state"], "already_planes");
-    // Une unité qui lance autre chose n'est jamais réécrite.
-    std::fs::write(&unit, "[Service]\nExecStart=/usr/bin/ipfs daemon\n").unwrap();
-    assert_eq!(b.post("/api/v1/station/planes/service", &bob, json!({})).await.1["state"], "foreign");
-    assert_eq!(std::fs::read_to_string(&unit).unwrap(), "[Service]\nExecStart=/usr/bin/ipfs daemon\n");
-    // Ajouter une constellation depuis le web bascule aussi une unité restée sur `serve`.
-    std::fs::write(&unit, "[Service]\nExecStart=/usr/bin/astroportd serve --db /x/uplanet.db --lat 43.6\n").unwrap();
+    assert_eq!((v["service"]["unit"].as_str(), v["service"]["mismatch"].as_bool()), (Some("serve"), Some(false)));
     let (s, v) = b.post("/api/v1/station/planes", &bob, json!({ "name": "zen3" })).await;
-    assert_eq!((s, v["service"]["state"].as_str()), (StatusCode::OK, Some("switched")), "{v}");
-    assert_eq!(v["service"]["carried"], json!(["--lat", "43.6"]));
-    assert!(std::fs::read_to_string(&unit).unwrap().contains(" planes"));
-    std::fs::write(&unit, "[Service]\nExecStart=/usr/bin/astroportd planes\n").unwrap();
-    let (_, v) = b.get("/api/v1/station/planes", &bob).await;
-    assert_eq!((v["service"]["unit"].as_str(), v["service"]["mismatch"].as_bool()), (Some("planes"), Some(false)));
+    assert_eq!((s, v.get("service").is_none()), (StatusCode::OK, true), "{v}");
+    assert_eq!(std::fs::read_to_string(&unit).unwrap(), serve_unit, "l'unité qui lance `serve` n'est pas touchée");
     // Refus : doublon, clé illisible ; ORIGIN jamais retiré ; un plan privé l'est.
     assert_eq!(b.post("/api/v1/station/planes", &bob, json!({ "name": "zen1" })).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(b.post("/api/v1/station/planes", &bob, json!({ "name": "zen2", "swarm_key": "pas une clé" })).await.0, StatusCode::BAD_REQUEST);

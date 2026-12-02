@@ -827,25 +827,7 @@ async fn plane_setup_cmd(args: PlaneSetupArgs) -> Result<(), Failure> {
             if !existed {
                 println!("ORIGIN reste le plan de la station (base et dossier actuels, rien n'est déplacé).");
             }
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("astroportd"));
-            let rep = astroportd::systemd_unit::apply(&home, &exe, &path, &mut file, now)?;
-            match rep.state {
-                "no_unit" => println!("Pour servir tous les plans dans un seul processus : astroportd planes --check, puis astroportd planes (à la place de serve).\nPour qu'il démarre seul : astroportd init --systemd."),
-                "foreign" => println!("L'unité systemd {} ne lance pas astroportd serve|planes : je n'y ai pas touché. Faites-lui lancer : {}", rep.unit.display(), rep.command),
-                "already_planes" => println!("L'unité systemd lance déjà `planes`. Prise en compte du nouveau plan : systemctl --user daemon-reload && systemctl --user restart astroportd"),
-                _ => {
-                    println!("Unité systemd mise à jour : elle lance maintenant `planes` (ancienne unité : {}).", rep.backup.as_ref().map_or_else(String::new, |b| b.display().to_string()));
-                    if let Some(to) = &rep.carried_to {
-                        println!("Options de l'ancien `serve` reportées sur le plan {to} : {}", rep.carried.join(" "));
-                    } else if !rep.to_carry.is_empty() {
-                        println!("Options de l'ancien `serve` à reporter dans `args` du plan ORIGIN de {} : {}", path.display(), rep.to_carry.join(" "));
-                    } else if rep.unreadable {
-                        println!("L'ancien `serve` avait des options que je ne sais pas lire : reportez-les à la main (voir la sauvegarde) dans `args` du plan ORIGIN.");
-                    }
-                    println!("Prise en compte : systemctl --user daemon-reload && systemctl --user restart astroportd   (je ne redémarre pas le service moi-même)");
-                }
-            }
+            println!("Prise en compte : redémarrez la station (astroportd serve sert aussi les UPlanet de {}).", path.display());
         }
         PlaneSetupAction::Remove { name, yes } => {
             if !yes && ask(&format!("Retirer le plan « {name} » de la configuration ? Ses données et sa clé restent sur le disque. (o/N)"), Some("n"))?.to_lowercase() != "o" {

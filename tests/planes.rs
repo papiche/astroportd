@@ -102,6 +102,30 @@ fn two_planes_run_in_one_process_with_one_port_one_node_and_separate_databases()
     assert!(said.contains("ni FaceCloud, ni recherche") && said.matches("FaceCloud actif").count() == 1, "FaceCloud ne tourne que pour ORIGIN : {said}");
 }
 
+/// `serve` (l'unité systemd d'une station) sert aussi les UPlanet Ẑen de `planes.json` : ajouter une UPlanet ne demande plus de
+/// remplacer `serve` par `planes`, seulement de redémarrer.
+#[test]
+fn serve_also_serves_the_zen_uplanets_of_planes_json() {
+    let r = rig("serve");
+    let o_port = free_port();
+    let (ok, out) = astro(&r.home, &["plane-setup", "add", "--name", "zen1", "--found"]);
+    assert!(ok && out.contains("redémarrez la station"), "{out}");
+    let root = r.home.join(".zen/astroportd");
+    let game = r.home.join(".zen/game");
+    let args = ["serve", "--db", &root.join("uplanet.db").display().to_string(), "--blobs", &root.join("pool").display().to_string(), "--game-dir", &game.display().to_string(), "--http-listen", &format!("127.0.0.1:{o_port}")].map(str::to_owned);
+    let mut proc = Proc(Command::new(BIN).args(&args).env("HOME", &r.home).env_remove("ASTRO_GAME_DIR").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap());
+    let o: SocketAddr = format!("127.0.0.1:{o_port}").parse().unwrap();
+    wait_for("ORIGIN répond", || get(o, "x", "/api/v1/register").is_some_and(|r| r.0 == 200));
+    wait_for("zen1 est servie par le même processus", || root.join("zen1/uplanet.db").is_file());
+    let pid = proc.0.id().to_string();
+    assert!(Command::new("kill").args(["-INT", &pid]).status().unwrap().success());
+    wait_for("arrêt du processus", || proc.0.try_wait().unwrap().is_some());
+    assert!(proc.0.wait().unwrap().success(), "arrêt propre de tous les plans");
+    let mut said = String::new();
+    proc.0.stdout.take().unwrap().read_to_string(&mut said).unwrap();
+    assert!(said.contains("UPlanet zen1 : couche économique servie par ce processus") && said.contains("pas d'écoute HTTP propre"), "{said}");
+}
+
 /// Possède le processus d'essai : il est tué si le test échoue avant l'arrêt propre.
 struct Proc(Child);
 

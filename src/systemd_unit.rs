@@ -1,9 +1,10 @@
 //! Unité systemd utilisateur de la station (`~/.config/systemd/user/astroportd.service`) : `serve` (une constellation) ou
 //! `planes` (ORIGIN et des UPlanet privées dans un seul processus).
 //!
-//! `astroportd init --systemd` choisit le mode selon la présence de `planes.json` ; `plane-setup add` bascule l'unité existante de
-//! `serve` à `planes` (sans quoi le nouveau plan ne démarrerait jamais). Seule la ligne `ExecStart` (et la description) est
-//! réécrite : le reste de l'unité, que le Capitaine a pu modifier, est conservé. L'ancienne unité est sauvegardée à côté.
+//! `astroportd init --systemd` écrit `serve`, qui sert aussi les UPlanet Ẑen de `planes.json` : ajouter une UPlanet ne touche plus
+//! à l'unité. `planes` reste possible (`--systemd-mode planes`) ; [`apply`] bascule encore une unité de `serve` à `planes` à la
+//! demande. Seule la ligne `ExecStart` (et la description) est réécrite : le reste de l'unité, que le Capitaine a pu modifier, est
+//! conservé. L'ancienne unité est sauvegardée à côté.
 
 use std::path::{Path, PathBuf};
 
@@ -22,11 +23,6 @@ const MANAGED: &[&str] = &["--db", "--blobs", "--game-dir", "--snapshot-dir", "-
 /// Chemin de l'unité d'un utilisateur.
 pub fn unit_path(user_home: &Path) -> PathBuf {
     user_home.join(".config/systemd/user/astroportd.service")
-}
-
-/// Mode voulu : `planes` dès que `planes.json` existe.
-pub fn detect_mode(planes_json: &Path) -> Mode {
-    if planes_json.is_file() { Mode::Planes } else { Mode::Serve }
 }
 
 /// Ligne `ExecStart` de `planes` ; `--config` seulement si le fichier n'est pas à son emplacement par défaut.

@@ -592,13 +592,13 @@ pub fn init(a: InitArgs) -> Result<InitDone, Box<dyn std::error::Error>> {
         serve.push("--ai-index friends".into());
     }
     let serve = serve.join(" ");
-    // Une station à plusieurs plans se lance par `planes` : `serve` ne servirait que ORIGIN.
+    // `serve` sert aussi les UPlanet de planes.json : c'est le lancement par défaut, `planes` reste possible sur demande.
     let planes_json = home.join("planes.json");
     let user_home = home_dir()?;
     let want = match a.systemd_mode.as_deref() {
         Some("planes") => systemd_unit::Mode::Planes,
         Some(_) => systemd_unit::Mode::Serve,
-        None => systemd_unit::detect_mode(&planes_json),
+        None => systemd_unit::Mode::Serve,
     };
     let planes_start = || -> Result<(String, String), String> {
         let (file, existed) = plane::load(&planes_json, &user_home).map_err(|e| e.to_string())?;
