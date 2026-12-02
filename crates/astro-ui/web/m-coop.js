@@ -44,6 +44,8 @@ export default async function coop(box, K, q) {
         const input = h('input', { id, secret: true, placeholder: f.set ? (f.readable ? t('● renseigné — saisir pour remplacer') : t('● renseigné mais illisible ici (autre constellation ?)')) : t('non renseigné') });
         const clear = f.set ? h('label', { class: 'muted' }, h('input', { type: 'checkbox', id: id + '-x' }), ' ' + t('effacer')) : null;
         inputs.set(f.key, { input, clear: clear?.querySelector('input'), secret: true });
+        // ORIGIN : son nom est public, un secret publié serait lisible par tous ; il reste donc sur cette station.
+        if (f.here) return h('div', {}, label, input, clear, h('p', { class: 'muted' }, t('Gardé sur cette station, jamais publié (la configuration d’ORIGIN est lisible par tous).')));
         // Clé que la station peut surdéfinir pour elle seule (quota de la coopérative atteint) : jamais publiée.
         if (f.station === undefined) return h('div', {}, label, input, clear);
         const sid = id + '-st', own = h('input', { id: sid, secret: true, placeholder: f.station ? t('● clé de la station en service — saisir pour remplacer') : t('vide : la clé de la coopérative sert') });

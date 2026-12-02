@@ -148,6 +148,7 @@ PUT  /domain/zone/*
 <ol start="4">
 <li>OVH affiche <strong>une seule fois</strong> trois valeurs : copiez-les tout de suite dans <code>OVH_APP_KEY</code> (<em>Application Key</em>), <code>OVH_APP_SECRET</code> (<em>Application Secret</em>) et <code>OVH_CONSUMER_KEY</code> (<em>Consumer Key</em>).</li>
 </ol>
+<p><strong>Sur ORIGIN</strong>, ces trois clés restent sur votre station : le nom d'ORIGIN est public, une configuration publiée y serait lisible par tous. Elles ne sont jamais publiées, et ne servent donc qu'à cette station. Il en va de même pour tout secret d'ORIGIN (jeton de forge, clés OpenCollective ou Mailjet). Un secret encore publié est rapatrié au démarrage puis retiré, et le journal d'activité demande de le révoquer chez son fournisseur.</p>
 <p>Puis cliquez <strong>Tester la connexion OVH</strong> sous la section : l'essai est en lecture seule. Clé perdue : OVH ne la redonne pas ; créez-en une nouvelle et supprimez l'ancienne (Manager OVH › votre compte › <em>Gestion des API</em>). Détails : guide, <a href="guide.html#etape-9b">DNSLink</a>.</p>
 <h2 id="mesh">Stations relais du maillage</h2>
 <p><strong>Le problème.</strong> Deux stations derrière deux box différentes ne peuvent pas s'appeler directement : aucune n'accepte de connexion entrante. Sans chemin, pas de partage de photos, pas de synchronisation, pas de tunnel.</p>

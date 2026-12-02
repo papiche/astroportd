@@ -48,6 +48,8 @@ PUT  /domain/zone/*
 
 4. OVH affiche **une seule fois** trois valeurs : copiez-les tout de suite dans `OVH_APP_KEY` (*Application Key*), `OVH_APP_SECRET` (*Application Secret*) et `OVH_CONSUMER_KEY` (*Consumer Key*).
 
+**Sur ORIGIN**, ces trois clés restent sur votre station : le nom d'ORIGIN est public, une configuration publiée y serait lisible par tous. Elles ne sont jamais publiées, et ne servent donc qu'à cette station. Il en va de même pour tout secret d'ORIGIN (jeton de forge, clés OpenCollective ou Mailjet). Un secret encore publié est rapatrié au démarrage puis retiré, et le journal d'activité demande de le révoquer chez son fournisseur.
+
 Puis cliquez **Tester la connexion OVH** sous la section : l'essai est en lecture seule. Clé perdue : OVH ne la redonne pas ; créez-en une nouvelle et supprimez l'ancienne (Manager OVH › votre compte › *Gestion des API*). Détails : guide, [DNSLink](GUIDE.md#etape-9b).
 
 ## Stations relais du maillage {#mesh}

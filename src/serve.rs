@@ -984,6 +984,21 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         Arc::new(EventPublisher { relay: relay.clone(), client, relays: a.relays.clone() })
     };
     let node_publisher = station.node_secret.as_ref().map(|_| event_publisher.clone());
+    // ORIGIN : un secret resté dans sa configuration publique (lisible par tous) est rapatrié sur la station puis retiré.
+    if astroportd::init::is_origin(&uplanet_name) {
+        let (db, publisher, activity, name) = (db.clone(), event_publisher.clone(), activity.clone(), uplanet_name.clone());
+        tokio::spawn(async move {
+            match astroportd::coop_config::secure_origin(&db, &publisher, &name).await {
+                Ok(keys) if !keys.is_empty() => {
+                    activity.publish("system", "coopérative", format!("secret(s) retiré(s) de la configuration publique d'ORIGIN et gardés sur la station : {} — ils ont été lisibles par tous : révoquez-les chez leur fournisseur", keys.join(", ")), None);
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    activity.publish("system", "coopérative", format!("secrets d'ORIGIN encore publiés, retrait impossible : {e}"), None);
+                }
+            }
+        });
+    }
     // Envoi de fichiers aux proches et réception de ceux qu'ils envoient depuis d'autres stations (blob rapatrié par le maillage).
     let sharing = Arc::new(astroportd::sharing::Sharing::new(db.clone(), sharing_keys, mesh_outbox.clone(), Some(publisher.clone()), services_peer.clone()));
     {

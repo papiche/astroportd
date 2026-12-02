@@ -1893,8 +1893,8 @@ kind.7     = read=circle write=circle project=on
 
 <div class="cols">
 <div class="col cli"><h3><span aria-hidden="true">⌨</span> Terminal (CLI)</h3>
-<p>La station s'en charge seule dès que les clés OVH de la coopérative sont renseignées (<code>OVH_APP_KEY</code>, <code>OVH_APP_SECRET</code>, <code>OVH_CONSUMER_KEY</code>, <code>OVH_ZONE</code>, <code>astroport.one</code> par défaut). Pour inspecter la zone :</p>
-<div class="code"><pre><code>~/.zen/Astroport.ONE/admin/system/ovh.me.sh list
+<p>La station s'en charge seule dès que les clés OVH de la coopérative sont renseignées (<code>OVH_APP_KEY</code>, <code>OVH_APP_SECRET</code>, <code>OVH_CONSUMER_KEY</code>, <code>OVH_ZONE</code>, <code>astroport.one</code> par défaut). Sur ORIGIN, les trois premières restent sur la station et ne sont jamais publiées, car le nom d'ORIGIN est public. Pour inspecter la zone, utilisez le plugin <code>dnslink</code> (il lit la base de la station, avec ou sans démon en marche) :</p>
+<div class="code"><pre><code>ovh-me list
 </code></pre></div>
 </div>
 <div class="col web"><h3><span aria-hidden="true">◐</span> Navigateur (Web)</h3>

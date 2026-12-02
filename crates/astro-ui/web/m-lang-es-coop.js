@@ -21,6 +21,7 @@ export default {
 "La règle 3×1/3 + 1 % additionne {0} % (100 % attendus).": "La regla 3×1/3 + 1 % suma {0} % (se esperan 100 %).",
 "Publication impossible tant que le total n'est pas 100 %.": "No se puede publicar mientras el total no sea 100 %.",
 "● renseigné — saisir pour remplacer": "● indicado — escriba para reemplazar",
+"Gardé sur cette station, jamais publié (la configuration d’ORIGIN est lisible par tous).": "Guardado en esta estación, nunca publicado (la configuración de ORIGIN es legible por todos).",
 "● renseigné mais illisible ici (autre constellation ?)": "● indicado pero ilegible aquí (¿otra constelación?)",
 "non renseigné": "sin indicar",
 "effacer": "borrar",

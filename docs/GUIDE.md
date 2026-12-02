@@ -1534,10 +1534,10 @@ La coopérative peut donner à **chaque station** et à **chaque MULTIPASS** une
 
 ### 🖥️ Terminal (CLI)
 
-La station s'en charge seule dès que les clés OVH de la coopérative sont renseignées (`OVH_APP_KEY`, `OVH_APP_SECRET`, `OVH_CONSUMER_KEY`, `OVH_ZONE`, `astroport.one` par défaut). Pour inspecter la zone :
+La station s'en charge seule dès que les clés OVH de la coopérative sont renseignées (`OVH_APP_KEY`, `OVH_APP_SECRET`, `OVH_CONSUMER_KEY`, `OVH_ZONE`, `astroport.one` par défaut). Sur ORIGIN, les trois premières restent sur la station et ne sont jamais publiées, car le nom d'ORIGIN est public. Pour inspecter la zone, utilisez le plugin `dnslink` (il lit la base de la station, avec ou sans démon en marche) :
 
 ```bash
-~/.zen/Astroport.ONE/admin/system/ovh.me.sh list
+ovh-me list
 ```
 
 ### 🌐 Navigateur (Web)

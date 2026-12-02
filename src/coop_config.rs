@@ -111,6 +111,13 @@ pub const STYLES: &[&str] = &["aurore", "sobre"];
 pub const STATION_KEYS: &[&str] = &["PLANTNET_API_KEY"];
 /// Portée `kv` des valeurs locales.
 pub const LOCAL_SCOPE: &str = "coop_local";
+/// Clé gardée sur la station, jamais publiée : celles de [`STATION_KEYS`] et, **sur ORIGIN, tout secret**. Le nom d'ORIGIN
+/// (64 zéros) est public : le chiffrement par `UPLANETNAME` n'y cache rien et n'importe qui peut signer sa configuration.
+/// Une clé d'API, un jeton de forge ou les identifiants OVH d'une station ORIGIN restent donc dans son état local.
+pub fn kept_local(uplanet_name: &str, key: &str) -> bool {
+    STATION_KEYS.contains(&key) || (crate::init::is_origin(uplanet_name) && is_secret(key))
+}
+
 /// Préfixe d'une clé de `patch` qui vise la station seule (`station:PLANTNET_API_KEY`), pas la coopérative.
 pub const LOCAL_PREFIX: &str = "station:";
 
@@ -365,10 +372,14 @@ pub async fn domain(db: &Db, uplanet_name: &str) -> Option<String> {
 /// Valeur d'un réglage de la coopérative, secret déchiffré, `None` si absent ou vide. Pour une clé de [`STATION_KEYS`], la valeur
 /// propre à la station passe avant.
 pub async fn setting(db: &Db, uplanet_name: &str, key: &str) -> Option<String> {
-    if STATION_KEYS.contains(&key)
-        && let Some(v) = local(db, key).await
-    {
-        return Some(v);
+    if kept_local(uplanet_name, key) {
+        if let Some(v) = local(db, key).await {
+            return Some(v);
+        }
+        // Un secret d'ORIGIN ne se lit jamais dans la configuration publiée : n'importe qui peut la signer.
+        if crate::init::is_origin(uplanet_name) {
+            return None;
+        }
     }
     let (_, hex) = coop_keys(uplanet_name).ok()?;
     let stored = load(db, &hex).await?;
@@ -388,15 +399,64 @@ pub async fn local(db: &Db, key: &str) -> Option<String> {
         .filter(|v| !v.trim().is_empty())
 }
 
-/// Clés de [`STATION_KEYS`] que cette station a surdéfinies.
+/// Clés que cette station garde pour elle (valeur locale non vide) : [`STATION_KEYS`] surdéfinies et secrets d'ORIGIN.
 pub async fn local_keys(db: &Db) -> std::collections::BTreeSet<String> {
-    let mut out = std::collections::BTreeSet::new();
-    for k in STATION_KEYS {
-        if local(db, k).await.is_some() {
-            out.insert((*k).to_owned());
-        }
+    db.readers()
+        .read(|c| {
+            let mut st = c.prepare("SELECT key FROM kv WHERE scope = ?1 AND trim(value) <> ''")?;
+            let keys = st.query_map([LOCAL_SCOPE], |r| r.get::<_, String>(0))?.collect::<Result<std::collections::BTreeSet<_>, _>>()?;
+            Ok(keys)
+        })
+        .await
+        .unwrap_or_default()
+}
+
+/// Secrets **publiés** dans la configuration d'ORIGIN (donc lisibles par tous) : `(clé, valeur en clair si déchiffrable)`.
+/// Vide hors ORIGIN.
+pub fn leaked(stored: Option<&Stored>, uplanet_name: &str) -> Vec<(String, Option<String>)> {
+    if !crate::init::is_origin(uplanet_name) {
+        return Vec::new();
     }
-    out
+    stored
+        .map(|s| {
+            s.values
+                .iter()
+                .filter(|(k, v)| is_secret(k) && !v.trim().is_empty())
+                .map(|(k, v)| (k.clone(), if coop::is_encrypted(v) { coop::decrypt(uplanet_name, v).ok() } else { Some(v.clone()) }.filter(|v| !v.trim().is_empty())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn kv_write(key: &str, value: Option<&str>, now: u64) -> astro_db::Statement {
+    match value {
+        Some(v) => astro_db::Statement::new(
+            "INSERT INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            vec![LOCAL_SCOPE.to_owned().into(), key.to_owned().into(), v.to_owned().into(), i64::try_from(now).unwrap_or(0).into()],
+        ),
+        None => astro_db::Statement::new("DELETE FROM kv WHERE scope = ?1 AND key = ?2", vec![LOCAL_SCOPE.to_owned().into(), key.to_owned().into()]),
+    }
+}
+
+/// Rapatriement des secrets d'ORIGIN publiés par erreur (ou par une station Astroport.ONE) : chacun passe dans l'état local
+/// de la station s'il n'y est pas déjà, puis la configuration est republiée sans eux. Rend les clés retirées. Le secret a
+/// pu être lu entre-temps : il faut aussi le révoquer chez son fournisseur (le Capitaine est prévenu sur le bus d'activité).
+pub async fn secure_origin<P: Publisher>(db: &Db, publisher: &Arc<P>, uplanet_name: &str) -> Result<Vec<String>, String> {
+    let (_, coop_hex) = coop_keys(uplanet_name)?;
+    let stored = load(db, &coop_hex).await;
+    let out = leaked(stored.as_ref(), uplanet_name);
+    if out.is_empty() {
+        return Ok(Vec::new());
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let have = local_keys(db).await;
+    let writes: Vec<_> = out.iter().filter(|(k, _)| !have.contains(k)).filter_map(|(k, v)| v.as_deref().map(|v| kv_write(k, Some(v), now))).collect();
+    if !writes.is_empty() {
+        db.writer().batch(writes).await.map_err(|e| e.to_string())?;
+    }
+    let event = compose(stored.as_ref(), &BTreeMap::new(), uplanet_name, now)?;
+    publisher.publish(event).await.map_err(|e| format!("publication refusée : {e}"))?;
+    Ok(out.into_iter().map(|(k, _)| k).collect())
 }
 
 /// Comment l'interface se présente sur cette constellation : nom de l'UPlanet, nom et symbole de la monnaie, style.
@@ -481,6 +541,7 @@ pub async fn load(db: &Db, author_hex: &str) -> Option<Stored> {
 /// `local` : clés de [`STATION_KEYS`] que la station a surdéfinies (champ `station` de la vue).
 pub fn view(stored: Option<&Stored>, uplanet_name: &str, coop_hex: &str, local: &std::collections::BTreeSet<String>) -> Value {
     let get = |k: &str| stored.and_then(|s| s.values.get(k));
+    let origin = crate::init::is_origin(uplanet_name);
     let sections: Vec<Value> = SECTIONS
         .iter()
         .map(|s| {
@@ -488,6 +549,10 @@ pub fn view(stored: Option<&Stored>, uplanet_name: &str, coop_hex: &str, local: 
                 .keys
                 .iter()
                 .map(|k| {
+                    // ORIGIN : ses secrets ne vivent que sur la station ; ce qui traînerait dans le 30800 public ne compte pas.
+                    if origin && is_secret(k) {
+                        return json!({ "key": k, "secret": true, "set": local.contains(*k), "readable": true, "here": true });
+                    }
                     let mut f = match (is_secret(k), get(k)) {
                         (true, Some(v)) if !v.is_empty() => json!({ "key": k, "secret": true, "set": true, "readable": coop::decrypt(uplanet_name, v).is_ok() }),
                         (true, _) => json!({ "key": k, "secret": true, "set": false, "readable": true }),
@@ -516,6 +581,11 @@ pub fn build_event(stored: Option<&Stored>, patch: &BTreeMap<String, Option<Stri
     if patch.is_empty() {
         return Err("aucune modification".into());
     }
+    compose(stored, patch, uplanet_name, now)
+}
+
+/// [`build_event`] sans la garde du `patch` vide (la purge d'ORIGIN republie sans rien changer d'autre).
+fn compose(stored: Option<&Stored>, patch: &BTreeMap<String, Option<String>>, uplanet_name: &str, now: u64) -> Result<Event, String> {
     let mut values = stored.map(|s| s.values.clone()).unwrap_or_default();
     for (key, value) in patch {
         if !is_known(key) {
@@ -536,6 +606,13 @@ pub fn build_event(stored: Option<&Stored>, patch: &BTreeMap<String, Option<Stri
         }
     }
     values.entry("COOPERATIVE_VERSION".into()).or_insert_with(|| "1.0".into());
+    // ORIGIN : aucun secret ne part, même chiffré (son nom est public).
+    if crate::init::is_origin(uplanet_name) {
+        if let Some(k) = patch.iter().find(|(k, v)| is_secret(k) && v.as_deref().is_some_and(|v| !v.trim().is_empty())).map(|(k, _)| k) {
+            return Err(format!("{k} : sur ORIGIN, un secret reste sur la station (publié, il serait lisible par tous)"));
+        }
+        values.retain(|k, _| !is_secret(k));
+    }
     // Garde de sécurité (celle du script) : un nom sensible ne part JAMAIS en clair.
     if let Some(k) = values.iter().find(|(k, v)| is_secret(k) && !v.is_empty() && !coop::is_encrypted(v)).map(|(k, _)| k) {
         return Err(format!("{k} : valeur sensible non chiffrée, publication refusée"));
@@ -555,28 +632,38 @@ pub async fn save<P: Publisher>(db: &Db, publisher: &Arc<P>, uplanet_name: &str,
     }
     let (_, coop_hex) = coop_keys(uplanet_name)?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let (mine, shared): (BTreeMap<_, _>, BTreeMap<_, _>) = patch.iter().map(|(k, v)| (k.clone(), v.clone())).partition(|(k, _)| k.starts_with(LOCAL_PREFIX));
+    let (mut mine, mut shared): (BTreeMap<_, _>, BTreeMap<_, _>) = patch.iter().map(|(k, v)| (k.clone(), v.clone())).partition(|(k, _)| k.starts_with(LOCAL_PREFIX));
+    // ORIGIN : un secret saisi reste sur la station (voir [`kept_local`]).
+    for k in shared.keys().filter(|k| kept_local(uplanet_name, k) && !STATION_KEYS.contains(&k.as_str())).cloned().collect::<Vec<_>>() {
+        if let Some(v) = shared.remove(&k) {
+            mine.insert(format!("{LOCAL_PREFIX}{k}"), v);
+        }
+    }
     // Tout est vérifié avant d'écrire quoi que ce soit : une saisie fausse n'enregistre pas la moitié du reste.
     let mut writes = Vec::new();
     for (k, v) in &mine {
         let key = &k[LOCAL_PREFIX.len()..];
-        if !STATION_KEYS.contains(&key) {
+        if !is_known(key) || !kept_local(uplanet_name, key) {
             return Err(format!("{key} : cette clé vaut pour toute la coopérative, une station ne la surdéfinit pas"));
         }
         let v = v.as_deref().map(str::trim).filter(|v| !v.is_empty());
         if let Some(v) = v {
             validate(key, v)?;
         }
-        writes.push(match v {
-            Some(v) => astro_db::Statement::new(
-                "INSERT INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-                vec![LOCAL_SCOPE.to_owned().into(), key.to_owned().into(), v.to_owned().into(), i64::try_from(now).unwrap_or(0).into()],
-            ),
-            None => astro_db::Statement::new("DELETE FROM kv WHERE scope = ?1 AND key = ?2", vec![LOCAL_SCOPE.to_owned().into(), key.to_owned().into()]),
-        });
+        writes.push(kv_write(key, v, now));
     }
     let stored = load(db, &coop_hex).await;
-    let event = if shared.is_empty() { None } else { Some(build_event(stored.as_ref(), &shared, uplanet_name, now)?) };
+    // Secrets d'ORIGIN encore publiés : rapatriés (sauf s'ils viennent d'être saisis) et retirés de la publication.
+    let out = leaked(stored.as_ref(), uplanet_name);
+    let have = local_keys(db).await;
+    for (k, v) in &out {
+        if !have.contains(k) && !mine.contains_key(&format!("{LOCAL_PREFIX}{k}")) {
+            if let Some(v) = v {
+                writes.push(kv_write(k, Some(v), now));
+            }
+        }
+    }
+    let event = if shared.is_empty() && out.is_empty() { None } else { Some(compose(stored.as_ref(), &shared, uplanet_name, now)?) };
     if !writes.is_empty() {
         db.writer().batch(writes).await.map_err(|e| e.to_string())?;
     }
@@ -799,6 +886,45 @@ mod tests {
         assert!(save(&db, &publisher, UP, &patch(&[("station:PLANTNET_API_KEY", Some("a")), ("TVA_RATE", Some("vingt"))])).await.is_err());
         assert_eq!(setting(&db, UP, "PLANTNET_API_KEY").await.as_deref(), Some("2b10coop"), "rien d'écrit sur une erreur");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn origin_secrets_stay_on_the_station_and_a_published_one_is_taken_back() {
+        let (dir, db) = db("origin-secrets").await;
+        let origin = crate::init::ORIGIN_UPLANETNAME;
+        let publisher = Arc::new(Store(db.clone(), Mutex::new(Vec::new())));
+        // Une station Astroport.ONE a publié un jeton de forge « chiffré » avec le nom public d'ORIGIN : lisible par tous.
+        let leak = build_event_unchecked(&[("GIT_TOKEN", "ghp_fuite"), ("GIT_OWNER", "coop")], origin);
+        publisher.publish(leak).await.unwrap();
+        assert_eq!(setting(&db, origin, "GIT_TOKEN").await, None, "un secret publié d'ORIGIN ne sert jamais (signable par tous)");
+        // Au démarrage : rapatrié sur la station, retiré de la configuration publique.
+        assert_eq!(secure_origin(&db, &publisher, origin).await.unwrap(), vec!["GIT_TOKEN".to_owned()]);
+        assert_eq!(setting(&db, origin, "GIT_TOKEN").await.as_deref(), Some("ghp_fuite"));
+        let (_, hex) = coop_keys(origin).unwrap();
+        let published = load(&db, &hex).await.unwrap();
+        assert!(!published.values.contains_key("GIT_TOKEN") && published.values["GIT_OWNER"] == "coop", "le reste est gardé");
+        assert!(secure_origin(&db, &publisher, origin).await.unwrap().is_empty(), "rien à refaire");
+        // Les identifiants OVH saisis dans l'écran restent sur la station ; la zone, elle, est publiée.
+        let n = publisher.1.lock().unwrap().len();
+        let v = save(&db, &publisher, origin, &patch(&[("OVH_APP_KEY", Some("ak")), ("OVH_APP_SECRET", Some("as")), ("OVH_CONSUMER_KEY", Some("ck"))])).await.unwrap();
+        assert_eq!(publisher.1.lock().unwrap().len(), n, "aucun secret publié");
+        save(&db, &publisher, origin, &patch(&[("OVH_ZONE", Some("astroport.one"))])).await.unwrap();
+        assert!(!load(&db, &hex).await.unwrap().values.keys().any(|k| is_secret(k)));
+        let creds = crate::dnslink::credentials(&db, origin).await.unwrap();
+        assert_eq!((creds.app_key.as_str(), creds.zone.as_str()), ("ak", "astroport.one"));
+        let ovh = v["sections"].as_array().unwrap().iter().find(|s| s["id"] == "ovh").unwrap()["fields"].as_array().unwrap().iter().find(|f| f["key"] == "OVH_APP_KEY").unwrap().clone();
+        assert_eq!((ovh["set"].clone(), ovh["here"].clone()), (json!(true), json!(true)));
+        assert!(!v.to_string().contains("\"ak\""), "la valeur ne revient jamais dans la vue");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Configuration publiée telle quelle (secrets chiffrés), sans les gardes de [`compose`] : ce que ferait un tiers.
+    fn build_event_unchecked(items: &[(&str, &str)], uplanet_name: &str) -> Event {
+        let values: BTreeMap<String, String> =
+            items.iter().map(|(k, v)| ((*k).to_owned(), if is_secret(k) { coop::encrypt(uplanet_name, v).unwrap() } else { (*v).to_owned() })).collect();
+        let (secret, _) = coop_keys(uplanet_name).unwrap();
+        let tags = vec![vec!["d".into(), D_TAG.into()]];
+        UnsignedEvent { created_at: 1_000, kind: KIND, tags, content: serde_json::to_string(&values).unwrap() }.sign(&secret).unwrap()
     }
 
     #[test]

@@ -16,7 +16,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use astro_core::{ActivityBus, Audience};
-use astro_crypto::coop;
 use astro_db::Db;
 use bytes::Bytes;
 use rusqlite::OptionalExtension;
@@ -225,15 +224,12 @@ impl<T: Transport> Zone<T> {
 /// Les paramètres OVH de la configuration coopérative.
 const OVH_KEYS: [&str; 4] = ["OVH_APP_KEY", "OVH_APP_SECRET", "OVH_CONSUMER_KEY", "OVH_ZONE"];
 
-/// Paramètres OVH publiés (secrets déchiffrés avec `UPLANETNAME`), seulement ceux qui sont renseignés.
+/// Paramètres OVH de la coopérative, seulement ceux qui sont renseignés (secrets déchiffrés ; sur ORIGIN, ils sont gardés
+/// par la station et jamais publiés : voir [`coop_config::kept_local`]).
 async fn stored_ovh(db: &Db, uplanet_name: &str) -> BTreeMap<&'static str, String> {
     let mut out = BTreeMap::new();
-    let Ok((_, hex)) = coop_config::coop_keys(uplanet_name) else { return out };
-    let Some(stored) = coop_config::load(db, &hex).await else { return out };
     for k in OVH_KEYS {
-        let Some(v) = stored.values.get(k) else { continue };
-        let v = if coop::is_encrypted(v) { coop::decrypt(uplanet_name, v).unwrap_or_default() } else { v.clone() };
-        if !v.trim().is_empty() {
+        if let Some(v) = coop_config::setting(db, uplanet_name, k).await {
             out.insert(k, v);
         }
     }
