@@ -9,6 +9,7 @@
 //! L'inscription est **ouverte** par défaut (choix de la station) ; ses garde-fous sont réglables : `--max-accounts`,
 //! `--register-per-hour`, et `--no-register` pour la fermer.
 
+use zeroize::Zeroizing;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -103,8 +104,12 @@ pub struct Registered {
     /// Compte invité : adresse générée par la station, pas un email réel.
     pub guest: bool,
     /// Part P1 de la clé de secours (`astro-share:v1|…`) à imprimer en QR. Seule, elle ne révèle rien ; avec P3 (gardée par les
-    /// amis qui hébergent la sauvegarde) elle rétablit ce compte sur n'importe quelle station de la même UPlanet.
+    /// amis qui hébergent la sauvegarde) elle rétablit ce compte sur n'importe quelle station de la même UPlanet. Vide pour un
+    /// compte dérivé (`derived`) : c'est la clé de secours d'ORIGIN qui le retrouve.
     pub card: String,
+    /// Compte d'une UPlanet Ẑen **dérivé** du MULTIPASS ORIGIN de la même personne (même SALT, même PEPPER, formule isolée sur
+    /// cette UPlanet) : ni nouveau PASS (son `.pass` est un lien vers celui d'ORIGIN), ni nouvelle clé de secours.
+    pub derived: bool,
 }
 
 /// Le service d'inscription.
@@ -507,7 +512,7 @@ impl Registrar {
         }
         let token = (self.token_of)(&account.hex);
         let card = shares.iter().find(|s| s.index == 1).map(share::SecretShare::to_text).unwrap_or_default();
-        Ok(Registered { account, token, constellation: self.constellation(), guest: false, card })
+        Ok(Registered { account, token, constellation: self.constellation(), guest: false, card, derived: false })
     }
 
     /// Enregistre (ou efface, `None`) la position d'un compte hébergé, **arrondie à la maille UMAP** (0,01°, ≈ 1 km, comme `makecoord` d'Astroport.ONE) : la
@@ -743,7 +748,30 @@ impl Registrar {
         self.station_domain.clone().filter(|d| crate::coop_config::valid_domain(d)).unwrap_or_else(|| "uplanet.local".to_owned())
     }
 
-    /// Crée le compte avec la première des adresses `emails` qui est libre.
+    /// MULTIPASS ORIGIN de la même personne, quand ORIGIN tourne dans ce processus et que cette UPlanet n'est pas ORIGIN :
+    /// son dossier, son SALT et son PEPPER (`.multipass.json`). L'adresse `nom+texte@…` (variante prise quand l'adresse est
+    /// tenue par une autre station de l'UPlanet) renvoie au compte `nom@…`.
+    fn origin_card(&self, email: &str) -> Option<(PathBuf, Zeroizing<String>, Zeroizing<String>)> {
+        if crate::init::is_origin(&self.uplanet_name) {
+            return None;
+        }
+        let root = crate::hosting_payer::origin_nostr_root(&self.db)?;
+        let base = match email.split_once('@') {
+            Some((local, domain)) => format!("{}@{domain}", local.split('+').next().unwrap_or(local)),
+            None => email.to_owned(),
+        };
+        [email.to_owned(), base].into_iter().find_map(|e| {
+            let dir = root.join(&e);
+            let text = Zeroizing::new(std::fs::read_to_string(dir.join(".multipass.json")).ok()?);
+            let card: serde_json::Value = serde_json::from_str(&text).ok()?;
+            let field = |k: &str| card[k].as_str().filter(|v| !v.is_empty()).map(|v| Zeroizing::new(v.to_owned()));
+            Some((dir, field("salt")?, field("pepper")?))
+        })
+    }
+
+    /// Crée le compte avec la première des adresses `emails` qui est libre. Dans une UPlanet Ẑen, le compte d'une personne qui
+    /// a son MULTIPASS sur ORIGIN ici en est **dérivé** ([`Registered::derived`]) : une seule clé de secours pour toutes ses
+    /// UPlanet, et restaurer son MULTIPASS ORIGIN retrouve aussi ses portefeuilles Ẑen.
     async fn create(&self, ip: Option<IpAddr>, emails: Vec<String>, lang: &str, guest: bool) -> Result<Registered, RegisterError> {
         let _one_at_a_time = self.gate.lock().await;
         if self.limits.max_accounts > 0 && self.hosted_accounts().await? >= self.limits.max_accounts {
@@ -759,11 +787,24 @@ impl Registrar {
             }
         }
 
+        let origin = match emails.as_slice() {
+            [email] if !guest => self.origin_card(email),
+            _ => None,
+        };
         let mut created = None;
         let last = emails.len().saturating_sub(1);
         for (i, email) in emails.into_iter().enumerate() {
-            let (root, name, lang) = (self.nostr_root.clone(), self.uplanet_name.clone(), lang.to_owned());
+            let (root, name, lang, from) = (self.nostr_root.clone(), self.uplanet_name.clone(), lang.to_owned(), origin.clone());
             let result = tokio::task::spawn_blocking(move || {
+                if let Some((dir, salt, pepper)) = from {
+                    // Dérivé du MULTIPASS ORIGIN : mêmes SALT et PEPPER, autre UPlanet donc autres clés ; le PASS est celui d'ORIGIN.
+                    let account = multipass::create_with(&root, &email, &name, &lang, &salt, &pepper)?;
+                    if let Err(e) = crate::hosting_payer::share_pass(&dir.join(".pass"), &account.dir.join(".pass")) {
+                        let _ = std::fs::remove_dir_all(&account.dir);
+                        return Err(MultipassError::Io { path: account.dir.join(".pass"), why: format!("PASS d'ORIGIN non relié : {e}") });
+                    }
+                    return Ok((account, Vec::new()));
+                }
                 let account = multipass::create(&root, &email, &name, &lang)?;
                 // La clé de secours en trois parts est écrite avec le compte : P1 pour le membre, P2 gardée ici, P3 pour ses amis.
                 let shares = share::split_card(&multipass::SecretCard::of(&account, &name)).and_then(|s| share::write_shares(&account.dir, &s).map(|()| s));
@@ -813,7 +854,7 @@ impl Registrar {
         }
         let token = (self.token_of)(&account.hex);
         let card = shares.iter().find(|s| s.index == 1).map(share::SecretShare::to_text).unwrap_or_default();
-        Ok(Registered { account, token, constellation: self.constellation(), guest, card })
+        Ok(Registered { account, token, constellation: self.constellation(), guest, card, derived: origin.is_some() })
     }
 
     /// Compte hébergé, événements de naissance et leur projection : une transaction.

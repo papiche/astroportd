@@ -662,7 +662,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, STATE['candidate'])
         if p == '/api/v1/station/planes/captain':
             STATE['zen1_captain'] = 'alice@example.org'
-            return self.send(200, dict(plane=body['name'], look=ASTRO, created=dict(email='alice@example.org', **{'pass': '4821'}, token='jeton-zen1', card='carte-zen1', hex='b4' * 32)))
+            return self.send(200, dict(plane=body['name'], look=ASTRO, created=dict(email='alice@example.org', **{'pass': '4821'}, token='jeton-zen1', card='', hex='b4' * 32, derived=True)))
         if p == '/api/v1/billet/issue':
             svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4"/></svg>'
             zen = body.get('plane') == 'zen1'

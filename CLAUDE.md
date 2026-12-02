@@ -89,7 +89,7 @@ Ton rôle est d'analyser, maintenir, sécuriser et faire évoluer ce codebase av
    AUCUN type flottant (`f32`, `f64`, `number` JS avec virgule flottante) n'est toléré pour les montants. Toute valeur monétaire (Ẑen ou Ğ1) est stockée et manipulée sous forme d'entiers 64 bits en centimes (`Amount`).
 3. **Cryptographie & Identité Y-Level :**
    - Racine Capitaine : Clé SSH `~/.ssh/id_ed25519` → SHA-512 → Salt/Pepper → Scrypt → Graine Ed25519 maîtresse (PeerID IPFS 12D3Koo = Ğ1 = Nostr secp256k1 via SHA-256).
-   - Membre MULTIPASS : Credentials isolés par constellation (`sha256(UPLANETNAME)[..16]`).
+   - Membre MULTIPASS : Credentials isolés par constellation (`sha256(UPLANETNAME)[..16]`). Son compte dans une UPlanet Ẑen de sa station est **dérivé** de son MULTIPASS ORIGIN (mêmes SALT/PEPPER lus dans `.multipass.json`, `Registered::derived`) : `.pass` lié à celui d'ORIGIN, pas de clé de secours propre ; la carte ORIGIN retrouve tous ses portefeuilles Ẑen.
    - Tolérance aux pannes : Partage de secret de Shamir SSSS 2-sur-3 (Part 1 QR imprimé, Part 2 station locale, Part 3 amis N¹ via NIP-59).
 4. **Étanchéité des Constellations :**
    - `ORIGIN` (Bac à sable public) : `UPLANETNAME` = 64 zéros. 1 Ẑen = 10 centimes de Ğ1.

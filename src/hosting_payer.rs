@@ -388,9 +388,14 @@ pub async fn inherit_captain(own: &Arc<Db>, registrar: &Registrar) -> Result<Inh
     Ok(Inherit::Taken { email: reg.account.email.clone(), same_pass })
 }
 
+/// Dossier des comptes d'ORIGIN, quand ORIGIN tourne dans ce processus à côté de la base `own` (une UPlanet Ẑen).
+pub fn origin_nostr_root(own: &Arc<Db>) -> Option<std::path::PathBuf> {
+    others(own).into_iter().map(|(_, g)| g).find(|g| g.registrar().uplanet_name() == crate::init::ORIGIN_UPLANETNAME).map(|g| g.registrar().nostr_root().to_owned())
+}
+
 /// Remplace le `.pass` du compte `own` par un lien vers `origin` (le PASS du Capitaine d'ORIGIN), sans jamais laisser le
 /// compte sans PASS : le lien est posé à côté, puis renommé par-dessus. Le fichier visé reste en 0600 (`doctor` le vérifie).
-fn share_pass(origin: &Path, own: &Path) -> std::io::Result<()> {
+pub(crate) fn share_pass(origin: &Path, own: &Path) -> std::io::Result<()> {
     let origin = std::fs::canonicalize(origin)?;
     let tmp = own.with_file_name(".pass.lien");
     let _ = std::fs::remove_file(&tmp);

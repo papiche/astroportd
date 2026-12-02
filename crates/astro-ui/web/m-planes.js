@@ -62,9 +62,11 @@ export default async function planes(root, K) {
     try {
       const c = (await K.api('/api/v1/station/planes/captain', { method: 'POST', body: { name: p.name, lang: document.documentElement.lang?.slice(0, 2) || 'fr' } })).created;
       const row = (k, v) => [h('dt', {}, k), h('dd', {}, h('code', {}, v))];
+      // Dérivé de votre MULTIPASS ORIGIN : même PASS, même clé de secours ; sinon (pas de compte ORIGIN ici), ses propres codes.
       result.replaceChildren(h('h3', {}, t('Vous êtes aussi le Capitaine de « {0} »', p.name)),
-        h('p', { class: 'degraded', role: 'status' }, t('Ces codes ouvrent votre compte dans cette constellation. Notez-les : ils ne seront plus affichés.')),
-        h('dl', {}, row(t('Identifiant'), c.email), row(t('Code PASS'), c.pass), row(t('Jeton de connexion'), c.token), row(t('Clé de secours'), c.card)),
+        ...(c.derived ? [h('p', { class: 'ok', role: 'status' }, t('Même code PASS et même clé de secours que sur ORIGIN : rien de plus à noter.'))]
+          : [h('p', { class: 'degraded', role: 'status' }, t('Ces codes ouvrent votre compte dans cette constellation. Notez-les : ils ne seront plus affichés.')),
+            h('dl', {}, row(t('Identifiant'), c.email), row(t('Code PASS'), c.pass), row(t('Jeton de connexion'), c.token), row(t('Clé de secours'), c.card))]),
         h('p', { class: 'muted' }, t('Depuis ici, vous émettez ses Ğ1Billets (Mes Ğ1Billets) et offrez ses portefeuilles (Membres).')),
         h('p', {}, h('a', { href: eco(p, '/constellation') }, t('Ouvrir la caisse'))));
       draw(); result.scrollIntoView?.({ behavior: 'smooth' });

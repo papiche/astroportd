@@ -69,6 +69,7 @@ impl<B: BlobStore> AccountBackend<B> {
         let (s, e) = (sibling.clone(), email.clone());
         let found = tokio::task::spawn_blocking(move || crate::hosting_payer::hosted_by_email(&s, &e)).await.ok().flatten();
         let mut created = Value::Null;
+        let mut derived = false;
         let payer = match found {
             Some(h) => h,
             None => {
@@ -84,7 +85,11 @@ impl<B: BlobStore> AccountBackend<B> {
                 if !reg.account.email.eq_ignore_ascii_case(&email) {
                     return Err(ApiError::conflict(format!("le compte créé dans « {plane} » ({}) n'a pas la même adresse : lien refusé", reg.account.email)));
                 }
-                created = json!({ "email": reg.account.email, "pass": reg.account.pass, "token": reg.token, "card": reg.card, "card_svg": astro_ui::qr::svg(&reg.card), "constellation": reg.constellation });
+                // Dérivé de son MULTIPASS ORIGIN : même PASS, même clé de secours, rien de neuf à lui remettre.
+                derived = reg.derived;
+                if !reg.derived {
+                    created = json!({ "email": reg.account.email, "pass": reg.account.pass, "token": reg.token, "card": reg.card, "card_svg": astro_ui::qr::svg(&reg.card), "constellation": reg.constellation });
+                }
                 reg.account.hex.clone()
             }
         };
@@ -98,7 +103,7 @@ impl<B: BlobStore> AccountBackend<B> {
         let look = Self::plane_look(&plane).await;
         let name = look["name"].as_str().unwrap_or(&plane).to_owned();
         self.services.activity.publish_to(astro_core::Audience::Captain, "quota", "hosting", format!("Hébergement de {short} : réglé par son compte {name} (premier prélèvement là-bas dans une semaine)"), None);
-        Ok(json!({ "hex": hex, "payer": { "plane": plane, "hex": payer, "look": look }, "created": created }))
+        Ok(json!({ "hex": hex, "payer": { "plane": plane, "hex": payer, "look": look }, "created": created, "derived": derived }))
     }
 
     /// Nom, monnaie et symbole d'un plan voisin (par son guichet) ; à défaut, son nom de plan.

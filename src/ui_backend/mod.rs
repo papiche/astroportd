@@ -670,7 +670,7 @@ fn registered_json(reg: &crate::register::Registered) -> Value {
     json!({
         "email": a.email, "token": reg.token, "pass": a.pass, "nsec": &*a.nsec,
         "npub": a.npub, "hex": a.hex, "g1pub": a.g1_ss58, "nostrns": a.nostrns, "constellation": reg.constellation, "lang": a.lang, "guest": reg.guest,
-        "card": reg.card, "card_svg": astro_ui::qr::svg(&reg.card),
+        "card": reg.card, "card_svg": astro_ui::qr::svg(&reg.card), "derived": reg.derived,
     })
 }
 

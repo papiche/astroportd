@@ -72,4 +72,5 @@ export default {
 "Clé enregistrée dans {0}": "Key saved in {0}",
 "Fichiers, réseau et interface": "Files, network and interface",
 "Monnaie de l’infrastructure : partages entre stations, hébergement": "Infrastructure currency: sharing between stations, hosting",
+"Même code PASS et même clé de secours que sur ORIGIN : rien de plus à noter.": "Same PASS code and same recovery key as on ORIGIN: nothing more to write down.",
 };
