@@ -60,6 +60,7 @@ const R = [
   // Économie : Caisse (`/constellation`), Coopérative et Île Ğ1 de l'UPlanet choisie au-dessus des sous-onglets (`?plane=`,
   // une UPlanet Ẑen de la station dont le Capitaine tient la barre ; sans lui, ORIGIN).
   ['/coop', 'm-coop.js', 'station', 'eco', 'Coopérative', null, 'Coopérative'],
+  ['/billets-stats', 'm-billets-stats.js', 'station', 'eco', 'Ğ1Billets', null, 'Ğ1Billets'],
   ['/ile', 'm-island.js', 'station', 'eco', 'Île Ğ1', null, 'Île Ğ1'],
 ];
 // `need` : drapeau de `/api/v1/me` sans lequel le sous-onglet n'est pas montré (l'adresse, elle, reste ouverte).

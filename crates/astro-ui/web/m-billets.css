@@ -10,7 +10,9 @@
 .bs-main { padding: 3mm; display: grid; gap: 1.5mm; align-content: space-between; }
 .bs-head { display: flex; justify-content: space-between; font: 8pt sans-serif; }
 .bs-amt { font: 700 20pt sans-serif; }
-.bs-qrs { display: flex; gap: 4mm; align-items: flex-end; }
+/* Les deux QR se suivent de près : « À scanner » (28 mm) puis « Vérifier » (20 mm), l'écart reste dans la zone de
+   silence de chacun (~4 modules ≈ 3 mm à cette taille) plutôt que de laisser un vide qui repousse le second à droite. */
+.bs-qrs { display: flex; gap: 2mm; align-items: flex-end; }
 .bs-qrs figure { margin: 0; text-align: center; font: 7pt sans-serif; }
 .bs-qr { width: 20mm; height: 20mm; display: block; }
 .bs-qr.big { width: 28mm; height: 28mm; }

@@ -454,6 +454,7 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
                     _ => self.issued(hex).await,
                 }
             }
+            "stats" => Ok(self.stats().await),
             _ => Err(BilletError::Invalid("billet_bad_op", "opération inconnue".into())),
         }
     }
@@ -628,9 +629,10 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
     }
 
     /// Fond et icône des billets. `style` : `profile` (défaut) = le **bandeau** (`banner`) et l'**image** (`picture`) du profil (kind 0)
-    /// de l'émetteur ; `eugro` ou `astroport` = l'habillage prêt à l'emploi de `billet.html`. Ce que le profil ne fournit pas (ou si
-    /// l'image est illisible) est complété par Eugro : un billet a toujours un fond et un logo. Tout part en `data:` URI pour passer la CSP
-    /// et l'impression ; un fond illisible n'empêche jamais de créer des billets.
+    /// de l'émetteur ; `coop` = le **banner** et la **picture** du **DID de la coopérative** (kind 30800), avec son logo
+    /// (`UPLANET_LOGO`) comme icône si le profil n'a pas de picture ; `eugro` ou `astroport` = l'habillage prêt à l'emploi.
+    /// Ce que ni le profil ni la coopérative ne fournissent est complété par Eugro : un billet a toujours un fond et un logo.
+    /// Tout part en `data:` URI pour passer la CSP et l'impression ; un fond illisible n'empêche jamais de créer des billets.
     async fn issuer_style(&self, hex: &str, style: &str) -> Value {
         let named = |k: &str| -> Option<(String, String)> {
             let (fond, logo): (&[u8], &[u8]) = match k {
@@ -644,17 +646,34 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
         if let Some((background, icon)) = named(style) {
             return json!({ "background": background, "icon": icon, "style": style, "logo_wide": true });
         }
-        let h = hex.to_owned();
-        let profile: Value = self.db.readers().read(move |c| Ok(c.query_row("SELECT content FROM nostr_events WHERE kind = 0 AND pubkey = ?1 ORDER BY created_at DESC LIMIT 1", [&h], |r| r.get::<_, String>(0)).optional()?)).await.ok().flatten().and_then(|c| serde_json::from_str(&c).ok()).unwrap_or(Value::Null);
+        let (profile, logo_data) = if style == "coop" {
+            // Style « Coop » : lire le profil (kind 0) et le logo de la coopérative, pas celui de l'émetteur.
+            let (coop_hex, look) = {
+                let db = &self.db;
+                let n = &self.uplanet_name;
+                let (_, hex) = crate::coop_config::coop_keys(n).unwrap_or_default();
+                (hex, crate::coop_config::look(db, n).await)
+            };
+            let logo = look["logo"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+            let h = coop_hex;
+            let profile: Value = self.db.readers().read(move |c| Ok(c.query_row("SELECT content FROM nostr_events WHERE kind = 0 AND pubkey = ?1 ORDER BY created_at DESC LIMIT 1", [&h], |r| r.get::<_, String>(0)).optional()?)).await.ok().flatten().and_then(|c| serde_json::from_str(&c).ok()).unwrap_or(Value::Null);
+            (profile, logo)
+        } else {
+            let h = hex.to_owned();
+            let profile: Value = self.db.readers().read(move |c| Ok(c.query_row("SELECT content FROM nostr_events WHERE kind = 0 AND pubkey = ?1 ORDER BY created_at DESC LIMIT 1", [&h], |r| r.get::<_, String>(0)).optional()?)).await.ok().flatten().and_then(|c| serde_json::from_str(&c).ok()).unwrap_or(Value::Null);
+            (profile, None)
+        };
         let load = |field: &'static str, kind: crate::profile_image::Kind| {
             let url = profile[field].as_str().unwrap_or("").to_owned();
             let images = self.images.clone();
             async move { if url.is_empty() { None } else { crate::profile_image::data_uri(images.as_deref(), &url, kind).await } }
         };
         let (background, icon) = (load("banner", crate::profile_image::Kind::Banner).await, load("picture", crate::profile_image::Kind::Picture).await);
+        // Pour le style « coop », le logo de la config sert d'icône quand le profil n'a pas de picture.
+        let icon = icon.or_else(|| logo_data.filter(|_| style == "coop"));
         let (def_fond, def_logo) = named("eugro").unwrap_or_default();
-        let logo_wide = icon.is_none();
-        json!({ "background": background.unwrap_or(def_fond), "icon": icon.unwrap_or(def_logo), "style": "profile", "logo_wide": logo_wide })
+        let logo_wide = icon.is_none() || style == "coop";
+        json!({ "background": background.unwrap_or(def_fond), "icon": icon.unwrap_or(def_logo), "style": style, "logo_wide": logo_wide })
     }
 
     /// Finance un billet créé par `issuer_hex` : 1 Ğ1 d'activation du maître si le billet est vide, puis le montant, du portefeuille
@@ -766,7 +785,7 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
                 }
             }
         }
-        json!({ "issued": issued, "funded": n_funded, "circulating": circulating, "circulating_zen": value, "redeemed": redeemed, "returned": returned, "expired": expired, "pending": pending })
+        json!({ "issued": issued, "funded": n_funded, "circulating": circulating, "circulating_zen": value, "redeemed": redeemed, "returned": returned, "expired": expired, "pending": pending, "zen_per_g1": crate::station::ZEN_PER_G1 })
     }
 
     /// Adresses des billets connus (témoins signés par la coopérative) : la carte les regroupe en un point « billets ».

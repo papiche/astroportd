@@ -49,14 +49,14 @@ assert.equal(parentOf(resolve('/constellation', mem)).path, '/money');
 assert.equal(resolve('/constellation', mem, 'station').space, 'me');
 assert.deepEqual(segments(resolve('/library', mem)).map(s => s.path), ['/cloud', '/library', '/media', '/favoris']);
 assert.equal(resolve('/media', mem).tab, 'files', 'la médiathèque est un sous-onglet de Fichiers');
-assert.deepEqual(segments(resolve('/constellation', cap, 'station')).map(s => s.path), ['/constellation', '/coop', '/ile']);
-for (const p of ['/coop', '/ile']) assert.deepEqual(segments(resolve(p, cap, 'station')).map(s => s.path), ['/constellation', '/coop', '/ile'], `${p} : la Caisse reste dans le sous-menu Économie`);
+assert.deepEqual(segments(resolve('/constellation', cap, 'station')).map(s => s.path), ['/constellation', '/coop', '/billets-stats', '/ile']);
+for (const p of ['/coop', '/ile', '/billets-stats']) assert.deepEqual(segments(resolve(p, cap, 'station')).map(s => s.path), ['/constellation', '/coop', '/billets-stats', '/ile'], `${p} : la Caisse reste dans le sous-menu Économie`);
 assert.deepEqual(segments(resolve('/cockpit', cap)).map(s => s.path), ['/cockpit', '/options'], 'Santé : état et réglages de la machine');
 assert.deepEqual(segments(resolve('/mesh', cap)).map(s => s.path), ['/mesh', '/services', '/planes'], 'Réseau : les partages ont leur sous-onglet');
 assert.deepEqual(segments(resolve('/backup', mem)).map(s => s.path), ['/account', '/money', '/write', '/devices', '/backup'], 'Moi : une seule rangée, sans onglets dans les onglets');
 assert.equal(resolve('/replication', mem).redirect, '/backup', 'l\'ancienne adresse de la sauvegarde mène à la nouvelle page');
 assert.equal(resolve('/tunnels', cap).redirect, '/services');
 // Économie : les mêmes sous-onglets pour chaque UPlanet (choisie au-dessus d'eux) ; l'ancienne caisse d'une UPlanet voisine y mène.
-assert.deepEqual(segments(resolve('/ile', cap, 'station')).map(s => s.label), ['Caisse', 'Coopérative', 'Île Ğ1']);
+assert.deepEqual(segments(resolve('/ile', cap, 'station')).map(s => s.label), ['Caisse', 'Coopérative', 'Ğ1Billets', 'Île Ğ1']);
 assert.equal(resolve('/uplanet', cap).redirect, '/constellation', 'la caisse d\'une UPlanet voisine est la Caisse d\'Économie');
 console.log('routes : OK');
