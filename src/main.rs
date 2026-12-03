@@ -775,6 +775,10 @@ async fn plane_setup_cmd(args: PlaneSetupArgs) -> Result<(), Failure> {
     let (mut file, existed) = plane::load(&path, &home)?;
     match args.action {
         PlaneSetupAction::List => {
+            // Champs sans effet relevés dans le fichier : le prochain `add` ou `remove` les retire.
+            for w in plane::ignored_fields(&file) {
+                println!("avertissement : {w}");
+            }
             if !existed {
                 println!("aucun planes.json : la station tourne avec un seul plan, ORIGIN (astroportd serve)");
             }
@@ -906,7 +910,21 @@ struct BridgeCopyArgs {
 /// pour la commande demandée, sans remplacer ce que l'on donne soi-même ; avec `serve`, c'est toute la configuration du plan.
 fn parse_cli() -> Cli {
     let (name, rest) = astroportd::plane::take_plane_flag(std::env::args().collect());
-    let Some(name) = name else { return Cli::parse_from(rest) };
+    if let Some(why) = astroportd::station_conf::retired_flag(&rest) {
+        eprintln!("erreur : {why}");
+        std::process::exit(2);
+    }
+    let Some(name) = name else {
+        // `serve` sans `--plane` : les réglages de station.conf complètent la ligne (la ligne de commande l'emporte).
+        if rest.get(1).is_some_and(|c| c == "serve") {
+            let resolved = astroportd::station_conf::resolve_serve(&rest);
+            for note in &resolved.notes {
+                eprintln!("{note}");
+            }
+            return Cli::parse_from(resolved.argv);
+        }
+        return Cli::parse_from(rest);
+    };
     let fail = |why: String| -> ! {
         eprintln!("erreur : --plane {name} : {why}");
         std::process::exit(2)

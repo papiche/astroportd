@@ -259,19 +259,15 @@ astroportd serve --db ~/.zen/astroportd/uplanet.db --blobs ~/.zen/astroportd/blo
 
 - **La machine n'a pas de reverse proxy** : la station obtient et renouvelle elle-même son certificat (Let's Encrypt). Elle tient les ports 80 et 443.
 
+  Dans `~/.zen/astroportd/station.conf` : `domain = station.exemple.org`, `acme_email = moi@exemple.org` (le compte Let's Encrypt, qui peut être une autre adresse que celle du Capitaine), `lat` et `lon` (vos coordonnées règlent l'entretien de nuit, 20h12 solaire). Puis :
+
   ```bash
-  astroportd serve --db ~/.zen/astroportd/uplanet.db --blobs ~/.zen/astroportd/blobs \
-    --domain station.exemple.org --acme-email moi@exemple.org \
-    --lat 45.76 --lon 4.84          # vos coordonnées règlent l'entretien de nuit (20h12 solaire)
-  # en ẐEN, ajoutez : --swarm-key ./swarm.key
+  astroportd serve     # tout le reste vient de station.conf ; en ẐEN, la swarm.key est dans le dossier de la station
   ```
 
 - **Un reverse proxy sert déjà vos sites** (Nginx Proxy Manager, Caddy…), sur cette machine ou une autre du réseau local : il garde le certificat, la station écoute sur le **port 8090** et se présente sous `https://<domaine>`.
 
-  ```bash
-  astroportd serve --db ~/.zen/astroportd/uplanet.db --blobs ~/.zen/astroportd/blobs \
-    --public-domain station.exemple.org --lat 45.76 --lon 4.84
-  ```
+  Dans `station.conf` : `domain = station.exemple.org` et `web = proxy`. Puis `astroportd serve`, sans autre option.
 
   S'il ne peut pas trancher, `init` pose la question ; `astroportd init --proxy` le dit d'avance.
 

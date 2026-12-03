@@ -151,7 +151,7 @@ code, commentaires et documentation en français.
 | Commande | Rôle |
 |---|---|
 | `init [--mode origin\|zen] [--found-constellation] [--join <jeton>] [--systemd] [--yes]` | Assistant : Y-Level, ORIGIN/ẐEN, PAF, dossiers, service systemd. |
-| `serve` | Le démon. Options utiles : `--domain` + `--acme-email` (HTTPS), `--public-domain` (derrière un proxy), `--swarm-key`, `--p2p-expose nom=hôte:port`, `--ollama`, `--max-accounts`, `--register-per-hour`, `--no-register`, `--face-engine`/`--face-models`, `--embed-models`, `--lat/--lon`, `--no-nightly`. |
+| `serve` | Le démon. Le domaine, le mode proxy (`web`), l'email ACME, la position, Kubo et la visio viennent de `station.conf` ; options utiles : `--swarm-key`, `--p2p-expose nom=hôte:port`, `--ollama`, `--max-accounts`, `--register-per-hour`, `--no-register`, `--face-engine`/`--face-models`, `--embed-models`, `--no-nightly`. |
 | `doctor` · `face-check` · `embed-check` | Diagnostic en lecture seule (code 1 si échec) ; vérification réelle de l'inférence locale. |
 | `ylevel [--verify]` | Correspondance SSH ↔ PeerID ↔ Ğ1 ↔ Nostr. |
 | `multipass create <email> [--tag <texte>] [--captain] [--lang] [--json]` · `captain set <email>` · `list` · `card <email> [--part N] [--svg]` · `recover -` | Comptes, cartes de secours, restauration. |

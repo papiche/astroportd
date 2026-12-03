@@ -64,26 +64,24 @@ pub struct ServeArgs {
     /// Dossier `~/.zen/game` des identités locales (défaut : `$ASTRO_GAME_DIR`, sinon `$HOME/.zen/game`).
     #[arg(long)]
     game_dir: Option<PathBuf>,
-    /// Nom de domaine de la station ; active HTTPS automatique. Répétable (le premier est le principal).
-    #[arg(long = "domain")]
+    /// Domaine de la station, rempli depuis `station.conf` (`domain`) : active HTTPS automatique. Jamais une option.
+    #[arg(skip)]
     domains: Vec<String>,
-    /// Domaine public d'une station **derrière un reverse proxy** (Nginx Proxy Manager…) qui tient déjà les ports 80/443
-    /// et renvoie ce domaine vers `--http-listen` (défaut `0.0.0.0:8090`) : la station ne demande pas de certificat, mais se
-    /// présente sous `https://<domaine>` (balise 30850, liens, NIP-98, relai annoncé), lit l'IP des visiteurs dans
-    /// `X-Forwarded-For` (posé par un proxy de la machine ou du réseau local) et sert la visio (STUN) en UDP sur le même port.
-    /// Repris de `station.conf` si absent (`domain`, avec `web = proxy`).
-    #[arg(long, conflicts_with = "domains")]
+    /// Domaine servi par un reverse proxy (`domain` de station.conf avec `web = proxy`) : la station ne demande pas de
+    /// certificat, mais se présente sous `https://<domaine>` (balise 30850, liens, NIP-98, relai annoncé), lit l'IP des
+    /// visiteurs dans `X-Forwarded-For` et sert la visio (STUN) en UDP. Rempli depuis `station.conf`, jamais une option.
+    #[arg(skip)]
     public_domain: Option<String>,
-    /// Email de contact du compte ACME.
-    #[arg(long)]
+    /// Email du compte Let's Encrypt (`acme_email` de station.conf). Distinct du compte admin de la station (`captain_email`).
+    #[arg(skip)]
     acme_email: Option<String>,
     /// Utiliser l'annuaire de test de Let's Encrypt (certificats non reconnus, quotas larges).
     #[arg(long)]
     acme_staging: bool,
-    /// Écoute HTTP (défi ACME + redirection vers HTTPS avec `--domain`, sinon service en clair ; défaut sans domaine : 127.0.0.1:8090, derrière un reverse proxy : 0.0.0.0:8090).
-    #[arg(long)]
+    /// Écoute HTTP, dérivée de station.conf : `127.0.0.1:8090` en local, `0.0.0.0:8090` derrière un reverse proxy. Jamais une option.
+    #[arg(skip)]
     http_listen: Option<SocketAddr>,
-    /// Écoute HTTPS (avec `--domain`).
+    /// Écoute HTTPS (quand station.conf donne un domaine sans reverse proxy).
     #[arg(long, default_value = "0.0.0.0:443")]
     https_listen: SocketAddr,
     /// Visio : écoute STUN (UDP) pour que deux navigateurs derrière leur box s'appellent en direct. Défaut : le même port que
@@ -377,8 +375,7 @@ fn station_planes(own_db: &std::path::Path) -> (String, Vec<astroportd::person_k
     (name, siblings)
 }
 
-/// Domaine sous lequel la station se présente : celui de son HTTPS (`--domain`), sinon celui que sert son reverse proxy
-/// (`--public-domain`).
+/// Domaine sous lequel la station se présente : celui de son HTTPS, sinon celui que sert son reverse proxy (`domain` de station.conf).
 pub(crate) fn public_domain(a: &ServeArgs) -> Option<&String> {
     a.domains.first().or(a.public_domain.as_ref())
 }
@@ -587,8 +584,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         if let Some((domain, email)) = sd::domain_from_conf(&conf).filter(|_| a.public_domain.is_none()) {
             let ports = [80, a.https_listen.port()];
             let state = |p: u16| sd::port_state(p);
-            if a.http_listen.is_some() || sd::proxy_from_conf(&conf) {
-                // Le Capitaine a dit qu'un reverse proxy sert ce domaine (`web = proxy`, ou écoute imposée par la commande).
+            if sd::proxy_from_conf(&conf) {
+                // Le Capitaine a dit qu'un reverse proxy sert ce domaine (`web = proxy` dans station.conf).
                 println!("domaine public repris de {} : {domain} (servi par un reverse proxy)", conf.display());
                 a.public_domain = Some(domain);
             } else if ports.iter().all(|p| state(*p) == "busy") {
@@ -613,8 +610,17 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
             } else {
                 // Filet : une station qui ne peut pas ouvrir 80/443 resterait en échec au démarrage, donc injoignable. Elle
                 // garde son accès local et le cockpit dit pourquoi le domaine attend.
-                let blocked: Vec<String> = ports.iter().filter(|p| state(**p) != "free").map(ToString::to_string).collect();
-                let why = format!("domaine {domain} enregistré mais pas appliqué : le(s) port(s) {} de cette machine sont pris ou interdits à la station (droits : sudo setcap 'cap_net_bind_service=+ep' sur le binaire). La station reste en accès local ; redémarrez une fois le port libéré, ou indiquez dans le cockpit qu'un reverse proxy sert ce domaine.", blocked.join(" et "));
+                // Deux causes distinctes, dites chacune pour elle-même : un autre programme tient le port, ou la station n'a pas le droit de l'ouvrir.
+                let busy: Vec<String> = ports.iter().filter(|p| state(**p) == "busy").map(ToString::to_string).collect();
+                let forbidden: Vec<String> = ports.iter().filter(|p| state(**p) == "privileged").map(ToString::to_string).collect();
+                let mut why = format!("domaine {domain} enregistré mais pas appliqué.");
+                if !busy.is_empty() {
+                    why += &format!(" Port(s) {} occupé(s) par un autre programme (reverse proxy ?) : indiquez dans le cockpit qu'un reverse proxy sert ce domaine.", busy.join(" et "));
+                }
+                if !forbidden.is_empty() {
+                    why += &format!(" Port(s) {} interdit(s) à la station : sudo setcap 'cap_net_bind_service=+ep' sur le binaire, puis redémarrez.", forbidden.join(" et "));
+                }
+                why += " La station reste en accès local.";
                 eprintln!("{why}");
                 sd::set_refused(why);
             }
@@ -622,11 +628,13 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     }
     // Sans HTTPS par la station, l'interface écoute sur le port 8090 : en local pour un essai, sur toutes les interfaces
     // derrière un reverse proxy (NPM dans Docker ou sur une autre machine doit pouvoir la joindre).
+    // L'écoute ne se choisit plus sur la ligne de commande : derrière un proxy (`web = proxy`), toutes les interfaces ; sinon la boucle locale.
     if a.domains.is_empty() && a.http_listen.is_none() {
-        a.http_listen = Some(if a.public_domain.is_some() { astroportd::station_domain::proxy_listen() } else { astroportd::station_domain::local_listen() });
+        let behind_proxy = a.db.parent().is_some_and(|d| astroportd::station_domain::proxy_from_conf(&d.join("station.conf")));
+        a.http_listen = Some(if a.public_domain.is_some() || behind_proxy { astroportd::station_domain::proxy_listen() } else { astroportd::station_domain::local_listen() });
     }
     if let Some(d) = a.public_domain.take() {
-        let d = astroportd::station_domain::normalize_domain(&d).map_err(|e| format!("--public-domain : {e}"))?;
+        let d = astroportd::station_domain::normalize_domain(&d).map_err(|e| format!("domaine de station.conf : {e}"))?;
         a.public_domain = Some(d);
     }
     // Constellation = secret partagé de la swarm.key (ẐEN) ou 64 zéros (ORIGIN). ORIGIN se juge au secret, pas au fichier :

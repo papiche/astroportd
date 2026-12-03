@@ -74,7 +74,7 @@ details.tech[open] summary{color:var(--acc)}
 <a class="skip" href="#contenu">Aller au contenu</a>
 <header class="top">
 <p class="crumbs"><a href="index.html">Accueil</a></p>
-<p><span class="badge">Préversion 3.0.0</span> <span class="badge">AGPL-3.0</span></p>
+<p><span class="badge">Préversion 3.0.2</span> <span class="badge">AGPL-3.0</span></p>
 <h1>Guide du Capitaine</h1>
 <p class="lead">Vous ouvrez une station pour votre famille, votre association ou votre village. La partie 1 vous mène, en neuf étapes, jusqu'à une station qui tourne. Les suivantes se lisent selon vos besoins : ce que vous offrez à vos membres, où va l'argent, comment vous relier aux autres Capitaines.</p>
 <p class="lead2">Chaque étape se fait au <strong>terminal</strong> ou, quand c'est possible, au <strong>navigateur</strong>. Les détails techniques sont repliés : dépliez-les quand vous en avez besoin.</p>
@@ -502,17 +502,13 @@ astroportd init --mode zen --swarm-key ./swarm.key
 <ul>
 <li>
 <p><strong>La machine n'a pas de reverse proxy</strong> : la station obtient et renouvelle elle-même son certificat (Let's Encrypt). Elle tient les ports 80 et 443.</p>
-<div class="code"><pre><code>astroportd serve --db ~/.zen/astroportd/uplanet.db --blobs ~/.zen/astroportd/blobs \
-  --domain station.exemple.org --acme-email moi@exemple.org \
-  --lat 45.76 --lon 4.84          # vos coordonnées règlent l'entretien de nuit (20h12 solaire)
-# en ẐEN, ajoutez : --swarm-key ./swarm.key
+<p>Dans <code>~/.zen/astroportd/station.conf</code> : <code>domain = station.exemple.org</code>, <code>acme_email = moi@exemple.org</code> (le compte Let's Encrypt, qui peut être une autre adresse que celle du Capitaine), <code>lat</code> et <code>lon</code> (vos coordonnées règlent l'entretien de nuit, 20h12 solaire). Puis :</p>
+<div class="code"><pre><code>astroportd serve     # tout le reste vient de station.conf ; en ẐEN, la swarm.key est dans le dossier de la station
 </code></pre></div>
 </li>
 <li>
 <p><strong>Un reverse proxy sert déjà vos sites</strong> (Nginx Proxy Manager, Caddy…), sur cette machine ou une autre du réseau local : il garde le certificat, la station écoute sur le <strong>port 8090</strong> et se présente sous <code>https://&lt;domaine&gt;</code>.</p>
-<div class="code"><pre><code>astroportd serve --db ~/.zen/astroportd/uplanet.db --blobs ~/.zen/astroportd/blobs \
-  --public-domain station.exemple.org --lat 45.76 --lon 4.84
-</code></pre></div>
+<p>Dans <code>station.conf</code> : <code>domain = station.exemple.org</code> et <code>web = proxy</code>. Puis <code>astroportd serve</code>, sans autre option.</p>
 <p>S'il ne peut pas trancher, <code>init</code> pose la question ; <code>astroportd init --proxy</code> le dit d'avance.</p>
 </li>
 </ul>

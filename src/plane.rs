@@ -185,10 +185,12 @@ pub fn plan(file: &PlanesFile, home: &Path) -> Result<Vec<Plane>, PlaneError> {
         // ORIGIN tient le port HTTP et le nœud libp2p de la station ; une UPlanet Ẑen n'a ni l'un ni l'autre.
         // Sans écoute écrite, ORIGIN décide comme `serve` : 8090 en local, ou 80/443 avec le domaine de son station.conf.
         let http = if origin {
-            if let Some(h) = &s.http_listen {
-                args.extend(["--http-listen".into(), h.clone()]);
+            if let Some(why) = crate::station_conf::retired_flag(&s.args) {
+                return Err(rule(&s.name, format!("args : {why}")));
             }
-            let http = s.http_listen.clone().unwrap_or_else(|| "127.0.0.1:8090".to_owned());
+            // L'écoute d'ORIGIN vient de station.conf (`web = proxy` : toutes les interfaces ; sinon la boucle locale).
+            let behind_proxy = crate::station_domain::proxy_from_conf(&dir.join("station.conf"));
+            let http = if behind_proxy { crate::station_domain::proxy_listen().to_string() } else { "127.0.0.1:8090".to_owned() };
             for l in &s.p2p_listen {
                 args.extend(["--p2p-listen".into(), l.clone()]);
             }
@@ -315,7 +317,37 @@ pub fn load(path: &Path, home: &Path) -> Result<(PlanesFile, bool), PlaneError> 
     }
 }
 
-/// Écrit `planes.json` (écriture atomique : fichier voisin puis renommage).
+/// Champs d'une UPlanet Ẑen que le code ignore : pas de port HTTP, pas de nœud libp2p, pas de Kubo (ORIGIN seul).
+fn ignored_on_zen(p: &PlaneSpec) -> Vec<(&'static str, String)> {
+    let mut v = Vec::new();
+    if let Some(h) = &p.http_listen {
+        v.push(("http_listen", h.clone()));
+    }
+    if !p.p2p_listen.is_empty() {
+        v.push(("p2p_listen", p.p2p_listen.join(" ")));
+    }
+    if let Some(k) = &p.kubo {
+        v.push(("kubo", k.clone()));
+    }
+    v
+}
+
+/// Ce que `planes.json` contient sans effet : un message par champ ignoré (vide pour un fichier propre).
+pub fn ignored_fields(file: &PlanesFile) -> Vec<String> {
+    file.planes
+        .iter()
+        .flat_map(|p| {
+            let (ignored, why) = if p.swarm_key.is_some() {
+                (ignored_on_zen(p), "une UPlanet Ẑen n'a ni port ni nœud propre")
+            } else {
+                (p.http_listen.iter().map(|h| ("http_listen", h.clone())).collect(), "l'écoute d'ORIGIN vient de station.conf (`web`)")
+            };
+            ignored.into_iter().map(move |(field, value)| format!("plan « {} » : {field} ({value}) est ignoré : {why}", p.name))
+        })
+        .collect()
+}
+
+/// Écrit `planes.json` (écriture atomique : fichier voisin puis renommage), tel quel.
 pub fn save(path: &Path, file: &PlanesFile) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;

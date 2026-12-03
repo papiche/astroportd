@@ -109,7 +109,9 @@ fn systemd_unit_launches_serve_which_also_serves_the_added_uplanets() {
     // Sans planes.json : `serve`, avec les options de la station.
     assert!(bin(&home, &common).status.success());
     let u = unit(&home);
-    assert!(u.contains(" serve --db ") && u.contains("--lat 43.6") && !u.contains(" planes"), "{u}");
+    assert!(u.contains(" serve --db ") && !u.contains(" planes"), "{u}");
+    let conf = std::fs::read_to_string(home.join(".zen/astroportd/station.conf")).unwrap();
+    assert!(conf.lines().any(|l| l == "lat = 43.6"), "la position vit dans station.conf : {conf}");
 
     // plane-setup add : `serve` sert aussi les UPlanet de planes.json, l'unité n'est pas touchée (rien à sauvegarder).
     let add = bin(&home, &["plane-setup", "add", "--name", "zen1", "--found"]);

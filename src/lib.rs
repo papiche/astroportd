@@ -27,6 +27,7 @@ pub mod web_push;
 pub mod coop_config;
 pub mod delegation;
 pub mod doctor;
+pub mod station_conf;
 pub mod setup;
 pub mod dnslink;
 pub mod energy;

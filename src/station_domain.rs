@@ -1,9 +1,8 @@
 //! Nom de domaine de la station, réglé depuis le cockpit, et redémarrage demandé par le Capitaine.
 //!
-//! Le Capitaine n'a plus à relancer `astroportd init --domain` dans un terminal : le cockpit vérifie le nom (forme, DNS,
-//! ports 80/443 de cette machine), l'écrit dans `station.conf`, puis propose de **redémarrer** la station. Au démarrage,
-//! `serve` sans `--domain` reprend le domaine de `station.conf` ([`domain_from_conf`]) et obtient seul son certificat ;
-//! derrière un reverse proxy (`--http-listen` imposé par `init`), ce domaine devient son domaine public (`--public-domain`).
+//! Le cockpit vérifie le nom (forme, DNS, ports 80/443 de cette machine), l'écrit dans `station.conf` (`domain`, et
+//! `web = proxy` derrière un reverse proxy), puis propose de **redémarrer** la station. Au démarrage, `serve` lit ces deux
+//! clés ([`domain_from_conf`], [`proxy_from_conf`]) : pas d'option de domaine sur la ligne de commande.
 //!
 //! Redémarrer = s'arrêter proprement avec un code d'échec : l'unité systemd écrite par `init` (`Restart=on-failure`)
 //! relance alors la station. Hors systemd, rien ne la relancerait : le cockpit donne la commande au lieu du bouton.
@@ -113,13 +112,13 @@ pub fn set_conf_value(path: &Path, key: &str, value: &str) -> std::io::Result<()
     Ok(())
 }
 
-/// Domaine et email de contact ACME repris de `station.conf` (`domain`, `captain_email`) pour un `serve` lancé sans
-/// `--domain`. L'appelant décide : HTTPS de la station, ou domaine servi par un reverse proxy (`--http-listen` imposé).
+/// Domaine et email du compte Let's Encrypt (`acme_email`) repris de `station.conf`. L'appelant décide : HTTPS de la
+/// station (`web` vide), ou domaine servi par un reverse proxy (`web = proxy`). Le compte admin (`captain_email`) n'entre pas ici.
 pub fn domain_from_conf(conf: &Path) -> Option<(String, Option<String>)> {
     let conf = crate::init::read_conf(conf);
     let get = |k: &str| conf.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()).filter(|v| !v.is_empty());
     let domain = normalize_domain(&get("domain")?).ok()?;
-    Some((domain, get("captain_email")))
+    Some((domain, get("acme_email")))
 }
 
 /// Adresse du visiteur derrière un reverse proxy : quand la connexion vient du proxy (boucle locale ou réseau privé),
@@ -253,12 +252,38 @@ pub fn network_steps(proxy: bool, domain: Option<&str>, p2p_port: Option<u16>, v
     v
 }
 
-/// État d'un port de cette machine.
+/// État d'un port de cette machine : `free`, `busy` (un programme y répond) ou `privileged` (libre, mais interdit à cet
+/// utilisateur). Un programme qui écoute se voit d'abord par une connexion : `bind` seul ne suffit pas, car sous 1024 un
+/// utilisateur sans droits reçoit `EACCES` même quand le port est pris (un NPM dans Docker ressemblait alors à un refus).
 pub fn port_state(port: u16) -> &'static str {
+    if port_answers(port) {
+        return "busy";
+    }
     match std::net::TcpListener::bind(("0.0.0.0", port)) {
         Ok(_) => "free",
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => "busy",
         Err(_) => "privileged",
+    }
+}
+
+/// Un programme accepte-t-il une connexion sur ce port de la boucle locale ?
+fn port_answers(port: u16) -> bool {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(300)).is_ok()
+}
+
+#[cfg(test)]
+mod port_tests {
+    use super::*;
+
+    #[test]
+    fn a_port_that_answers_is_busy_and_an_unused_one_is_free() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let taken = listener.local_addr().unwrap().port();
+        assert_eq!(port_state(taken), "busy", "un programme écoute : occupé, pas « interdit »");
+        drop(listener);
+        let idle = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        assert_eq!(port_state(idle), "free", "port libre");
     }
 }
 
@@ -334,7 +359,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let conf = dir.join("station.conf");
-        std::fs::write(&conf, "# commentaire\nmode = origin\ndomain =\ncaptain_email = cap@exemple.org\nkind.7 = read=all\n").unwrap();
+        std::fs::write(&conf, "# commentaire\nmode = origin\ndomain =\ncaptain_email = fred@exemple.org\nacme_email = cap@exemple.org\nkind.7 = read=all\n").unwrap();
         assert_eq!(domain_from_conf(&conf), None, "domaine vide : HTTP local");
         set_conf_value(&conf, "domain", "station.exemple.org").unwrap();
         let text = std::fs::read_to_string(&conf).unwrap();

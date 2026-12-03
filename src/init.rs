@@ -503,18 +503,65 @@ pub fn init(a: InitArgs) -> Result<InitDone, Box<dyn std::error::Error>> {
     for dir in [home.clone(), home.join("blobs"), home.join("snapshots"), game.join("nostr")] {
         std::fs::create_dir_all(&dir)?;
     }
+    // Kubo : seulement en ORIGIN (une UPlanet Ẑen n'a jamais de Kubo : ses CID ne sortent pas de son essaim).
+    let kubo = if mode == Mode::Zen { String::new() } else { DEFAULT_KUBO.to_owned() };
+    // Un seul fichier pour tous les réglages : chaque clé est expliquée, `serve` le relit à chaque démarrage.
     let conf = format!(
-        "# astroportd — station.conf (écrit par `astroportd init`, relisible et modifiable)\nmode = {}\nuplanetname = {uplanetname}\nipfsnodeid = {}\ncaptain_email = {email}\ndomain = {domain}\nlat = {}\nlon = {}\nface_threads = {face_threads}\nembed_threads = {embed_threads}\nai_index = {ai_index}\nvisio = {visio}\nice_servers = {}\n{} = {}\n",
+        "# astroportd — station.conf : la configuration de cette station.\n\
+# Lu à chaque démarrage de `astroportd serve`. Une option donnée sur la ligne de commande l'emporte sur ce fichier ;\n\
+# ce fichier l'emporte sur le défaut. Une clé laissée vide ne règle rien.\n\
+# Après une modification : systemctl --user restart astroportd\n\
+#\n\
+# --- Constellation (fixé par init : ne pas modifier à la main) ---\n\
+# mode : origin (constellation publique ORIGIN) ou zen (réseau privé ẐEN, avec swarm.key)\n\
+mode = {}\n\
+# uplanetname : secret qui nomme la constellation (64 zéros = ORIGIN)\n\
+uplanetname = {uplanetname}\n\
+# ipfsnodeid : identité IPFS de la station\n\
+ipfsnodeid = {}\n\
+#\n\
+# --- Capitaine ---\n\
+# captain_email : email du compte admin de la station (le Capitaine). Ne sert ni au certificat ni à Let's Encrypt.\n\
+captain_email = {email}\n\
+#\n\
+# --- Adresse web ---\n\
+# domain : nom public de la station (ex. station.exemple.org). Vide : accès local seulement.\n\
+domain = {domain}\n\
+# web : proxy si un reverse proxy (Nginx Proxy Manager…) tient les ports 80 et 443 et sert ce domaine.\n\
+#       Vide : la station obtient elle-même son certificat (ports 80 et 443 ouverts vers cette machine).\n\
+{} = {}\n\
+# acme_email : email du compte Let's Encrypt (avis d'expiration du certificat). Peut être celui du Capitaine ou une autre adresse.\n\
+acme_email = {email}\n\
+#\n\
+# --- Position (calcul du 20h12 solaire) ---\n\
+# lat, lon : degrés décimaux (ex. 48.86 et 2.35). Vide : station sans position.\n\
+lat = {}\n\
+lon = {}\n\
+#\n\
+# --- Calcul ---\n\
+# kubo : API RPC d'IPFS Kubo (ex. http://127.0.0.1:5001). ORIGIN seulement ; vide : blobs sur le disque seulement.\n\
+kubo = {kubo}\n\
+# face_threads, embed_threads : fils pour la reconnaissance de visages et les embeddings (0 = au choix d'ONNX Runtime).\n\
+face_threads = {face_threads}\n\
+embed_threads = {embed_threads}\n\
+# ai_index : cerveau partagé avec les Capitaines amis (off, ou friends).\n\
+ai_index = {ai_index}\n\
+#\n\
+# --- Visio ---\n\
+# visio : relais (la station aide les appels), stun (sans relais d'appel) ou aucune.\n\
+visio = {visio}\n\
+# ice_servers : serveurs STUN ou TURN en plus, séparés par des espaces (stun:hôte:port, ou turn:hôte:port|utilisateur|secret).\n\
+ice_servers = {}\n",
         if mode == Mode::Zen { "zen" } else { "origin" },
         report.peer_id,
+        crate::station_domain::WEB_KEY,
+        if behind_proxy { "proxy" } else { "" },
         coords.map_or(String::new(), |c| c.0.to_string()),
         coords.map_or(String::new(), |c| c.1.to_string()),
         ice.join(" "),
-        crate::station_domain::WEB_KEY,
-        if behind_proxy { "proxy" } else { "" },
     );
     let conf = match &a.joined {
-        Some(j) => format!("{conf}sponsor = {}\n", j.from),
+        Some(j) => format!("{conf}# sponsor : marraine qui a parrainé cette station (écrit par init).\nsponsor = {}\n", j.from),
         None => conf,
     };
     let topology = a.topology.clone().unwrap_or_else(|| prev("topology"));
@@ -549,10 +596,8 @@ pub fn init(a: InitArgs) -> Result<InitDone, Box<dyn std::error::Error>> {
     let bootstrap = a.joined.as_ref().map(|j| j.bootstrap.clone()).unwrap_or_default();
     if mode == Mode::Zen {
         serve.push(format!("--swarm-key {}", home.join("swarm.key").display()));
-    } else {
-        // ORIGIN publie par Kubo sur le réseau IPFS des stations ORIGIN, en miroir du disque (Kubo absent ou arrêté : la publication attend, rien ne se perd).
-        serve.push(format!("--kubo {DEFAULT_KUBO}"));
     }
+    // Le reste (Kubo, position, domaine, visio, threads, IA) est dans station.conf : `serve` le relit à chaque démarrage, sans doublon ici.
     if mode == Mode::Zen || !bootstrap.is_empty() {
         serve.push("--p2p-listen /ip4/0.0.0.0/tcp/4101".into());
     }
@@ -560,37 +605,7 @@ pub fn init(a: InitArgs) -> Result<InitDone, Box<dyn std::error::Error>> {
     for b in &bootstrap {
         serve.push(format!("--p2p-bootstrap {b}"));
     }
-    if behind_proxy {
-        serve.push(format!("--http-listen {}", crate::station_domain::proxy_listen()));
-        if !domain.is_empty() {
-            serve.push(format!("--public-domain {domain}"));
-        }
-    } else if !domain.is_empty() {
-        serve.push(format!("--domain {domain}"));
-        if !email.is_empty() {
-            serve.push(format!("--acme-email {email}"));
-        }
-    }
-    if let Some((la, lo)) = coords {
-        serve.push(format!("--lat {la} --lon {lo}"));
-    }
-    match visio.as_str() {
-        "aucune" => serve.push("--no-stun".into()),
-        "stun" => serve.push("--no-turn".into()),
-        _ => {}
-    }
-    for u in &ice {
-        serve.push(format!("--ice-server {u}"));
-    }
-    if face_threads > 0 {
-        serve.push(format!("--face-threads {face_threads}"));
-    }
-    if embed_threads > 0 {
-        serve.push(format!("--embed-threads {embed_threads}"));
-    }
-    if ai_index == "friends" {
-        serve.push("--ai-index friends".into());
-    }
+    // Domaine, mode proxy et email ACME : station.conf (`domain`, `web`, `captain_email`), jamais la ligne de commande.
     let serve = serve.join(" ");
     // `serve` sert aussi les UPlanet de planes.json : c'est le lancement par défaut, `planes` reste possible sur demande.
     let planes_json = home.join("planes.json");

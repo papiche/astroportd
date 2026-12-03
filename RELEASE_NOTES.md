@@ -1,3 +1,23 @@
+## 3.0.2 — une seule configuration : `station.conf`
+
+- **`station.conf` est la source de vérité.** `serve` relit chaque réglage qui n'est pas donné sur la ligne de commande
+  (`kubo`, `ai_index`, `face_threads`, `embed_threads`, `ice_servers`, `visio`, `domain`, `web`, `acme_email`, position) ; la
+  ligne de commande l'emporte, et le démarrage le signale si les deux divergent. Chemins par défaut : `uplanet.db`, `blobs`
+  et `snapshots` du dossier de la station. `init` écrit un fichier commenté, clé par clé.
+- **Options retirées de `serve`** : `--domain`, `--public-domain`, `--acme-email`, `--http-listen`. Une ligne qui les contient
+  est refusée avec le message de migration (où le régler dans `station.conf`). L'écoute HTTP est décidée par la station :
+  `127.0.0.1:8090` en local, `0.0.0.0:8090` derrière un reverse proxy (`web = proxy`).
+- **Deux emails distincts** : `captain_email` (compte admin de la station) et `acme_email` (compte Let's Encrypt). `init`
+  pose `acme_email` à la même valeur, modifiable ensuite.
+- **`planes.json`** : l'entrée `origin` ne porte plus d'écoute ni de domaine (son `station.conf` les règle) ; les champs qu'une
+  UPlanet Ẑen ignore (`http_listen`, `p2p_listen`, `kubo`) sont signalés par `plane-setup list`.
+- **Unité systemd** : `init` n'y écrit plus que `serve` (et `--swarm-key` en ẐEN) ; position, Kubo, visio et domaine
+  viennent de `station.conf`.
+
+**Migration** : une unité qui contient `--public-domain` ou `--domain` ne démarre plus. Mettez `domain` (et `web = proxy`
+derrière un proxy) dans `station.conf`, retirez l'option de l'unité, puis `systemctl --user daemon-reload` et redémarrez.
+Ajoutez `acme_email` dans `station.conf` pour les stations qui en ont besoin.
+
 ## 3.0.0 — une station, un port, ORIGIN d'abord : les UPlanet Ẑen deviennent des couches économiques
 
 Version majeure : les ports 8091+ (HTTP) et 4102+ (libp2p) des UPlanet Ẑen disparaissent. Aucune station n'étant en

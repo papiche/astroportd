@@ -172,7 +172,14 @@ fn db_checks(db: &Path, now: i64, out: &mut Vec<Check>) -> Option<Connection> {
         Err(e) => out.push(check("intégrité", Level::Fail, e.to_string())),
     }
     match astro_ui::acme::stored_certs(&conn) {
-        Ok(certs) if certs.is_empty() => out.push(check("certificats", Level::Warn, "aucun certificat ACME stocké (HTTPS non utilisé, ou jamais émis)")),
+        Ok(certs) if certs.is_empty() => {
+            // Derrière un reverse proxy (`web = proxy`), c'est lui qui garde le certificat : rien à faire ici.
+            if db.parent().is_some_and(|d| crate::station_domain::proxy_from_conf(&d.join("station.conf"))) {
+                out.push(check("certificats", Level::Ok, "pas de certificat ici : le reverse proxy (`web = proxy`) garde celui du domaine"));
+            } else {
+                out.push(check("certificats", Level::Warn, format!("aucun certificat ACME stocké. Si la station doit servir elle-même HTTPS (domaine réglé dans le cockpit) :\n      {CAP_FIX}\n      systemctl --user restart astroportd")));
+            }
+        }
         Ok(certs) => {
             for (domains, not_after) in certs {
                 let (level, text) = cert_level(not_after, now);
@@ -209,13 +216,20 @@ fn clock_checks(conn: Option<&Connection>, lat: Option<f64>, lon: Option<f64>, o
     }
 }
 
+/// Commande qui donne au binaire le droit d'ouvrir les ports 80 et 443 (à lancer une fois, puis après chaque remplacement du binaire).
+const CAP_FIX: &str = "sudo setcap 'cap_net_bind_service=+ep' \"$(readlink -f \"$(command -v astroportd)\")\"";
+/// Commande qui relève la limite de descripteurs du service (drop-in : l'unité d'`init` n'est pas modifiée).
+const NOFILE_FIX: &str = "mkdir -p ~/.config/systemd/user/astroportd.service.d && printf '[Service]\\nLimitNOFILE=65536\\n' > ~/.config/systemd/user/astroportd.service.d/limites.conf && systemctl --user daemon-reload && systemctl --user restart astroportd";
+/// Commande qui pose le plafond du journal et son stockage sur disque (un fichier dédié, sans toucher aux autres réglages).
+const JOURNAL_FIX: &str = "sudo mkdir -p /var/log/journal /etc/systemd/journald.conf.d && printf '[Journal]\\nSystemMaxUse=500M\\nStorage=persistent\\n' | sudo tee /etc/systemd/journald.conf.d/astroportd.conf >/dev/null && sudo systemctl restart systemd-journald";
+
 /// Descripteurs de fichiers : chaque tunnel, chaque pair libp2p et chaque client en consomme. Sous 8 192 la station
 /// refuse des connexions dès qu'elle partage un peu de GPU.
 pub fn nofile_level(limit: u64) -> (Level, String) {
     if limit >= 8192 {
         (Level::Ok, format!("{limit} descripteurs de fichiers"))
     } else {
-        (Level::Warn, format!("{limit} descripteurs seulement : `LimitNOFILE=65536` dans [Service] de l'unité astroportd (ou `ulimit -n 65536` avant `serve`)"))
+        (Level::Warn, format!("{limit} descripteurs seulement (limite de ce shell ; le service a la sienne)\n      {NOFILE_FIX}"))
     }
 }
 
@@ -298,17 +312,18 @@ fn system_checks(out: &mut Vec<Check>) {
         out.push(check("système/fichiers", level, format!("{detail} (limite de ce shell ; le service a la sienne, voir son unité)")));
     }
     let unit = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/systemd/user/astroportd.service"));
-    if let Some(text) = unit.as_ref().and_then(|u| std::fs::read_to_string(u).ok()) {
+    // Unité et drop-ins (`astroportd.service.d/*.conf`, où la commande de correction écrit la limite).
+    if let Some(text) = unit.as_ref().and_then(|u| with_dropins(&u.to_string_lossy(), false)) {
         let user = std::env::var("USER").or_else(|_| std::env::var("LOGNAME")).unwrap_or_default();
         if !user.is_empty() && !Path::new(&format!("/var/lib/systemd/linger/{user}")).exists() {
             out.push(check("système/linger", Level::Warn, "l'unité utilisateur ne démarre qu'avec une session ouverte : `loginctl enable-linger $USER` pour qu'elle démarre au boot"));
         } else if !user.is_empty() {
             out.push(check("système/linger", Level::Ok, "l'unité démarre au boot sans session ouverte"));
         }
-        let limit = text.lines().find_map(|l| l.trim().strip_prefix("LimitNOFILE=")).map(str::trim);
+        let limit = text.lines().rev().find_map(|l| l.trim().strip_prefix("LimitNOFILE=").map(|v| v.trim().to_owned()));
         match limit {
             Some(v) => out.push(check("système/unité", Level::Ok, format!("LimitNOFILE={v}"))),
-            None => out.push(check("système/unité", Level::Warn, "pas de LimitNOFILE dans l'unité astroportd : la limite par défaut de systemd (1 024 en souple) s'applique à la station")),
+            None => out.push(check("système/unité", Level::Warn, format!("pas de LimitNOFILE dans l'unité astroportd : la limite par défaut de systemd (1 024 en souple) s'applique à la station\n      {NOFILE_FIX}"))),
         }
     }
     // sshd : mot de passe interdit dès qu'une station partage SSH par ses tunnels (le jumeau SSH de l'identité suffit).
@@ -322,12 +337,12 @@ fn system_checks(out: &mut Vec<Check>) {
     if let Some(cfg) = with_dropins("/etc/systemd/journald.conf", false) {
         match journald_cap(&cfg) {
             Some(v) => out.push(check("système/journal", Level::Ok, format!("SystemMaxUse={v}"))),
-            None => out.push(check("système/journal", Level::Warn, "journal systemd sans plafond : `SystemMaxUse=500M` dans /etc/systemd/journald.conf.d/ (il peut sinon prendre 10 % du disque)")),
+            None => out.push(check("système/journal", Level::Warn, format!("journal systemd sans plafond (il peut prendre 10 % du disque)\n      {JOURNAL_FIX}"))),
         }
         if journald_persistent(&cfg, Path::new("/var/log/journal").is_dir()) {
             out.push(check("système/journal", Level::Ok, "gardé sur disque"));
         } else {
-            out.push(check("système/journal", Level::Warn, "journal en mémoire seulement : un redémarrage efface ce que la station a dit ; `Storage=persistent` dans /etc/systemd/journald.conf.d/ (install_sudo.sh le pose)"));
+            out.push(check("système/journal", Level::Warn, format!("journal en mémoire seulement : un redémarrage efface ce que la station a dit\n      {JOURNAL_FIX}")));
         }
     }
 }

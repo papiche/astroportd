@@ -31,3 +31,11 @@ assert.equal(door('#nouveau', { url: 'https://a' }), 'new', 'l’adresse prime s
 assert.equal(door('', { url: 'https://a' }), 'member', 'déjà venu : la porte des membres');
 assert.equal(door('', null), 'new', 'premier passage : la porte des nouveaux');
 console.log('portail : portes OK');
+// Disque : une place = tranche de 10 Go (arrondi inférieur) ; sans disque annoncé, rien.
+import { places10 } from '../web/stations.js';
+assert.equal(places10({ storage_total_gb: 95 }), 9, '95 Go = 9 places de 10 Go');
+assert.equal(places10({ storage_total_gb: 10 }), 1, '10 Go = 1 place');
+assert.equal(places10({ storage_total_gb: 9 }), 0, 'moins de 10 Go : aucune place');
+assert.equal(places10({ storage_total_gb: null }), null, 'disque non annoncé (station legacy)');
+assert.equal(places10({}), null, 'champ absent');
+console.log('disque : places de 10 Go OK');

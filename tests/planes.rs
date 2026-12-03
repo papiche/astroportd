@@ -21,8 +21,18 @@ impl Drop for Rig {
     }
 }
 
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+/// ORIGIN écoute sur le port de la station (8090, en local) : les tests qui la lancent se suivent. Si une station tourne déjà
+/// sur ce port, le test est sauté en le disant (il ne peut pas choisir un autre port).
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn station_port() -> Option<u16> {
+    let port = 8090;
+    if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+        Some(port)
+    } else {
+        eprintln!("test ignoré : le port {port} est occupé (arrêtez la station locale pour lancer ce test)");
+        None
+    }
 }
 
 fn astro(home: &Path, args: &[&str]) -> (bool, String) {
@@ -61,15 +71,15 @@ fn rig(tag: &str) -> Rig {
 
 #[test]
 fn two_planes_run_in_one_process_with_one_port_one_node_and_separate_databases() {
+    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(o_port) = station_port() else { return };
     let r = rig("run");
-    let o_port = free_port();
     // L'assistant fonde ZEN1 (clé neuve) : aucun port à choisir, elle passera par ceux d'ORIGIN.
     let (ok, out) = astro(&r.home, &["plane-setup", "add", "--name", "zen1", "--found"]);
     assert!(ok && out.contains("plan « zen1 » ajouté") && out.contains("couche économique"), "{out}");
     let cfg = r.home.join(".zen/astroportd/planes.json");
     let mut file: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
     assert!(file["planes"][1].get("http_listen").is_none() && file["planes"][1].get("p2p_listen").is_none(), "{file}");
-    file["planes"][0]["http_listen"] = format!("127.0.0.1:{o_port}").into();
     file["planes"][0].as_object_mut().unwrap().remove("kubo"); // pas de Kubo dans l'essai
     std::fs::write(&cfg, file.to_string()).unwrap();
     let (ok, out) = astro(&r.home, &["planes", "--check"]);
@@ -106,13 +116,14 @@ fn two_planes_run_in_one_process_with_one_port_one_node_and_separate_databases()
 /// remplacer `serve` par `planes`, seulement de redémarrer.
 #[test]
 fn serve_also_serves_the_zen_uplanets_of_planes_json() {
+    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(o_port) = station_port() else { return };
     let r = rig("serve");
-    let o_port = free_port();
     let (ok, out) = astro(&r.home, &["plane-setup", "add", "--name", "zen1", "--found"]);
     assert!(ok && out.contains("redémarrez la station"), "{out}");
     let root = r.home.join(".zen/astroportd");
     let game = r.home.join(".zen/game");
-    let args = ["serve", "--db", &root.join("uplanet.db").display().to_string(), "--blobs", &root.join("pool").display().to_string(), "--game-dir", &game.display().to_string(), "--http-listen", &format!("127.0.0.1:{o_port}")].map(str::to_owned);
+    let args = ["serve", "--db", &root.join("uplanet.db").display().to_string(), "--blobs", &root.join("pool").display().to_string(), "--game-dir", &game.display().to_string()].map(str::to_owned);
     let mut proc = Proc(Command::new(BIN).args(&args).env("HOME", &r.home).env_remove("ASTRO_GAME_DIR").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap());
     let o: SocketAddr = format!("127.0.0.1:{o_port}").parse().unwrap();
     wait_for("ORIGIN répond", || get(o, "x", "/api/v1/register").is_some_and(|r| r.0 == 200));
