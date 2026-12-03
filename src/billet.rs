@@ -308,9 +308,15 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
         self.db
             .readers()
             .read(move |c| {
-                let tag = |n: &str| format!("(SELECT value FROM nostr_tags WHERE event_id = e.seq AND name = '{n}' LIMIT 1)");
-                let sql = format!("SELECT {}, {}, {}, {}, e.content FROM nostr_events e JOIN nostr_tags t ON t.event_id = e.seq AND t.name = 'd' AND t.value = ?2 WHERE e.kind = 31903 AND e.pubkey = ?1 ORDER BY e.created_at DESC LIMIT 1", tag("p"), tag("a"), tag("u"), tag("r"));
-                Ok(c.query_row(&sql, rusqlite::params![coop_hex, d], |r| {
+                // Sous-requêtes écrites en clair, avec des noms de balise littéraux : aucun `format!` ne touche au SQL.
+                let sql = "SELECT
+                    (SELECT value FROM nostr_tags WHERE event_id = e.seq AND name = 'p' LIMIT 1),
+                    (SELECT value FROM nostr_tags WHERE event_id = e.seq AND name = 'a' LIMIT 1),
+                    (SELECT value FROM nostr_tags WHERE event_id = e.seq AND name = 'u' LIMIT 1),
+                    (SELECT value FROM nostr_tags WHERE event_id = e.seq AND name = 'r' LIMIT 1),
+                    e.content FROM nostr_events e JOIN nostr_tags t ON t.event_id = e.seq AND t.name = 'd' AND t.value = ?2
+                    WHERE e.kind = 31903 AND e.pubkey = ?1 ORDER BY e.created_at DESC LIMIT 1";
+                Ok(c.query_row(sql, rusqlite::params![coop_hex, d], |r| {
                     Ok(Witness { issuer: r.get::<_, Option<String>>(0)?.unwrap_or_default(), amount_zen: r.get::<_, Option<String>>(1)?.and_then(|v| v.parse().ok()).unwrap_or(0), expires: r.get::<_, Option<String>>(2)?.and_then(|v| v.parse().ok()), ret: r.get::<_, Option<String>>(3)?.as_deref() == Some("1"), content: r.get(4)? })
                 })
                 .optional()?)

@@ -1707,8 +1707,20 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
 
     shutdown.await;
     let _ = stop.send(true);
-    for t in background {
-        let _ = t.await;
+    // Arrêt des tâches de fond : on leur laisse le temps de voir le drapeau, puis on abandonne celles qui l'ignorent.
+    // Une panique est signalée (le journal systemd la reçoit) au lieu d'être avalée par `let _ = t.await`.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    for (i, t) in background.into_iter().enumerate() {
+        let abort = t.abort_handle();
+        match tokio::time::timeout_at(deadline, t).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) if e.is_panic() => eprintln!("tâche de fond n°{i} interrompue par une panique : {e}"),
+            Ok(Err(_)) => {} // annulée (abandonnée au shutdown)
+            Err(_) => {
+                eprintln!("tâche de fond n°{i} toujours en cours 10 s après l'arrêt : abandonnée");
+                abort.abort();
+            }
+        }
     }
     if let Some(f) = frontend {
         f.shutdown();

@@ -118,20 +118,24 @@ pub async fn health_tags(db: &Db, now: u64, weekly_costs: Amount) -> Result<(Str
     Ok((week, health, tags))
 }
 
-/// Recettes d'une semaine `[start, end[` : loyers constatés.
+/// Recettes d'une semaine `[start, end[` : loyers constatés. Bornes et somme hors plage sont des erreurs, jamais des
+/// valeurs de repli : une clôture hebdomadaire ne doit pas arrondir une recette à zéro en silence.
 async fn revenue(db: &Db, start: u64, end: u64) -> Result<Amount, String> {
+    let start = i64::try_from(start).map_err(|_| format!("début de semaine hors plage i64 ({start})"))?;
+    let end = i64::try_from(end).map_err(|_| format!("fin de semaine hors plage i64 ({end})"))?;
     let cents: i64 = db
         .readers()
         .read(move |c| {
             Ok(c.query_row(
                 "SELECT COALESCE(SUM(amount_cents), 0) FROM rents WHERE at >= ?1 AND at < ?2",
-                rusqlite::params![i64::try_from(start).unwrap_or(0), i64::try_from(end).unwrap_or(i64::MAX)],
+                rusqlite::params![start, end],
                 |r| r.get(0),
             )?)
         })
         .await
         .map_err(|e| e.to_string())?;
-    Ok(Amount(u64::try_from(cents).unwrap_or(0)))
+    let cents = u64::try_from(cents).map_err(|_| format!("somme des loyers négative ({cents}) : registres incohérents"))?;
+    Ok(Amount(cents))
 }
 
 /// Trésorerie (`CASH` des ventilations moins les prélèvements) et résultat de l'exercice avant `week`.
@@ -216,6 +220,14 @@ impl<P: Publisher> Nightly<P> {
         self.run_night_of(now, date_string(solar_day)).await
     }
 
+    /// Instant système, ou l'erreur si l'horloge est invraisemblable (pas de repli sur `now` : une nuit datée faux
+    /// écrivait la clôture du mauvais jour).
+    fn now_or_skip(&self) -> Option<u64> {
+        system_now_checked()
+            .map_err(|e| eprintln!("20h12 solaire : {e} (nuit ajournée d'un tour)"))
+            .ok()
+    }
+
     /// Joue la nuit du jour solaire `date` à l'instant `now` (la nuit de la veille, pour un rattrapage).
     async fn run_night_of(&self, now: u64, date: String) -> NightReport {
         let mut report = NightReport { date: date.clone(), already_done: false, steps: Vec::new() };
@@ -284,7 +296,13 @@ impl<P: Publisher> Nightly<P> {
     async fn finish(&self, report: NightReport, now: u64) -> NightReport {
         let failed: Vec<String> = report.steps.iter().filter(|s| !s.ok).map(|s| format!("{} : {}", s.name, s.detail)).collect();
         let data = serde_json::json!({ "date": report.date, "ok": failed.is_empty(), "steps": report.steps.iter().map(|s| serde_json::json!({ "step": s.name, "ok": s.ok, "detail": s.detail })).collect::<Vec<_>>() });
-        let _ = self.db.writer().execute("INSERT INTO journal(stream, at, data) VALUES ('nightly', ?1, ?2)", vec![int(now), Value::Text(data.to_string())]).await;
+        if let Err(e) = self.db.writer().execute("INSERT INTO journal(stream, at, data) VALUES ('nightly', ?1, ?2)", vec![int(now), Value::Text(data.to_string())]).await {
+            // Le journal est le registre de la nuit : s'il ne prend pas la ligne, la nuit se dit aussi dans le bus.
+            eprintln!("20h12 solaire : journal de la nuit du {} non écrit : {e}", report.date);
+            if let Some(bus) = &self.activity {
+                bus.publish("alert", "solar_cron", format!("20h12 solaire : journal de la nuit du {} non écrit : {e}", report.date), None);
+            }
+        }
         if let Some(bus) = &self.activity {
             if failed.is_empty() {
                 bus.publish("system", "solar_cron", format!("20h12 solaire : nuit du {} terminée ({} étapes)", report.date, report.steps.len()), None);
@@ -368,7 +386,7 @@ impl<P: Publisher> Nightly<P> {
         let w = self.db.writer();
         w.execute("INSERT OR IGNORE INTO kv(scope, key, value, updated_at) VALUES ('nightly', 'first_run', CAST(?1 AS TEXT), ?1)", vec![int(now)]).await.map_err(|e| e.to_string())?;
         let first: i64 = self.db.readers().read(|c| Ok(c.query_row("SELECT CAST(value AS INTEGER) FROM kv WHERE scope = 'nightly' AND key = 'first_run'", [], |r| r.get(0))?)).await.map_err(|e| e.to_string())?;
-        let floor = week_start(u64::try_from(first).unwrap_or(now));
+        let floor = week_start(u64::try_from(first).map_err(|_| format!("first_run hors plage ({first})"))?);
         let this_week = week_start(now);
         let mut done = Vec::new();
         for back in (1..=CATCH_UP_WEEKS).rev() {
@@ -487,7 +505,13 @@ impl<P: Publisher> Nightly<P> {
                 }
                 tokio::select! { () = wait((next - n).min(300)) => {}, _ = stop.changed() => return }
             }
-            let report = self.run_night(next.max(system_now_checked().unwrap_or(next)), coords.lon()).await;
+            let now = match self.now_or_skip() {
+                Some(n) => n,
+                None => {
+                    tokio::select! { () = wait(3_600) => continue, _ = stop.changed() => return }
+                }
+            };
+            let report = self.run_night(now.max(next), coords.lon()).await;
             for s in report.steps.iter().filter(|s| !s.ok) {
                 eprintln!("20h12 solaire : {} : {}", s.name, s.detail);
             }

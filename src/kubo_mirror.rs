@@ -193,7 +193,12 @@ impl Mirror {
             }
             match self.kubo.remove(root).await {
                 Ok(()) | Err(BlobError::NotFound) => {
-                    let _ = self.db.writer().execute("DELETE FROM kubo_mirror WHERE blob = ?1", vec![blob.clone().into()]).await;
+                    // L'épingle est retirée ; la ligne de miroir doit partir aussi. Si la base refuse (étranger à la
+                    // commande, disque plein), on le dit : le prochain balayage réessaiera, mais l'échec n'est pas muet.
+                    if let Err(e) = self.db.writer().execute("DELETE FROM kubo_mirror WHERE blob = ?1", vec![blob.clone().into()]).await {
+                        p.failures.push(format!("{blob} : épingle retirée mais ligne kubo_mirror non supprimée : {e}"));
+                        continue;
+                    }
                     if private {
                         p.withdrawn += 1;
                     } else {
@@ -288,9 +293,16 @@ impl Mirror {
                 Ok(root) => {
                     // Kubo a pris la référence mais ne peut pas relire le fichier (il tourne sous un autre utilisateur ?) :
                     // la référence est retirée, et la suite se fait par copie.
-                    let _ = self.kubo.remove(&root).await;
+                    let remove = self.kubo.remove(&root).await;
                     self.by_reference.store(false, Ordering::Relaxed);
-                    p.failures.push(format!("Kubo ne peut pas relire les fichiers du disque ({}) : publication par copie (vérifiez que le service ipfs tourne sous le même utilisateur qu'astroportd)", path.display()));
+                    let mut why = String::from(
+                        "Kubo ne peut pas relire les fichiers du disque : publication par copie (vérifiez que le service ipfs tourne sous le même utilisateur qu'astroportd)",
+                    );
+                    if let Err(e) = remove {
+                        // La référence reste épinglée : on le dit, elle sera revue au prochain balayage.
+                        why.push_str(&format!(" ; la référence {root} n'a pu être retirée ({e})"));
+                    }
+                    p.failures.push(format!("{why} ({})", path.display()));
                 }
                 Err(e) => p.failures.push(format!("{cid} : référence refusée par Kubo ({e}) : copie")),
             }

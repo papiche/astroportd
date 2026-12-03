@@ -15,7 +15,7 @@ Cette page vous aide à faire ce choix, puis explique ce qui relie les stations 
 | **À quoi ça sert** | Apprendre, tester, se tromper sans conséquence. | Rendre un vrai service à de vrais membres, avec une économie coopérative. |
 | **Qui peut entrer** | Tout le monde, sans rien demander. | Seulement les stations qui ont reçu la clé du réseau (`swarm.key`, un petit fichier secret que les Capitaines se transmettent). |
 | **Le réseau entre stations** | Ouvert. | Privé et chiffré par cette clé. |
-| **Ce que vaut 1 Ẑen** | 0,1 Ğ1 (la monnaie libre) : c'est une monnaie de jeu. | 1 € dans la coopérative UPlanet ẐEN. |
+| **Ce que vaut 1 Ẑen** | 0,1 Ğ1 (la monnaie libre) : c'est une monnaie de jeu. | 0,1 Ğ1 aussi (le taux est le même partout) ; la constellation est une caisse et fixe sa valeur d'usage dans sa charte. |
 | **Qui fixe les règles** | Personne en particulier : c'est un terrain d'essai. | Dans la coopérative UPlanet ẐEN, les membres adhèrent à la [charte](CHARTE_UPLANET.md) et les comptes sont publics. Dans une constellation que vous fondez vous-même, c'est vous et vos Capitaines. |
 
 > **À savoir.** Le taux est **le même partout** : 1 Ẑ = 0,1 Ğ1, dans toutes les UPlanet (la blockchain Ğ1 assure la traçabilité des comptes). Une constellation ẐEN que vous créez fixe ses autres règles dans sa charte, dont une éventuelle valeur d'usage du jeton (« 1 café »). Seules ORIGIN et l'UPlanet Â (Âstro, la coopérative) hébergent les fichiers des membres ; les autres sont des caisses, qui tiennent des comptes et peuvent avoir un domaine d'accès.
@@ -207,7 +207,7 @@ S'il manque de l'argent (recettes inférieures à la PAF), le manque est couvert
 
 ## Qui fait quoi : astroportd et Astroport.ONE
 
-astroportd (version 1.6.0) remplace peu à peu les scripts bash d'[Astroport.ONE](https://github.com/papiche/Astroport.ONE). Les deux fonctionnent ensemble ; voici ce que chacun fait aujourd'hui.
+astroportd (version 3.0.0) remplace peu à peu les scripts bash d'[Astroport.ONE](https://github.com/papiche/Astroport.ONE). Les deux fonctionnent ensemble ; voici ce que chacun fait aujourd'hui.
 
 | Fonction | astroportd | Astroport.ONE |
 |---|:---:|:---:|

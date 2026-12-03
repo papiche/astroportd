@@ -75,6 +75,15 @@ pub fn part_name(i: usize) -> String {
 /// Une ligne de l'index à emporter : `(sha, tâche, état, modèle, empreinte du modèle)`.
 type Row = (String, String, String, String, String);
 
+/// Textes cherchables de `owner` : `(sha, src) → body`, en une seule passe. Les colonnes `owner/sha/src` de `search_text`
+/// sont `UNINDEXED` (FTS5) : une requête ponctuelle par ligne balaie la table entière (mesuré : ~10 ms par ligne sur
+/// 20 000). Une lecture unique (~60 ms) puis des accès en mémoire rendent l'export linéaire.
+#[allow(clippy::type_complexity)]
+fn texts(c: &rusqlite::Connection, owner: &str) -> rusqlite::Result<std::collections::HashMap<(String, String), String>> {
+    let mut stmt = c.prepare_cached("SELECT sha, src, body FROM search_text WHERE owner_hex = ?1 AND src IN ('ocr', 'vision')")?;
+    stmt.query_map([owner], |r| Ok(((r.get::<_, String>(0)?, r.get::<_, String>(1)?), r.get::<_, String>(2)?)))?.collect()
+}
+
 /// Lignes de l'index de `owner` à mettre dans le paquet.
 fn rows(c: &rusqlite::Connection, owner: &str) -> rusqlite::Result<Vec<Row>> {
     let mut items = c.prepare_cached("SELECT sha, task, state, COALESCE(model_id, ''), COALESCE(model_sha, '') FROM search_index WHERE owner_hex = ?1 AND state IN ('done', 'skipped') AND task IN ('ocr', 'vision') ORDER BY sha, task")?;
@@ -88,15 +97,14 @@ fn header(owner: &str, at: i64, part: usize, parts: usize) -> Vec<u8> {
 
 /// Lignes JSON des `rows[start..]` qui tiennent dans `max` octets (en-tête compris, réservé). Rend `(lignes, suivant,
 /// écartées)` : une ligne qui ne tiendrait pas seule dans une part est écartée (et comptée), jamais tronquée.
-fn export_part(c: &rusqlite::Connection, owner: &str, rows: &[Row], start: usize, max: usize) -> rusqlite::Result<(Vec<u8>, usize, usize)> {
+fn export_part(c: &rusqlite::Connection, owner: &str, rows: &[Row], texts: &std::collections::HashMap<(String, String), String>, start: usize, max: usize) -> rusqlite::Result<(Vec<u8>, usize, usize)> {
     const HEAD_ROOM: usize = 512;
     let b64 = base64::engine::general_purpose::STANDARD;
-    let mut text = c.prepare_cached("SELECT body FROM search_text WHERE owner_hex = ?1 AND sha = ?2 AND src = ?3 LIMIT 1")?;
     let mut frames = c.prepare_cached("SELECT f.t_ms, v.embedding FROM search_frames f JOIN search_vision_vectors v ON v.vis_id = f.vis_id WHERE f.owner_hex = ?1 AND f.sha = ?2 ORDER BY f.t_ms")?;
     let (mut out, mut i, mut skipped) = (Vec::new(), start, 0);
     let room = max.saturating_sub(HEAD_ROOM);
     while let Some((s, t, st, m, h)) = rows.get(i).cloned() {
-        let x: Option<String> = if t == "ocr" { text.query_row(params![owner, s, t], |r| r.get(0)).optional()? } else { None };
+        let x: Option<String> = if t == "ocr" { texts.get(&(s.clone(), t.clone())).cloned() } else { None };
         let f: Vec<(i64, String)> = if t == "vision" { frames.query_map(params![owner, s], |r| Ok((r.get::<_, i64>(0)?, b64.encode(r.get::<_, Vec<u8>>(1)?))))?.collect::<Result<_, _>>()? } else { Vec::new() };
         let line = serde_json::to_vec(&Item { s, t, st, m, h, x, f }).unwrap_or_default();
         if line.len() + 2 > room {
@@ -122,7 +130,7 @@ pub fn export(c: &rusqlite::Connection, owner: &str) -> rusqlite::Result<Option<
     if rows.is_empty() {
         return Ok(None);
     }
-    let (body, next, skipped) = export_part(c, owner, &rows, 0, MAX_PACK)?;
+    let (body, next, skipped) = export_part(c, owner, &rows, &texts(c, owner)?, 0, MAX_PACK)?;
     if next < rows.len() || skipped > 0 {
         return Ok(None);
     }
@@ -329,10 +337,12 @@ async fn write_parts<B: BlobStore + 'static>(dav: &Arc<DavState<B>>, owner: &str
     if all.is_empty() {
         return Ok(None);
     }
+    // Les textes sont lus une fois (une requête FTS par ligne balaierait la table entière à chaque fois).
+    let texts = dav.db.readers().read({ let o = owner.to_owned(); move |c| Ok(texts(c, &o)?) }).await.map_err(|e| e.to_string())?;
     let (mut first, mut start, mut part, mut skipped) = (Vec::new(), 0, 0, 0);
     loop {
-        let (o, rows) = (owner.to_owned(), all.clone());
-        let (body, next, gone) = dav.db.readers().read(move |c| Ok(export_part(c, &o, &rows, start, max_part)?)).await.map_err(|e| e.to_string())?;
+        let (o, rows, texts) = (owner.to_owned(), all.clone(), texts.clone());
+        let (body, next, gone) = dav.db.readers().read(move |c| Ok(export_part(c, &o, &rows, &texts, start, max_part)?)).await.map_err(|e| e.to_string())?;
         skipped += gone;
         if part == 0 {
             first = body;
@@ -396,11 +406,12 @@ mod tests {
         c.execute("INSERT INTO search_index(owner_hex, sha, task, state, model_id, model_sha, tries, updated_at) VALUES ('alice', 'zz', 'ocr', 'done', 'm', 'h', 1, 1)", []).unwrap();
         c.execute("INSERT INTO search_text(body, owner_hex, sha, src, t_ms) VALUES (?1, 'alice', 'zz', 'ocr', 0)", ["x".repeat(10_000)]).unwrap();
         let all = rows(&c, "alice").unwrap();
+        let texts = texts(&c, "alice").unwrap();
         assert!(export(&c, "alice").unwrap().is_some(), "une seule part tient dans MAX_PACK");
         let max = 4096;
         let (mut start, mut parts, mut skipped, mut whole) = (0, 0, 0, Vec::new());
         while start < all.len() {
-            let (body, next, gone) = export_part(&c, "alice", &all, start, max).unwrap();
+            let (body, next, gone) = export_part(&c, "alice", &all, &texts, start, max).unwrap();
             let mut bytes = header("alice", 1, parts, 0);
             bytes.extend(&body);
             assert!(bytes.len() <= max, "part {parts} : {} octets", bytes.len());

@@ -359,6 +359,7 @@ CREATE TABLE IF NOT EXISTS rent_payments (
   src_kind     INTEGER NOT NULL CHECK (src_kind IN (30851, 30852))
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS rent_owner ON rent_payments(owner_hex, at DESC);
+CREATE INDEX IF NOT EXISTS rent_at ON rent_payments(at);
 -- Ordre d'arrivée quelconque : un loyer 30851 `type=rent` arrivé AVANT le DID qui fait connaître son payeur (email, rôle)
 -- ou avant l'hébergement d'un des comptes n'a rien pu constater ; il est rattrapé ici dès que l'identité apparaît ou change
 -- (même règle que `astro_sync::projector`, montant en centimes entiers).

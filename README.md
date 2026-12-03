@@ -82,7 +82,8 @@ sans ouvrir de port sur la box.
 ![ORIGIN ou ẐEN](docs/img/origin-vs-zen.svg)
 
 - **ORIGIN** : le réseau ouvert, pour découvrir. 1 Ẑen = 0,1 Ğ1.
-- **ẐEN** : une constellation privée de stations qui se font confiance (clé partagée `swarm.key`). 1 Ẑen = 1 €.
+- **ẐEN** : une constellation privée de stations qui se font confiance (clé partagée `swarm.key`). Le taux est le
+  même partout : 1 Ẑ = 0,1 Ğ1.
   On y entre parrainé par un Capitaine (`astroportd init --join <jeton>`) ou on fonde la sienne
   (`astroportd init --mode zen --found-constellation`).
 
@@ -145,6 +146,6 @@ changement, les vérifications de la CI doivent passer sans avertissement : voir
 [docs/DEVELOPPER.md](docs/DEVELOPPER.md#m4). Code et documentation en français ; messages de commit
 sans mention de co-auteur.
 
-Version 2.3.0 · Licence **AGPL-3.0** · Auteur : Fred (support@qo-op.com). Notes de version : [RELEASE_NOTES.md](RELEASE_NOTES.md).
+Version 3.0.0 · Licence **AGPL-3.0** · Auteur : Fred (support@qo-op.com). Notes de version : [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
 *Astroport est un bien commun : forkez-le, hébergez-le, faites-le vôtre.*

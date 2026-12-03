@@ -149,8 +149,14 @@ pub fn open(path: &Path) -> Result<Connection, DbError> {
 /// Réglages de performance propres à chaque connexion (écrivain et lecteurs) : tables temporaires (tris, `DISTINCT`,
 /// `GROUP BY` sans index) en mémoire plutôt que dans des fichiers, et lecture du fichier principal par projection
 /// mémoire quand la machine s'y prête (voir [`mmap_budget`]).
+///
+/// `synchronous` n'est **pas** touché : la base est le journal des Ẑen et le cache rejouable ; rester à `FULL` (défaut)
+/// garde chaque commit durable sur une carte SD ou un disque qui décroche. Le passage à `NORMAL` est un choix mesuré
+/// (`benches/`), pas un réglage par défaut.
 pub(crate) fn tune_connection(conn: &Connection) -> Result<(), DbError> {
-    conn.execute_batch(&format!("PRAGMA temp_store = MEMORY; PRAGMA mmap_size = {};", mmap_budget()))?;
+    // `busy_timeout` identique des deux côtés (lecteurs : 30 s) : un checkpoint WAL ou un `VACUUM` peut tenir un verrou
+    // qu'un écrivain doit attendre, plutôt que recevoir `SQLITE_BUSY` aussitôt.
+    conn.execute_batch(&format!("PRAGMA temp_store = MEMORY; PRAGMA mmap_size = {}; PRAGMA busy_timeout = 30000;", mmap_budget()))?;
     register_functions(conn)
 }
 
@@ -259,9 +265,13 @@ fn migrate(conn: &Connection) -> Result<(), DbError> {
         }
     }
     // Index sur des colonnes ajoutées ci-dessus : après elles, jamais dans le schéma (une base ancienne ne les a pas encore).
+    // `rent_at` et `journal_at` servent la vue `rents(… WHERE at)` (clôture hebdomadaire) : sans eux, `rent_payments` est
+    // balayée en entier, `rent_owner` menant par `owner_hex`.
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS faces_owner_contact ON faces(owner_hex, contact_uid) WHERE contact_uid IS NOT NULL; \
-         CREATE INDEX IF NOT EXISTS identity_links_uid ON identity_links(owner_hex, uid) WHERE uid IS NOT NULL;",
+         CREATE INDEX IF NOT EXISTS identity_links_uid ON identity_links(owner_hex, uid) WHERE uid IS NOT NULL; \
+         CREATE INDEX IF NOT EXISTS rent_at ON rent_payments(at); \
+         CREATE INDEX IF NOT EXISTS journal_at ON journal(at);",
     )?;
     // Base antérieure à la recherche multimédia : les fiches de la Médiathèque déjà résumées sont relues une fois (le cache
     // `media_index` est rejouable), pour entrer dans `search_text` avec les nouvelles.

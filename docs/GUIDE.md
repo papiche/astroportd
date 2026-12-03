@@ -1,6 +1,6 @@
 # Guide du Capitaine : ouvrir et tenir sa station
 
-> Version texte du [guide illustré](guide.html). Pour découvrir Astroport sans rien installer : [la page d'accueil](index.html). Version **1.6.0**. Chaque étape propose le **terminal (CLI)** et, quand c'est possible, le **navigateur (Web)**.
+> Version texte du [guide illustré](guide.html). Pour découvrir Astroport sans rien installer : [la page d'accueil](index.html). Version **3.0.0**. Chaque étape propose le **terminal (CLI)** et, quand c'est possible, le **navigateur (Web)**.
 
 **Sommaire** :
 
@@ -73,7 +73,7 @@ date       # l'année doit être 2026 ou plus
 
 Il vous faut un navigateur récent (Firefox, Chrome, Safari…). L'interface s'installe aussi comme une application sur téléphone. Votre compte **MULTIPASS** sera créé à l'[étape 6](#etape-5).
 
-> **À savoir.** Version **1.6.0**, testée de bout en bout : les anciens formats d'Astroport.ONE ne sont plus repris (voir les notes de version). Gardez une sauvegarde de vos clés.
+> **À savoir.** Version **3.0.0**, testée de bout en bout : les anciens formats d'Astroport.ONE ne sont plus repris (voir les notes de version). Gardez une sauvegarde de vos clés.
 
 <a id="etape-1"></a>
 
@@ -117,7 +117,7 @@ curl -fsSL https://raw.githubusercontent.com/papiche/astroportd/main/install.sh 
 
 > **Détails techniques.** L'installeur **vérifie l'empreinte SHA-256** du binaire et s'arrête au moindre doute.
 >
-> - **Options** : `--version v1.6.0`, `--static` (binaire statique, x86_64 et aarch64 : l'installeur le choisit seul si la glibc est plus ancienne que la 2.35, et passe de lui-même au statique si le binaire standard ne démarre pas), `--prefix DIR`, `--no-init`, `--yes`, `--dry-run` (montre ce qui serait fait), `--no-face`. Les réponses de `init` peuvent être données d'avance : `--mode origin|zen`, `--email`, `--domain`, `--lat`/`--lon` (ou `--locate`).
+> - **Options** : `--version v3.0.0`, `--static` (binaire statique, x86_64 et aarch64 : l'installeur le choisit seul si la glibc est plus ancienne que la 2.35, et passe de lui-même au statique si le binaire standard ne démarre pas), `--prefix DIR`, `--no-init`, `--yes`, `--dry-run` (montre ce qui serait fait), `--no-face`. Les réponses de `init` peuvent être données d'avance : `--mode origin|zen`, `--email`, `--domain`, `--lat`/`--lon` (ou `--locate`).
 > - **Outils du système** : `install.sh` n'utilise jamais `sudo`. S'il manque quelque chose, il le dit et propose de lancer **`install_sudo.sh`**, qui demande votre mot de passe et n'installe que ce qui manque : **ffmpeg** (images des vidéos pour la recherche, Médiathèque), **poppler** (lecture des PDF), **python3-pip** (ONNX Runtime), **git** (plugins), **kubo** pour ORIGIN (voir plus bas), et le **démarrage avec la machine** (`loginctl enable-linger` : sans lui, la station s'arrête quand vous fermez votre session). Un kubo déjà installé, par Astroport.ONE par exemple, est gardé tel quel. Pour le relancer seul : `curl -fsSL https://raw.githubusercontent.com/papiche/astroportd/main/install_sudo.sh -o install_sudo.sh && sudo bash install_sudo.sh --user $USER` (`--dry-run` montre ce qu'il ferait).
 > - **ORIGIN et IPFS : le disque d'abord, Kubo en miroir.** Vos fichiers vivent **sur le disque de la station**, toujours, qui reste leur vérité. Une station ORIGIN **publie aussi** par Kubo (`--kubo http://127.0.0.1:5001`, mis par `init`) sur le **réseau IPFS des stations ORIGIN** ce qui est **public ou partagé** ; vos fichiers privés restent sur le disque (et, chiffrés, chez vos gardiens). Ce n'est pas l'IPFS mondial : le Kubo d'ORIGIN porte la `swarm.key` à zéros et ne parle qu'aux nœuds qui ont la même (`install_sudo.sh` la pose sur un kubo neuf, avec les stations d'amorçage d'ORIGIN). Kubo garde seulement une **référence** au fichier du disque (*filestore*), sans en doubler la place. Kubo arrêté ou absent : rien ne devient illisible, seule la publication attend son retour. Une station ẐEN n'a jamais de Kubo.
 > - **Plugins** : à la fin, l'installeur propose de les présenter (`install-plugins.sh` : `git clone` du dépôt `astroportd-plugins`, puis l'`install.sh` de chacun : films et musique, énergie, DNSLink). Pour y revenir : `curl -fsSL https://raw.githubusercontent.com/papiche/astroportd-plugins/main/install-plugins.sh | bash`.

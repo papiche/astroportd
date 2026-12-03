@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installeur d'astroportd — préversion 0.2.0-beta
+# Installeur d'astroportd — préversion 3.0.0
 #
 #   curl -fsSL https://raw.githubusercontent.com/papiche/astroportd/main/install.sh | bash
 #   curl -fsSL https://raw.githubusercontent.com/papiche/astroportd/main/install.sh | bash -s -- --yes --mode origin
@@ -54,7 +54,7 @@ SUDO_SHA256="${ASTRO_SUDO_SHA256:-}"
 
 usage() {
   cat <<'USAGE'
-Installeur d'astroportd (préversion 0.2.0-beta)
+Installeur d'astroportd (préversion 3.0.0)
 
 Usage : install.sh [options]
 
@@ -145,7 +145,7 @@ step() {
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --version) shift; VERSION="${1:?--version attend une valeur (ex. v0.2.0-beta)}" ;;
+    --version) shift; VERSION="${1:?--version attend une valeur (ex. v3.0.0)}" ;;
     --prefix)  shift; PREFIX="${1:?--prefix attend un dossier}" ;;
     --static)  STATIC=1 ;;
     --no-init) RUN_INIT=0 ;;
@@ -329,7 +329,7 @@ case "$TARGET" in
       case "$TARGET" in
         x86_64-*) say "  ✔ glibc ${glibc} (< 2.35) → binaire statique choisi automatiquement (sans visages ni embeddings locaux)."; TARGET="x86_64-unknown-linux-musl" ;;
         aarch64-*) say "  ✔ glibc ${glibc} (< 2.35) → binaire statique choisi automatiquement (sans visages ni embeddings locaux)."; TARGET="aarch64-unknown-linux-musl" ;;
-        *) fail "glibc ${glibc} trop ancienne pour ce binaire (2.35 requise)." "pas de binaire statique pour ${machine}." "mettez le système à jour (Raspberry Pi OS / Debian récents), ou confiez les visages et la mémoire à une station amie (init --face-engine http://…, --ollama http://…)." ;;
+        *) fail "glibc ${glibc} trop ancienne pour ce binaire (2.35 requise)." "pas de binaire statique pour ${machine}." "mettez le système à jour (Raspberry Pi OS / Debian récents), ou confiez les visages et la mémoire à une station amie (au démarrage : serve --face-engine http://… --ollama http://…)." ;;
       esac
     fi ;;
 esac
@@ -357,7 +357,7 @@ UNIT="${HOME}/.config/systemd/user/${BIN}.service"
 # tapée. Les clés et identités (~/.zen/game) ne sont JAMAIS touchées : elles sont la station.
 if [ "$UNINSTALL" = 1 ]; then
   say ""; say "▶ Désinstallation d'${BIN}"
-  say "  Seront supprimés : le service systemd utilisateur, ${PREFIX}/bin/${BIN}$([ "$PURGE" = 1 ] && printf ', et le dossier %s' "$DATA")."
+  say "  Seront supprimés : le service systemd utilisateur, ${PREFIX}/bin/${BIN}$([ "$PURGE" = 1 ] && printf ', et le dossier %s (%s)' "$DATA" "$(du -sh "$DATA" 2>/dev/null | cut -f1)")."
   say "  Ne sera jamais supprimé : ~/.zen/game (clés et identités)."
   if [ "$DRY" = 1 ]; then say ""; say "Simulation (--dry-run) : rien n'a été supprimé."; exit 0; fi
   if [ "$YES" = 0 ]; then
