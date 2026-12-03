@@ -95,6 +95,10 @@ pub trait CoopApi: Auth {
     fn billet_issued(&self, _who: &Principal, _plane: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("Ğ1Billets non disponibles sur cette station")) }
     }
+    /// Statistiques globales des Ğ1Billets de l'UPlanet (Capitaine).
+    fn billet_stats(&self) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("Ğ1Billets non disponibles sur cette station")) }
+    }
     /// Ğ1Billet (public : le billet est un titre au porteur) : `op` = `check` (adresse), `identify` (deux parts), `destination` ou
     /// `redeem` ; `ip` : limite de débit. L'erreur est rangée par nature : refus, trop de demandes, service incomplet…
     fn billet(&self, _ip: Option<std::net::IpAddr>, _op: &'static str, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
@@ -143,6 +147,7 @@ pub(super) fn routes<B: CoopApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/billet/fund", post(billet_fund::<B>))
         .route("/api/v1/billet/delete", post(billet_delete::<B>))
         .route("/api/v1/billet/issued", get(billet_issued::<B>))
+        .route("/api/v1/billet/stats", get(billet_stats::<B>))
         .route("/api/v1/station/zen-credit/recipients", post(zen_credit_recipients::<B>))
         .route("/api/v1/station/zen-credit/preview", post(zen_credit_preview::<B>))
         .route("/api/v1/station/zen-credit/send", post(zen_credit_send::<B>))
@@ -422,6 +427,10 @@ struct PlaneQuery {
 
 async fn billet_issued<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Query(q): Query<PlaneQuery>) -> Response {
     no_store(reply(st.backend.billet_issued(&p, q.plane).await))
+}
+
+async fn billet_stats<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Captain(_p): Captain) -> Response {
+    no_store(reply(st.backend.billet_stats().await))
 }
 
 async fn billet_post<B: CoopApi>(st: Arc<UiState<B>>, op: &'static str, req: axum::extract::Request) -> Response {

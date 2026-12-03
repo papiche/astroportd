@@ -212,6 +212,13 @@ impl<B: BlobStore> CoopApi for CoopBackend<B> {
     async fn billet_issued(&self, who: &Principal, plane: Option<String>) -> Result<Value, ApiError> {
         self.billet_call("issued", who, json!({ "plane": plane })).await
     }
+    async fn billet_stats(&self) -> Result<Value, ApiError> {
+        let f = self.billet.as_ref().ok_or_else(|| ApiError::unavailable("Ğ1Billets non activés sur cette station"))?;
+        let mut r = f(None, "stats", json!({})).await.map_err(billet_api_error)?;
+        // Ajouter la devise pour l'affichage
+        r["currency"] = json!(crate::coop_config::look(&self.services.db, &self.services.uplanet_name).await["symbol"]);
+        Ok(r)
+    }
     async fn constellation(&self, _who: &Principal) -> Result<Value, ApiError> {
         let svc = &self.services;
         let origin = match svc.origin {

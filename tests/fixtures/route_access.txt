@@ -18,6 +18,7 @@ GET /api/v1/backup anon=401 member=501
 GET /api/v1/billet/check anon=400 member=400
 GET /api/v1/billet/destination anon=400 member=400
 GET /api/v1/billet/issued anon=401 member=501
+GET /api/v1/billet/stats anon=401 member=403
 GET /api/v1/book anon=401 member=200
 GET /api/v1/book/card anon=401 member=400
 GET /api/v1/book/duplicates anon=401 member=200
@@ -212,12 +213,12 @@ POST /api/v1/me/blog/settings anon=401 member=400
 POST /api/v1/me/circles anon=401 member=422
 POST /api/v1/me/links anon=401 member=200
 POST /api/v1/me/meet/{hex} anon=401 member=400
+POST /api/v1/me/payer anon=401 member=501
 POST /api/v1/me/reading anon=401 member=400
 POST /api/v1/me/rooms/mute anon=401 member=400
 POST /api/v1/me/rooms/send anon=401 member=400
 POST /api/v1/me/wallets anon=401 member=422
 POST /api/v1/me/wallets/forget anon=401 member=422
-POST /api/v1/me/payer anon=401 member=501
 POST /api/v1/me/zen/preview anon=401 member=501
 POST /api/v1/me/zen/recipients anon=401 member=501
 POST /api/v1/me/zen/send anon=401 member=501
