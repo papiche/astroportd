@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installeur d'astroportd — préversion 3.0.0
+# Installeur d'astroportd
 #
 #   curl -fsSL https://raw.githubusercontent.com/papiche/astroportd/main/install.sh | bash
 #   curl -fsSL https://raw.githubusercontent.com/papiche/astroportd/main/install.sh | bash -s -- --yes --mode origin
@@ -54,7 +54,7 @@ SUDO_SHA256="${ASTRO_SUDO_SHA256:-}"
 
 usage() {
   cat <<'USAGE'
-Installeur d'astroportd (préversion 3.0.0)
+Installeur de astroportd
 
 Usage : install.sh [options]
 
@@ -681,7 +681,7 @@ choose_profile() {
 }
 
 detect_hardware
-# Version à installer (« latest » : la dernière release, préversions comprises).
+# Version à installer (« latest » : la dernière release).
 # Trois sources, de la plus légère à la plus fragile : la redirection de /releases/latest (aucun quota d'API), l'API
 # GitHub (60 requêtes par heure et par IP — partagée derrière un CGNAT ou un VPN), puis la version vue au dernier
 # passage. En mise à jour, un réseau injoignable ne fait jamais échouer : le binaire en place reste en service.
