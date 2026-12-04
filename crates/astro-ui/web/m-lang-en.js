@@ -1,6 +1,6 @@
 'use strict';
 // Dictionnaire en, phrases communes. Les écrans de `parts` ont aussi m-lang-en-<écran>.js, chargé avec eux (K.mod).
-export const parts = 'about account agents ai aiadmin members bro beta billets call contacts cosurf coop files guard media mesh swarm move options planes visio position reading screen favs start sync write island pay circles services replication devices backup card plant constellation';
+export const parts = 'about account agents ai aiadmin members bro beta billets call contacts cosurf coop files guard media mesh swarm move options planes visio position reading screen favs start sync write island pay circles ventilation hosting services replication devices backup card plant constellation';
 export default {
 "{0} message(s) non lu(s)": "{0} unread message(s)",
 "trouvée par ce qu’elle montre": "found by what it shows",
@@ -563,6 +563,9 @@ export default {
 "Payer": "Pay",
 "Recevoir": "Receive",
 "Se rencontrer": "Meet",
+"Mon Ẑ circule": "My Ẑ circulates",
+"une part de ce que je reçois part toute seule vers mes proches": "a share of what I receive leaves by itself towards my close ones",
+"Compte d'hébergement": "Hosting account",
 "Mes cercles": "My circles",
 "Ğ1 en différé": "Deferred Ğ1",
 "Île": "Island",

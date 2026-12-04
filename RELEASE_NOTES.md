@@ -1,3 +1,24 @@
+## 3.1.0 — la ventilation, HOSTING du Capitaine et niveaux par UPlanet
+
+- **HOSTING dérive de la clé MULTIPASS du Capitaine** (HKDF), plus du PeerID : personne dans l'essaim ne peut la recalculer.
+  L'adresse est épinglée en base (une autre est refusée) et publiée dans la balise (`hosting:g1pub`).
+- **NODE ne reçoit plus de Ẑen** (il sert au maillage P2P). Tout ce qu'il reçoit au-delà de la réserve de 1 Ğ1 retourne
+  toutes les 10 min vers INTRUSION d'ORIGIN. La détection d'intrusion reste active dans chaque UPlanet Ẑen, mais son
+  renvoi est désactivé pour ORIGIN.
+- **Niveaux ARMATEUR et CAPITAINE par UPlanet** : montants fixes en Ẑ (par défaut, l'ancien PAF de `station.conf`). La part
+  Armateur reste dans le HOSTING de l'UPlanet qui l'a encaissée ; le Capitaine est un programme de jambes. Le surplus reste
+  réparti en 3×1/3 avec la prime de 1 % vers le MULTIPASS du Capitaine. Un nouveau niveau s'applique la semaine suivante.
+- **Ventilation à la réception** : règle attachée à un MULTIPASS membre, au MULTIPASS du Capitaine ou à HOSTING ; jamais
+  rétroactive ; automatique ou manuelle (« Ventiler maintenant ») ; jusqu'à 100 % ; destinataires pris dans tout le cercle
+  N¹ ∪ N². Garde-fous : marqueur anti-boucle, plafond horaire, poussière reportée. Si la chaîne refuse un virement, le
+  Capitaine force le mode Île (promesses réglées au retour) ; les parts en attente repartent seules toutes les 30 min.
+- **Prix des loyers par UPlanet** réglable par le Capitaine (Ẑ entiers par semaine, facturé la semaine suivante).
+- **Écrans** : « Mon Ẑ circule » (`#/circule`) et « Hébergement » (`#/hebergement`) ; guides pas à pas n° 27 et 28.
+- **API** : `GET|POST /api/v1/me/ventilation` (+ `/trigger`, `/people`) et `/api/v1/station/hosting/{ventilation,levels,price}`.
+  Conception : `docs/design/VENTILATION.md`.
+
+**À essayer d'abord** : une règle manuelle à 100 % vers un compte de test, puis forcer l'Île pour voir la promesse.
+
 ## 3.0.2 — une seule configuration : `station.conf`
 
 - **`station.conf` est la source de vérité.** `serve` relit chaque réglage qui n'est pas donné sur la ligne de commande

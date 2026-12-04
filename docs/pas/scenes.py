@@ -147,6 +147,39 @@ def _billet_made(pg):
     _billet_form(pg); pg.click('button:has-text("Créer la planche")'); pg.wait_for_selector('.bs-bill')
 
 
+def _circule_friend(pg):
+    """Mon Ẑ circule : préréglage « un proche », Léa choisie, 10 %."""
+    M.vent_reset(); pg.reload(); pg.wait_for_selector('#vt-p-friend'); pg.click('#vt-p-friend')
+    pg.locator('.vt-leg select').select_option('ab' * 32); pg.wait_for_selector('#vt-out li')
+
+
+def _circule_saved(pg):
+    _circule_friend(pg); pg.click('#vt-save'); pg.wait_for_selector('#vt-now'); pg.fill('#vt-amount', '20')
+
+
+def _hebergement_open(pg):
+    """Hébergement d'ORIGIN, avec le sélecteur d'UPlanet (une UPlanet Ẑen dont on tient la barre)."""
+    M.STATE['zen1_captain'] = 'alice@example.org'; M.vent_reset()
+    pg.reload(); pg.wait_for_selector('#plane'); pg.wait_for_selector('#hs-now')
+
+
+def _hebergement_levels(pg):
+    _hebergement_open(pg); pg.fill('#hs-armateur', '4'); pg.click('#hs-add')
+    pg.locator('.hs-row select').nth(1).select_option('ab' * 32); pg.locator('.hs-row .vt-num').nth(1).fill('1'); pg.wait_for_timeout(200)
+
+
+def _hebergement_pending(pg):
+    _hebergement_levels(pg); pg.click('#hs-save'); pg.wait_for_selector('#hs-pending')
+
+
+def _hebergement_price(pg):
+    _hebergement_open(pg); pg.fill('#hs-price-in', '2'); pg.wait_for_timeout(200)
+
+
+def _hebergement_island(pg):
+    M.vent_reset(); M.VENT['hosting']['carry'] = 100; pg.reload(); pg.wait_for_selector('#vt-island')
+
+
 # Un mode d'emploi = des gestes, dans l'ordre. `marks` : ce qu'on entoure et numérote ; `region` : la carte photographiée.
 PROCEDURES = {
     'creer-compte': [
@@ -243,6 +276,18 @@ PROCEDURES = {
     ],
     'payeur': [
         dict(url='/#/members', server='capitaine', wide=430, height=900, wait='table.mb-list', region='tr:has-text("chloe@example.org")', marks=['#mb-p-' + 'cc' * 6]),
+    ],
+    'faire-circuler': [
+        dict(url='/#/circule', wait='#vt-p-friend', marks=['#vt-p-friend']),
+        dict(url='/#/circule', prep=_circule_friend, marks=['.vt-leg select', '.vt-leg .vt-num >> nth=0']),
+        dict(url='/#/circule', prep=_circule_saved, marks=['#vt-status', '#vt-amount', '#vt-now']),
+    ],
+    'niveaux-hebergement': [
+        dict(url='/#/hebergement', server='capitaine', wide=430, height=900, prep=_hebergement_open, marks=['#plane', '#hs-armateur']),
+        dict(url='/#/hebergement', server='capitaine', wide=430, height=900, prep=_hebergement_levels, marks=['#hs-add', '.hs-row select >> nth=1', '#hs-save']),
+        dict(url='/#/hebergement', server='capitaine', wide=430, height=900, prep=_hebergement_pending, marks=['#hs-pending']),
+        dict(url='/#/hebergement', server='capitaine', wide=430, height=900, prep=_hebergement_price, region='#hs-price', marks=['#hs-price-in', '#hs-price-save']),
+        dict(url='/#/hebergement', server='capitaine', wide=430, height=900, prep=_hebergement_island, marks=['#vt-island']),
     ],
     'plantes': [
         dict(url='/#/plantes', wait='.pl-card', marks=['.pl-card >> nth=0']),

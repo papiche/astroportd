@@ -30,6 +30,8 @@ pub(super) struct Parts<'a> {
     /// Couche économique d'une UPlanet Ẑen : ses stations sœurs (`p2p://<PeerID>`), trouvées par les balises d'ORIGIN
     /// ([`astroportd::uplanet_mesh`]) ; `None` : les cartes du dossier swarm.
     pub sisters: Option<Arc<std::sync::Mutex<Vec<String>>>>,
+    /// Emplacement de l'île, lu par la ventilation (rempli quand l'île est construite).
+    pub vent_island: astroportd::ventilation::IslandSlot,
 }
 
 type Background = Vec<tokio::task::JoinHandle<()>>;
@@ -342,7 +344,7 @@ pub(super) fn funds(p: &Parts<'_>, funds_chain: Option<Arc<RpcPool<SubxtConnecto
                 // Hébergement : le prix hebdomadaire fixé par le Capitaine (0 par défaut) est viré, quand le cycle de vie l'ordonne,
                 // au compte technique ; chaque semaine clôturée, celui-ci règle le NODE (PAF), le Capitaine (2×PAF) puis la coopérative.
                 {
-                    let wallets = Arc::new(astroportd::coop_wallets::Wallets::new(uplanet_name.to_string(), db.clone()));
+                    let wallets = Arc::new(astroportd::coop_wallets::Wallets::new(uplanet_name.to_string(), db.clone()).with_secrets_dir(secrets_dir.clone()));
                     // D'abord la transaction primale : les portefeuilles coopératifs (dont le compte technique) sont marqués par le maître.
                     if !a.no_primal_init {
                         let primal = Arc::new(astroportd::primal_init::PrimalInit::new(db.clone(), chain.clone(), wallets.clone(), activity.clone()));
@@ -355,15 +357,29 @@ pub(super) fn funds(p: &Parts<'_>, funds_chain: Option<Arc<RpcPool<SubxtConnecto
                     }
                     // Plusieurs UPlanet sur la station : un compte peut confier sa facture au compte de la même personne dans un plan voisin.
                     let (plane_name, siblings) = super::station_planes(&a.db);
-                    let fees = Arc::new(astroportd::hosting_fee::HostingFees::new(db.clone(), chain.clone(), secrets_dir.clone(), wallets.clone(), activity.clone(), notify.clone()).with_planes(plane_name, uplanet_name.as_str() == astroportd::init::ORIGIN_UPLANETNAME, siblings));
+                    let fees = Arc::new(astroportd::hosting_fee::HostingFees::new(db.clone(), chain.clone(), secrets_dir.clone(), wallets.clone(), activity.clone(), notify.clone()).with_planes(plane_name.clone(), uplanet_name.as_str() == astroportd::init::ORIGIN_UPLANETNAME, siblings));
                     background.push(tokio::spawn(fees.run(stop_watch.clone())));
-                    let settle = Arc::new(astroportd::settlement::Settlement::new(db.clone(), chain.clone(), wallets, activity.clone(), astro_core::Amount(a.weekly_costs)));
+                    let settle = Arc::new(astroportd::settlement::Settlement::new(db.clone(), chain.clone(), wallets, activity.clone(), astro_core::Amount(a.weekly_costs)).with_plane(plane_name));
                     background.push(tokio::spawn(settle.run(stop_watch.clone())));
                 }
                 // Correction des intrusions prouvées (primale étrangère, deux indexeurs d'accord) : renvoi vers INTRUSION.
-                let guard_wallets = Arc::new(astroportd::coop_wallets::Wallets::new(uplanet_name.to_string(), db.clone()));
+                let guard_wallets = Arc::new(astroportd::coop_wallets::Wallets::new(uplanet_name.to_string(), db.clone()).with_secrets_dir(secrets_dir.clone()));
                 let guard = Arc::new(astroportd::intrusion_guard::IntrusionGuard::new(db.clone(), chain.clone(), guard_wallets.clone(), activity.clone()));
-                let watch = Arc::new(astroportd::funds::FundsWatch::new(db.clone(), activity.clone(), master, indexer, notify.clone(), nostr_dir.clone()).with_guard(guard_wallets, guard.hook()));
+                let origin = astroportd::init::is_origin(uplanet_name.as_str());
+                let mut funds_watch = astroportd::funds::FundsWatch::new(db.clone(), activity.clone(), master.clone(), indexer, notify.clone(), nostr_dir.clone()).with_guard(guard_wallets.clone(), guard.hook());
+                // Ventilation sur réception : chaque titulaire qui a signé une règle voit sa part partir à ses destinataires vérifiés.
+                let keys: Arc<dyn astro_crypto::KeySource> = Arc::new(astro_crypto::FileKeySource::new(secrets_dir));
+                funds_watch = funds_watch.with_ventilation(Arc::new(astroportd::ventilation::Ventilation::new(db.clone(), chain.clone(), keys, guard_wallets.clone(), master, a.weekly_costs, activity.clone()).with_island_slot(p.vent_island.clone())));
+                if origin {
+                    // ORIGIN est un bac à sable public : les virements « venus d'ailleurs » y sont détectés et signalés, jamais renvoyés.
+                    funds_watch = funds_watch.without_trigger();
+                    // Le NODE (identité de la machine, commune à tous les plans) ne reçoit pas de Ẑen : tout ce qu'il reçoit va à INTRUSION d'ORIGIN.
+                    if let Some(secret) = p.node_secret {
+                        let sweep = Arc::new(astroportd::node_sweep::NodeSweep::new(db.clone(), chain.clone(), guard_wallets, secret, activity.clone()));
+                        background.push(tokio::spawn(sweep.run(stop_watch.clone())));
+                    }
+                }
+                let watch = Arc::new(funds_watch);
                 background.push(tokio::spawn(watch.run(chain, stop_watch.clone())));
             }
             Err(e) => eprintln!("Ğ1 : portefeuille maître de la constellation introuvable ({e}) : écoute des virements inactive"),

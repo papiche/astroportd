@@ -10,7 +10,7 @@
 //! il n'est pas crédité en Ẑen, il est signalé au titulaire et au Capitaine et, quand la primale étrangère est **prouvée**
 //! (accord de deux indexeurs), il est **renvoyé vers `INTRUSION`** ([`crate::intrusion_guard`], branché par
 //! [`FundsWatch::with_guard`]) pour que les comptes en Ẑen restent justes. Les portefeuilles coopératifs de la station
-//! (sauf `INTRUSION`, le maître et le NODE) sont surveillés aussi.
+//! (sauf `INTRUSION` et le maître) sont surveillés aussi ; le NODE ne reçoit pas de Ẑen et est balayé à part ([`crate::node_sweep`]).
 //! L'historique d'un portefeuille n'est pas dans le nœud Duniter : le primal se lit auprès d'un indexeur (squid,
 //! `--squid-url`). Sans indexeur, le virement est annoncé « origine non vérifiée », jamais déclaré valide.
 
@@ -187,6 +187,10 @@ pub struct FundsWatch<P: PrimalSource> {
     nostr_dir: Option<std::path::PathBuf>,
     bad_wallets: Mutex<usize>,
     guard: Option<(Arc<crate::coop_wallets::Wallets>, crate::intrusion_guard::FixFn)>,
+    /// `false` : on détecte et on alerte, mais on ne renvoie rien vers `INTRUSION` (ORIGIN).
+    trigger: bool,
+    /// Ventilation des virements reçus ([`crate::ventilation`]).
+    ventilation: Option<Arc<dyn crate::ventilation::VentHook>>,
     coop: RwLock<HashMap<Account, String>>,
 }
 
@@ -206,13 +210,29 @@ fn short(ss58: &str) -> String {
 impl<P: PrimalSource> FundsWatch<P> {
     /// Surveillance pour `master` (portefeuille `UPLANETNAME_G1`). `primal` : indexeur, s'il est configuré.
     pub fn new(db: Arc<Db>, activity: ActivityBus, master: String, primal: Option<Arc<P>>, notify: Option<Notify>, nostr_dir: Option<std::path::PathBuf>) -> Self {
-        Self { db, activity, notifier: Arc::new(FundsNotifier::new([])), holders: RwLock::new(HashMap::new()), master, primal, notify, nostr_dir, bad_wallets: Mutex::new(0), guard: None, coop: RwLock::new(HashMap::new()) }
+        Self { db, activity, notifier: Arc::new(FundsNotifier::new([])), holders: RwLock::new(HashMap::new()), master, primal, notify, nostr_dir, bad_wallets: Mutex::new(0), guard: None, trigger: true, ventilation: None, coop: RwLock::new(HashMap::new()) }
     }
 
     /// Surveille aussi les portefeuilles coopératifs de `wallets` et renvoie vers `INTRUSION`, par `fix`, tout virement dont
     /// la primale étrangère est prouvée.
     pub fn with_guard(mut self, wallets: Arc<crate::coop_wallets::Wallets>, fix: crate::intrusion_guard::FixFn) -> Self {
         self.guard = Some((wallets, fix));
+        self
+    }
+
+    /// Ventile aussi les virements crédités en Ẑen selon la règle de leur titulaire ([`crate::ventilation`]).
+    #[must_use]
+    pub fn with_ventilation(mut self, hook: Arc<dyn crate::ventilation::VentHook>) -> Self {
+        self.ventilation = Some(hook);
+        self
+    }
+
+    /// Détection seule : les virements étrangers sont journalisés et signalés au Capitaine, mais **aucun renvoi vers
+    /// `INTRUSION` n'est déclenché**. C'est le régime d'ORIGIN (bac à sable public, où des virements « venus d'ailleurs » sont
+    /// normaux) ; les UPlanet Ẑen gardent le déclenchement.
+    #[must_use]
+    pub fn without_trigger(mut self) -> Self {
+        self.trigger = false;
         self
     }
 
@@ -260,14 +280,14 @@ impl<P: PrimalSource> FundsWatch<P> {
             *last = bad;
         }
         // Portefeuilles coopératifs : surveillés comme les comptes (INTRUSION reçoit par construction de l'extérieur ; le
-        // NODE n'a pas de signataire ici ; le maître n'est jamais dans la liste).
+        // NODE n'en fait pas partie, il est balayé à part par `node_sweep` ; le maître n'est jamais dans la liste).
         let mut coop = HashMap::new();
         if let Some((wallets, _)) = &self.guard {
             match wallets.targets().await {
                 Ok(targets) => {
                     for (label, account) in targets.iter() {
                         coop.insert(*account, label.clone());
-                        if label != "INTRUSION" && label != "NODE" {
+                        if label != "INTRUSION" {
                             map.entry(*account).or_insert_with(|| Holder { hex: String::new(), email: Some(label.clone()), role: "coop".into() });
                         }
                     }
@@ -363,7 +383,7 @@ impl<P: PrimalSource> FundsWatch<P> {
         };
         let data = json!({ "g1_cents": cents, "zen_cents": zen_cents, "from": from, "block": funds.block_number, "verdict": verdict.label() });
         // Primale étrangère PROUVÉE : renvoi vers INTRUSION (jamais sur une primale inconnue ou non vérifiée).
-        if let (Verdict::Foreign(Some(primal)), Some((wallets, fix))) = (&verdict, &self.guard) {
+        if let (Verdict::Foreign(Some(primal)), Some((wallets, fix)), true) = (&verdict, &self.guard, self.trigger) {
             let label = holder.email.clone().unwrap_or_else(|| holder.hex.chars().take(12).collect());
             let signer = match holder.role.as_str() {
                 "coop" => wallets.signer_of(&label).await,
@@ -376,6 +396,10 @@ impl<P: PrimalSource> FundsWatch<P> {
                     self.activity.publish_to(Audience::Captain, "alert", "intrusion", format!("intrusion reçue par {label} ({g1} Ğ1 de {from}) : renvoi impossible ({why}), à faire à la main"), None);
                 }
             }
+        }
+        // Ventilation sur réception : seulement ce qui est crédité en Ẑen, et seulement si le titulaire a une règle en vigueur.
+        if verdict == Verdict::SameUplanet {
+            self.ventilate(&holder, &to, &funds).await;
         }
         if holder.role == "coop" {
             if alert {
@@ -391,6 +415,36 @@ impl<P: PrimalSource> FundsWatch<P> {
         if verdict != Verdict::WotValidation {
             if let Some(n) = &self.notify {
                 n(holder.hex, text).await;
+            }
+        }
+    }
+
+    /// Ventile le virement reçu par `holder` s'il a une règle automatique : destinataires vérifiés, clé du compte, puis le moteur.
+    async fn ventilate(&self, holder: &Holder, to: &str, funds: &IncomingFunds) {
+        let Some(vent) = &self.ventilation else { return };
+        let label = holder.email.clone().unwrap_or_default();
+        let dests = vent.destinations(&holder.role, &label, &holder.hex).await;
+        if dests.is_empty() {
+            return;
+        }
+        let mut accepted = Vec::new();
+        for d in dests {
+            if self.classify(&d, u64::MAX).await == Verdict::SameUplanet {
+                accepted.push(d);
+            }
+        }
+        let signer = match holder.role.as_str() {
+            "coop" => match &self.guard {
+                Some((wallets, _)) => wallets.signer_of(&label).await,
+                None => Err("portefeuilles coopératifs non branchés".to_owned()),
+            },
+            "zencard" => Err("clé de la ZenCard non tenue par astroportd".to_owned()),
+            _ => self.member_signer(holder.email.as_deref(), to),
+        };
+        match signer {
+            Ok(signer) => vent.apply(crate::ventilation::Arrival { role: holder.role.clone(), label, hex: holder.hex.clone(), account: funds.account, from: funds.from, cents: funds.amount.0, block_hash: funds.block_hash, signer, accepted }).await,
+            Err(why) => {
+                self.activity.publish_to(Audience::Captain, "alert", "ventilation", format!("ventilation de {to} impossible : {why}"), None);
             }
         }
     }
@@ -604,6 +658,73 @@ mod tests {
         w.handle(incoming(26, 500, 4)).await; // ASSETS → interne
         assert_eq!(fixes.lock().unwrap().clone(), vec![("alice@exemple.org".to_owned(), acct(9).ss58(), 3_700)]);
         assert_eq!(w.classify(&acct(26), 500).await, Verdict::SameUplanet);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn without_the_trigger_a_foreign_transfer_is_detected_and_reported_but_never_sent_back() {
+        // ORIGIN : même détection que les UPlanet Ẑen, mais aucun renvoi vers INTRUSION.
+        let dir = std::env::temp_dir().join(format!("astroportd-funds-detect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("nostr/alice@exemple.org")).unwrap();
+        let db = Arc::new(Db::open(&dir.join("u.db"), 2).unwrap());
+        let seed = [0x61; 32];
+        std::fs::write(dir.join("nostr/alice@exemple.org/.secret.dunikey"), astro_lifecycle::dunikey::render(&seed)).unwrap();
+        let alice = astro_duniter::Ed25519Signer::from_seed(seed).account();
+        db.writer().execute("INSERT INTO identities(hex, role, email, g1pub_nostr, hosted) VALUES (?1, 'multipass', 'alice@exemple.org', ?2, 1)", vec!["ab".repeat(32).into(), alice.ss58().into()]).await.unwrap();
+        let coop = crate::coop_wallets::Coop { node: acct(21), captain: acct(22), impot: acct(23), treasury: acct(24), rnd: acct(25), assets: acct(26) };
+        let wallets = Arc::new(crate::coop_wallets::Wallets::fixed(db.clone(), astro_duniter::Ed25519Signer::from_seed([0x44; 32]), coop).with_target("INTRUSION", acct(29)));
+        let fixes: Arc<Mutex<Vec<u64>>> = Arc::default();
+        let log = fixes.clone();
+        let fix: crate::intrusion_guard::FixFn = Arc::new(move |f| {
+            let log = log.clone();
+            Box::pin(async move { log.lock().unwrap().push(f.cents) })
+        });
+        let source = Arc::new(Primals(Mutex::new(Map::from([(acct(9).ss58(), Ok(Some(acct(8).ss58())))])), Mutex::new(0)));
+        let bus = ActivityBus::new();
+        let w = FundsWatch::new(db.clone(), bus.clone(), acct(1).ss58(), Some(source), None, Some(dir.join("nostr"))).with_guard(wallets, fix).without_trigger();
+        w.refresh_accounts().await.unwrap();
+        w.handle(IncomingFunds { account: alice, from: acct(9), amount: Amount(3_700), block_number: 1, block_hash: [0; 32] }).await;
+        assert!(fixes.lock().unwrap().is_empty(), "aucun renvoi : le déclenchement est coupé");
+        assert!(!texts(&bus, &Audience::Captain).is_empty(), "mais le Capitaine est prévenu");
+        let verdict: String = db.readers().read(|c| Ok(c.query_row("SELECT json_extract(data, '$.verdict') FROM journal WHERE stream = 'funds'", [], |r| r.get(0))?)).await.unwrap();
+        assert_eq!(verdict, "foreign", "et le virement est journalisé comme étranger");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_credited_transfer_is_split_for_a_holder_with_a_rule_and_a_foreign_one_is_not() {
+        use astro_crypto::StaticKeySource;
+        use astro_nostr_proto::pubkey_of;
+        let dir = std::env::temp_dir().join(format!("astroportd-funds-vent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("nostr/alice@exemple.org")).unwrap();
+        let db = Arc::new(Db::open(&dir.join("u.db"), 2).unwrap());
+        let (nostr_secret, seed) = ([0xA1u8; 32], [0x61u8; 32]);
+        let hex = pubkey_of(&nostr_secret).unwrap();
+        std::fs::write(dir.join("nostr/alice@exemple.org/.secret.dunikey"), astro_lifecycle::dunikey::render(&seed)).unwrap();
+        let alice = astro_duniter::Ed25519Signer::from_seed(seed).account();
+        db.writer().execute("INSERT INTO identities(hex, role, email, g1pub_nostr, hosted) VALUES (?1, 'multipass', 'alice@exemple.org', ?2, 1)", vec![hex.clone().into(), alice.ss58().into()]).await.unwrap();
+        let coop = crate::coop_wallets::Coop { node: acct(21), captain: acct(22), impot: acct(23), treasury: acct(24), rnd: acct(25), assets: acct(26) };
+        let wallets = Arc::new(crate::coop_wallets::Wallets::fixed(db.clone(), astro_duniter::Ed25519Signer::from_seed([0x44; 32]), coop));
+        // Règle de ventilation d'Alice : 10 % de ce qu'elle reçoit vers la TREASURY de la coopérative.
+        let keys = Arc::new(StaticKeySource::new().with(nostr_secret));
+        let rule = crate::ventilation::Rule { legs: vec![crate::ventilation::Leg { to: acct(24).ss58(), hex: None, bps: 1_000, min_g1_cents: 0 }], manual: false, from_at: 0 };
+        let e = crate::ventilation::event(keys.as_ref(), &hex, crate::ventilation::Scope::Member, &rule, 100, 0).unwrap();
+        db.writer().transaction(move |tx| { astro_db::events::insert_event(tx, &e)?; Ok(()) }).await.unwrap();
+        let chain = Arc::new(crate::hosting_fee::tests::Node { total: Mutex::new(100 + 50_000), sent: Mutex::new(Vec::new()), fail: Mutex::new(None) });
+        let vent = crate::ventilation::Ventilation::new(db.clone(), chain.clone(), keys, wallets.clone(), acct(1).ss58(), 4_200, ActivityBus::new());
+        let primals = Map::from([(acct(9).ss58(), Ok(Some(acct(1).ss58()))), (acct(8).ss58(), Ok(Some(acct(7).ss58())))]);
+        let source = Arc::new(Primals(Mutex::new(primals), Mutex::new(0)));
+        let fix: crate::intrusion_guard::FixFn = Arc::new(|_| Box::pin(async {}));
+        let w = FundsWatch::new(db.clone(), ActivityBus::new(), acct(1).ss58(), Some(source), None, Some(dir.join("nostr"))).with_guard(wallets, fix).without_trigger().with_ventilation(Arc::new(vent));
+        w.refresh_accounts().await.unwrap();
+        let incoming = |from: u8, cents: u64, block: u64| IncomingFunds { account: alice, from: acct(from), amount: Amount(cents), block_number: block, block_hash: [block as u8; 32] };
+        w.handle(incoming(8, 5_000, 1)).await; // primale étrangère : pas crédité en Ẑen, donc pas ventilé
+        assert!(chain.sent.lock().unwrap().is_empty());
+        w.handle(incoming(9, 5_000, 2)).await; // de l'UPlanet : crédité, donc ventilé
+        let sent = chain.sent.lock().unwrap().clone();
+        assert_eq!((sent[0].0, sent[0].1), (acct(24), 500), "10 % vers la TREASURY");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

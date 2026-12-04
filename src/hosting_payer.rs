@@ -141,6 +141,7 @@ pub struct Guichet {
     desk: std::sync::OnceLock<Desk>,
     island: std::sync::OnceLock<crate::ui_backend::IslandFn>,
     credit: std::sync::OnceLock<crate::ui_backend::BilletFn>,
+    ventilation: std::sync::OnceLock<crate::ui_backend::VentFn>,
 }
 
 /// Bureau de la coopérative d'un plan : sa configuration (kind 30800) et la signature de sa charte, exécutées **chez lui**
@@ -162,7 +163,7 @@ pub struct Desk {
 impl Guichet {
     /// Guichet du plan servi par `registrar` et `db`.
     pub fn new(registrar: Arc<Registrar>, db: Arc<Db>) -> Self {
-        Self { registrar, db, billets: None, desk: std::sync::OnceLock::new(), island: std::sync::OnceLock::new(), credit: std::sync::OnceLock::new() }
+        Self { registrar, db, billets: None, desk: std::sync::OnceLock::new(), island: std::sync::OnceLock::new(), credit: std::sync::OnceLock::new(), ventilation: std::sync::OnceLock::new() }
     }
 
     /// Ğ1Billets de ce plan : un plan voisin (ORIGIN) y émet au nom du **même** Capitaine, et sa page `/scan` y encaisse
@@ -192,6 +193,17 @@ impl Guichet {
     /// Île Ğ1 de ce plan, si elle tourne (chaîne Ğ1 et clé du NODE présentes).
     pub fn island(&self) -> Option<&crate::ui_backend::IslandFn> {
         self.island.get()
+    }
+
+    /// Attache la ventilation et les niveaux de ce plan ([`crate::ventilation_api`]) : un plan voisin du même processus (ORIGIN)
+    /// les pilote ainsi au nom du même Capitaine, chez lui (sa base, ses clés, sa monnaie). Une seule fois.
+    pub fn attach_ventilation(&self, f: crate::ui_backend::VentFn) {
+        let _ = self.ventilation.set(f);
+    }
+
+    /// Ventilation et niveaux de ce plan, s'ils sont câblés.
+    pub fn ventilation(&self) -> Option<&crate::ui_backend::VentFn> {
+        self.ventilation.get()
     }
 
     /// Attache la caisse de versement de ce plan ([`crate::zen_credit`]) : un plan voisin du même processus (ORIGIN) y vire des

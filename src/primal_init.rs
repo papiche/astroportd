@@ -6,7 +6,8 @@
 //! à 0 ẑ et lui permet de recevoir ensuite de petits montants (le dépôt d'existence d'un compte est de 1 Ğ1).
 //!
 //! Portefeuilles concernés : ceux de `tools/my.sh` (`UPLANETNAME`, `SOCIETY`, `TREASURY`, `RND`, `ASSETS`, `IMPOT`,
-//! `INTRUSION`, `CAPITAL`, `AMORTISSEMENT`), le **compte technique d'hébergement** et le **NODE**.
+//! `INTRUSION`, `CAPITAL`, `AMORTISSEMENT`) et le **compte technique d'hébergement**. Le **NODE** n'en fait pas partie : c'est
+//! l'identité de la machine, commune à toutes les UPlanet ; il ne reçoit pas de Ẑen ([`crate::node_sweep`]).
 //!
 //! Garde-fous :
 //! - **un seul envoi par portefeuille**, noté AVANT la signature (`kv('primal_init', <nom>)`) ; une issue inconnue n'est
@@ -249,14 +250,14 @@ mod tests {
     async fn every_empty_wallet_gets_one_g1_from_the_master_once() {
         let r = rig("all", 100 + 10 * 100).await; // 1 Ğ1 de réserve + 10 Ğ1
         let first = r.init.run_once(1_800_000_000).await.unwrap();
-        assert_eq!((first.initialised, first.waiting), (6, 0));
+        assert_eq!((first.initialised, first.waiting), (5, 0), "HOSTING, IMPOT, TREASURY, RND, ASSETS : pas le NODE");
         let sent = r.chain.sent.lock().unwrap().clone();
         assert!(sent.iter().all(|(from, _, g1, memo)| *from == r.master && *g1 == 100 && memo.starts_with("UPLANET:PRIMAL:")));
         let got: std::collections::HashSet<_> = sent.iter().map(|t| t.1).collect();
         assert_eq!(got, r.targets.iter().copied().collect(), "chaque portefeuille a reçu sa primale, une fois");
         // Rejeu : rien de plus.
         assert_eq!(r.init.run_once(1_800_000_100).await.unwrap().initialised, 0);
-        assert_eq!(r.chain.sent.lock().unwrap().len(), 6);
+        assert_eq!(r.chain.sent.lock().unwrap().len(), 5);
         let _ = std::fs::remove_dir_all(&r.dir);
     }
 
@@ -265,14 +266,14 @@ mod tests {
         let r = rig("poor", 100 + 2 * 100).await; // de quoi en initialiser 2 seulement
         r.chain.balances.lock().unwrap().insert(r.targets[0], 250);
         let first = r.init.run_once(1_800_000_000).await.unwrap();
-        assert_eq!((first.initialised, first.waiting, first.already), (2, 3, 1), "{first:?}");
-        // Le cockpit lit le bilan : l'adresse à créditer et ce qui manque (3 Ğ1, le maître gardant sa réserve).
+        assert_eq!((first.initialised, first.waiting, first.already), (2, 2, 1), "{first:?}");
+        // Le cockpit lit le bilan : l'adresse à créditer et ce qui manque (2 Ğ1, le maître gardant sa réserve).
         let st = last_status(&r.db).await.unwrap();
-        assert_eq!((st["master"].as_str(), st["needed_g1_cents"].as_u64(), st["waiting"].as_u64(), st["ready"].as_u64(), st["total"].as_u64()), (Some(r.master.ss58().as_str()), Some(300), Some(3), Some(3), Some(6)), "{st}");
-        // Le maître est rechargé : les trois restants sont initialisés au passage suivant.
+        assert_eq!((st["master"].as_str(), st["needed_g1_cents"].as_u64(), st["waiting"].as_u64(), st["ready"].as_u64(), st["total"].as_u64()), (Some(r.master.ss58().as_str()), Some(200), Some(2), Some(3), Some(5)), "{st}");
+        // Le maître est rechargé : les deux restants sont initialisés au passage suivant.
         r.chain.balances.lock().unwrap().insert(r.master, 100 + 5 * 100);
         let second = r.init.run_once(1_800_021_600).await.unwrap();
-        assert_eq!((second.initialised, second.waiting), (3, 0));
+        assert_eq!((second.initialised, second.waiting), (2, 0));
         assert_eq!(last_status(&r.db).await.unwrap()["needed_g1_cents"], 0, "plein fait : la carte disparaît");
         let _ = std::fs::remove_dir_all(&r.dir);
     }
@@ -281,7 +282,7 @@ mod tests {
     async fn an_unknown_outcome_is_never_replayed() {
         let r = rig("unknown", 100 + 10 * 100).await;
         *r.chain.fail.lock().unwrap() = Some(ChainError::UnknownOutcome("délai".into()));
-        assert_eq!(r.init.run_once(1_800_000_000).await.unwrap().unknown, 6);
+        assert_eq!(r.init.run_once(1_800_000_000).await.unwrap().unknown, 5);
         *r.chain.fail.lock().unwrap() = None;
         assert_eq!(r.init.run_once(1_800_000_100).await.unwrap().initialised, 0, "jamais rejoué : le Capitaine vérifie");
         assert!(r.chain.sent.lock().unwrap().is_empty());

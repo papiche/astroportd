@@ -910,9 +910,12 @@ struct BridgeCopyArgs {
 /// pour la commande demandée, sans remplacer ce que l'on donne soi-même ; avec `serve`, c'est toute la configuration du plan.
 fn parse_cli() -> Cli {
     let (name, rest) = astroportd::plane::take_plane_flag(std::env::args().collect());
-    if let Some(why) = astroportd::station_conf::retired_flag(&rest) {
-        eprintln!("erreur : {why}");
-        std::process::exit(2);
+    // Les options retirées ne valent que pour `serve` : `init --domain` (et `--proxy`) est la voie normale de install.sh.
+    if rest.get(1).is_some_and(|c| c == "serve") {
+        if let Some(why) = astroportd::station_conf::retired_flag(&rest) {
+            eprintln!("erreur : {why}");
+            std::process::exit(2);
+        }
     }
     let Some(name) = name else {
         // `serve` sans `--plane` : les réglages de station.conf complètent la ligne (la ligne de commande l'emporte).

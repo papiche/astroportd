@@ -51,7 +51,9 @@ export default async function money(root, K, q) {
         card('Solde',
           b.error ? h('p', { class: 'degraded', role: 'status' }, b.error) : [h('button', { type: 'button', class: 'zh-open', title: t('Voir l’historique des virements'), 'aria-label': t('{0} Ẑen : voir l’historique des virements', zen(b.zen_cents)), onclick: showHistory }, big(zen(b.zen_cents), 'Ẑen')), h('p', { class: 'muted' }, `${zen(b.g1_cents)} Ğ1`), b.stale ? h('p', { class: 'muted' }, t('Dernier solde connu : le réseau est lent.')) : null,
             h('p', { class: 'ck-acts' }, h('a', { class: 'ck-btn', href: '#/payer' }, '📷 ' + t('Payer')), h('a', { class: 'ck-btn', href: '#/recevoir' }, '📲 ' + t('Recevoir')), h('button', { type: 'button', class: 'ck-btn', onclick: showHistory }, '🧾 ' + t('Historique'))),
-            h('p', {}, h('button', { type: 'button', class: 'ghost', onclick: async () => (await K.mod('m-credit.js')).default(K, me.captain ? { to: me.hex } : { mode: 'member' }) }, me.captain ? t('Verser des Ẑen') : t('Envoyer des Ẑen')))]),
+            h('p', {}, h('button', { type: 'button', class: 'ghost', onclick: async () => (await K.mod('m-credit.js')).default(K, me.captain ? { to: me.hex } : { mode: 'member' }) }, me.captain ? t('Verser des Ẑen') : t('Envoyer des Ẑen'))),
+        // Faire circuler ses Ẑ : à portée de pouce, sous le solde, avec une phrase qui dit à quoi ça sert.
+        h('p', { class: 'muted' }, h('a', { href: '#/circule', id: 'money-circule' }, '⭕ ' + t('Mon Ẑ circule')), ' · ', t('une part de ce que je reçois part toute seule vers mes proches'))]),
         card('Durée couverte',
           e.weeks == null ? h('p', { class: 'muted' }, t('Solde indisponible.')) : [
             h('meter', { min: 0, max: e.max_weeks, low: 2, high: 6, optimum: e.max_weeks, value: Math.min(e.weeks, e.max_weeks), 'aria-label': t('Semaines de loyer couvertes') }),

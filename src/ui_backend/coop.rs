@@ -17,6 +17,7 @@ pub struct CoopBackend<B: BlobStore> {
     pub(super) billet: Option<BilletFn>,
     pub(super) zen_credit: Option<BilletFn>,
     pub(super) island: Option<IslandFn>,
+    pub(super) ventilation: Option<VentFn>,
     pub(super) stations: Option<Arc<crate::beacon::Stations>>,
     pub(super) oc: Option<Arc<crate::oc_member::OcMember>>,
 }
@@ -88,6 +89,19 @@ pub(super) fn island_error(e: crate::island::IslandFail) -> ApiError {
 }
 
 impl<B: BlobStore> CoopApi for CoopBackend<B> {
+    async fn ventilation(&self, who: &Principal, op: &'static str, body: Value) -> Result<Value, ApiError> {
+        // Une UPlanet voisine du même processus (`plane`) : seul son Capitaine la pilote, par son guichet, **chez elle**.
+        if let Some((name, _)) = self.sibling_plane(&body)? {
+            if !(op.starts_with("hosting_") || op.starts_with("levels_")) {
+                return Err(ApiError::bad_request("la ventilation d'un membre se règle dans son propre plan"));
+            }
+            let (g, captain_hex, _) = super::neighbour_helm(&self.services.db, who, &name).await?;
+            let f = g.ventilation().ok_or_else(|| ApiError::unavailable(format!("la ventilation de « {name} » n'est pas encore câblée (redémarrez la station)")))?;
+            return f(op, captain_hex, body).await;
+        }
+        let f = self.ventilation.as_ref().ok_or_else(|| ApiError::unavailable("ventilation non activée sur cette station"))?;
+        f(op, who.hex.clone(), body).await
+    }
     async fn island(&self, who: &Principal, op: &'static str, body: Value) -> Result<Value, ApiError> {
         let f = self.island.as_ref().ok_or_else(|| ApiError::unavailable("île (Ğ1 en différé) non activée sur cette station"))?;
         f(op, who.hex.clone(), body).await.map_err(island_error)

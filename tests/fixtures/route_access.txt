@@ -66,6 +66,8 @@ GET /api/v1/me/reading anon=401 member=501
 GET /api/v1/me/reading/offers anon=401 member=501
 GET /api/v1/me/rooms anon=401 member=200
 GET /api/v1/me/rooms/messages anon=401 member=400
+GET /api/v1/me/ventilation anon=401 member=501
+GET /api/v1/me/ventilation/people anon=401 member=501
 GET /api/v1/me/wallets anon=401 member=200
 GET /api/v1/me/wot anon=401 member=200
 GET /api/v1/me/zen/history anon=401 member=501
@@ -91,6 +93,9 @@ GET /api/v1/station/economy anon=401 member=403
 GET /api/v1/station/energy anon=401 member=403
 GET /api/v1/station/fuel anon=401 member=403
 GET /api/v1/station/hosting anon=401 member=403
+GET /api/v1/station/hosting/levels anon=401 member=403
+GET /api/v1/station/hosting/price anon=401 member=403
+GET /api/v1/station/hosting/ventilation anon=401 member=403
 GET /api/v1/station/island anon=401 member=403
 GET /api/v1/station/oc/donations anon=401 member=403
 GET /api/v1/station/oc/peek anon=401 member=403
@@ -217,6 +222,8 @@ POST /api/v1/me/payer anon=401 member=501
 POST /api/v1/me/reading anon=401 member=400
 POST /api/v1/me/rooms/mute anon=401 member=400
 POST /api/v1/me/rooms/send anon=401 member=400
+POST /api/v1/me/ventilation anon=401 member=501
+POST /api/v1/me/ventilation/trigger anon=401 member=501
 POST /api/v1/me/wallets anon=401 member=422
 POST /api/v1/me/wallets/forget anon=401 member=422
 POST /api/v1/me/zen/preview anon=401 member=501
@@ -256,6 +263,10 @@ POST /api/v1/station/candidate anon=401 member=403
 POST /api/v1/station/coop anon=401 member=403
 POST /api/v1/station/domain anon=401 member=403
 POST /api/v1/station/hosting anon=401 member=403
+POST /api/v1/station/hosting/levels anon=401 member=403
+POST /api/v1/station/hosting/price anon=401 member=403
+POST /api/v1/station/hosting/ventilation anon=401 member=403
+POST /api/v1/station/hosting/ventilation/trigger anon=401 member=403
 POST /api/v1/station/island/auto anon=401 member=403
 POST /api/v1/station/island/close anon=401 member=403
 POST /api/v1/station/island/open anon=401 member=403

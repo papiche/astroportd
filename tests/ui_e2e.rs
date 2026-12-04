@@ -2797,3 +2797,59 @@ async fn the_captain_opens_the_till_of_a_neighbour_uplanet_and_the_member_sees_h
     assert_eq!((here[0]["plane"].as_str(), here[0]["hex"].as_str(), here[0]["pays_hosting"].as_bool()), (Some("zendesk"), Some(zalice.as_str()), Some(true)), "{w}");
     let _ = std::fs::remove_dir_all(&zdir);
 }
+
+/// Niveaux et ventilation d'une UPlanet voisine, depuis ORIGIN : la demande part au guichet de ce plan, **au nom du Capitaine de
+/// là-bas** (sa clé, pas celle d'ORIGIN) ; un membre, un autre Capitaine ou un plan inconnu n'y entrent pas, et la ventilation
+/// d'un membre ne se règle jamais dans un autre plan.
+#[tokio::test(flavor = "multi_thread")]
+async fn levels_and_ventilation_of_a_neighbour_uplanet_go_through_its_desk_for_its_captain_only() {
+    let zdir = std::env::temp_dir().join(format!("astroportd-ui-vent-zen-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&zdir);
+    std::fs::create_dir_all(&zdir).unwrap();
+    let zdb = Arc::new(Db::open(&zdir.join("uplanet.db"), 2).unwrap());
+    let zbob = "b5".repeat(32);
+    zdb.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'captain', 'bob@example.org', 1)", vec![V::Text(zbob.clone())]).await.unwrap();
+    let zreg = Arc::new(astroportd::register::Registrar::new(zdb.clone(), zdir.join("nostr"), "cd".repeat(32), Arc::new(|hex| derive_dav_token(SECRET, hex)), astroportd::register::Limits::default()));
+    let zg = Arc::new(astroportd::hosting_payer::Guichet::new(zreg, zdb.clone()));
+    astroportd::hosting_payer::open_guichet("zenvent", zg.clone());
+    // Une autre UPlanet de la station, tenue par quelqu'un d'autre.
+    let odir = zdir.join("autre");
+    std::fs::create_dir_all(&odir).unwrap();
+    let odb = Arc::new(Db::open(&odir.join("uplanet.db"), 2).unwrap());
+    odb.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'captain', 'carol@example.org', 1)", vec![V::Text("c5".repeat(32))]).await.unwrap();
+    let oreg = Arc::new(astroportd::register::Registrar::new(odb.clone(), odir.join("nostr"), "ce".repeat(32), Arc::new(|hex| derive_dav_token(SECRET, hex)), astroportd::register::Limits::default()));
+    let og = Arc::new(astroportd::hosting_payer::Guichet::new(oreg, odb.clone()));
+    astroportd::hosting_payer::open_guichet("zenventcarol", og.clone());
+    // Ce que chaque plan sert : il note qui lui parle et ce qu'on lui demande.
+    let seen: Arc<std::sync::Mutex<Vec<(String, String)>>> = Arc::default();
+    for (g, name) in [(&zg, "zenvent"), (&og, "zenventcarol")] {
+        let log = seen.clone();
+        g.attach_ventilation(Arc::new(move |op, hex, _| {
+            log.lock().unwrap().push((op.to_owned(), hex));
+            Box::pin(async move { Ok(json!({ "plane": name })) })
+        }));
+    }
+    let b = bench_planes("vent", None, |_| {}, None, vec![]).await;
+    let (alice, bob) = (basic("alice@example.org", &ALICE), basic("bob@example.org", &BOB));
+
+    // Le Capitaine d'ORIGIN qui tient la barre de « zenvent » (même email là-bas) y règle les niveaux, sous la clé de là-bas.
+    let (s, v) = b.get("/api/v1/station/hosting/levels?plane=zenvent", &bob).await;
+    assert_eq!((s, v["plane"].as_str()), (StatusCode::OK, Some("zenvent")), "{v}");
+    let (s, v) = b.post("/api/v1/station/hosting/levels", &bob, json!({ "plane": "zenvent", "armateur_zen_cents": 600, "legs": [] })).await;
+    assert_eq!((s, v["plane"].as_str()), (StatusCode::OK, Some("zenvent")), "{v}");
+    assert_eq!(b.get("/api/v1/station/hosting/ventilation?plane=zenvent", &bob).await.0, StatusCode::OK);
+    assert_eq!(b.post("/api/v1/station/hosting/ventilation/trigger", &bob, json!({ "plane": "zenvent", "zen_cents": 0, "nonce": "n1", "confirm": true })).await.0, StatusCode::OK);
+    let calls = seen.lock().unwrap().clone();
+    assert_eq!(calls.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["levels_get", "levels_set", "hosting_get", "hosting_trigger"]);
+    assert!(calls.iter().all(|c| c.1 == zbob), "sous la clé du Capitaine de « zenvent », pas celle d'ORIGIN : {calls:?}");
+    // Un autre Capitaine, un membre, un plan inconnu : refusés, et le plan n'est pas appelé.
+    let before = seen.lock().unwrap().len();
+    assert_eq!(b.get("/api/v1/station/hosting/levels?plane=zenventcarol", &bob).await.0, StatusCode::FORBIDDEN, "la barre de « zenventcarol » est à Carol");
+    assert_eq!(b.get("/api/v1/station/hosting/levels?plane=zenvent", &alice).await.0, StatusCode::FORBIDDEN, "un membre n'y entre pas");
+    assert_eq!(b.get("/api/v1/station/hosting/levels?plane=inconnue", &bob).await.0, StatusCode::NOT_FOUND);
+    // La règle d'un membre se règle dans son propre plan : jamais par le guichet d'un autre.
+    let (s, v) = b.post("/api/v1/me/ventilation", &alice, json!({ "plane": "zenvent", "legs": [] })).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_eq!(seen.lock().unwrap().len(), before, "aucun de ces refus n'a atteint un plan");
+    let _ = std::fs::remove_dir_all(&zdir);
+}

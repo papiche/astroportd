@@ -402,7 +402,9 @@ impl<P: Publisher> Nightly<P> {
             }
             let revenue = revenue(&self.db, start, start + 7 * DAY).await?;
             let (cash_balance, ytd_profit) = books(&self.db, &week).await?;
-            let input = WeekInput { week: week.clone(), revenue, costs: self.weekly_costs, cash_balance, ytd_profit };
+            // Les charges de la semaine sont celles des niveaux du Capitaine en vigueur ce jour-là (par défaut 3×PAF).
+            let costs = Amount(crate::levels::costs_at(&self.db, start, self.weekly_costs.0).await);
+            let input = WeekInput { week: week.clone(), revenue, costs, cash_balance, ytd_profit };
             let split = match &self.coop_plane {
                 Some(plane) => crate::coop_config::split_config(&self.db, plane, self.split.clone()).await,
                 None => self.split.clone(),
@@ -428,7 +430,8 @@ impl<P: Publisher> Nightly<P> {
         }
         let Some(secret) = self.node_secret else { return Ok("sautée : clé du NODE absente".into()) };
         let Some(publisher) = &self.publisher else { return Ok("sautée : aucun relai pour publier".into()) };
-        let (week, health, mut tags) = health_tags(&self.db, now, self.weekly_costs).await?;
+        let costs = Amount(crate::levels::costs_at(&self.db, now, self.weekly_costs.0).await);
+        let (week, health, mut tags) = health_tags(&self.db, now, costs).await?;
         if let Some(p) = &self.peer_id {
             tags.push(vec!["station".to_owned(), p.clone()]);
         }

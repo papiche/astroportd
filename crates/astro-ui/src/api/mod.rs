@@ -304,6 +304,11 @@ impl ApiError {
         Self { status: StatusCode::TOO_MANY_REQUESTS, message: m.into(), code: None, suggestion: None }
     }
 
+    /// 502 : la chaîne n'a pas pris le virement (nœud Duniter injoignable ou refus).
+    pub fn bad_gateway(m: impl Into<String>) -> Self {
+        Self { status: StatusCode::BAD_GATEWAY, message: m.into(), code: None, suggestion: None }
+    }
+
     /// 501 : fonction non activée sur cette station.
     pub fn unavailable(m: impl Into<String>) -> Self {
         Self { status: StatusCode::NOT_IMPLEMENTED, message: m.into(), code: None, suggestion: None }
@@ -785,6 +790,25 @@ mod tests {
         assert_eq!(call_as(app(&bus), Method::POST, "/api/v1/station/accounts/zz/token", "Basic cap", None).await.0, StatusCode::BAD_REQUEST);
         // L'empreinte sur les communs est personnelle : tout compte la voit.
         assert_eq!(call_as(app(&bus), Method::GET, "/api/v1/me/footprint", "Basic ok", None).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn ventilation_is_for_members_and_the_hosting_account_and_levels_for_the_captain_only() {
+        let bus = ActivityBus::new();
+        for uri in ["/api/v1/me/ventilation", "/api/v1/me/ventilation/people"] {
+            assert_eq!(call(app(&bus), Method::GET, uri, false, None).await.0, StatusCode::UNAUTHORIZED, "{uri} sans compte");
+            let (s, v, _) = call_as(app(&bus), Method::GET, uri, "Basic ok", None).await;
+            assert_eq!((s, v["error"].as_str()), (StatusCode::NOT_IMPLEMENTED, Some("ventilation non activée sur cette station")), "{uri} : le membre y accède, la station ne la sert pas ici");
+        }
+        for uri in ["/api/v1/station/hosting/ventilation", "/api/v1/station/hosting/levels"] {
+            assert_eq!(call(app(&bus), Method::GET, uri, false, None).await.0, StatusCode::UNAUTHORIZED, "{uri} sans compte");
+            let (s, v, _) = call_as(app(&bus), Method::GET, uri, "Basic ok", None).await;
+            assert_eq!((s, v["error"].as_str()), (StatusCode::FORBIDDEN, Some("réservé au Capitaine de la station")), "{uri} : un MULTIPASS n'entre pas");
+            assert_eq!(call_as(app(&bus), Method::GET, uri, "Basic cap", None).await.0, StatusCode::NOT_IMPLEMENTED, "{uri} : le Capitaine y entre");
+        }
+        let body = Some(json!({ "zen_cents": 100, "nonce": "n1", "confirm": true }));
+        assert_eq!(call_as(app(&bus), Method::POST, "/api/v1/station/hosting/ventilation/trigger", "Basic ok", body.clone()).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call_as(app(&bus), Method::POST, "/api/v1/me/ventilation/trigger", "Basic ok", body).await.0, StatusCode::NOT_IMPLEMENTED);
     }
 
     #[tokio::test]

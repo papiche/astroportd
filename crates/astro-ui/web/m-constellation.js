@@ -9,7 +9,7 @@
 import { flow, short } from '/ui/m-flow.js';
 
 const KIND = { wallet: 'portefeuille', master: 'maître', billets: 'billets', members: 'membres', outside: 'extérieur', intrus: 'intrusion' };
-const PRIMAL = { verified: 'reçue du Ğ1 maître ✓', foreign: '✗ venue d\'ailleurs', done: 'envoyée, vérification en cours', unknown: 'envoi interrompu : voir les alertes', pending: 'en attente', master: 'maître' };
+const PRIMAL = { verified: 'reçue du Ğ1 maître ✓', foreign: '✗ venue d\'ailleurs', done: 'envoyée, vérification en cours', unknown: 'envoi interrompu : voir les alertes', pending: 'en attente', master: 'maître', machine: 'identité de la machine · ne reçoit pas de Ẑen' };
 const g1 = c => c == null ? '—' : (c / 100).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 // Texte de la charte : titres `#`, **gras**, liens `[texte](adresse)` réduits à leur texte ; jamais d'HTML.
@@ -74,13 +74,13 @@ function tillCards(K, r, name) {
   ];
 }
 
-// PAF de cette machine (Capitaine) : 1×PAF au NODE, 2×PAF à son MULTIPASS, estimée d'après ce que la machine apporte.
+// PAF de cette machine (Capitaine) : 1×PAF reste au compte d'hébergement (Armateur), 2×PAF à son MULTIPASS, estimée d'après ce que la machine apporte.
 function pafBlock(K, p, reload) {
   const { h, t } = K, z = c => g1(c) + ' Ẑ', sg = p.suggestion;
   const inp = h('input', { id: 'cs-paf', type: 'text', inputMode: 'decimal', autocomplete: 'off', size: 8, value: zc(p.paf_cents ?? sg.paf_cents), 'aria-describedby': 'cs-paf-h' });
   const save = async cents => { try { await K.api('/api/v1/station/paf', { method: 'POST', body: { paf_cents: cents } }); K.toast(t('PAF enregistrée : elle sera réglée dès le redémarrage de la station.')); reload(); } catch (e) { K.toast(e.message); } };
   return h('details', { class: 'cs-paf', open: p.paf_cents == null }, h('summary', {}, h('strong', {}, '💶 ', t('PAF de cette machine')), ' · ',
-    p.paf_cents != null ? t('{0} par semaine', z(p.paf_cents)) + ' · ' + t('NODE {0} · Capitaine {1}', z(p.paf_cents), z(2 * p.paf_cents)) : t('Non fixée : la station ne règle aucune charge hebdomadaire.')),
+    p.paf_cents != null ? t('{0} par semaine', z(p.paf_cents)) + ' · ' + t('Armateur {0} · Capitaine {1}', z(p.paf_cents), z(2 * p.paf_cents)) : t('Non fixée : la station ne règle aucune charge hebdomadaire.')),
     p.pending_restart ? h('p', { class: 'muted' }, '⏳ ', t('Enregistrée, pas encore réglée : redémarrez la station.')) : null,
     p.source === 'flag' ? h('p', { class: 'muted' }, t('La commande de lancement impose --weekly-costs : elle l\'emporte sur cette valeur.')) : null,
     h('p', { class: 'muted', id: 'cs-paf-h' }, t('Estimation : {0} d\'énergie ({1} W {2} × {3} Ẑ/kWh) + {4} de capacité (Power-Score {5}) = {6}, par paliers de {7}.', z(sg.energy_cents), sg.watts, sg.watts_source === 'measured' ? t('mesurés') : t('supposés'), g1(sg.kwh_price_cents), z(sg.capacity_cents), sg.power_score, z(sg.paf_cents), z(p.step_cents))),

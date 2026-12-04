@@ -50,7 +50,7 @@ with sync_playwright() as pw:
         page.select_option('#plane', 'zen1'); page.wait_for_selector('main h2:text-is("Île fermée"), main .big:text-is("Île fermée")'); page.wait_for_timeout(300)
         check(page.url.endswith('#/ile?plane=zen1') and page.input_value('#plane') == 'zen1', f'{tag} : changer d’UPlanet garde le sous-onglet ({page.url})')
         segs = page.locator('nav.segs a')
-        check(segs.all_inner_texts() == ['Caisse', 'Coopérative', 'Île Ğ1'] and all((segs.nth(i).get_attribute('href') or '').endswith('?plane=zen1') for i in range(3)), f'{tag} : les sous-onglets gardent l’UPlanet choisie ({segs.all_inner_texts()})')
+        check(segs.all_inner_texts() == ['Caisse', 'Coopérative', 'Ğ1Billets', 'Île Ğ1', 'Hébergement'] and all((segs.nth(i).get_attribute('href') or '').endswith('?plane=zen1') for i in range(5)), f'{tag} : les sous-onglets gardent l’UPlanet choisie ({segs.all_inner_texts()})')
         # L'île de zen1, pilotée d'ici : ouverte chez elle, pas chez ORIGIN.
         page.locator('main button', has_text='Ouvrir l').click(); page.locator('main button', has_text='Confirmer ?').click(); page.wait_for_timeout(500)
         check(any(p_ == '/api/v1/station/uplanet/zen1/island/open' for p_, _ in STATE['posts']) and ISLAND_ZEN1['open'] and 'Île ouverte' in page.inner_text('main'), f'{tag} : île de zen1 ouverte depuis ORIGIN')

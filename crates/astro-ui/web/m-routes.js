@@ -42,6 +42,8 @@ const R = [
   ['/backup', 'm-backup.js', 'me', 'me', 'Sauvegarde', null, 'Sauvegarde'],
   ['/billets', 'm-billets.js', 'me', 'me', null, '/money', 'Billets'],
   ['/island', 'm-island.js', 'me', 'me', null, '/money', 'Ğ1 en différé'],
+  // Une règle qui répartit ce que je reçois vers mes proches ou ma station (docs/design/VENTILATION.md).
+  ['/circule', 'm-ventilation.js', 'me', 'me', null, '/money', 'Mon Ẑ circule'],
   ['/payer', 'm-pay.js', 'me', 'me', null, '/money', 'Payer'],
   ['/recevoir', 'm-pay.js', 'me', 'me', null, '/money', 'Recevoir'],
   ['/agents', 'm-agents.js', 'me', 'me', null, '/account', 'Mes agents'],
@@ -62,6 +64,8 @@ const R = [
   ['/coop', 'm-coop.js', 'station', 'eco', 'Coopérative', null, 'Coopérative'],
   ['/billets-stats', 'm-billets-stats.js', 'station', 'eco', 'Ğ1Billets', null, 'Ğ1Billets'],
   ['/ile', 'm-island.js', 'station', 'eco', 'Île Ğ1', null, 'Île Ğ1'],
+  // Niveaux ARMATEUR / CAPITAINE par UPlanet, solde du compte technique et sa règle de ventilation.
+  ['/hebergement', 'm-hosting.js', 'station', 'eco', 'Hébergement', null, 'Compte d\'hébergement'],
 ];
 // `need` : drapeau de `/api/v1/me` sans lequel le sous-onglet n'est pas montré (l'adresse, elle, reste ouverte).
 // Nom d'un sous-onglet selon un drapeau de `/api/v1/me` : [drapeau, nom sans lui].

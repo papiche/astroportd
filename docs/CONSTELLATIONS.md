@@ -197,7 +197,7 @@ L'écran **Moi › Sauvegarde** de l'interface vous montre, pour vos derniers me
 
 Chaque semaine, la station règle ses frais à partir des loyers d'hébergement reçus. La charge hebdomadaire vaut **3×PAF** (PAF : participation aux frais). L'ordre est fixe :
 
-1. **1×PAF au NODE**, c'est-à-dire à l'**Armateur** (celui qui fournit la machine) : c'est le loyer du matériel ;
+1. **1×PAF pour l'Armateur** (celui qui fournit la machine) : c'est le loyer du matériel ; il **reste dans le compte technique d'hébergement** de l'UPlanet (le NODE, identité de la machine, ne reçoit jamais de Ẑen) ;
 2. **2×PAF au Capitaine** (sur son MULTIPASS) : c'est la rétribution de son travail ;
 3. le **surplus** éventuel : d'abord une provision d'impôt, puis une prime de gestion de **1 %** au Capitaine, puis le reste réparti en **trois tiers** : **TREASURY** (la trésorerie), **R&D** (la recherche) et **ASSETS** (le matériel).
 

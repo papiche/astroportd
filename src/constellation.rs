@@ -446,6 +446,15 @@ impl<C: Chain> Constellation<C> {
             };
             out.push(json!({ "name": name, "address": ss58, "g1_cents": g1, "zen_cents": g1.map(zen_of_g1), "primal": primal }));
         }
+        // Le NODE n'est pas un portefeuille de l'UPlanet : l'identité de la machine, qui ne reçoit pas de Ẑen (tout ce qu'il reçoit
+        // part vers INTRUSION d'ORIGIN). Montré pour mémoire, sans test de primale ni valeur en Ẑen.
+        if let Ok(coop) = self.wallets.coop().await {
+            let g1 = match &self.chain {
+                Some(c) => c.balance(&coop.node).await.ok().map(|b| b.total.0),
+                None => None,
+            };
+            out.push(json!({ "name": "NODE", "address": coop.node.ss58(), "g1_cents": g1, "zen_cents": null, "primal": "machine" }));
+        }
         *self.balances.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), out.clone()));
         Ok(out)
     }
@@ -861,7 +870,9 @@ mod tests {
         assert_eq!(o["history"]["events"], 3);
         assert!(o["charter"]["text"].as_str().unwrap().contains("trois tiers"), "charte type par défaut");
         assert_eq!(o["wallets"][0]["primal"], "master");
-        assert!(o["wallets"].as_array().unwrap().iter().skip(1).all(|w| w["primal"] == "pending"));
+        assert!(o["wallets"].as_array().unwrap().iter().skip(1).filter(|w| w["name"] != "NODE").all(|w| w["primal"] == "pending"));
+        let node = o["wallets"].as_array().unwrap().iter().find(|w| w["name"] == "NODE").unwrap(); // le NODE est montré pour mémoire
+        assert_eq!((node["primal"].as_str(), node["zen_cents"].is_null()), (Some("machine"), true), "identité de la machine : ni primale ni Ẑen");
         // Marqueur local seul (sans indexeur) : un envoi interrompu n'est jamais présenté comme fait.
         let (a, b) = (o["wallets"][1]["name"].as_str().unwrap().to_owned(), o["wallets"][2]["name"].as_str().unwrap().to_owned());
         for (name, m) in [(&a, "paid"), (&b, "sending")] {

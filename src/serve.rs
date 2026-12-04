@@ -722,6 +722,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     // Services.
     let keys: Arc<dyn KeySource> = Arc::new(FileKeySource::new(&secrets_dir));
     let ui_keys = keys.clone();
+    let vent_keys = keys.clone();
     let publisher = ManifestPublisher::spawn(db.clone(), blobs.clone(), keys.clone(), Duration::from_secs(a.debounce_secs));
     // Tiroir système `/_` : le coffre, le carnet et l'agenda encore à la racine y sont déplacés une fois, puis le
     // manifeste de chaque compte touché est republié (la vérité suit ; un `replay` retrouve les nouvelles places).
@@ -954,6 +955,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     let billet_chain = chain.clone();
     let zen_credit_chain = chain.clone();
     let island_chain = chain.clone();
+    let vent_chain = chain.clone();
+    let vent_island: astroportd::ventilation::IslandSlot = Arc::default();
     let peer_id = p2p_handle.as_ref().map(|h| h.peer_id().to_string()).or_else(|| station.discovered.as_ref().map(|d| d.node.peer_id.clone()));
     let services_peer = peer_id.clone();
     let info = StationInfo { node_hex: node_hex.clone(), peer_id, domain: public_domain(&a).cloned(), started: std::time::Instant::now() };
@@ -1115,6 +1118,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         node_publisher: node_publisher.clone(),
         crawl_nudge: crawl_nudge.clone(),
         beacon_nudge: beacon_nudge.clone(),
+        vent_island: vent_island.clone(),
         site_wants: std::sync::Mutex::new(Some(site_want_rx)),
         sisters: economy.then(|| {
             let (list, task) = astroportd::uplanet_mesh::spawn_sisters(db.clone(), uplanet_name.clone(), mesh.as_ref().map(|h| h.peer_id().to_string()), stop_watch.clone());
@@ -1150,7 +1154,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     if !economy {
         tasks::bro_sweep(&parts, &memory, &mut background);
     }
-    let ui_wallets = Arc::new(astroportd::coop_wallets::Wallets::new(uplanet_name.to_string(), db.clone()));
+    let ui_wallets = Arc::new(astroportd::coop_wallets::Wallets::new(uplanet_name.to_string(), db.clone()).with_secrets_dir(secrets_dir.clone()));
     // Ğ1Billets : vérifier la valeur d'un billet papier et la transférer vers un compte de l'UPlanet (page publique /scan).
     let billets = billet_chain.map(|chain| {
         let primal = (!squid_urls.is_empty()).then(|| Arc::new(astroportd::funds::SquidPrimal::new(squid_urls.clone())));
@@ -1534,6 +1538,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     if let Some(r) = &rooms {
         background.push(tokio::spawn(r.clone().run(stop_watch.clone())));
     }
+    let vent_invites = invites.clone();
     let mut ui = StationUi::new(services.clone(), dav.clone(), memory, ollama, true).with_setup(setup_code).with_conf_path(conf_path.clone()).with_blobs_dir(a.blobs.clone()).with_ice(stun_port, turn.map(|t| t.0), a.ice_servers.clone()).with_presence(presence).with_chat(chat).with_people(people.clone()).with_agents(agents).with_cosurf(cosurf).with_ai(member_ai).with_reading(reading.clone()).with_seer(index_local.clone()).with_pull(pull).with_organize(organize).with_registrar(registrar.clone()).with_stations(stations.clone()).with_invites(invites).with_wallet_offers(wallet_offers).with_beacon_nudge(beacon_nudge.clone()).with_welcome(welcome).with_contacts(links.clone()).with_account(account_svc).with_book(address_book)
         .with_admin(admin_fn.clone());
     ui = ui.with_feedback(Arc::new(astroportd::feedback::Feedback::new(db.clone(), uplanet_name.to_string(), activity.clone()))).with_oc(Arc::new(astroportd::oc_member::OcMember::new(db.clone(), uplanet_name.to_string())));
@@ -1554,6 +1559,41 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
             g.attach_island(f.clone());
         }
         ui = ui.with_island(f);
+    }
+    // Ventilation : l'île (forcée par le Capitaine quand un virement ne passe pas) rend la jambe d'un MULTIPASS promesse ; ses
+    // moteurs lisent cet emplacement. Interface : règles du membre et du Capitaine, niveaux, geste manuel.
+    if let Some(d) = island_deferred.clone() {
+        let _ = vent_island.set(d);
+    }
+    if let (Some(chain), Ok(master)) = (vent_chain, astroportd::funds::master_wallet(&uplanet_name)) {
+        let engine = Arc::new(astroportd::ventilation::Ventilation::new(db.clone(), chain.clone(), vent_keys.clone(), ui_wallets.clone(), master, a.weekly_costs, activity.clone()).with_island_slot(vent_island.clone()));
+        let names: astroportd::ventilation_api::NameFn = Arc::new(move |hex| {
+            let invites = vent_invites.clone();
+            Box::pin(async move { invites.display_name(&hex).await })
+        });
+        let mut vent_api = astroportd::ventilation_api::VentilationApi::new(db.clone(), chain, vent_keys.clone(), ui_wallets.clone(), engine, secrets_dir.clone(), names, a.weekly_costs, vent_island.clone()).with_publisher(publish_fn(&event_publisher)).with_plane(station_planes(&a.db).0);
+        if !squid_urls.is_empty() {
+            let sp = Arc::new(astroportd::funds::SquidPrimal::new(squid_urls.clone()));
+            vent_api = vent_api.with_primal(Arc::new(move |a: String| {
+                let sp = sp.clone();
+                Box::pin(async move { astroportd::funds::PrimalSource::primal_of(&*sp, &a).await })
+            }));
+        }
+        let vent_api = Arc::new(vent_api);
+        let vent_fn: astroportd::ui_backend::VentFn = {
+            let api = vent_api.clone();
+            Arc::new(move |op, hex, body| {
+                let api = api.clone();
+                Box::pin(async move { api.handle(op, &hex, &body).await })
+            })
+        };
+        // Le guichet de ce plan la prête au plan voisin du même processus (ORIGIN règle les niveaux d'une UPlanet Ẑen qu'il tient).
+        if let Some(g) = astroportd::hosting_payer::own(&db) {
+            g.attach_ventilation(vent_fn.clone());
+        }
+        ui = ui.with_ventilation(vent_fn);
+        // Les parts en attente (seuil, dépôt d'existence, chaîne coupée) repartent seules dès que c'est possible.
+        background.push(tokio::spawn(vent_api.run(stop_watch.clone())));
     }
     if let Some(r) = rooms {
         ui = ui.with_rooms(r);

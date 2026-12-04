@@ -2,7 +2,7 @@
 
 Utilisée par `smoke_ui.py` (test de fumée) et `docs/roman/roman_photo.py` (captures des romans-photos)."""
 import base64, io, json, math, random, sys, threading, time
-from urllib.parse import unquote as _uq
+from urllib.parse import unquote as _uq, parse_qs as _pq
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from PIL import Image, ImageDraw
@@ -236,6 +236,100 @@ def circles():  # Mes cercles (m-circles.js) : ceux que je suis, du plus proche 
     return dict(levels=[], people=sorted(people, key=lambda p: (-p['level'], p['label'].lower())))
 
 
+
+# « Mon Ẑ circule » (m-ventilation.js) et « Compte d'hébergement » (m-hosting.js) : règles de ventilation du membre et du compte
+# technique, niveaux ARMATEUR / CAPITAINE (docs/design/VENTILATION.md §10). Montants en centimes de Ẑ, parts en points de base.
+VENT_PEOPLE = [dict(hex='ab' * 32, label='Léa', circle='N1'), dict(hex='cd' * 32, label='Marc', circle='N1'), dict(hex='12' * 32, label='Zoé', circle='N2')]
+VENT_STANDARD = dict(armateur_zen_cents=300, legs=[dict(to='captain', to_hex=None, label='Moi', zen_cents=600)], total_zen_cents=900)
+ZEN1_STANDARD = dict(armateur_zen_cents=600, legs=[dict(to='captain', to_hex=None, label='Moi', zen_cents=1200)], total_zen_cents=1800)
+def vent_reset():
+    VENT.clear()
+    # `price` : prix hebdomadaire par défaut des loyers de ce plan, en Ẑ entiers (None : rien de fixé = gratuit), et quand il a été fixé.
+    origin = dict(hosting=dict(rule=None, carry=0, island=False, recent=[]), levels=dict(levels=dict(VENT_STANDARD), pending=None), wallet=4250, price=dict(zen=3, since=1780000000), members=(4, 1))
+    zen1 = dict(hosting=dict(rule=None, carry=0, island=False, recent=[]), levels=dict(levels=dict(ZEN1_STANDARD), pending=None), wallet=1000, price=dict(zen=None, since=None), members=(3, 0))
+    # `hosting` et `levels` restent ceux d'ORIGIN (les tests existants y touchent) ; `by` les range par UPlanet de la station.
+    VENT.update(member=dict(rule=None, carry=0, island=False, recent=[]), hosting=origin['hosting'], levels=origin['levels'], by={'origin': origin, 'zen1': zen1}, nonces=set(), fail=None)
+VENT = {}
+vent_reset()
+def vent_plane(name):
+    """(état du plan, erreur) : un plan inconnu est introuvable ; sans la barre, refusé (comme `neighbour_helm`)."""
+    if not name or name == 'origin': return VENT['by']['origin'], None
+    if name not in VENT['by']: return None, (404, dict(error=f"UPlanet « {name} » inconnue ou pas servie par ce processus"))
+    if STATE.get('zen1_captain') != 'alice@example.org': return None, (403, dict(error=f"vous ne tenez pas la barre de « {name} »"))
+    return VENT['by'][name], None
+def vent_leg(l):
+    if l.get('to') == 'station': return dict(to_hex=None, to='g1HOSTINGhosting', label='Ma station', circle='station')
+    x = next((q for q in VENT_PEOPLE if q['hex'] == l.get('to_hex')), None)
+    return dict(to_hex=x['hex'], to='g1' + x['hex'][:8], label=x['label'], circle=x['circle']) if x else None
+def vent_view(scope, plane=''):
+    v = VENT[scope] if scope == 'member' else vent_plane(plane)[0]['hosting']
+    out = dict(scope=scope, rule=v['rule'], carry_zen_cents=v['carry'], island_open=v['island'], recent=v['recent'][-10:][::-1], max_bps=10000, max_legs=8)
+    if scope == 'hosting': out['armateur_share_bps'] = 3333
+    return out
+def vent_set(scope, body):
+    if scope == 'hosting':
+        st, err = vent_plane(body.get('plane'))
+        if err: return err
+    legs = body.get('legs') or []
+    if len(legs) > 8: return 400, dict(error='huit destinataires au plus')
+    out = []
+    for l in legs:
+        d = vent_leg(l)
+        if not d: return 400, dict(error='destinataire inconnu de cette station')
+        out.append(dict(d, bps=l['bps'], min_zen_cents=l.get('min_zen_cents', 0)))
+    if len({x['to'] for x in out}) != len(out): return 400, dict(error='une seule part par destinataire')
+    if sum(x['bps'] for x in out) > 10000: return 400, dict(error='le total ne peut pas dépasser 100 %')
+    (VENT[scope] if scope == 'member' else st['hosting'])['rule'] = dict(legs=out, manual=bool(body.get('manual')), from_at=1790604800, in_force=False) if out else None
+    return 200, vent_view(scope, body.get('plane'))
+def vent_trigger(scope, body):
+    if scope == 'hosting':
+        st, err = vent_plane(body.get('plane'))
+        if err: return err
+    v = VENT[scope] if scope == 'member' else st['hosting']
+    if body.get('confirm') is not True: return 400, dict(error='confirmation manquante')
+    if VENT['fail']: return 502, dict(error=VENT['fail'])
+    if not v['rule']: return 400, dict(error='aucune règle de ventilation')
+    if body['nonce'] in VENT['nonces']: return 200, dict(sent_zen_cents=0, promised=False)
+    VENT['nonces'].add(body['nonce'])
+    cents = body['zen_cents'] or v['carry']
+    sent = sum(cents * l['bps'] // 10000 for l in v['rule']['legs']); v['carry'] = 0
+    for l in v['rule']['legs']: v['recent'].append(dict(at=1790000100 + len(v['recent']), label=l['label'], zen_cents=cents * l['bps'] // 10000, promised=v['island']))
+    return 200, dict(sent_zen_cents=sent, promised=v['island'])
+def vent_levels_view(plane=''):
+    st, err = vent_plane(plane)
+    if err: return err
+    L = st['levels']; zen = bool(plane) and plane != 'origin'
+    return 200, dict(levels=L['levels'], pending=L['pending'], standard=ZEN1_STANDARD if zen else VENT_STANDARD, plane=plane if zen else None, wallet=dict(address='g1HOSTINGhostingwalletaddress0000000000', zen_cents=st['wallet']))
+def vent_levels_set(body):
+    st, err = vent_plane(body.get('plane'))
+    if err: return err
+    legs = []
+    for l in body.get('legs') or []:
+        if l.get('to') == 'captain': legs.append(dict(to='captain', to_hex=None, label='Moi', zen_cents=l['zen_cents']))
+        else:
+            d = vent_leg(l)
+            if not d: return 400, dict(error='destinataire non reconnu : ni le Capitaine, ni la coopérative, ni un compte hébergé ici')
+            legs.append(dict(to=d['to'], to_hex=d['to_hex'], label=d['label'], zen_cents=l['zen_cents']))
+    lv = dict(armateur_zen_cents=body['armateur_zen_cents'], legs=legs, total_zen_cents=body['armateur_zen_cents'] + sum(x['zen_cents'] for x in legs))
+    st['levels']['pending'] = dict(since=1790604800, levels=lv)
+    return vent_levels_view(body.get('plane'))
+
+def vent_price_view(plane=''):
+    st, err = vent_plane(plane)
+    if err: return err
+    zen = bool(plane) and plane != 'origin'; pr = st['price']
+    billing = pr['since'] + 7 * 86400 if pr['since'] and pr['since'] + 7 * 86400 > time.time() else None
+    return 200, dict(plane=plane if zen else None, price_zen_cents=(pr['zen'] or 0) * 100, set=pr['zen'] is not None, since=pr['since'], billing_from=billing, max_zen_cents=1000000, hosted_members=st['members'][0], members_with_own_price=st['members'][1])
+def vent_price_set(body):
+    st, err = vent_plane(body.get('plane'))
+    if err: return err
+    c = body.get('price_zen_cents')
+    if not isinstance(c, int) or c < 0: return 400, dict(error='prix attendu')
+    if c % 100: return 400, dict(error='le prix se règle en Ẑ entiers')
+    if c > 1000000: return 400, dict(error='prix hebdomadaire au plus 10000 Ẑ')
+    st['price'] = dict(zen=c // 100, since=int(time.time()))
+    return vent_price_view(body.get('plane'))
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def bro_answer(self, body):
@@ -323,6 +417,15 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, dict(url=url, qr_svg=qr_svg(url), hex='aa' * 32, expires_in=60))
         if p.startswith('/api/v1/me/meet/'): return self.send(200, meet_status(p.rsplit('/', 1)[1]))
         if p == '/api/v1/me/circles': return self.send(200, circles())
+        if p == '/api/v1/me/ventilation': return self.send(200, vent_view('member'))
+        if p == '/api/v1/me/ventilation/people': return self.send(200, dict(people=VENT_PEOPLE, station=True))
+        if p == '/api/v1/station/hosting/ventilation':
+            plane = (_pq(self.path.partition('?')[2]).get('plane') or [''])[0]; err = vent_plane(plane)[1]
+            return self.send(*err) if err else self.send(200, vent_view('hosting', plane))
+        if p == '/api/v1/station/hosting/levels':
+            return self.send(*vent_levels_view((_pq(self.path.partition('?')[2]).get('plane') or [''])[0]))
+        if p == '/api/v1/station/hosting/price':
+            return self.send(*vent_price_view((_pq(self.path.partition('?')[2]).get('plane') or [''])[0]))
         if p == '/api/v1/me/wot': return self.send(200, STATE.get('wot') or dict(member=False, root=False, certs=3, needed=5, reached_pct=100, mutual=1, certifiers=['Léa', 'Marc', 'Ana'], web=dict(members=42, referees=30, roots=4)))
         if p == '/api/v1/me/meet':
             from urllib.parse import urlparse, parse_qs
@@ -518,6 +621,11 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get('Content-Length', 0)); body = json.loads(self.rfile.read(n) or b'{}'); p = self.path
         STATE['posts'].append((p, body))
+        for base, scope in (('/api/v1/me/ventilation', 'member'), ('/api/v1/station/hosting/ventilation', 'hosting')):
+            if p == base: return self.send(*vent_set(scope, body))
+            if p == base + '/trigger': return self.send(*vent_trigger(scope, body))
+        if p == '/api/v1/station/hosting/levels': return self.send(*vent_levels_set(body))
+        if p == '/api/v1/station/hosting/price': return self.send(*vent_price_set(body))
         if p == '/api/v1/me/circles':
             if body['hex'] not in MEET['mine']: return self.send(400, dict(error="ajoutez d'abord cette personne à vos proches"))
             if body.get('level') is None: MEET['ranks'].pop(body['hex'], None)

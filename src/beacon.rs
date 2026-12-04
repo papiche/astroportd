@@ -50,6 +50,8 @@ pub const REFRESH_SECS: u64 = 15 * 60;
 pub const MAX_AGE_SECS: u64 = 12 * 3_600;
 /// Étiquette des monnaies des autres UPlanet servies par la station : `« <sigle> <nom>|<sigle> <nom> »`.
 pub const CURRENCIES_TAG: &str = "uplanet:currencies";
+/// Étiquette du compte technique d'hébergement de la station (ss58) : l'adresse où la payer, jamais celle du NODE.
+pub const HOSTING_TAG: &str = "hosting:g1pub";
 
 /// `« Â Âstro|☕ Café »` → `[{ symbol, name }]` (8 au plus, chaque partie bornée).
 pub fn parse_currencies(v: &str) -> Vec<Value> {
@@ -284,6 +286,8 @@ pub fn station_row(summary: &Value, swarm: &str, me: Option<&str>, updated: i64)
         "uplanet": tag("uplanet:name"),
         "charter_version": tag("charter:version"),
         "coop": tag("coop"),
+        // Où payer la station : son compte technique d'hébergement (adresse vérifiée, sinon rien).
+        "hosting": tag(HOSTING_TAG).filter(|a| a.parse::<astro_duniter::Account>().is_ok()),
         // Monnaies des autres UPlanet servies par la station : [{ symbol, name }].
         "currencies": tag(CURRENCIES_TAG).map(parse_currencies).unwrap_or_default(),
         // Candidate pour rejoindre une UPlanet Ẑen : son mot, et la clé de son Capitaine pour lui écrire.
@@ -381,7 +385,8 @@ impl<P: Publisher> Beacon<P> {
 
     /// Tags complets de la balise à l'instant `at`.
     pub async fn tags(&self, at: u64) -> Result<Vec<Vec<String>>, String> {
-        let (_, _, mut tags) = crate::solar_cron::health_tags(&self.db, at, self.weekly_costs).await?;
+        let levels = crate::levels::for_week(&self.db, at, self.weekly_costs.0).await;
+        let (_, _, mut tags) = crate::solar_cron::health_tags(&self.db, at, Amount(levels.total())).await?;
         let seats = self.seats().await?;
         let swarm = self.stations.swarm_id().await?;
         let mut add = |k: &str, v: String| tags.push(vec![k.to_owned(), v]);
@@ -391,6 +396,11 @@ impl<P: Publisher> Beacon<P> {
             add("station", p.clone());
         }
         add("station:name", self.name.clone());
+        // Où payer cette station (services, abonnements) : son compte technique d'hébergement, jamais le NODE (qui ne reçoit
+        // pas de Ẑen). Adresse publique figée à la première dérivation ; absente tant que la station ne l'a pas dérivée.
+        if let Some(a) = crate::coop_wallets::pinned_hosting_address(&self.db).await {
+            add(HOSTING_TAG, a);
+        }
         add("swarm_id", swarm.clone());
         add("constellation", swarm);
         // Identité de l'UPlanet : nom, charte (version, empreinte) et clé de la coopérative, dont la configuration publiée
@@ -452,9 +462,9 @@ impl<P: Publisher> Beacon<P> {
                 add("candidate:contact", cap);
             }
         }
-        add("cost:paf", self.weekly_costs.to_string());
-        // PAF de la machine (un tiers de la charge hebdomadaire 3×PAF), en centimes de Ẑ : ce que le Capitaine candidat annonce.
-        add("paf:machine", (self.weekly_costs.0 / 3).to_string());
+        add("cost:paf", Amount(levels.total()).to_string());
+        // PAF de la machine : le niveau ARMATEUR (un tiers de la charge 3×PAF tant que le Capitaine n'a rien fixé), en centimes de Ẑ.
+        add("paf:machine", levels.armateur.to_string());
         let hw = self.hardware;
         add("hw:tier", hw.tier().label().to_ascii_lowercase());
         add("hw:power_score", format!("{:.0}", hw.score()));
@@ -643,6 +653,17 @@ mod tests {
         assert_eq!(station_row(&s, "g1X", None, 90).unwrap()["currencies"], json!([{ "symbol": "Â", "name": "Âstro" }]));
         let none = summary(&[("station", "12D3KooWlibra"), ("swarm_id", "g1X")], 100);
         assert_eq!(station_row(&none, "g1X", None, 90).unwrap()["currencies"], json!([]), "sans l'étiquette : liste vide");
+    }
+
+    #[test]
+    fn a_station_says_where_to_pay_it() {
+        let wallet = astro_duniter::Account([7; 32]).ss58();
+        let s = summary(&[("station", "12D3KooWme"), ("swarm_id", "g1X"), (HOSTING_TAG, wallet.as_str())], 100);
+        assert_eq!(station_row(&s, "g1X", None, 90).unwrap()["hosting"], json!(wallet));
+        let bad = summary(&[("station", "12D3KooWme"), ("swarm_id", "g1X"), (HOSTING_TAG, "pas-une-adresse")], 100);
+        assert!(station_row(&bad, "g1X", None, 90).unwrap()["hosting"].is_null(), "une adresse invalide n'est pas relayée");
+        let none = summary(&[("station", "12D3KooWme"), ("swarm_id", "g1X")], 100);
+        assert!(station_row(&none, "g1X", None, 90).unwrap()["hosting"].is_null());
     }
 
     #[test]

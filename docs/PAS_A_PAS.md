@@ -29,6 +29,8 @@ Pour comprendre le « pourquoi » (constellations, Ẑen, sauvegarde), lisez le 
 | [24. Imprimer des Ğ1Billets dans la monnaie de son choix](#m24) | Capitaine, membre autorisé |
 | [25. Encaisser un Ğ1Billet](#m25) | Tout le monde, sans compte |
 | [26. Faire régler l'espace d'un membre par son compte Ẑen](#m26) | Capitaine |
+| [27. Faire circuler mes Ẑ](#m27) | Membre (et Capitaine) |
+| [28. Régler les niveaux de mon hébergement](#m28) | Capitaine |
 
 ---
 
@@ -714,6 +716,69 @@ Une même station peut tenir plusieurs monnaies. **ORIGIN**, le commun, garde le
 
 **Ce que vous devez voir.** La ligne dit qui prélève et combien (« Prélevé en Âstro · astroport.one : 1 Â / semaine »). Le membre le voit aussi dans **Mon espace**. Un retard de paiement ne coupe rien.
 **Si ça ne marche pas.** *« … n'a pas la même adresse : lien refusé ».* Le compte payeur doit être celui de la même personne, avec la même adresse. Pour revenir en arrière, choisissez **Réglé ici**.
+
+<a id="m27"></a>
+
+### 27. Faire circuler mes Ẑ
+
+**À quoi ça sert.** Donner **automatiquement** une part de ce que vous recevez à vos proches ou à votre station : « quand je reçois, je donne 10 % à Léa ». Vous fixez la règle, vous la signez, vous la changez ou l'arrêtez quand vous voulez.
+**Pour qui.** Tout membre (le Capitaine aussi, pour son propre compte).
+**Il faut.** Au moins une personne dans vos proches (**Proches**), ou une station qui vous héberge.
+
+1. Ouvrez **Moi › Mes Ẑen**, touchez **Mon Ẑ circule**, puis **Donner 10 % à un proche (1)** (ou **à ma station**). Un exemple chiffré dit ce que ça change : sur 10 Ẑ reçus, 1 Ẑ part, 9 Ẑ restent chez vous.
+
+   ![Mon Ẑ circule, sans règle : un exemple et les préréglages](img/pas/pas-faire-circuler-1.webp)
+
+2. Choisissez **à qui (1)** et ajustez le **pourcentage (2)**. La barre et l'aperçu montrent tout de suite qui reçoit quoi, et ce qui reste chez vous. Vous pouvez aller jusqu'à **100 %** au total, avec huit parts au plus.
+
+   ![Une part : le destinataire, puis le pourcentage](img/pas/pas-faire-circuler-2.webp)
+
+3. Touchez **Enregistrer la règle**. Elle dit **quand elle démarre** (dans une semaine) et que **rien n'est touché aujourd'hui** : elle ne vaut que pour ce qui arrivera ensuite, jamais pour ce qui est déjà là. Pour répartir un montant **tout de suite**, entrez-le **(2)** puis touchez **Ventiler maintenant (3)** deux fois : le second toucher confirme.
+
+   ![La règle enregistrée, et « Ventiler maintenant »](img/pas/pas-faire-circuler-3.webp)
+
+**Ce que vous devez voir.** « La règle démarre le … », puis, après un geste manuel, la répartition dans **Dernières répartitions**. Le choix **Manuel** garde la règle sans rien envoyer tout seul.
+**Si ça ne marche pas.**
+
+- *« Choisissez à qui donner ».* Une part n'a pas de destinataire : ouvrez la liste et choisissez une personne ou **Ma station**.
+- *Des parts « en attente ».* Une part trop petite attend d'atteindre son seuil, ou un virement n'a pas pu se faire : touchez **Régler les parts en attente**. Si le réseau Ğ1 ne répond pas bien, votre Capitaine peut forcer le mode Île : vos parts deviennent des promesses, réglées au retour du réseau.
+- Pour tout arrêter : **Supprimer la règle**. Ce qui est en attente reste chez vous.
+
+<a id="m28"></a>
+
+### 28. Régler les niveaux de mon hébergement
+
+**À quoi ça sert.** Décider, **pour chaque UPlanet de la station**, ce que paie un MULTIPASS hébergé (le **prix des loyers**) et ce que l'hébergement rapporte chaque semaine : une part pour la machine (**Armateur**, qui reste dans le compte d'hébergement) et un programme de versements pour le **Capitaine** (vous, ou un proche de vos cercles), en montants fixes. Sans réglage, la PAF de la machine commande.
+**Pour qui.** Le Capitaine.
+**Il faut.** Un compte d'hébergement déjà connu de la station ; pour une autre UPlanet, en tenir la barre ([21](#m21)).
+
+1. Ouvrez **Ma station › Économie › Hébergement**. Si la station sert plusieurs UPlanet, **choisissez-la d'abord (1)** : niveaux, règle et monnaie suivent ce choix, sans rien mélanger. Lisez **En vigueur** puis réglez le montant **Armateur (2)**.
+
+   ![Hébergement : le choix de l'UPlanet et le niveau Armateur](img/pas/pas-niveaux-hebergement-1.webp)
+
+2. Touchez **+ Ajouter une jambe (1)**, choisissez **à qui verser (2)** (vous-même, ou un proche de votre cercle N¹ ou N² qui appartient à l'UPlanet), entrez le montant par semaine, puis **Enregistrer les niveaux (3)**.
+
+   ![Une jambe ajoutée, prête à enregistrer](img/pas/pas-niveaux-hebergement-2.webp)
+
+3. L'écran le dit : **Nouveaux niveaux en vigueur la semaine prochaine (1)**. Rien n'est touché aujourd'hui, et les loyers de cette semaine suivent les niveaux déjà en vigueur. **Revenir aux niveaux standard** reprend la PAF de la machine.
+
+   ![Les nouveaux niveaux, en attente de la semaine prochaine](img/pas/pas-niveaux-hebergement-3.webp)
+
+4. Réglez le **prix des loyers (1)** de cette UPlanet : ce que paie chaque MULTIPASS hébergé, par semaine, en Ẑ **entiers** (0 : gratuit). L'écran dit combien de comptes sont concernés (ceux qui ont leur propre prix ne changent pas) et que **rien n'est prélevé aujourd'hui** : le prix est facturé à partir de la date indiquée. Une hausse demande une confirmation. Touchez **Enregistrer le prix (2)**.
+
+   ![Le prix des loyers de l'UPlanet, en Ẑ entiers](img/pas/pas-niveaux-hebergement-4.webp)
+
+5. Si un virement ne se fait pas correctement sur la chaîne, les parts restent **en attente** et vous êtes prévenu. Touchez **Forcer le mode Île (1)** : tant qu'elle est ouverte, les parts d'un MULTIPASS vers un proche deviennent des promesses, réglées en vraie Ğ1 au retour du réseau. Le compte d'hébergement n'a pas de crédit d'île : ses parts attendent. Au retour du réseau, touchez **Régler les parts en attente**.
+
+   ![Parts en attente, et le lien pour forcer le mode Île](img/pas/pas-niveaux-hebergement-5.webp)
+
+**Ce que vous devez voir.** Une barre Armateur / Capitaine, la charge totale par semaine et la date d'entrée en vigueur ; le **prix des loyers** de l'UPlanet choisie, dans sa monnaie, avec sa date de facturation. La **ventilation du compte d'hébergement**, repliée tant qu'elle est vide, répartit en plus une part de chaque loyer (la part Armateur) vers vos proches.
+**Si ça ne marche pas.**
+
+- *« Destinataire non reconnu ».* Les jambes vont à vous-même, à la coopérative, à un compte hébergé ici ou à un proche vérifié comme de l'UPlanet : choisissez dans la liste.
+- *« Le prix se règle en Ẑ entiers ».* Entrez 3, pas 3,50 : le prix se fixe sans centimes (0 pour gratuit).
+- *« vous ne tenez pas la barre de … ».* Prenez d'abord la barre de cette UPlanet ([21](#m21)).
+- *Aucune UPlanet à choisir.* Le choix n'apparaît que si la station en sert plusieurs et que vous en tenez la barre.
 
 ---
 

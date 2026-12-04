@@ -32,6 +32,11 @@ pub trait CoopApi: Auth {
     fn island(&self, _who: &Principal, _op: &'static str, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("île (Ğ1 en différé) non activée sur cette station")) }
     }
+    /// Ventilation et niveaux (`docs/design/VENTILATION.md` §10) : `get`, `set`, `trigger`, `people` pour le membre ;
+    /// `hosting_get`, `hosting_set`, `hosting_trigger`, `levels_get`, `levels_set` pour le Capitaine.
+    fn ventilation(&self, _who: &Principal, _op: &'static str, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("ventilation non activée sur cette station")) }
+    }
     /// Configuration coopérative de la constellation (Capitaine) : sections, valeurs en clair, secrets masqués.
     fn coop_config(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("configuration coopérative non disponible sur cette station")) }
@@ -126,6 +131,13 @@ pub(super) fn routes<B: CoopApi>() -> Router<Arc<UiState<B>>> {
         .route("/UPLANET/HEX", get(uplanet_hex::<B>))
         .route("/UPLANET/G1HEX", get(uplanet_g1hex::<B>))
         .route("/api/v1/station/coop", get(coop_get::<B>).post(coop_set::<B>))
+        .route("/api/v1/me/ventilation", get(vent_get::<B>).post(vent_set::<B>))
+        .route("/api/v1/me/ventilation/trigger", post(vent_trigger::<B>))
+        .route("/api/v1/me/ventilation/people", get(vent_people::<B>))
+        .route("/api/v1/station/hosting/ventilation", get(vent_hosting_get::<B>).post(vent_hosting_set::<B>))
+        .route("/api/v1/station/hosting/ventilation/trigger", post(vent_hosting_trigger::<B>))
+        .route("/api/v1/station/hosting/levels", get(levels_get::<B>).post(levels_set::<B>))
+        .route("/api/v1/station/hosting/price", get(hosting_price_get::<B>).post(hosting_price_set::<B>))
         .route("/api/v1/island", get(island_me::<B>))
         .route("/api/v1/island/pay", post(island_pay::<B>))
         .route("/api/v1/station/island", get(island_status::<B>))
@@ -164,6 +176,66 @@ pub(super) fn routes<B: CoopApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/station/fuel", get(fuel::<B>))
         .route("/api/v1/station/accounts/{hex}/hosting", post(account_hosting::<B>))
         .route("/api/v1/station/hosting", get(hosting_defaults::<B>).post(set_hosting_defaults::<B>))
+}
+
+/// Règle de ventilation du membre : lecture.
+async fn vent_get<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
+    no_store(reply(st.backend.ventilation(&p, "get", Value::Null).await))
+}
+
+/// Règle de ventilation du membre : création, remplacement ou suppression (`legs` vide).
+async fn vent_set<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<Value>) -> Response {
+    no_store(reply(st.backend.ventilation(&p, "set", body).await))
+}
+
+/// Ventilation à la main : `{ zen_cents, nonce, confirm: true }`.
+async fn vent_trigger<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<Value>) -> Response {
+    no_store(reply(st.backend.ventilation(&p, "trigger", body).await))
+}
+
+/// Cercle N¹ ∪ N² dont la station connaît le portefeuille.
+async fn vent_people<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
+    no_store(reply(st.backend.ventilation(&p, "people", Value::Null).await))
+}
+
+/// `?plane=<nom>` d'une lecture : l'UPlanet voisine que le Capitaine pilote, rendue au service dans le corps (`{ "plane": … }`).
+fn plane_body(q: PlaneQuery) -> Value {
+    match q.plane.filter(|n| !n.is_empty() && n.len() <= 64) {
+        Some(plane) => json!({ "plane": plane }),
+        None => Value::Null,
+    }
+}
+
+async fn vent_hosting_get<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Query(q): Query<PlaneQuery>) -> Response {
+    no_store(reply(st.backend.ventilation(&p, "hosting_get", plane_body(q)).await))
+}
+
+async fn vent_hosting_set<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Json(body): Json<Value>) -> Response {
+    no_store(reply(st.backend.ventilation(&p, "hosting_set", body).await))
+}
+
+async fn vent_hosting_trigger<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Json(body): Json<Value>) -> Response {
+    no_store(reply(st.backend.ventilation(&p, "hosting_trigger", body).await))
+}
+
+/// Niveaux ARMATEUR / CAPITAINE de cette UPlanet (ou de la voisine `?plane=`) : lecture.
+async fn levels_get<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Query(q): Query<PlaneQuery>) -> Response {
+    no_store(reply(st.backend.ventilation(&p, "levels_get", plane_body(q)).await))
+}
+
+/// Prix hebdomadaire par défaut des loyers de ce plan (ou de la voisine `?plane=`) : lecture.
+async fn hosting_price_get<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Query(q): Query<PlaneQuery>) -> Response {
+    no_store(reply(st.backend.ventilation(&p, "hosting_price_get", plane_body(q)).await))
+}
+
+/// Prix hebdomadaire par défaut des loyers : `{ price_zen_cents, plane? }`, en Ẑ entiers.
+async fn hosting_price_set<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Json(body): Json<Value>) -> Response {
+    no_store(reply(st.backend.ventilation(&p, "hosting_price_set", body).await))
+}
+
+/// Niveaux ARMATEUR / CAPITAINE : écriture (en vigueur la semaine suivante).
+async fn levels_set<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Json(body): Json<Value>) -> Response {
+    no_store(reply(st.backend.ventilation(&p, "levels_set", body).await))
 }
 
 /// Île « Ğ1 en différé » du membre : crédit disponible, promesses envoyées et reçues.
