@@ -83,7 +83,7 @@ export default function shell(K, me) {
     const cur = planeOf(res);
     held().then(list => {
       if (list.length < 2 || bar !== row) return;
-      const label = p => { const l = (p.here ? K.look() : p.look) || {}; return p.origin ? 'ORIGIN' : `${l.symbol || 'Ẑ'} ${l.name || p.name}`; };
+      const label = p => { const l = (p.here ? K.look() : p.look) || {}; return K.coin({ ...l, origin: p.origin, name: l.name || p.name }); };
       const sel = h('select', { id: 'plane', onchange: () => { location.hash = '#' + res.route.path + (list.find(p => p.name === sel.value)?.here ? '' : '?plane=' + encodeURIComponent(sel.value)); } },
         list.map(p => h('option', { value: p.name, selected: cur ? p.name === cur : p.here }, label(p))));
       row.prepend(h('label', { class: 'pick' }, h('span', {}, t('UPlanet')), sel));

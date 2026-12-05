@@ -11,7 +11,7 @@
 import { watch } from '/ui/scan-cam.js';
 
 const HEX = /^[0-9a-f]{64}$/, PROOF = /^\d{1,12}\.[0-9a-f]{128}$/, PLANE = /^[A-Za-z0-9._-]{1,64}$/;
-const zen = c => (c / 100).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+import { zen } from './m-fmt.js';
 const B32 = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
 // npub (bech32, NIP-19) → clé hex. La somme de contrôle n'est pas refaite : le QR corrige ses erreurs, la station refuse un inconnu.
 const npubHex = s => {
@@ -70,7 +70,7 @@ async function receive(root, K, me, qs) {
   };
   const pick = here.length ? h('p', { class: 'pay-row' }, h('label', { for: 'pay-plane' }, t('Dans quelle monnaie ?')), ' ',
     h('select', { id: 'pay-plane', onchange: ev => { plane = ev.target.value; base = seen = seenH = undefined; said.textContent = ''; words(); draw(); look().catch(() => {}); } },
-      h('option', { value: '', selected: !plane }, `${K.look().symbol || 'Ẑ'} ORIGIN`), ...here.map(x => h('option', { value: x.plane, selected: x.plane === plane }, `${x.symbol || 'Ẑ'} ${x.name || x.plane}`)))) : null;
+      h('option', { value: '', selected: !plane }, K.coin({ ...K.look(), origin: true })), ...here.map(x => h('option', { value: x.plane, selected: x.plane === plane }, K.coin({ ...x, name: x.name || x.plane }))))) : null;
   words();
   // Le code s'affiche tout de suite (montant libre) ; le montant précis se règle juste dessous, sur une ligne, sans changer d'écran.
   root.replaceChildren(

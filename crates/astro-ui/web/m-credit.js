@@ -15,13 +15,14 @@
 //    cette UPlanet paie depuis ses portefeuilles vers un portefeuille de la même UPlanet (`to` : celui de l'ami, déjà choisi ;
 //    `cur`, `sym` : le nom et le symbole de sa monnaie).
 // Nom de la monnaie dans les montants écrits à la main (hors `t`) : celle de l'UPlanet quand on agit dans une autre.
-const c2 = c => (c / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+import { zen as fmtZen } from './m-fmt.js';
+const c2 = c => fmtZen(c, true);
 const short = a => a && a.length > 16 ? `${a.slice(0, 6)}…${a.slice(-6)}` : (a || '');
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`).replace(/[^A-Za-z0-9-]/g, '');
 const KINDS = [['usage', 'Crédit d\'usage'], ['satellite', 'Part sociale satellite'], ['constellation', 'Part sociale constellation']];
 
 export default async function credit(K, opts = {}) {
-  const { h } = K, member = opts.mode === 'member', pl = opts.plane, mp = member && !!pl, U = pl && opts.cur ? opts.cur : 'Ẑen';
+  const { h } = K, member = opts.mode === 'member', pl = opts.plane, mp = member && !!pl, U = pl && opts.sym ? opts.sym : 'Ẑ';
   // Dans une UPlanet voisine, sa monnaie a son nom et son symbole (`cur`, `sym`) : « 7 Âstro envoyés », pas « 7 Ẑen ».
   const t = (...a) => { const x = K.t(...a); return pl && opts.cur ? x.replace(/Ẑen|Ẑ/g, m => (m === 'Ẑ' ? opts.sym || m : opts.cur)) : x; };
   // Les trois appels (destinataires, aperçu, envoi) : ORIGIN, un compte d'une autre UPlanet d'ici, ou un portefeuille tenu par une autre station.

@@ -4,7 +4,8 @@
 const DAYS = [[0, 'Sans limite'], [7, '7 jours'], [30, '30 jours'], [90, '3 mois'], [365, '1 an']];
 const STATUS = { ready: 'valide', redeemed: 'encaissé', expired: 'expiré', returned: 'renvoyé à l’émetteur', pending: 'encaissement en cours', empty: 'pas encore financé', foreign: 'étranger' };
 const short = a => a && a.length > 16 ? `${a.slice(0, 6)}…${a.slice(-6)}` : (a || '');
-const fmt = c => (c / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+import { zen as fmtZen } from './m-fmt.js';
+const fmt = c => fmtZen(c, true);
 
 // Un SVG de QR rendu par la station, inséré sans `innerHTML` (CSP) : on le relit comme un document XML.
 function svg(text, cls) {
@@ -101,8 +102,8 @@ export default async function billets(box, K, q) {
       if (!plane) own = r.look;
       if (!plane && r.planes?.length) {
         looks = Object.fromEntries(r.planes.map(p => [p.plane, p.look])); sync();
-        where.replaceChildren(h('option', { value: '' }, `${own?.symbol || 'Ẑ'} ${cur(own)} · ${t('cette UPlanet')}`),
-          ...r.planes.map(p => h('option', { value: p.plane, disabled: !p.captain, title: p.captain ? '' : t('Prenez-en la barre dans Constellations') }, `${p.look?.symbol || 'Ẑ'} ${cur(p.look)} · ${p.look?.name || p.plane}`)));
+        where.replaceChildren(h('option', { value: '' }, `${K.coin(own, { short: true })} · ${t('cette UPlanet')}`),
+          ...r.planes.map(p => h('option', { value: p.plane, disabled: !p.captain, title: p.captain ? '' : t('Prenez-en la barre dans Constellations') }, K.coin({ ...p.look, name: p.look?.name || p.plane }))));
         whereRow.hidden = false;
         // Venu de la caisse d'une UPlanet (`#/billets?plane=…`) : cette UPlanet d'emblée, si vous en tenez la barre.
         const want = q?.get('plane'); q = null;

@@ -1,4 +1,5 @@
 'use strict';
+import { zen, amount, coin } from './m-fmt.js'; // libellé de l'argent : une seule règle (voir m-fmt.js)
 const $ = (s, e = document) => e.querySelector(s);
 // Monnaie de la constellation : « Ẑen » et « Ẑ » par défaut ; une UPlanet privée peut les renommer (configuration coopérative,
 // lue par look.js). Appliqué à tout texte posé par `h` (« ẐEN », le type de constellation, reste).
@@ -155,8 +156,6 @@ const photos = async () => (await mod('m-photos.js')).default({ api, toast, t, h
 $('#share-x').onclick = () => $('#share').close();
 const share = async paths => (await mod('m-share.js')).default({ api, toast, h, $, when, b64 })(paths);
 let cleanups = [];
-// Montant en centimes entiers (jamais de flottant), au séparateur de la langue : 520 → « 5,20 », 1200 → « 12 ».
-const zen = c => { const a = Math.abs(c), sep = document.documentElement.lang?.startsWith('fr') ? ',' : '.'; return `${c < 0 ? '-' : ''}${Math.trunc(a / 100)}${a % 100 ? sep + String(a % 100).padStart(2, '0') : ''}`; };
 const every = (ms, fn) => { const t = setInterval(fn, ms); cleanups.push(() => clearInterval(t)); };
 const pill = s => h('span', { class: 'pill ' + s }, t({ ok: 'OK', degraded: 'Dégradé', down: 'Panne', disabled: 'Inactif', warn: 'À regarder', info: 'Info', run: 'En cours' }[s] || s));
 const table = (cap, head, rows) => h('table', {}, h('caption', { class: 'muted' }, cap), h('thead', {}, h('tr', {}, head.map(x => h('th', { scope: 'col' }, x)))), h('tbody', {}, rows.map(r => h('tr', {}, r.map(c => h('td', {}, Array.isArray(c) ? c.flat(Infinity) : c))))));
@@ -290,7 +289,7 @@ const sure = (label, run, why, attrs) => {
 // Bulle d'aide « ? » et titre de carte qui la porte : partagés par tous les écrans (une seule apparence, un seul comportement).
 const tip = (...x) => h('details', { class: 'tip' }, h('summary', { 'aria-label': t('Aide'), title: t('Aide') }, '?'), h('div', { class: 'tip-body' }, x.map(p => h('p', {}, p))));
 const head = (title, ...x) => h('div', { class: 'ac-head' }, h('h2', {}, title), x.length ? tip(...x) : null);
-const K = { look: LOOK, zen, cur, tip, head, req, auth: authHeader, sure, mod, t, lang, setLang, login: (u, p) => store.set('basic', btoa(`${u}:${p}`)), h, api, toast, when, bytes, span, pill, table, open, blob: blobUrl, tiles, every, enc, del, picker, mark, photos, dav: v => { if (v) dav = v; }, davRoot: () => dav, cleanup: f => cleanups.push(f), me: () => me, listen: f => { listeners.add(f); cleanups.push(() => listeners.delete(f)); }, chatUnread: n => badge(n), badge: () => refreshBadge(), feed, listeners };
+const K = { look: LOOK, zen, amount, coin, cur, tip, head, req, auth: authHeader, sure, mod, t, lang, setLang, login: (u, p) => store.set('basic', btoa(`${u}:${p}`)), h, api, toast, when, bytes, span, pill, table, open, blob: blobUrl, tiles, every, enc, del, picker, mark, photos, dav: v => { if (v) dav = v; }, davRoot: () => dav, cleanup: f => cleanups.push(f), me: () => me, listen: f => { listeners.add(f); cleanups.push(() => listeners.delete(f)); }, chatUnread: n => badge(n), badge: () => refreshBadge(), feed, listeners };
 const lazyView = f => async (root, q) => (await mod(f)).default(root, K, q);
 let me = null, shell = null;
 async function route() {

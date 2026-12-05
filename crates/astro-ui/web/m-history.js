@@ -1,7 +1,8 @@
 'use strict';
 // Mes Ẑen › historique des virements du membre, le plus récent d'abord, par pages (« Voir plus »). Montants en centimes
 // entiers, mis en forme sans flottant ; la contrepartie est nommée quand la station la connaît, sinon son adresse courte.
-export const zc = c => `${Math.trunc(c / 100)},${String(c % 100).padStart(2, '0')}`;
+import { zen } from './m-fmt.js';
+export const zc = c => zen(c, true);
 // Genre d'un virement fait par la station (référence technique traduite par le serveur).
 const KIND = { credit: 'Crédit de Ẑen par la coopérative', share: 'Part de sociétaire', rnd: 'Part recherche et développement', assets: 'Part matériel', captain: 'Part du Capitaine', cash: 'Apport à la coopérative', transfer: 'Virement entre membres', station: 'Opération de la station' };
 export const short = a => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '');

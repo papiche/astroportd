@@ -10,7 +10,9 @@ import { flow, short } from '/ui/m-flow.js';
 
 const KIND = { wallet: 'portefeuille', master: 'maître', billets: 'billets', members: 'membres', outside: 'extérieur', intrus: 'intrusion' };
 const PRIMAL = { verified: 'reçue du Ğ1 maître ✓', foreign: '✗ venue d\'ailleurs', done: 'envoyée, vérification en cours', unknown: 'envoi interrompu : voir les alertes', pending: 'en attente', master: 'maître', machine: 'identité de la machine · ne reçoit pas de Ẑen' };
-const g1 = c => c == null ? '—' : (c / 100).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+import { zen as fmtZen } from './m-fmt.js';
+// Centimes entiers, deux décimales, espaces entre milliers : le même formateur que le reste (m-fmt.js), jamais de flottant.
+const g1 = c => (c == null ? '—' : fmtZen(c, true, { group: true, lang: 'fr' }));
 
 // Texte de la charte : titres `#`, **gras**, liens `[texte](adresse)` réduits à leur texte ; jamais d'HTML.
 export function charterNodes(text, h) {
@@ -37,7 +39,7 @@ const GIVE = [['member', 'Adhérer (membre résident)'], ['cloud', 'Cloud'], ['s
 
 // Ce qui est propre à une UPlanet voisine (`r` : `/api/v1/station/uplanet/<plan>`) : ses comptes, son salon, ses billets, son bilan.
 function tillCards(K, r, name) {
-  const { h, t } = K, l = r.look || {}, sym = l.symbol || 'Ẑ', money = c => (c == null ? '—' : `${(c / 100).toFixed(2)} ${sym}`), enc = encodeURIComponent(name);
+  const { h, t } = K, l = r.look || {}, sym = l.symbol || 'Ẑ', money = c => (c == null ? '—' : `${g1(c)} ${sym}`), enc = encodeURIComponent(name);
   const card = (title, ...kids) => h('section', { class: 'card' }, h('h2', {}, title), ...kids);
   const accounts = r.accounts || [], known = accounts.filter(a => a.zen_cents != null), total = known.reduce((n, a) => n + a.zen_cents, 0);
   const e = r.economy || {};

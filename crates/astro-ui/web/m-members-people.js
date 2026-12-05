@@ -19,7 +19,6 @@ export function where(K, p, lk, hex) {
 }
 
 // Montant en centimes entiers, sans flottant : 520 → « 5,20 ».
-const zc = c => `${Math.trunc(c / 100)},${String(c % 100).padStart(2, '0')}`;
 
 // Ce que valent ses portefeuilles ici : vides (alors on peut les effacer), garnis, ou pas lisibles (réseau lent : jamais effaçables).
 function purse(K, p, lk) {
@@ -27,7 +26,7 @@ function purse(K, p, lk) {
   if (ws.some(w => w.captain)) return { empty: false, text: null };
   if (!ws.length || ws.some(w => w.g1_cents == null)) return { empty: false, text: h('small', { class: 'muted' }, t('Solde illisible pour l’instant')) };
   if (ws.every(w => w.g1_cents === 0)) return { empty: true, text: h('small', { class: 'muted' }, t('Portefeuille vide')) };
-  return { empty: false, text: h('small', { class: 'muted' }, ws.filter(w => w.zen_cents != null).map(w => `${zc(w.zen_cents)} ${(lk.get(w.plane) || {}).symbol || 'Ẑ'}`).join(' · ') || t('Solde illisible pour l’instant')) };
+  return { empty: false, text: h('small', { class: 'muted' }, ws.filter(w => w.zen_cents != null).map(w => K.amount(w.zen_cents, lk.get(w.plane), { fixed: true })).join(' · ') || t('Solde illisible pour l’instant')) };
 }
 
 // Effacer un portefeuille vide : deux gestes (le bouton demande de confirmer), la station revérifie le solde avant d'effacer.

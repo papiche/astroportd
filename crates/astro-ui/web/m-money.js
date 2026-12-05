@@ -22,7 +22,7 @@ export default async function money(root, K, q) {
     if (!root.contains(hist)) root.append(hist);
     hist.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   };
-  const label = l => `${l?.symbol || 'Ẑ'} ${l?.name || l?.currency || ''}`.trim();
+  const label = l => K.coin(l); // « Â Âstro · Monnaie libre » : la même façon de nommer une monnaie partout
   const hosting = ho => {
     const sel = h('select', { id: 'mz-payer', 'aria-label': t('Monnaie qui règle mon hébergement') },
       h('option', { value: '', selected: !ho.payer }, t('En Ẑen, ici')), ho.choices.map(c => h('option', { value: c.plane, selected: c.plane === ho.payer }, label(c.look))));
@@ -61,7 +61,7 @@ export default async function money(root, K, q) {
         h('p', {}, h('a', { class: 'ck-btn', href: '#/island' }, t('Voir mes promesses'))))] : []),
       h('div', { class: 'grid' },
         card('Solde', h('p', { class: 'muted' }, 'UPlanet ' + (K.look().name || 'ORIGIN')),
-          b.error ? h('p', { class: 'degraded', role: 'status' }, b.error) : [h('button', { type: 'button', class: 'zh-open', title: t('Voir l’historique des virements'), 'aria-label': t('{0} Ẑen : voir l’historique des virements', zen(b.zen_cents)), onclick: showHistory }, big(zen(b.zen_cents), 'Ẑen')), h('p', { class: 'muted' }, `${zen(b.g1_cents)} Ğ1`), b.stale ? h('p', { class: 'muted' }, t('Dernier solde connu : le réseau est lent.')) : null,
+          b.error ? h('p', { class: 'degraded', role: 'status' }, b.error) : [h('button', { type: 'button', class: 'zh-open', title: t('Voir l’historique des virements'), 'aria-label': t('{0} Ẑen : voir l’historique des virements', zen(b.zen_cents)), onclick: showHistory }, big(zen(b.zen_cents), 'Ẑ')), h('p', { class: 'muted' }, `${zen(b.g1_cents)} Ğ1`), b.stale ? h('p', { class: 'muted' }, t('Dernier solde connu : le réseau est lent.')) : null,
             h('p', { class: 'ck-acts' }, h('a', { class: 'ck-btn', href: '#/payer' }, '📷 ' + t('Payer')), h('a', { class: 'ck-btn', href: '#/recevoir' }, '📲 ' + t('Recevoir')), h('button', { type: 'button', class: 'ck-btn', onclick: showHistory }, '🧾 ' + t('Historique'))),
             h('p', {}, h('button', { type: 'button', class: 'ghost', onclick: async () => (await K.mod('m-credit.js')).default(K, me.captain ? { to: me.hex } : { mode: 'member' }) }, me.captain ? t('Verser des Ẑen') : t('Envoyer des Ẑen'))),
         // Faire circuler ses Ẑ : à portée de pouce, sous le solde, avec une phrase qui dit à quoi ça sert.
@@ -70,7 +70,7 @@ export default async function money(root, K, q) {
         // (bons d'un commerçant, monnaie d'une association) ; solde lu sur la chaîne.
         ...(wl?.wallets?.length ? [card('Mes autres monnaies', h('ul', { class: 'mz-wallets' }, wl.wallets.map(x => h('li', {},
           // Montant et sigle d'abord ; le nom de la monnaie seulement s'il apporte quelque chose.
-          h('p', {}, h('strong', {}, x.zen_cents == null ? '—' : `${zen(x.zen_cents)} ${x.symbol || 'Ẑ'}`), x.currency && x.currency !== x.symbol ? ` ${x.currency}` : '', x.label ? h('small', { class: 'muted' }, ` — ${x.label}`) : ''),
+          h('p', {}, h('strong', {}, x.zen_cents == null ? '—' : K.amount(x.zen_cents, x)), x.currency && x.currency !== x.symbol ? ` ${x.currency}` : '', x.label ? h('small', { class: 'muted' }, ` — ${x.label}`) : ''),
           x.zen_cents == null ? h('p', { class: 'degraded', role: 'status' }, t('Solde indisponible pour l’instant : le réseau est lent.')) : null,
           // Les mêmes gestes qu'ORIGIN sur un compte de cette station : payer, se faire payer, voir les virements.
           x.here && x.g1pub ? h('p', { class: 'ck-acts' },
@@ -106,7 +106,7 @@ export default async function money(root, K, q) {
           h('meter', { min: 0, max: 1, low: .7, high: .9, optimum: 0, value: Math.min(pct, 1), 'aria-label': t('Espace utilisé') }),
           big(bytes(k.used_bytes), k.unlimited ? t('sans limite') : `/ ${bytes(k.quota_bytes)}`),
           h('p', { class: 'muted' }, t('{0} fichier(s) chiffré(s) · {1}', w.encrypted_files ?? k.files, bytes(w.encrypted_bytes ?? k.used_bytes)))),
-        card('Dépenses des 28 jours', big(zen(ox.total_28d_cents), 'Ẑen'),
+        card('Dépenses des 28 jours', big(zen(ox.total_28d_cents), 'Ẑ'),
           h('p', { class: 'muted' }, `${t('Loyer')} : ${zen(ox.weekly_rent_cents)} Ẑ / ${t('semaine')} · ${t('payé')} ${zen(ox.rent_28d_cents)} Ẑ`),
           h('p', { class: 'muted' }, t('Elles paient l\'usage de la station.'))),
         // Régler son hébergement : en Ẑ ici, ou dans une UPlanet qui l'encaisse (Â…). Les fichiers ne bougent pas : seule la

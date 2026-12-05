@@ -46,7 +46,7 @@ with sync_playwright() as pw:
         check(page.locator('#plane').count() == 0, f'{tag} : Santé vaut pour toute la station, sans choix d’UPlanet')
         page.goto(f'http://127.0.0.1:{port}/#/ile'); page.wait_for_selector('.pick #plane')
         opts = page.locator('#plane option').all_inner_texts()
-        check(opts == ['ORIGIN', 'Â Monnaie libre'], f'{tag} : choix ORIGIN + l’UPlanet tenue ({opts})')
+        check(opts == ['Ẑ Ẑen · ORIGIN', 'Â Âstro · Monnaie libre'], f'{tag} : choix ORIGIN + l’UPlanet tenue, chaque monnaie nommée de la même façon ({opts})')
         page.select_option('#plane', 'zen1'); page.wait_for_selector('main h2:text-is("Île fermée"), main .big:text-is("Île fermée")'); page.wait_for_timeout(300)
         check(page.url.endswith('#/ile?plane=zen1') and page.input_value('#plane') == 'zen1', f'{tag} : changer d’UPlanet garde le sous-onglet ({page.url})')
         segs = page.locator('nav.segs a')
@@ -59,9 +59,9 @@ with sync_playwright() as pw:
         text = page.inner_text('main')
         check('#/constellation?plane=zen1' in page.url and page.input_value('#plane') == 'zen1', f'{tag} : la Caisse de zen1')
         check('Monnaie libre' in text and 'Vous en tenez la barre (alice@example.org)' in text, f'{tag} : nom de l’UPlanet et barre tenue')
-        check('120.00 Â' in text and '25.50 Â' in text and '145.50 Â' in text and '1 solde(s) pas encore lu(s)' in text, f'{tag} : soldes, total, solde non lu')
+        check('120,00 Â' in text and '25,50 Â' in text and '145,50 Â' in text and '1 solde(s) pas encore lu(s)' in text, f'{tag} : soldes, total, solde non lu')
         check('paie un hébergement d’ORIGIN' in text and '⚓ Capitaine' in text, f'{tag} : qui paie un hébergement, le Capitaine marqué')
-        check('Trésorerie' in text and '33.4 %' in text and 'Dons de temps et de matériel : 42.00 Â' in text, f'{tag} : bilan 3×1/3 de la semaine')
+        check('Trésorerie' in text and '33.4 %' in text and 'Dons de temps et de matériel : 42,00 Â' in text, f'{tag} : bilan 3×1/3 de la semaine')
         check(page.locator('main a', has_text='Mes Ğ1Billets en Âstro').get_attribute('href') == '#/billets?plane=zen1', f'{tag} : lien vers les billets de cette devise')
         check(page.locator('main a', has_text='Offrir un portefeuille à un ami').get_attribute('href') == '#/members?offer=zen1', f'{tag} : ouvrir un compte mène à l’offre de portefeuille de cette UPlanet')
         give = page.locator('main .up-give a')
@@ -146,6 +146,13 @@ with sync_playwright() as pw:
         page.screenshot(path=str(OUT / f'credit-zen1-{tag}.png'), full_page=True)
         page.locator('#credit button', has_text='Fermer').last.click()
 
+        # Règle des libellés (m-fmt.js) : le même solde s'écrit pareil partout, nombre + sigle, jamais le nom seul à côté du nombre.
+        page.goto(f'http://127.0.0.1:{port}/#/money'); page.wait_for_selector('main .mz-wallets'); page.wait_for_timeout(300)
+        head = page.inner_text('a.zen-in')
+        card_big = page.locator('main section', has_text='Solde').first.locator('.big').first.inner_text()
+        check(head.split(' +')[0] == card_big.replace('\n', ' ').strip().replace('  ', ' ') and head.startswith('1200 Ẑ') and 'Ẑen' not in card_big, f'{tag} : le même solde, écrit pareil dans l’en-tête et la carte, avec le sigle ({head!r} / {card_big!r})')
+        check('+1' in head and 'Ẑ' in page.get_attribute('a.zen-in', 'title') and 'Â' in page.get_attribute('a.zen-in', 'title'), f'{tag} : l’en-tête dit qu’il y a une autre monnaie, et laquelle')
+
         # 4 bis bis. Mes monnaies : sur un compte de cette station, les mêmes gestes qu'ORIGIN (Payer, Recevoir, Historique).
         page.goto(f'http://127.0.0.1:{port}/#/money'); page.wait_for_selector('main .mz-wallets .ck-btn'); page.wait_for_timeout(200)
         row = page.locator('main .mz-wallets li').first
@@ -157,7 +164,7 @@ with sync_playwright() as pw:
         check('Envoyer depuis Monnaie libre' in page.inner_text('#credit h2') and 'dan@example.net' in page.inner_text('#credit #cr-to'), f'{tag} : Payer ouvre le versement depuis ce compte, vers ses proches de ce plan')
         page.fill('#cr-amount', '4'); page.click('#credit form button[type=submit]'); page.wait_for_selector('#credit .cr-sum')
         check(any(q == '/api/v1/me/zen/recipients?plane=zen1' for q, _ in STATE['posts']) and any(q == '/api/v1/me/zen/preview' and b_.get('plane') == 'zen1' for q, b_ in STATE['posts']), f'{tag} : les appels portent le nom du plan')
-        check('Âstro' in page.inner_text('#credit .cr-sum') and 'Monnaie libre' in page.inner_text('#credit'), f'{tag} : le récapitulatif parle la monnaie de ce plan')
+        check('4,00 Â' in page.inner_text('#credit .cr-sum') and 'Monnaie libre' in page.inner_text('#credit'), f'{tag} : le récapitulatif écrit le montant avec le sigle de la monnaie de ce plan')
         page.keyboard.press('Escape')
         row.locator('a', has_text='Recevoir').click(); page.wait_for_selector('.pay-qr img')
         check(page.input_value('#pay-plane') == 'zen1' and 'Âstro' in page.inner_text('main'), f'{tag} : Recevoir s’ouvre sur ce compte, en sa monnaie')
