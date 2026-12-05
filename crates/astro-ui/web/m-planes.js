@@ -87,13 +87,46 @@ export default async function planes(root, K) {
     if (!out.length && p.served && (p.mine || p.here)) out.push(h('span', { class: 'ok' }, '✓ ' + t('prête')));
     return h('span', { class: 'pl-todos' }, out);
   };
+  // Retirer : le rapport d'abord (ce que l'UPlanet laisserait derrière elle), puis une confirmation à la mesure du risque. Rien n'est
+  // effacé sur le disque ; la station doit redémarrer pour arrêter l'UPlanet.
+  const retirer = p => {
+    const box = h('div', { class: 'pl-retire' });
+    // L'écran se redessine après le retrait (il dit déjà « Redémarrez la station pour arrêter ») : le reste passe par une notification.
+    const go = async force => {
+      try {
+        const r = await K.api('/api/v1/station/planes/remove', { method: 'POST', body: { name: p.name, force } });
+        K.toast(t('UPlanet retirée de la configuration. Ses données restent ici : {0} et {1}. Gardez-les tant que des Ẑ en dépendent.', r.kept?.db || '—', r.kept?.game || '—'), 1);
+        draw();
+      } catch (e) { K.toast(e.message); }
+    };
+    const start = h('button', { type: 'button', class: 'ghost', onclick: async () => {
+      start.disabled = true;
+      let r;
+      try { r = await K.api('/api/v1/station/planes/remove-check', { method: 'POST', body: { name: p.name } }); } catch (e) { start.disabled = false; K.toast(e.message); return; }
+      const bad = [], info = [];
+      if (!r.inspected) bad.push(t('Cette UPlanet n’est pas servie en ce moment : ses comptes ne peuvent pas être lus.'));
+      if (r.funded?.length) bad.push(t('{0} compte(s) ont encore des Ẑ : {1}', r.funded.length, r.funded.map(f => `${f.email} (${K.zen(f.zen_cents)})`).join(', ')));
+      if (r.unreadable) bad.push(t('{0} solde(s) illisible(s) : réseau lent, chaîne coupée ou adresse inconnue.', r.unreadable));
+      if (r.payers) bad.push(t('{0} membre(s) d’ORIGIN paient leur hébergement dans cette UPlanet : remettez-les en Ẑ d’ORIGIN avant.', r.payers));
+      if (r.holders) info.push(t('{0} portefeuille(s) offert(s) à des amis (leurs clés restent dans cette UPlanet).', r.holders));
+      if (r.offers) info.push(t('{0} offre(s) de portefeuille en cours : elles ne serviront plus.', r.offers));
+      if (r.reserves?.length) info.push(t('Les réserves de la coopérative ne sont pas vides : gardez la swarm.key de cette UPlanet.'));
+      const list = (cls, a) => (a.length ? h('ul', { class: cls }, a.map(x => h('li', {}, x))) : null);
+      const parts = [h('p', {}, t('Retirer « {0} » de cette station ? Sa base, ses comptes et sa clé restent sur le disque.', p.name)), list('degraded', bad), list('muted', info)];
+      if (r.safe) { box.replaceChildren(...parts, K.sure(t('Retirer de la configuration'), () => go(false), t('Retirer « {0} » : plus aucun compte ni solde ne dépend d’elle.', p.name))); return; }
+      const word = h('input', { type: 'text', 'aria-label': t('Retapez le nom de l’UPlanet pour confirmer'), placeholder: p.name, autocomplete: 'off', spellcheck: false });
+      const force = h('button', { type: 'button', disabled: true, onclick: () => go(true) }, t('Retirer malgré tout'));
+      word.addEventListener('input', () => { force.disabled = word.value.trim() !== p.name; });
+      box.replaceChildren(...parts, h('p', { class: 'degraded' }, t('Risque de perdre l’accès à des Ẑ. Retapez le nom pour confirmer :')), h('p', {}, word, ' ', force));
+    } }, t('Retirer'));
+    box.append(start);
+    return box;
+  };
   // Ouvrir son écran (ici : l'Économie ; ailleurs : sa caisse), parrainer une station, et, replié, retirer.
   const actions = p => h('span', { class: 'pl-acts' },
     p.here || p.mine ? h('a', { href: eco(p, '/constellation') }, t('Ouvrir la caisse')) : null,
     p.origin ? null : [' ', sponsor(p), ' ', h('details', { class: 'pl-more' }, h('summary', { 'aria-label': t('Plus d’actions pour « {0} »', p.name) }, '⋯'),
-      K.sure(t('Retirer'), async () => {
-        try { await K.api('/api/v1/station/planes/remove', { method: 'POST', body: { name: p.name } }); K.toast(t('UPlanet retirée'), 1); draw(); } catch (e) { K.toast(e.message); }
-      }, t('Retirer « {0} » de cette station ? Sa base, ses comptes et sa clé restent sur le disque.', p.name)))]);
+      retirer(p))]);
   const draw = async () => {
     const r = await K.api('/api/v1/station/planes');
     state.replaceChildren(

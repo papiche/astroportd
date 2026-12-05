@@ -32,6 +32,76 @@ pub struct StationBackend<B: BlobStore> {
 impl_auth!(StationBackend);
 
 impl<B: BlobStore> StationBackend<B> {
+    /// Ce que le retrait du plan `name` laisserait derrière lui : comptes hébergés et leurs soldes (lus sur la chaîne, en parallèle),
+    /// membres dont l'hébergement est payé dans ce plan, portefeuilles offerts, offres en cours, réserves de la coopérative.
+    /// `safe` : plan lu, aucun solde, aucun solde illisible, aucun lien d'hébergement. Rien n'est jamais déduit d'un silence : un
+    /// plan qu'on ne peut pas lire (pas servi par ce processus) n'est pas « sûr ».
+    async fn plane_removal_report(&self, name: &str) -> Value {
+        use astro_duniter::Chain;
+        use std::str::FromStr;
+        let own = self.services.db.clone();
+        let g = crate::hosting_payer::guichet(name).filter(|g| !g.serves(&own));
+        let (mut accounts, mut funded, mut unreadable, mut reserves) = (0usize, Vec::new(), 0usize, Vec::new());
+        if let Some(g) = &g {
+            let rows: Vec<(String, String, Option<String>)> = g
+                .db()
+                .readers()
+                .read(|c| {
+                    let mut st = c.prepare("SELECT email, role, g1pub_nostr FROM identities WHERE hosted = 1 AND role IN ('multipass', 'captain') AND email IS NOT NULL ORDER BY lower(email) LIMIT 2000")?;
+                    Ok(st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<_>, _>>()?)
+                })
+                .await
+                .unwrap_or_default();
+            accounts = rows.len();
+            match self.services.chain.clone() {
+                Some(chain) => {
+                    let reads = rows.iter().map(|(email, role, g1pub)| {
+                        let (chain, email, role) = (chain.clone(), email.clone(), role.clone());
+                        let account = g1pub.as_deref().and_then(|a| astro_duniter::Account::from_str(a).ok());
+                        async move {
+                            let bal = match account {
+                                Some(a) => tokio::time::timeout(std::time::Duration::from_secs(4), chain.balance(&a)).await.ok().and_then(Result::ok),
+                                None => None,
+                            };
+                            (email, role, bal)
+                        }
+                    });
+                    for (email, role, bal) in futures_util::future::join_all(reads).await {
+                        match bal {
+                            Some(b) if b.total.0 > 0 => funded.push(json!({ "email": email, "captain": role == "captain", "g1_cents": b.total.0, "zen_cents": crate::station::zen_of_g1(b.total.0) })),
+                            Some(_) => {}
+                            None => unreadable += 1,
+                        }
+                    }
+                }
+                None => unreadable = accounts,
+            }
+            // Les réserves de la coopérative de ce plan : à garder (leur clé est dans son dossier), jamais bloquantes.
+            if let (Some(desk), Some((hex, _))) = (g.desk(), g.captain().await) {
+                if let Ok(view) = (desk.constellation)(hex, None).await {
+                    for w in view["wallets"].as_array().into_iter().flatten() {
+                        if let Some(c) = w["g1_cents"].as_u64().filter(|c| *c > 0) {
+                            reserves.push(json!({ "name": w["name"], "g1_cents": c }));
+                        }
+                    }
+                }
+            }
+        }
+        // Liens locaux d'ORIGIN vers ce plan (sans LIKE : le nom ne doit jamais servir de motif).
+        let prefix = format!("{name}:");
+        let count = |sql: &'static str, arg: String| {
+            let db = self.services.db.clone();
+            async move { db.readers().read(move |c| Ok(c.query_row(sql, [arg], |r| r.get::<_, i64>(0))?)).await.unwrap_or(0) }
+        };
+        let payers = count("SELECT COUNT(*) FROM kv WHERE scope = 'hosting_payer' AND substr(value, 1, length(?1)) = ?1", prefix.clone()).await;
+        let holders = count("SELECT COUNT(*) FROM kv WHERE scope = 'wallet_holder' AND substr(key, 1, length(?1)) = ?1", prefix).await;
+        let offers = count("SELECT COUNT(*) FROM kv WHERE scope = 'wallet_offer' AND json_extract(value, '$.plane') = ?1", name.to_owned()).await;
+        let safe = g.is_some() && funded.is_empty() && unreadable == 0 && payers == 0;
+        json!({
+            "plane": name, "inspected": g.is_some(), "accounts": accounts, "funded": funded, "unreadable": unreadable, "reserves": reserves,
+            "payers": payers, "holders": holders, "offers": offers, "safe": safe,
+        })
+    }
     /// Guichet d'une UPlanet **voisine** (servie par ce processus, autre que celle qui répond) dont le demandeur tient la barre :
     /// `(guichet, clé du Capitaine là-bas, son adresse)`. Seul le même Capitaine (même adresse) y voit ou règle quoi que ce soit.
     async fn neighbour_helm(&self, who: &Principal, name: &str) -> Result<(std::sync::Arc<crate::hosting_payer::Guichet>, String, String), ApiError> {
@@ -511,7 +581,10 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
         self.services.activity.publish_to(astro_core::Audience::Captain, "system", "ui:planes", format!("démarrage automatique : {}", rep.state), None);
         Ok(rep.to_json())
     }
-    async fn plane_remove(&self, _who: &Principal, name: String) -> Result<Value, ApiError> {
+    async fn plane_remove_check(&self, _who: &Principal, name: String) -> Result<Value, ApiError> {
+        Ok(self.plane_removal_report(name.trim()).await)
+    }
+    async fn plane_remove(&self, who: &Principal, name: String, force: bool) -> Result<Value, ApiError> {
         use crate::plane;
         let home = self.planes_home()?;
         let path = plane::default_path(home);
@@ -519,9 +592,25 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
         if !existed {
             return Err(ApiError::bad_request("aucun planes.json : rien à retirer"));
         }
-        plane::remove(&mut file, name.trim()).map_err(|e| ApiError::bad_request(e.to_string()))?;
+        let name = name.trim().to_owned();
+        // Plan inconnu, ou ORIGIN (jamais retiré) : refusé net, avant tout rapport.
+        match file.planes.iter().find(|p| p.name == name) {
+            None => return Err(ApiError::bad_request(format!("plan « {name} » inconnu"))),
+            Some(p) if p.swarm_key.is_none() => return Err(ApiError::bad_request("ORIGIN est le plan de base de la station : il n'est jamais retiré")),
+            Some(_) => {}
+        }
+        // Le rapport se refait ICI, au moment du retrait : jamais celui d'un écran resté ouvert.
+        let report = self.plane_removal_report(&name).await;
+        if report["safe"] != json!(true) && !force {
+            return Err(ApiError::conflict(format!("le retrait de « {name} » laisserait des comptes ou des soldes derrière lui : relisez le rapport et confirmez")));
+        }
+        // Où sont les restes, pour l'archive à la main : lus AVANT le retrait (le plan disparaît de la liste ensuite).
+        let kept = plane::plan(&file, home).ok().and_then(|ps| ps.into_iter().find(|p| p.name == name)).map(|p| json!({ "db": p.db.display().to_string(), "game": p.game.display().to_string() }));
+        plane::remove(&mut file, &name).map_err(|e| ApiError::bad_request(e.to_string()))?;
         plane::save(&path, &file).map_err(|e| ApiError::internal(format!("planes.json non écrit : {e}")))?;
-        Ok(json!({ "removed": name.trim() }))
+        let who = who.email.as_deref().unwrap_or("le Capitaine");
+        self.services.activity.publish_to(astro_core::Audience::Captain, "system", "ui:planes", format!("UPlanet « {name} » retirée de la configuration par {who}{} : redémarrez la station pour l'arrêter ; ses données restent sur le disque", if force { " (malgré le rapport)" } else { "" }), None);
+        Ok(json!({ "removed": name, "restart_needed": true, "kept": kept, "forced": force && report["safe"] != json!(true) }))
     }
     async fn admin_get(&self, _who: &Principal, section: &str) -> Result<Value, ApiError> {
         let f = self.admin.as_ref().ok_or_else(|| ApiError::not_found("section d'administration inconnue"))?;

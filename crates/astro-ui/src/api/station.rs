@@ -109,8 +109,14 @@ pub trait StationApi: Auth {
     fn plane_add(&self, _who: &Principal, _name: String, _swarm_key: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("configuration des plans non disponible sur cette station")) }
     }
-    /// Retire un plan de la configuration, sans toucher à ses données (Capitaine).
-    fn plane_remove(&self, _who: &Principal, _name: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+    /// Ce que le retrait d'un plan laisserait derrière lui (lecture seule, Capitaine) : comptes et soldes des membres, liens
+    /// d'hébergement, portefeuilles offerts, réserves ; `safe` dit si rien ne risque d'être perdu.
+    fn plane_remove_check(&self, _who: &Principal, _name: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("configuration des plans non disponible sur cette station")) }
+    }
+    /// Retire un plan de la configuration, sans toucher à ses données (Capitaine). Refusé tant que le contrôle n'est pas
+    /// au vert, sauf `force` (le Capitaine a lu le rapport et confirmé).
+    fn plane_remove(&self, _who: &Principal, _name: String, _force: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("configuration des plans non disponible sur cette station")) }
     }
     /// Met l'unité systemd d'accord avec `planes.json` : elle lance `planes` au lieu de `serve` (Capitaine).
@@ -148,6 +154,7 @@ pub(super) fn routes<B: StationApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/station/uplanet/{name}", get(uplanet_desk::<B>))
         .route("/api/v1/station/uplanet/{name}/coop", get(uplanet_coop::<B>).post(uplanet_coop_set::<B>))
         .route("/api/v1/station/uplanet/{name}/charter/accept", post(uplanet_charter_accept::<B>))
+        .route("/api/v1/station/planes/remove-check", post(plane_remove_check::<B>))
         .route("/api/v1/station/people", get(people::<B>))
         .route("/api/v1/station/people/forget", post(people_forget::<B>))
         .route("/api/v1/station/uplanet/{name}/island", get(uplanet_island::<B>))
@@ -379,10 +386,29 @@ async fn plane_service<B: StationApi>(State(st): State<Arc<UiState<B>>>, headers
     }
 }
 
-async fn plane_remove<B: StationApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap, method: Method, uri: Uri, Json(body): Json<PlaneBody>) -> Response {
+#[derive(Deserialize)]
+struct PlaneRemoveBody {
+    name: String,
+    /// Le Capitaine a lu le rapport de retrait et confirme malgré ce qu'il signale.
+    #[serde(default)]
+    force: bool,
+}
+
+async fn plane_remove_check<B: StationApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap, method: Method, uri: Uri, Json(body): Json<PlaneBody>) -> Response {
     match who(&st, &headers, &method, &uri).await {
         Ok(p) => match captain_only(&p) {
-            Ok(()) if body.name.len() <= 64 => reply(st.backend.plane_remove(&p, body.name).await),
+            Ok(()) if !body.name.is_empty() && body.name.len() <= 64 => reply(st.backend.plane_remove_check(&p, body.name).await),
+            Ok(()) => reply(Err(ApiError::bad_request("nom d'UPlanet invalide"))),
+            Err(r) => r,
+        },
+        Err(r) => r,
+    }
+}
+
+async fn plane_remove<B: StationApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap, method: Method, uri: Uri, Json(body): Json<PlaneRemoveBody>) -> Response {
+    match who(&st, &headers, &method, &uri).await {
+        Ok(p) => match captain_only(&p) {
+            Ok(()) if body.name.len() <= 64 => reply(st.backend.plane_remove(&p, body.name, body.force).await),
             Ok(()) => reply(Err(ApiError::bad_request("nom trop long"))),
             Err(r) => r,
         },

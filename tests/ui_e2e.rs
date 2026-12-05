@@ -1587,8 +1587,52 @@ async fn the_captain_sets_up_planes_from_the_web_and_nobody_else_can() {
     assert_eq!(b.post("/api/v1/station/planes", &bob, json!({ "name": "zen1" })).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(b.post("/api/v1/station/planes", &bob, json!({ "name": "zen2", "swarm_key": "pas une clé" })).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(b.post("/api/v1/station/planes/remove", &bob, json!({ "name": "origin" })).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(b.post("/api/v1/station/planes/remove", &bob, json!({ "name": "zen1" })).await.0, StatusCode::OK);
+    // zen1 n'est pas servie par ce processus : ses comptes ne se lisent pas, le retrait demande une confirmation explicite.
+    assert_eq!(b.post("/api/v1/station/planes/remove", &alice, json!({ "name": "zen1", "force": true })).await.0, StatusCode::FORBIDDEN);
+    let (s, v) = b.post("/api/v1/station/planes/remove-check", &bob, json!({ "name": "zen1" })).await;
+    assert_eq!((s, v["inspected"].as_bool(), v["safe"].as_bool()), (StatusCode::OK, Some(false), Some(false)), "{v}");
+    assert_eq!(b.post("/api/v1/station/planes/remove", &bob, json!({ "name": "zen1" })).await.0, StatusCode::CONFLICT);
+    let (s, v) = b.post("/api/v1/station/planes/remove", &bob, json!({ "name": "zen1", "force": true })).await;
+    assert_eq!((s, v["restart_needed"].as_bool(), v["forced"].as_bool()), (StatusCode::OK, Some(true), Some(true)), "{v}");
+    assert!(v["kept"]["db"].as_str().is_some_and(|d| d.ends_with("uplanet.db")) && v["kept"]["game"].as_str().is_some(), "où sont les restes : {v}");
     assert_eq!(b.get("/api/v1/station/planes", &bob).await.1["planes"].as_array().unwrap().len(), 2); // origin et zen3 (ajoutée plus haut)
+}
+
+/// Retirer une UPlanet servie : le rapport dit ce qu'elle laisserait derrière elle (comptes, soldes illisibles, liens d'hébergement),
+/// refuse tant qu'il n'est pas au vert, et ne touche jamais aux données.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_served_uplanet_says_what_it_would_leave_behind() {
+    let zdir = std::env::temp_dir().join(format!("astroportd-ui-retire-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&zdir);
+    std::fs::create_dir_all(&zdir).unwrap();
+    let zdb = Arc::new(Db::open(&zdir.join("uplanet.db"), 2).unwrap());
+    zdb.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'captain', 'bob@example.org', 1)", vec![V::Text("b6".repeat(32))]).await.unwrap();
+    let zreg = Arc::new(astroportd::register::Registrar::new(zdb.clone(), zdir.join("nostr"), "ad".repeat(32), Arc::new(|hex| derive_dav_token(SECRET, hex)), astroportd::register::Limits::default()));
+    astroportd::hosting_payer::open_guichet("zenretire", Arc::new(astroportd::hosting_payer::Guichet::new(zreg, zdb.clone())));
+    let b = bench("plane-retire", None).await;
+    let (alice, bob) = (basic("alice@example.org", &ALICE), basic("bob@example.org", &BOB));
+    assert_eq!(b.post("/api/v1/station/planes/remove-check", &alice, json!({ "name": "zenretire" })).await.0, StatusCode::FORBIDDEN, "Capitaine seulement");
+    assert_eq!(b.post("/api/v1/station/planes", &bob, json!({ "name": "zenretire" })).await.0, StatusCode::OK);
+
+    // Le Capitaine seul y a un compte, sans la chaîne pour le lire : illisible, donc jamais « sûr ».
+    let (s, v) = b.post("/api/v1/station/planes/remove-check", &bob, json!({ "name": "zenretire" })).await;
+    assert_eq!((s, v["inspected"].as_bool(), v["accounts"].as_u64(), v["unreadable"].as_u64(), v["safe"].as_bool()), (StatusCode::OK, Some(true), Some(1), Some(1), Some(false)), "{v}");
+    assert_eq!(b.post("/api/v1/station/planes/remove", &bob, json!({ "name": "zenretire" })).await.0, StatusCode::CONFLICT);
+    // Sans compte du tout et sans lien : au vert.
+    zdb.writer().execute("DELETE FROM identities", vec![]).await.unwrap();
+    let (_, v) = b.post("/api/v1/station/planes/remove-check", &bob, json!({ "name": "zenretire" })).await;
+    assert_eq!((v["accounts"].as_u64(), v["safe"].as_bool()), (Some(0), Some(true)), "{v}");
+    // Un membre d'ORIGIN dont l'hébergement est payé dans ce plan : bloquant, et compté.
+    b.db.writer().execute("INSERT OR REPLACE INTO kv(scope, key, value, updated_at) VALUES ('hosting_payer', ?1, ?2, 1)", vec![V::Text(hex(&ALICE)), V::Text(format!("zenretire:{}", "ee".repeat(32)))]).await.unwrap();
+    let (_, v) = b.post("/api/v1/station/planes/remove-check", &bob, json!({ "name": "zenretire" })).await;
+    assert_eq!((v["payers"].as_u64(), v["safe"].as_bool()), (Some(1), Some(false)), "{v}");
+    assert_eq!(b.post("/api/v1/station/planes/remove", &bob, json!({ "name": "zenretire" })).await.0, StatusCode::CONFLICT);
+    // Le lien levé, le retrait passe sans confirmation, et rien n'est effacé sur le disque.
+    b.db.writer().execute("DELETE FROM kv WHERE scope = 'hosting_payer'", vec![]).await.unwrap();
+    let (s, v) = b.post("/api/v1/station/planes/remove", &bob, json!({ "name": "zenretire" })).await;
+    assert_eq!((s, v["restart_needed"].as_bool(), v["forced"].as_bool()), (StatusCode::OK, Some(true), Some(false)), "{v}");
+    assert!(zdir.join("uplanet.db").exists(), "le retrait ne supprime aucune donnée");
+    let _ = std::fs::remove_dir_all(&zdir);
 }
 
 /// BRO n'apparaît que si le MULTIPASS a déclaré une IA ; la clé d'API ne ressort jamais, et chacun ne voit que la sienne.

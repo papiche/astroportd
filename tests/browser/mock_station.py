@@ -727,6 +727,12 @@ class H(BaseHTTPRequestHandler):
             w = dict(origin='http://127.0.0.1', host='marche.example.org', plane='zen1', hex='a7' * 32, g1pub='5' + 'Ab' * 22, email='alice@example.org', name=look['name'], currency=look['currency'], symbol=look['symbol'], label='Bienvenue au marché', added_at=1790000000, zen_cents=1250)
             WALLETS['mine'] = [w]; WALLETS['wallets'] = [dict(plane='zen1', hex=w['hex'], holder='aa' * 32, name='Alice', at=1790000000)]
             return self.send(200, dict(wallet=w, created=dict(email='alice@example.org', token='jeton-bons', card='astro-share:v1|bons', card_svg=None, **{'pass': '2468'})))
+        if p == '/api/v1/station/planes/remove-check':  # ce que le retrait laisserait derrière lui (m-planes.js)
+            return self.send(200, dict(plane=body['name'], inspected=True, accounts=2, funded=[dict(email='bob@example.org', captain=False, g1_cents=255, zen_cents=2550)], unreadable=0,
+                                       reserves=[dict(name='UPLANETNAME_G1', g1_cents=50000)], payers=1, holders=1, offers=1, safe=False))
+        if p == '/api/v1/station/planes/remove':
+            if not body.get('force'): return self.send(409, dict(error='le retrait laisserait des comptes ou des soldes derrière lui : relisez le rapport et confirmez'))
+            return self.send(200, dict(removed=body['name'], restart_needed=True, forced=True, kept=dict(db='/x/zen1/uplanet.db', game='/x/game/zen1')))
         if p == '/api/v1/me/payer':  # le membre choisit la monnaie de son hébergement (comme set_payer, compte déjà ouvert)
             STATE['my_payer'] = body.get('plane')
             return self.send(200, dict(hex='aa' * 32, payer=dict(plane='zen1', hex='ee' * 32, look=ASTRO) if body.get('plane') else None, created=None))

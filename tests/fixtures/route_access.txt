@@ -277,6 +277,7 @@ POST /api/v1/station/people/forget anon=401 member=403
 POST /api/v1/station/planes anon=401 member=403
 POST /api/v1/station/planes/captain anon=401 member=403
 POST /api/v1/station/planes/remove anon=401 member=403
+POST /api/v1/station/planes/remove-check anon=401 member=403
 POST /api/v1/station/planes/service anon=401 member=403
 POST /api/v1/station/planes/sponsor anon=401 member=403
 POST /api/v1/station/restart anon=401 member=403

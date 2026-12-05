@@ -45,6 +45,18 @@ with sync_playwright() as pw:
         check(row.locator('a', has_text='Ouvrir la caisse').get_attribute('href') == '#/constellation?plane=zen1', f'{tag} : la caisse s’ouvre depuis sa ligne')
         page.screenshot(path=str(OUT / f'helm-planes-{tag}.png'), full_page=True)
         noscroll('Constellations')
+        # Retirer une UPlanet : le rapport d'abord (soldes, hébergements, portefeuilles offerts, réserves) ; avec des Ẑ dedans, il faut
+        # retaper le nom, et rien n'est envoyé avant.
+        row.locator('summary').click(); box = row.locator('.pl-retire'); n_rm = len(posts('/api/v1/station/planes/remove'))
+        box.locator('button', has_text='Retirer').click(); page.wait_for_selector('.pl-retire input')
+        rep = box.inner_text()
+        check('ont encore des Ẑ' in rep and 'bob@example.org' in rep and 'paient leur hébergement' in rep and 'offert(s) à des amis' in rep and 'swarm.key' in rep, f'{tag} : le rapport dit les soldes, l’hébergement, les portefeuilles offerts et les réserves')
+        force = box.locator('button', has_text='Retirer malgré tout')
+        check(force.is_disabled() and len(posts('/api/v1/station/planes/remove')) == n_rm, f'{tag} : rien ne part tant que le nom n’est pas retapé')
+        box.locator('input').fill('zen'); check(force.is_disabled(), f'{tag} : un nom incomplet ne suffit pas')
+        box.locator('input').fill('zen1'); check(force.is_enabled(), f'{tag} : le nom retapé débloque le retrait')
+        force.click(); page.wait_for_timeout(400)
+        check(posts('/api/v1/station/planes/remove')[-1] == {'name': 'zen1', 'force': True}, f'{tag} : le retrait part avec la confirmation explicite')
 
         # 2. Mes Ğ1Billets : choisir l'UPlanet, la planche porte sa devise.
         page.goto(f'http://127.0.0.1:{port}/#/billets'); page.wait_for_selector('#bs-plane')
