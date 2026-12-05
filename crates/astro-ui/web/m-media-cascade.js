@@ -4,7 +4,10 @@
 // liste officielle filtrée WoT, contresignature co-auteur et paiement Voie A en deux temps.
 
 const A = '/api/v1/ucloud/media';
-const fmtZen = dz => (dz / 10).toFixed(2).replace('.', ',') + ' Ẑ';
+import { amount, toDeci, deciText } from './m-fmt.js';
+// 1 dz = un dixième de Ẑ = 10 centimes : tout passe par le formateur commun, en entiers.
+const fmtZen = dz => amount(dz * 10, null, { fixed: true });
+const fmtCents = c => amount(c || 0, null, { fixed: true });
 
 export function makeCascadeUi(root, K, { licences, art, load, detail }) {
   const { h, t, api, toast } = K;
@@ -64,7 +67,7 @@ export function makeCascadeUi(root, K, { licences, art, load, detail }) {
         } }, t('Régler toute l\'ardoise'));
         out.replaceChildren(
           h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, t('Bénéficiaire')), h('th', {}, t('Part')))), h('tbody', {}, rows)),
-          h('p', { class: 'muted' }, t('Total : {0} · Solde après : {1}', fmtZen(p.net_deci_zen), fmtZen(Math.round((p.payer_after_zen_cents || 0) / 10)))),
+          h('p', { class: 'muted' }, t('Total : {0} · Solde après : {1}', fmtZen(p.net_deci_zen), fmtCents(p.payer_after_zen_cents))),
           h('p', {}, btn));
       } catch (e) { out.replaceChildren(); err.textContent = e.message; }
     };
@@ -78,14 +81,14 @@ export function makeCascadeUi(root, K, { licences, art, load, detail }) {
   // Paiement Voie A en deux temps + mot de merci chiffré (#2).
   function openPayDialog(it, commons, onPaid) {
     const defDz = commons.pricing?.price_deci_zen ?? commons.pricing?.suggested_deci_zen ?? commons.pricing?.min_deci_zen ?? 10;
-    const amt = h('input', { type: 'number', min: '0.1', step: '0.1', value: (defDz / 10).toFixed(1), 'aria-label': t('Montant en Ẑen') });
+    const amt = h('input', { type: 'number', min: '0.1', step: '0.1', value: deciText(defDz), 'aria-label': t('Montant en Ẑen') });
     const noteIn = h('input', { maxlength: 280, placeholder: t('Un mot de merci (chiffré, facultatif)'), 'aria-label': t('Mot de merci') });
     const anonIn = h('input', { type: 'checkbox' });
     const out = h('div', {}), err = h('p', { class: 'err', role: 'alert' });
     const cid = 'cascade-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
     const preview = async () => {
       err.textContent = ''; out.replaceChildren(h('p', { class: 'muted' }, t('Chargement…')));
-      const dz = Math.round(parseFloat(amt.value) * 10);
+      const dz = toDeci(amt.value);
       if (!dz || dz < 1) { out.replaceChildren(); err.textContent = t('Indiquez un montant d\'au moins 0,10 Ẑen.'); return; }
       try {
         const p = await api(A + '/pay/preview', { method: 'POST', body: { path: it.fiche, amount_deci_zen: dz } });
@@ -102,7 +105,7 @@ export function makeCascadeUi(root, K, { licences, art, load, detail }) {
         } }, t('Confirmer le versement'));
         out.replaceChildren(
           h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, t('Bénéficiaire')), h('th', {}, t('Part')))), h('tbody', {}, rows)),
-          h('p', { class: 'muted' }, t('Total : {0} · Solde après : {1}', fmtZen(p.net_deci_zen ?? p.amount_deci_zen), fmtZen(Math.round((p.payer_after_zen_cents || 0) / 10)))),
+          h('p', { class: 'muted' }, t('Total : {0} · Solde après : {1}', fmtZen(p.net_deci_zen ?? p.amount_deci_zen), fmtCents(p.payer_after_zen_cents))),
           filtered,
           h('p', { class: 'muted' }, p.island ? t('Mode île : promesses différées enregistrées jusqu\'au retour du réseau Ğ1.') : t('Les virements d\'un même lot peuvent être rapprochés sur le registre.')),
           unreach, !p.enough_funds ? h('p', { class: 'err' }, t('Solde insuffisant pour ce versement.')) : '',
@@ -140,7 +143,9 @@ export function makeCascadeUi(root, K, { licences, art, load, detail }) {
       err,
       h('p', {}, h('button', { onclick: async ev => {
         ev.target.disabled = true; err.textContent = '';
-        const dz = Math.round(parseFloat(priceIn.value || '0') * 10);
+        const dz = priceIn.value.trim() ? toDeci(priceIn.value) : 0;
+        // Un prix illisible n'est pas « gratuit » : on le dit au lieu de publier sans prix.
+        if (Number.isNaN(dz)) { err.textContent = t('Indiquez un prix en Ẑen, par exemple 0,5, ou laissez vide.'); ev.target.disabled = false; return; }
         const pricing = dz > 0 ? { mode: 'hat', suggested_deci_zen: dz } : { mode: 'free' };
         const sub = subIn?.value.trim() || null;
         try {

@@ -59,7 +59,7 @@ with sync_playwright() as pw:
         for want in ('Station de Marie', '16 cœurs', '64 Go de mémoire', '3,2 To sur 4 To', '12 / 50', 'astroportd/2.0.0', '12D3KooWAmiLyon', 'Marie'):
             check(want in sheet, f'{name} : la fiche dit « {want} »')
         page.screenshot(path=str(OUT / f'mesh-fiche-{name}.png'))
-        b = page.locator('dialog.ms-sheet .ms-cap button'); b.click()
+        b = page.locator('dialog.ms-sheet .ms-cap button:not([title])'); b.click()
         check(b.inner_text() == 'Confirmer ?' and STATE.get('followed') is None, f'{name} : ne plus suivre se confirme d\'un second appui')
         b.click(); page.wait_for_selector('dialog.ms-sheet', state='hidden'); page.wait_for_timeout(400)
         check(STATE.get('followed') == {'unfollow': 'dd' * 32}, f'{name} : ne plus suivre Marie part au serveur ({STATE.get("followed")})')

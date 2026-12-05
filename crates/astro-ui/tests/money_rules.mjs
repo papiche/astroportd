@@ -1,7 +1,7 @@
 // Règle des libellés de l'argent (m-fmt.js) : centimes entiers, sigle de SA monnaie, une seule façon de nommer une monnaie.
 // `node crates/astro-ui/tests/money_rules.mjs`
 import assert from 'node:assert/strict';
-import { zen, amount, coin } from '../web/m-fmt.js';
+import { zen, amount, coin, toDeci, deciText } from '../web/m-fmt.js';
 
 const sp = s => s.replace(/\s/g, ' '); // les espaces de milliers varient selon la langue (insécables)
 
@@ -39,4 +39,22 @@ assert.equal(coin({ symbol: 'Ẑ', currency: 'Ẑ', name: 'Marché' }), 'Ẑ · 
 assert.equal(coin(), 'Ẑ Ẑen');
 assert.equal(coin({}), 'Ẑ Ẑen');
 assert.equal(coin({ symbol: '☉', currency: 'Sol', name: 'Pays Basque' }), '☉ Sol · Pays Basque');
+
+// Saisie d'un montant en Ẑ → dixièmes (1 dz = 10 centimes), sans flottant ; illisible : NaN, jamais « gratuit ».
+assert.equal(toDeci('0,3'), 3);
+assert.equal(toDeci('0.3'), 3);
+assert.equal(toDeci('10'), 100);
+assert.equal(toDeci(' 2 '), 20);
+assert.equal(toDeci('1.25'), 13, 'arrondi au dixième le plus proche, demi vers le haut');
+assert.equal(toDeci('0.35'), 4);
+assert.equal(toDeci('0.34'), 3);
+assert.equal(toDeci('0.1'), 1);
+assert.equal(toDeci('0.29'), 3, '0,29 ne dérive pas comme 0.29 * 10 en flottant');
+assert.equal(toDeci('1.15'), 12, '1,15 × 10 vaut 11,499… en flottant : ici 12');
+for (const bad of ['', '  ', 'abc', '-1', '1.234', '1e3', '1,2,3', null, undefined, '12345678']) assert.ok(Number.isNaN(toDeci(bad)), String(bad));
+assert.equal(deciText(15), '1.5');
+assert.equal(deciText(3), '0.3');
+assert.equal(deciText(100), '10.0');
+// Un dixième de Ẑ s'écrit avec le formateur commun : 1 dz = 10 centimes.
+assert.equal(amount(3 * 10, null, { fixed: true }), '0,30 Ẑ');
 console.log('argent : règle des libellés OK');

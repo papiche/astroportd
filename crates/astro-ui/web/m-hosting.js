@@ -32,11 +32,11 @@ export default async function hosting(root, K, q) {
   };
   // Prix des loyers de ce plan (`/station/hosting/price`) : en Ẑ entiers, facturé une semaine après qu'il est fixé.
   let price = null, priceErr = null, ptext = '', pfailed = null, pbusy = false;
-  const loadPrice = async () => { try { price = await api(`${BASE}/price${query}`); priceErr = null; ptext = String(price.price_zen_cents / 100); } catch (e) { price = null; priceErr = e.message; } };
+  const loadPrice = async () => { try { price = await api(`${BASE}/price${query}`); priceErr = null; ptext = fmtZen(price.price_zen_cents); } catch (e) { price = null; priceErr = e.message; } };
   const postPrice = async cents => {
     if (pbusy) return;
     pbusy = true;
-    try { price = await api(`${BASE}/price`, { method: 'POST', body: priceBody(cents, plane) }); ptext = String(price.price_zen_cents / 100); pfailed = null; toast(price.billing_from ? t('Prix enregistré : facturé à partir du {0}', V.day(price.billing_from)) : t('Prix enregistré'), 1); } catch (e) { pfailed = e.message; } finally { pbusy = false; }
+    try { price = await api(`${BASE}/price`, { method: 'POST', body: priceBody(cents, plane) }); ptext = fmtZen(price.price_zen_cents); pfailed = null; toast(price.billing_from ? t('Prix enregistré : facturé à partir du {0}', V.day(price.billing_from)) : t('Prix enregistré'), 1); } catch (e) { pfailed = e.message; } finally { pbusy = false; }
     draw();
   };
   const split = lv => t('Armateur {0}, Capitaine {1}', z(lv.armateur_zen_cents), z(levelsTotal(lv) - lv.armateur_zen_cents));

@@ -136,4 +136,5 @@ export default {
 "Langue des sous-titres": "Idioma de los subtítulos",
 "Ajouté à votre ardoise (+0,50 Ẑ)": "Añadido a su cuenta (+0,50 Ẑ)",
 "Ouvrir le document": "Abrir el documento",
+"Indiquez un prix en Ẑen, par exemple 0,5, ou laissez vide.": "Indica un precio en Ẑen, por ejemplo 0,5, o déjalo vacío.",
 };

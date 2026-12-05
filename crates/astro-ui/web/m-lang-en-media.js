@@ -136,4 +136,5 @@ export default {
 "Langue des sous-titres": "Subtitle language",
 "Ajouté à votre ardoise (+0,50 Ẑ)": "Added to your slate (+0.50 Ẑ)",
 "Ouvrir le document": "Open document",
+"Indiquez un prix en Ẑen, par exemple 0,5, ou laissez vide.": "Enter a price in Ẑen, for example 0.5, or leave it empty.",
 };

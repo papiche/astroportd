@@ -36,3 +36,15 @@ export function coin(l, { short = false } = {}) {
   const head = cur && cur !== sym ? `${sym} ${cur}` : sym;
   return short || !uplanet || uplanet === cur ? head : `${head} · ${uplanet}`;
 }
+
+/**
+ * Saisie d'un montant en Ẑ (« 0,3 », « 1.25 ») → dixièmes de Ẑ (1 dz = 10 centimes), en entiers : au plus deux décimales, arrondi au
+ * dixième le plus proche (demi vers le haut). `NaN` si la saisie est illisible (vide, négative, trois décimales, texte).
+ */
+export const toDeci = v => {
+  const m = /^(\d{1,7})(?:[.,](\d{0,2}))?$/.exec(String(v ?? '').trim());
+  return m ? Math.floor((Number(m[1]) * 100 + Number((m[2] || '').padEnd(2, '0')) + 5) / 10) : NaN;
+};
+
+/** Dixièmes de Ẑ → texte de saisie avec point décimal (« 1.5 »), pour la valeur par défaut d'un champ. */
+export const deciText = dz => `${Math.trunc(dz / 10)}.${Math.abs(dz) % 10}`;

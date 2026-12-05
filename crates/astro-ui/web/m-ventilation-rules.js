@@ -5,13 +5,11 @@
 export const MAX_BPS = 10000;
 export const MAX_LEGS = 8;
 // 1 Ğ1 = 10 Ẑ : la station verse en centimes de Ğ1, soit 0,10 Ẑ au plus fin.
+import { zen } from './m-fmt.js';
 export const ZEN_PER_G1 = 10;
 
-/** 1050 → « 10,50 » ; 1000 → « 10 ». */
-export const fmtZen = c => {
-  const n = Math.abs(Math.trunc(c || 0)), e = Math.floor(n / 100), r = n % 100;
-  return `${c < 0 ? '-' : ''}${e}${r ? `,${String(r).padStart(2, '0')}` : ''}`;
-};
+/** 1050 → « 10,50 » ; 1000 → « 10 » ; absent → « 0 ». Le formateur commun (m-fmt.js). */
+export const fmtZen = c => zen(c ?? 0);
 
 /** 1250 → « 12,5 % » ; 10000 → « 100 % ». */
 export const fmtPct = bps => {

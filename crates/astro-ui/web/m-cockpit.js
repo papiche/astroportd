@@ -104,11 +104,12 @@ function welcomeDialog(K) {
   return dlg;
 }
 
+import { zen } from './m-fmt.js';
 const TIER = { Light: '🌿', Standard: '⚡', Brain: '🔥' };
 // Nombre à la française (virgule décimale), `d` décimales.
 const fmt = (v, d) => Number(v ?? 0).toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
-// Montant en Ğ1 depuis des centimes, sans flottant.
-export const g1 = c => `${Math.floor(c / 100)},${String(c % 100).padStart(2, '0')}`;
+// Montant en Ğ1 depuis des centimes, sans flottant : le formateur commun (m-fmt.js), deux décimales.
+export const g1 = c => zen(c, true);
 const svgOf = s => { const d = s && new DOMParser().parseFromString(s, 'image/svg+xml').documentElement; return d?.nodeName === 'svg' ? document.importNode(d, true) : null; };
 export default async function cockpit(root, K) {
   const { h, t } = K, api = p => K.api(p), soft = p => K.api(p).catch(() => null);

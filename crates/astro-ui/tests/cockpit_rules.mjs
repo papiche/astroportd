@@ -7,9 +7,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 
 // Le dossier web n'a pas de package.json : on recopie le module en .mjs pour que Node le lise comme ESM.
-const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../web/m-cockpit.js'), 'utf8');
-const tmp = join(mkdtempSync(join(tmpdir(), 'cockpit-')), 'm-cockpit.mjs');
-writeFileSync(tmp, src);
+const web = join(dirname(fileURLToPath(import.meta.url)), '../web');
+const dir = mkdtempSync(join(tmpdir(), 'cockpit-'));
+// Le module importe le formateur commun (m-fmt.js) : on le recopie à côté, lui aussi en .mjs, et on pointe l'import dessus.
+writeFileSync(join(dir, 'm-fmt.mjs'), readFileSync(join(web, 'm-fmt.js'), 'utf8'));
+const tmp = join(dir, 'm-cockpit.mjs');
+writeFileSync(tmp, readFileSync(join(web, 'm-cockpit.js'), 'utf8').replace("'./m-fmt.js'", "'./m-fmt.mjs'"));
 const { analyze, setup, g1 } = await import(pathToFileURL(tmp));
 
 const me = { self: true, node_id: 'A', tier: 'Brain', power_score: 60 };
