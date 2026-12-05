@@ -1,0 +1,24 @@
+/* Concepteur de planche (chargé avec m-billets-design.js) : billet de 138 × 60 mm aux zones placées en mm. */
+.bd-card { position: relative; display: block; width: 138mm; height: 60mm; min-height: 0; overflow: hidden; box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.bd-z { position: absolute; white-space: nowrap; line-height: 1.15; font-family: sans-serif; color: #000; touch-action: none; }
+.bd-strip { left: 0; top: 0; width: 26mm; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2mm; border-right: 1px dashed #666; font: 600 7pt sans-serif; text-align: center; background: rgba(255, 255, 255, .6); box-sizing: border-box; }
+.bd-strip svg { width: 20mm; height: 20mm; }
+.bd-amt { font-weight: 700; }
+.bd-foot { font-family: monospace; }
+.bd-fig { margin: 0; text-align: center; font: 7pt sans-serif; }
+.bd-fig svg { display: block; background: #fff; }
+.bd-logo { display: block; width: auto; border-radius: 50%; }
+.bd-logo.wide { border-radius: 0; }
+.bd-stage { position: relative; width: 100%; max-width: 46rem; overflow: hidden; border: 1px solid var(--panel2); border-radius: .4rem; background: #ddd; }
+.bd-stage .bd-card { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.bd-edit .bd-z[data-z] { cursor: grab; outline: 1px dashed rgba(0, 120, 80, .7); outline-offset: 1px; }
+.bd-edit .bd-z[data-z]:active { cursor: grabbing; }
+.bd-edit .bd-sel, .bd-edit .bd-z[data-z]:focus-visible { outline: 2px solid #06c; }
+.bd-thumbs { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0; }
+.bd-thumb { display: grid; gap: .2rem; width: 7.5rem; min-height: 3rem; padding: .3rem; text-align: center; }
+.bd-thumb img, .bd-thumb span { display: block; width: 100%; height: 3rem; object-fit: cover; border-radius: .25rem; background: var(--panel2); }
+.bd-thumb.on { outline: 2px solid #06c; }
+.bd-tools { display: flex; flex-wrap: wrap; gap: .6rem 1.5rem; align-items: center; margin: .5rem 0; }
+.bd-tools input[type=range] { max-width: 11rem; }
+.bs-sheet { overflow-x: auto; }
+@media print { .bs-sheet { overflow: visible; } .bs-design { display: none !important; } }

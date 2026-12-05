@@ -30,19 +30,22 @@ export default async function billets(box, K, q) {
   const count = h('select', { id: 'bs-count' }, [6, 5, 4, 3, 2, 1].map(n => h('option', { value: n }, String(n))));
   const amount = num('bs-amount', 10, 0, 10000);
   const days = h('select', { id: 'bs-days' }, DAYS.map(([d, l]) => h('option', { value: d }, t(l))));
-  const style = h('select', { id: 'bs-style' }, [['profile', 'Mon Profil'], ['coop', 'Coopérative'], ['eugro', 'Eugro'], ['astroport', 'Astroport']].map(([v, l]) => h('option', { value: v }, t(l))));
   const back = h('input', { id: 'bs-return', type: 'checkbox', disabled: '' });
   const total = h('p', { class: 'muted', role: 'status' });
   const err = h('p', { class: 'err', role: 'alert' });
   // Le sigle de l'UPlanet choisie (Â, ☉…) : jamais « ẑ » quand on émet dans une autre devise.
   const amountLabel = h('label', { for: 'bs-amount' }), sym = () => (plane ? looks[plane]?.symbol : own?.symbol) || 'Ẑ';
-  const sync = () => { const v = Number(days.value) > 0, s = sym(); back.disabled = !v; if (!v) back.checked = false; amountLabel.textContent = t('Valeur de chaque billet ({0})', s); total.textContent = t('Total engagé : {0} {3} ({1} billet(s) de {2} {4}). Un dépôt d’activation de 1 Ğ1 par billet est avancé par la coopérative et lui revient à l’encaissement.', Number(count.value) * (Number(amount.value) || 0), count.value, Number(amount.value) || 0, s, s); };
+  // Le concepteur visuel : fond, logo, montant et QR se placent à la main avant de créer la planche (habillages lus ici, sans chercher dans les profils).
+  const D = await K.mod('m-billets-design.js'), dlink = h('link', { rel: 'stylesheet', href: '/ui/m-billets-design.css' }); document.head.append(dlink); K.cleanup(() => dlink.remove());
+  const sty = await K.api('/api/v1/billet/styles').catch(() => ({ styles: {} }));
+  const design = D.designer(K, { styles: sty.styles || {}, plane: sty.plane || '', host: location.host, symbol: sty.look?.symbol || 'Ẑ' });
+  const sync = () => { design.setAmount(`${Number(amount.value) || 0} ${sym()}`); const v = Number(days.value) > 0, s = sym(); back.disabled = !v; if (!v) back.checked = false; amountLabel.textContent = t('Valeur de chaque billet ({0})', s); total.textContent = t('Total engagé : {0} {3} ({1} billet(s) de {2} {4}). Un dépôt d’activation de 1 Ğ1 par billet est avancé par la coopérative et lui revient à l’encaissement.', Number(count.value) * (Number(amount.value) || 0), count.value, Number(amount.value) || 0, s, s); };
   [count, amount, days].forEach(e => e.addEventListener('input', sync));
   const go = h('button', { type: 'button', class: 'primary' }, t('Créer la planche'));
   go.onclick = async () => {
     err.textContent = ''; go.disabled = true;
     try {
-      const r = await K.api('/api/v1/billet/issue', { method: 'POST', body: { plane, count: Number(count.value), amount_zen: Number(amount.value) || 0, valid_days: Number(days.value) || null, return_to_issuer: back.checked, style: style.value, origin: location.origin } });
+      const r = await K.api('/api/v1/billet/issue', { method: 'POST', body: { plane, count: Number(count.value), amount_zen: Number(amount.value) || 0, valid_days: Number(days.value) || null, return_to_issuer: back.checked, style: design.style(), origin: location.origin } });
       show(r); loadList();
     } catch (e) { err.textContent = t(e.message); } finally { go.disabled = false; }
   };
@@ -51,8 +54,7 @@ export default async function billets(box, K, q) {
     whereRow, h('div', { class: 'bs-form' },
       h('label', { for: 'bs-count' }, t('Nombre de billets')), count,
       amountLabel, amount,
-      h('label', { for: 'bs-days' }, t('Durée de validité')), days,
-      h('label', { for: 'bs-style' }, t('Fond et logo')), style),
+      h('label', { for: 'bs-days' }, t('Durée de validité')), days),
     h('p', {}, h('label', {}, back, ' ', t('Si le billet n’est pas encaissé à la date de fin, sa valeur revient sur mon portefeuille'))),
     h('p', { class: 'muted' }, t('Avec le retour automatique, la station garde deux des trois parts (chiffrées, pour elle seule) : elle peut renvoyer la valeur à la date de fin, mais elle garde le billet en dépôt jusque-là.')),
     total, err, h('p', {}, go));
@@ -80,21 +82,15 @@ export default async function billets(box, K, q) {
     const print = h('button', { type: 'button' }, '🖨️ ' + t('Imprimer la planche'));
     print.onclick = () => window.print();
     const host = location.host;
-    const st = r.style || {};
-    const cards = r.billets.map(b => h('article', { class: 'bs-bill' + (st.background ? ' bs-img' : ''), ...{} },
-      h('div', { class: 'bs-strip' }, svg(b.qr_p2, 'bs-qr'), h('span', {}, t('SOUS LE PLI'))),
-      h('div', { class: 'bs-main' },
-        h('div', { class: 'bs-head' }, st.icon ? h('img', { class: 'bs-icon' + (st.logo_wide ? ' wide' : ''), src: st.icon, alt: '' }) : null, h('strong', {}, 'Ğ1Billet'), r.plane ? h('b', { class: 'bs-plane' }, r.plane) : null, h('span', {}, host)),
-        h('div', { class: 'bs-amt' }, `${b.amount_zen} ${cur(r.look)}`),
-        h('div', { class: 'bs-qrs' }, h('figure', {}, svg(b.qr_p1, 'bs-qr big'), h('figcaption', {}, t('À scanner'))), h('figure', {}, svg(b.qr_verify, 'bs-qr'), h('figcaption', {}, t('Vérifier'))) ),
-        h('div', { class: 'bs-foot' }, short(b.g1pub), b.expires_at ? ` · ${t('valable jusqu’au {0}', new Date(b.expires_at * 1000).toLocaleDateString())}` : '', b.return_to_issuer ? ` · ${t('retour à l’émetteur')}` : ''))));
+    const L = design.layout(), st = sty.styles?.[L.style] || r.style || {};
+    const cards = r.billets.map(b => D.card(K, L, { strip: svg(b.qr_p2, 'bs-qr'), q1: svg(b.qr_p1, 'bs-qr'), q2: svg(b.qr_verify, 'bs-qr'), amount: `${b.amount_zen} ${cur(r.look)}`, plane: r.plane, host,
+      foot: [short(b.g1pub), b.expires_at ? t('valable jusqu’au {0}', new Date(b.expires_at * 1000).toLocaleDateString()) : '', b.return_to_issuer ? t('retour à l’émetteur') : ''].filter(Boolean).join(' · '),
+      icon: st.icon, wide: st.logo_wide, background: st.background, fold: t('SOUS LE PLI'), scan: t('À scanner'), verify: t('Vérifier') }));
     sheet.replaceChildren(
       h('section', { class: 'card wide bs-warn' }, h('h2', {}, t('Planche créée')),
         h('p', { class: 'degraded', role: 'status' }, t('Les QR ne s’affichent qu’une seule fois : imprimez maintenant, puis financez chaque billet. Un billet non financé ne vaut rien.')),
         h('p', {}, print, ' ', all), ...rows),
       h('div', { class: 'bs-sheet', 'aria-label': t('Planche de billets à imprimer') }, ...cards));
-    // Le bandeau du profil sert de fond (voilé de blanc pour garder les QR lisibles) ; posé par le DOM, la CSP interdit un style en ligne.
-    if (st.background) sheet.querySelectorAll('.bs-bill').forEach(c => { c.style.backgroundImage = `linear-gradient(rgba(255,255,255,.80), rgba(255,255,255,.80)), url("${st.background}")`; });
     sheet.scrollIntoView?.({ behavior: 'smooth' });
   }
 
@@ -118,6 +114,6 @@ export default async function billets(box, K, q) {
     } catch (e) { listBox.replaceChildren(h('p', { class: 'err', role: 'alert' }, t(e.message))); }
   }
   sync();
-  box.replaceChildren(h('h2', {}, t('Mes Ğ1Billets')), form, sheet, listBox);
+  box.replaceChildren(h('h2', {}, t('Mes Ğ1Billets')), design.el, form, sheet, listBox);
   await loadList();
 }

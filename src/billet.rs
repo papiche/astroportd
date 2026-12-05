@@ -435,7 +435,7 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
             }
             // Opérations d'un compte authentifié : `_who` est posé par l'interface après authentification, jamais par le client
             // (les routes publiques n'atteignent que les opérations ci-dessus).
-            "is_issuer" | "set_issuer" | "issue" | "fund" | "delete" | "issued" => {
+            "is_issuer" | "set_issuer" | "issue" | "fund" | "delete" | "issued" | "styles" => {
                 let who = body.get("_who").ok_or_else(|| BilletError::Refused("billet_not_issuer", "compte inconnu".into()))?;
                 let (hex, email, captain) = (who["hex"].as_str().unwrap_or(""), who["email"].as_str().unwrap_or(""), who["captain"].as_bool().unwrap_or(false));
                 match op {
@@ -451,6 +451,7 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
                     "issue" => self.issue(hex, email, captain, body).await,
                     "fund" => self.fund(hex, email, captain, field("g1pub")).await,
                     "delete" => self.delete(hex, captain, field("g1pub")).await,
+                    "styles" => self.styles(hex, captain).await,
                     _ => self.issued(hex).await,
                 }
             }
@@ -805,6 +806,19 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
     /// Note que le billet a reçu sa valeur (le suivi de l'UPlanet ne compte « en circulation » que les billets financés).
     async fn mark_funded(&self, account: &Account, g1_cents: u64) {
         let _ = self.db.writer().execute("INSERT OR REPLACE INTO kv(scope, key, value, updated_at) VALUES ('billet_funded', ?1, ?2, ?3)", vec![account.ss58().into(), g1_cents.to_string().into(), (now() as i64).into()]).await;
+    }
+
+    /// Les quatre habillages (profil de l'émetteur, coopérative, Eugro, Astroport) pour le concepteur visuel : le membre
+    /// compose sa planche avec ses vraies images **avant** de créer un seul billet. Réservé à un émetteur autorisé.
+    pub async fn styles(&self, issuer_hex: &str, captain: bool) -> Result<Value, BilletError> {
+        if !self.is_issuer(issuer_hex, captain).await {
+            return Err(BilletError::Refused("billet_not_issuer", "le Capitaine ne vous a pas autorisé à créer des billets".into()));
+        }
+        let mut out = serde_json::Map::new();
+        for name in ["profile", "coop", "eugro", "astroport"] {
+            out.insert(name.into(), self.issuer_style(issuer_hex, name).await);
+        }
+        Ok(json!({ "styles": out, "plane": self.plane_label(), "look": crate::coop_config::look(&self.db, &self.uplanet_name).await }))
     }
 
     /// Les billets créés par `issuer_hex`, du plus récent au plus ancien, avec leur état.

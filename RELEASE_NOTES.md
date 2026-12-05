@@ -1,3 +1,12 @@
+## 3.1.1 — concepteur visuel de Ğ1Billets
+
+- **`#/billets` : « Composer mon billet »**. Aperçu à l'échelle réelle (138 × 60 mm) où l'on glisse (ou déplace aux flèches) le logo,
+  la pastille UPlanet, l'adresse, le montant, les QR « À scanner » et « Vérifier » et le pied du billet, avant de créer la
+  planche. Alertes de chevauchement des QR et de zones sous le pli ; mise en page gardée dans le navigateur.
+- **Fond** choisi sur vignettes (profil, coopérative, Eugro, Astroport) : plus besoin d'aller chercher le bandeau dans le profil.
+- **API** : `GET /api/v1/billet/styles` (émetteurs autorisés).
+- Budget des écrans à la demande relevé à 1088 Ko bruts / 420 Ko gzip.
+
 ## 3.1.0 — la ventilation, HOSTING du Capitaine et niveaux par UPlanet
 
 - **HOSTING dérive de la clé MULTIPASS du Capitaine** (HKDF), plus du PeerID : personne dans l'essaim ne peut la recalculer.

@@ -100,6 +100,10 @@ pub trait CoopApi: Auth {
     fn billet_issued(&self, _who: &Principal, _plane: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("Ğ1Billets non disponibles sur cette station")) }
     }
+    /// Les habillages disponibles (profil, coopérative, Eugro, Astroport) pour le concepteur visuel de planche.
+    fn billet_styles(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("Ğ1Billets non disponibles sur cette station")) }
+    }
     /// Statistiques globales des Ğ1Billets de l'UPlanet (Capitaine).
     fn billet_stats(&self) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("Ğ1Billets non disponibles sur cette station")) }
@@ -159,6 +163,7 @@ pub(super) fn routes<B: CoopApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/billet/fund", post(billet_fund::<B>))
         .route("/api/v1/billet/delete", post(billet_delete::<B>))
         .route("/api/v1/billet/issued", get(billet_issued::<B>))
+        .route("/api/v1/billet/styles", get(billet_styles::<B>))
         .route("/api/v1/billet/stats", get(billet_stats::<B>))
         .route("/api/v1/station/zen-credit/recipients", post(zen_credit_recipients::<B>))
         .route("/api/v1/station/zen-credit/preview", post(zen_credit_preview::<B>))
@@ -499,6 +504,10 @@ struct PlaneQuery {
 
 async fn billet_issued<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Query(q): Query<PlaneQuery>) -> Response {
     no_store(reply(st.backend.billet_issued(&p, q.plane).await))
+}
+
+async fn billet_styles<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
+    no_store(reply(st.backend.billet_styles(&p).await))
 }
 
 async fn billet_stats<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Captain(_p): Captain) -> Response {
