@@ -739,4 +739,5 @@ export default {
 "Nouveau message dans un salon": "Nuevo mensaje en una sala",
 "Trésorerie": "Tesorería",
 "R&D": "I+D",
+"Calculée sur votre compte {0}, qui paie votre hébergement.": "Calculada sobre tu cuenta {0}, que paga tu alojamiento.",
 };

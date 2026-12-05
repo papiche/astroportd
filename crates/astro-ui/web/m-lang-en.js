@@ -738,4 +738,5 @@ export default {
 "Nouveau message dans un salon": "New message in a room",
 "Trésorerie": "Treasury",
 "R&D": "R&D",
+"Calculée sur votre compte {0}, qui paie votre hébergement.": "Computed on your {0} account, which pays for your hosting.",
 };

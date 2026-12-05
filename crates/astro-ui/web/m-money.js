@@ -74,10 +74,19 @@ export default async function money(root, K, q) {
               ev.target.disabled = true;
               try { await api('/api/v1/me/wallets/forget', { method: 'POST', body: { g1pub: x.g1pub } }); K.toast(t('Retiré de votre liste : le portefeuille reste sur {0}.', x.host), 1); await draw(); } catch (e) { K.toast(e.message); ev.target.disabled = false; }
             } }, t('Retirer de ma liste')))))))] : []),
-        card('Durée couverte',
+        card('Durée couverte', ...(() => {
+          // Hébergement payé par un autre compte (Â…) : la jauge se calcule sur SON solde, pas sur celui d'ORIGIN (sinon « 0 semaine »).
+          const px = (wl?.wallets || []).find(x => x.pays_hosting), rent = e.weekly_rent_cents;
+          if (px && px.zen_cents != null && rent > 0) {
+            const tenths = Math.floor(px.zen_cents * 10 / rent), weeks = tenths / 10;
+            return [h('meter', { min: 0, max: e.max_weeks, low: 2, high: 6, optimum: e.max_weeks, value: Math.min(weeks, e.max_weeks), 'aria-label': t('Semaines de loyer couvertes') }),
+              big(`${Math.trunc(tenths / 10)}${document.documentElement.lang?.startsWith('fr') ? ',' : '.'}${tenths % 10}`, t('semaine(s) de loyer')), h('p', { class: 'muted' }, `${t('Loyer')} : ${zen(rent)} Ẑ / ${t('semaine')}`),
+              h('p', { class: 'muted' }, t('Calculée sur votre compte {0}, qui paie votre hébergement.', label(px)))];
+          }
+          return [
           e.weeks == null ? h('p', { class: 'muted' }, t('Solde indisponible.')) : [
             h('meter', { min: 0, max: e.max_weeks, low: 2, high: 6, optimum: e.max_weeks, value: Math.min(e.weeks, e.max_weeks), 'aria-label': t('Semaines de loyer couvertes') }),
-            big(e.weeks.toFixed(1), t('semaine(s) de loyer')), h('p', { class: 'muted' }, `${t('Loyer')} : ${zen(e.weekly_rent_cents)} Ẑ / ${t('semaine')}`)]),
+            big(e.weeks.toFixed(1), t('semaine(s) de loyer')), h('p', { class: 'muted' }, `${t('Loyer')} : ${zen(e.weekly_rent_cents)} Ẑ / ${t('semaine')}`)]]; })()),
         card('Mon espace',
           h('meter', { min: 0, max: 1, low: .7, high: .9, optimum: 0, value: Math.min(pct, 1), 'aria-label': t('Espace utilisé') }),
           big(bytes(k.used_bytes), k.unlimited ? t('sans limite') : `/ ${bytes(k.quota_bytes)}`),
