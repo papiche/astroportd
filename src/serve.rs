@@ -1308,6 +1308,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
             p2p: p2p_handle.clone(),
             p2p_announce: p2p_role.announce.clone(),
             blobs_dir: Some(a.blobs.clone()),
+            shares_origin_node: economy,
         });
         background.push(tokio::spawn(beacon.run(stop_watch.clone())));
         println!("balise de station (30850) : publiée au démarrage, à chaque changement de places et toutes les 6 h{}", if a.lat.is_some() { ", position arrondie à la case UMAP" } else { ", sans position (--lat/--lon absents)" });

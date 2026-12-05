@@ -346,6 +346,16 @@ pub struct Beacon<P: Publisher> {
     /// Dossier des blobs : sa place libre et sa taille sont annoncées (`storage:free_gb`, `storage:total_gb`), pour que
     /// l'essaim sache combien il peut encore garder.
     pub blobs_dir: Option<std::path::PathBuf>,
+    /// Couche économique d'une UPlanet Ẑen lancée par `planes` : elle signe avec le **même NODE** qu'ORIGIN, et un 30850 est
+    /// remplaçable (une seule balise par clé et par `d`). Publiée sur le relai ORIGIN, sa balise effacerait celle d'ORIGIN
+    /// (la station disparaît de la carte et des annuaires). Elle n'y est donc jamais annoncée : ses stations sœurs la
+    /// trouvent par l'étiquette `uplanet:serves` de la balise d'ORIGIN.
+    pub shares_origin_node: bool,
+}
+
+/// Les relais où la balise de cette UPlanet ne doit pas aller : ceux d'ORIGIN, si la couche partage le NODE d'ORIGIN.
+fn keeps_off_origin(shares_origin_node: bool, relay: &str) -> bool {
+    shares_origin_node && relay == crate::coop_config::DEFAULT_ORIGIN_RELAY
 }
 
 /// Place libre et taille du disque qui porte `dir`, en Go entiers (`None` : illisible).
@@ -502,7 +512,7 @@ impl<P: Publisher> Beacon<P> {
             notes.push(e.clone());
         }
         let coop = coop_relay(&self.db, &self.stations.uplanet_name).await;
-        if let Some(coop) = coop.clone().filter(|r| !self.relays.contains(r)) {
+        if let Some(coop) = coop.clone().filter(|r| !self.relays.contains(r) && !keeps_off_origin(self.shares_origin_node, r)) {
             match self.client.publish(&coop, &event).await {
                 Ok((true, _)) => accepted = true,
                 Ok((false, why)) => notes.push(format!("{coop} : {why}")),
@@ -512,7 +522,7 @@ impl<P: Publisher> Beacon<P> {
         // Station raccordée à ORIGIN : la balise est aussi annoncée sur le relai ORIGIN, qui réunit toutes les UPlanet (carte
         // des stations). Une station ẐEN seule n'a pas de relai ORIGIN : sa balise reste dans sa constellation.
         let origins = crate::coop_config::origin_relays(&self.db, &self.stations.uplanet_name).await;
-        for origin in origins.iter().filter(|r| !self.relays.contains(r) && coop.as_ref() != Some(r)) {
+        for origin in origins.iter().filter(|r| !self.relays.contains(r) && coop.as_ref() != Some(r) && !self.shares_origin_node) {
             if let Err(e) | Ok((false, e)) = self.client.publish(origin, &event).await.map_err(|e| e.to_string()) {
                 notes.push(format!("{origin} : {e}"));
             }
@@ -619,6 +629,14 @@ impl<P: Publisher> Beacon<P> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn la_couche_ẑen_du_meme_node_n_ecrase_pas_la_balise_d_origin() {
+        let origin = crate::coop_config::DEFAULT_ORIGIN_RELAY;
+        assert!(keeps_off_origin(true, origin), "couche Ẑen sur le NODE d'ORIGIN : jamais sur le relai ORIGIN");
+        assert!(!keeps_off_origin(true, "wss://relay.autre.org"), "son propre relai reste permis");
+        assert!(!keeps_off_origin(false, origin), "ORIGIN annonce toujours sur son relai");
+    }
+
     use super::*;
 
     fn summary(tags: &[(&str, &str)], at: i64) -> Value {
