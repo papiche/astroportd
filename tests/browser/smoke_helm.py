@@ -52,10 +52,29 @@ with sync_playwright() as pw:
         check(len(opts) == 2 and 'cette UPlanet' in opts[0] and opts[1].startswith('Â Âstro'), f'{tag} : choix entre cette UPlanet et Â Âstro ({opts})')
         page.select_option('#bs-plane', 'zen1'); page.wait_for_timeout(200)
         page.select_option('#bs-count', '2'); page.fill('#bs-amount', '20')
-        page.locator('main button', has_text='Créer la planche').click(); page.wait_for_selector('.bs-bill')
+        # Adresse affichée : son texte se règle (texte seul), l'aperçu le montre ; le sigle et le nom de la monnaie sont deux zones.
+        page.fill('#bd-host', 'billets.exemple.org'); page.wait_for_timeout(100)
+        check(page.locator('.bd-stage .bd-host').inner_text() == 'billets.exemple.org', f'{tag} : l’adresse affichée se règle dans l’aperçu')
+        check(page.locator('.bd-stage [data-z="cur"]').count() == 1 and page.locator('.bd-stage [data-z="amt"]').count() == 1, f'{tag} : le sigle (montant) et le nom de la monnaie se placent séparément')
+        page.locator('main button', has_text='Créer la planche').click(); page.wait_for_selector('.bs-sheet .bd-card')
         check(posts('/api/v1/billet/issue')[-1].get('plane') == 'zen1', f'{tag} : la planche est demandée dans zen1')
-        amts = page.locator('.bs-amt').all_inner_texts()
-        check(amts == ['20 Âstro', '20 Âstro'], f'{tag} : chaque billet affiche la devise ({amts})')
+        amts, names = page.locator('.bs-sheet .bd-amt').all_inner_texts(), page.locator('.bs-sheet .bd-cur').all_inner_texts()
+        check(amts == ['20 Â', '20 Â'] and names == ['Âstro', 'Âstro'], f'{tag} : chaque billet affiche le montant et le sigle, et le nom de la monnaie à part ({amts} {names})')
+        check(page.locator('.bs-sheet .bd-host').first.inner_text() == 'billets.exemple.org', f'{tag} : la planche porte l’adresse réglée')
+        # Le voile blanc est fondu dans l'image de la planche : une image opaque et éclaircie, rien de transparent à rendre pour l'imprimante.
+        bgs = page.evaluate("[...document.querySelectorAll('.bs-sheet .bd-card')].map(e => e.style.backgroundImage.slice(0, 27))")
+        light = page.evaluate("""async () => {
+          const lum = async src => { const i = new Image(); i.src = src; await i.decode(); const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d'); g.drawImage(i, 0, 0, 16, 16); const d = g.getImageData(0, 0, 16, 16).data; let t = 0; for (let k = 0; k < d.length; k += 4) t += d[k] + d[k + 1] + d[k + 2]; return t; };
+          const card = document.querySelector('.bs-sheet .bd-card'); const flat = card.style.backgroundImage.slice(5, -2);
+          return (await lum(flat)) > (await lum(card.dataset.bg));
+        }""")
+        check(bgs and all(b == 'url("data:image/jpeg;base64' for b in bgs) and light, f'{tag} : le fond de la planche est une image éclaircie d’avance ({bgs[:1]})')
+        # À l'impression : rien de l'interface (barre de retour, bouton de l'assistant), un fond de page blanc.
+        page.emulate_media(media='print')
+        gone = page.evaluate("[...document.querySelectorAll('.strip, .fab, header')].every(e => getComputedStyle(e).display === 'none')")
+        white = page.evaluate("getComputedStyle(document.body).backgroundImage === 'none' && getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)'")
+        page.emulate_media(media='screen')
+        check(gone and white, f'{tag} : à l’impression, ni barre, ni assistant, ni dégradé de fond')
         page.locator('main button', has_text='Financer').first.click(); page.wait_for_timeout(300)
         check(posts('/api/v1/billet/fund')[-1].get('plane') == 'zen1', f'{tag} : le financement part dans la même UPlanet')
         page.screenshot(path=str(OUT / f'helm-billets-{tag}.png'), full_page=True)

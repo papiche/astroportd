@@ -21,6 +21,10 @@
 @media print {
   @page { size: A4 landscape; margin: 8mm; }
   body > header, body > nav, #toasts, .skip, .bs-warn, .bs-form, h2, section.card:not(.bs-keep) { display: none !important; }
+  /* Rien de l'interface sur le papier : ni la barre de retour (« ← Mes Ẑen · Billets »), ni le bouton flottant de l'assistant. */
+  .strip, .fab, .tools { display: none !important; }
+  /* Le dégradé du thème (fond de page) ne s'imprime pas : seul le fond du billet, avec son voile, compte. */
+  html, body, main { background: #fff !important; background-image: none !important; }
   main { padding: 0 !important; }
   .bs-sheet-box, .bs-sheet { display: grid !important; }
   .bs-sheet { grid-template-columns: repeat(2, 138mm); gap: 4mm; margin: 0; }

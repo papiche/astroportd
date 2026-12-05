@@ -3,14 +3,16 @@
 // un aperçu à l'échelle (138 × 60 mm, 6 billets par page A4 paysage) avant de créer quoi que ce soit. La mise en page n'est
 // qu'une présentation : elle reste dans ce navigateur et sert à dessiner la planche ; les QR gardent leur contenu.
 const W = 138, H = 60, PX = 96 / 25.4, FOLD = 29, KEY = 'bs-design';
-const NAMES = { logo: 'Logo', tag: 'Pastille UPlanet', host: 'Adresse affichée', amt: 'Montant', qr1: 'QR À scanner', qr2: 'QR Vérifier', foot: 'Pied du billet' };
-const OPTIONAL = ['logo', 'tag', 'host', 'foot'];
-const RANGE = { logo: [5, 16], tag: [6, 14], host: [6, 14], amt: [12, 34], qr1: [22, 40], qr2: [16, 30], foot: [5, 10] };
+const NAMES = { logo: 'Logo', tag: 'Pastille UPlanet', host: 'Adresse affichée', amt: 'Montant', cur: 'Nom de la monnaie', qr1: 'QR À scanner', qr2: 'QR Vérifier', foot: 'Pied du billet' };
+const OPTIONAL = ['logo', 'tag', 'host', 'cur', 'foot'];
+const RANGE = { logo: [5, 16], tag: [6, 14], host: [6, 14], amt: [12, 34], cur: [6, 20], qr1: [22, 40], qr2: [16, 30], foot: [5, 10] };
 const UNIT = { logo: 'mm', qr1: 'mm', qr2: 'mm' };
 const STYLES = [['profile', 'Mon Profil'], ['coop', 'Coopérative'], ['eugro', 'Eugro'], ['astroport', 'Astroport']];
-const defaults = () => ({ style: 'profile', veil: 80, snap: true, z: {
+// Adresse affichée : du texte seul (les QR gardent leur adresse) ; vide = celle de la station.
+const cleanHost = v => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60);
+const defaults = () => ({ style: 'profile', veil: 80, snap: true, host: '', z: {
   logo: { x: 32, y: 3, s: 8, on: true }, tag: { x: 50, y: 3.5, s: 8, on: true }, host: { x: 98, y: 4, s: 8, on: true },
-  amt: { x: 32, y: 13, s: 20, on: true }, qr1: { x: 60, y: 22, s: 28, on: true }, qr2: { x: 100, y: 28, s: 20, on: true }, foot: { x: 32, y: 54, s: 7, on: true } } });
+  amt: { x: 32, y: 13, s: 20, on: true }, cur: { x: 32, y: 22.5, s: 12, on: true }, qr1: { x: 60, y: 22, s: 28, on: true }, qr2: { x: 100, y: 28, s: 20, on: true }, foot: { x: 32, y: 54, s: 7, on: true } } });
 const num = (v, d, lo, hi) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
 
 function load() {
@@ -19,7 +21,7 @@ function load() {
     const s = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (!s || typeof s !== 'object') return L;
     if (STYLES.some(([k]) => k === s.style)) L.style = s.style;
-    L.veil = num(s.veil, L.veil, 0, 100); L.snap = s.snap !== false;
+    L.veil = num(s.veil, L.veil, 0, 100); L.snap = s.snap !== false; L.host = cleanHost(s.host);
     for (const k of Object.keys(L.z)) {
       const o = s.z?.[k]; if (!o) continue;
       L.z[k] = { x: num(o.x, L.z[k].x, 0, W), y: num(o.y, L.z[k].y, 0, H), s: num(o.s, L.z[k].s, RANGE[k][0], RANGE[k][1]), on: OPTIONAL.includes(k) ? o.on !== false : true };
@@ -50,20 +52,44 @@ export function apply(card, L) {
     else if (k === 'qr1' || k === 'qr2') { const q = e.querySelector('svg'); q.style.width = q.style.height = `${z.s}mm`; }
     else e.style.fontSize = `${z.s}pt`;
   });
-  const v = L.veil / 100, bg = card.dataset.bg;
-  if (bg) card.style.backgroundImage = `linear-gradient(rgba(255,255,255,${v}),rgba(255,255,255,${v})),url("${bg}")`;
+  const v = L.veil / 100, bg = card.dataset.bg, flat = card.dataset.flat;
+  // Planche à imprimer : le voile est déjà dans l'image (voir `flatten`), rien de transparent que le pilote d'impression puisse ignorer.
+  if (flat) card.style.backgroundImage = `url("${flat}")`;
+  else if (bg) card.style.backgroundImage = `linear-gradient(rgba(255,255,255,${v}),rgba(255,255,255,${v})),url("${bg}")`;
 }
 
-// Un billet : `d` = { strip, q1, q2 (nœuds SVG), amount, plane, host, foot, icon, wide, background, fold, scan, verify }.
+// Fond + voile blanc **fondus dans une seule image opaque** (JPEG, à 300 dpi, rognée comme `background-size: cover`). À
+// l'écran, le voile est une couche semi-transparente ; certains pilotes d'impression l'ignorent et sortent l'image à pleine
+// force. Une image déjà éclaircie s'imprime pareil partout. `null` si l'image ne se lit pas (autre origine sans CORS) : la
+// planche garde alors le voile en couche.
+export function flatten(src, veil) {
+  return new Promise(done => {
+    if (!src) return done(null);
+    const img = new Image(); img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const w = Math.round(W / 25.4 * 300), hh = Math.round(H / 25.4 * 300), c = document.createElement('canvas'); c.width = w; c.height = hh;
+        const g = c.getContext('2d'), r = Math.max(w / img.width, hh / img.height), dw = img.width * r, dh = img.height * r;
+        g.fillStyle = '#fff'; g.fillRect(0, 0, w, hh); g.drawImage(img, (w - dw) / 2, (hh - dh) / 2, dw, dh);
+        g.fillStyle = `rgba(255,255,255,${num(veil, 80, 0, 100) / 100})`; g.fillRect(0, 0, w, hh);
+        done(c.toDataURL('image/jpeg', 0.92));
+      } catch { done(null); }
+    };
+    img.onerror = () => done(null); img.src = src;
+  });
+}
+
+// Un billet : `d` = { strip, q1, q2 (nœuds SVG), amount (nombre et sigle), cur (nom de la monnaie), plane, host, foot, icon, wide, background, fold, scan, verify }.
 export function card(K, L, d) {
   const { h } = K, el = h('article', { class: 'bs-bill bd-card' });
   if (d.background) { el.classList.add('bs-img'); el.dataset.bg = d.background; }
+  if (d.flat) el.dataset.flat = d.flat;
   const z = (k, ...kids) => h('div', { class: `bd-z bd-${k}` }, ...kids);
   const parts = {
     strip: h('div', { class: 'bd-z bd-strip' }, d.strip, h('span', {}, d.fold)),
     logo: z('logo', d.icon ? h('img', { class: 'bd-logo' + (d.wide ? ' wide' : ''), src: d.icon, alt: '' }) : h('span', {})),
     tag: d.plane ? z('tag', h('b', { class: 'bs-plane' }, d.plane)) : z('tag'),
-    host: z('host', d.host), amt: z('amt', d.amount),
+    host: z('host', d.host), amt: z('amt', d.amount), cur: z('cur', d.cur || ''),
     qr1: z('qr1', h('figure', { class: 'bd-fig' }, d.q1, h('figcaption', {}, d.scan))),
     qr2: z('qr2', h('figure', { class: 'bd-fig' }, d.q2, h('figcaption', {}, d.verify))),
     foot: z('foot', d.foot),
@@ -74,10 +100,10 @@ export function card(K, L, d) {
   return el;
 }
 
-export function designer(K, { styles = {}, plane = '', host = '', symbol = 'Ẑ' }) {
+export function designer(K, { styles = {}, plane = '', host = '', symbol = 'Ẑ', currency = 'Ẑen' }) {
   const { h, t } = K, L = load();
-  let sel = 'amt', drag = null, amount = `10 ${symbol}`;
-  const sample = () => ({ strip: fakeQr(7), q1: fakeQr(11), q2: fakeQr(23), amount, plane, host, foot: `g1NdMa…CBk5qU · ${t('valable jusqu’au {0}', '04/01/2027')}`, fold: t('SOUS LE PLI'), scan: t('À scanner'), verify: t('Vérifier'), ...pick() });
+  let sel = 'amt', drag = null, amount = `10 ${symbol}`, money = currency;
+  const sample = () => ({ strip: fakeQr(7), q1: fakeQr(11), q2: fakeQr(23), amount, cur: money, plane, host: L.host || host, foot: `g1NdMa…CBk5qU · ${t('valable jusqu’au {0}', '04/01/2027')}`, fold: t('SOUS LE PLI'), scan: t('À scanner'), verify: t('Vérifier'), ...pick() });
   const pick = () => { const s = styles[L.style] || {}; return { icon: s.icon, wide: s.logo_wide, background: s.background }; };
   let cardEl = card(K, L, sample());
   const stage = h('div', { class: 'bd-stage bd-edit' }, cardEl);
@@ -142,8 +168,11 @@ export function designer(K, { styles = {}, plane = '', host = '', symbol = 'Ẑ'
     const c = h('input', { type: 'checkbox' }); c.checked = L.z[k].on; c.onchange = () => { L.z[k].on = c.checked; changed(); controls(); };
     optBox.append(h('label', {}, c, ' ', t(NAMES[k])), ' ');
   }
+  // Le texte de l'adresse affichée se règle ici ; vide, c'est l'adresse de la station.
+  const hostIn = h('input', { id: 'bd-host', type: 'text', maxlength: 60, value: L.host, placeholder: host, autocomplete: 'off', spellcheck: false, 'aria-describedby': 'bd-host-h' });
+  hostIn.addEventListener('input', () => { L.host = cleanHost(hostIn.value); const n = cardEl.querySelector('.bd-host'); if (n) n.textContent = L.host || host; changed(); });
   const reset = h('button', { type: 'button' }, t('Remettre la disposition d’origine'));
-  reset.onclick = () => { const d = defaults(); L.z = d.z; L.veil = d.veil; veil.value = L.veil; optBox.querySelectorAll('input').forEach(c => { c.checked = true; }); rebuild(); controls(); };
+  reset.onclick = () => { const d = defaults(); L.z = d.z; L.veil = d.veil; L.host = ''; hostIn.value = ''; veil.value = L.veil; optBox.querySelectorAll('input').forEach(c => { c.checked = true; }); rebuild(); controls(); };
 
   bind(); mark2(); controls();
   const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { rescale(); }) : null; ro?.observe(stage);
@@ -153,6 +182,8 @@ export function designer(K, { styles = {}, plane = '', host = '', symbol = 'Ẑ'
     h('p', { class: 'muted' }, t('Glissez chaque zone (ou choisissez-la au clavier puis les flèches) : l’aperçu est à l’échelle réelle d’un billet. Rien n’est créé tant que vous n’avez pas cliqué sur « Créer la planche ».')),
     thumbs, stage, warn,
     h('div', { class: 'bd-tools' }, h('span', {}, info, ' ', range, ' ', out), h('label', { for: 'bd-veil' }, t('Voile blanc sur le fond'), ' ', veil), h('label', {}, snap, ' ', t('Aimanter au millimètre'))),
-    h('p', { class: 'muted' }, t('Éléments affichés :'), ' ', optBox), h('p', {}, reset));
-  return { el, layout: () => L, style: () => L.style, setAmount(a) { amount = a; const n = cardEl.querySelector('.bd-amt'); if (n) { n.textContent = a; check(); } } };
+    h('p', { class: 'muted' }, t('Éléments affichés :'), ' ', optBox),
+    h('p', {}, h('label', { for: 'bd-host' }, t('Adresse affichée'), ' ', hostIn)),
+    h('p', { class: 'muted', id: 'bd-host-h' }, t('Texte seul, imprimé sur le billet : les QR gardent l’adresse réelle de la station. Vide : l’adresse de la station.')), h('p', {}, reset));
+  return { el, layout: () => L, style: () => L.style, setCurrency(c) { money = c; const n = cardEl.querySelector('.bd-cur'); if (n) { n.textContent = c; check(); } }, setAmount(a) { amount = a; const n = cardEl.querySelector('.bd-amt'); if (n) { n.textContent = a; check(); } } };
 }

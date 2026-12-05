@@ -52,4 +52,6 @@ export default {
 "Éléments affichés :": "Elementos mostrados:",
 "Composer mon billet": "Componer mi billete",
 "Glissez chaque zone (ou choisissez-la au clavier puis les flèches) : l’aperçu est à l’échelle réelle d’un billet. Rien n’est créé tant que vous n’avez pas cliqué sur « Créer la planche ».": "Arrastre cada zona (o selecciónela con el teclado y use las flechas): la vista previa está a escala real. No se crea nada hasta que pulse «Crear la plancha».",
+"Nom de la monnaie": "Nombre de la moneda",
+"Texte seul, imprimé sur le billet : les QR gardent l’adresse réelle de la station. Vide : l’adresse de la station.": "Solo texto, impreso en el billete: los QR conservan la dirección real de la estación. Vacío: la dirección de la estación.",
 };

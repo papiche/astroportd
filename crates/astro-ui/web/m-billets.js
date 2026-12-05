@@ -38,15 +38,15 @@ export default async function billets(box, K, q) {
   // Le concepteur visuel : fond, logo, montant et QR se placent à la main avant de créer la planche (habillages lus ici, sans chercher dans les profils).
   const D = await K.mod('m-billets-design.js'), dlink = h('link', { rel: 'stylesheet', href: '/ui/m-billets-design.css' }); document.head.append(dlink); K.cleanup(() => dlink.remove());
   const sty = await K.api('/api/v1/billet/styles').catch(() => ({ styles: {} }));
-  const design = D.designer(K, { styles: sty.styles || {}, plane: sty.plane || '', host: location.host, symbol: sty.look?.symbol || 'Ẑ' });
-  const sync = () => { design.setAmount(`${Number(amount.value) || 0} ${sym()}`); const v = Number(days.value) > 0, s = sym(); back.disabled = !v; if (!v) back.checked = false; amountLabel.textContent = t('Valeur de chaque billet ({0})', s); total.textContent = t('Total engagé : {0} {3} ({1} billet(s) de {2} {4}). Un dépôt d’activation de 1 Ğ1 par billet est avancé par la coopérative et lui revient à l’encaissement.', Number(count.value) * (Number(amount.value) || 0), count.value, Number(amount.value) || 0, s, s); };
+  const design = D.designer(K, { styles: sty.styles || {}, plane: sty.plane || '', host: location.host, symbol: sty.look?.symbol || 'Ẑ', currency: sty.look?.currency || 'Ẑen' });
+  const sync = () => { design.setAmount(`${Number(amount.value) || 0} ${sym()}`); design.setCurrency(cur(plane ? looks[plane] : own)); const v = Number(days.value) > 0, s = sym(); back.disabled = !v; if (!v) back.checked = false; amountLabel.textContent = t('Valeur de chaque billet ({0})', s); total.textContent = t('Total engagé : {0} {3} ({1} billet(s) de {2} {4}). Un dépôt d’activation de 1 Ğ1 par billet est avancé par la coopérative et lui revient à l’encaissement.', Number(count.value) * (Number(amount.value) || 0), count.value, Number(amount.value) || 0, s, s); };
   [count, amount, days].forEach(e => e.addEventListener('input', sync));
   const go = h('button', { type: 'button', class: 'primary' }, t('Créer la planche'));
   go.onclick = async () => {
     err.textContent = ''; go.disabled = true;
     try {
       const r = await K.api('/api/v1/billet/issue', { method: 'POST', body: { plane, count: Number(count.value), amount_zen: Number(amount.value) || 0, valid_days: Number(days.value) || null, return_to_issuer: back.checked, style: design.style(), origin: location.origin } });
-      show(r); loadList();
+      await show(r); loadList();
     } catch (e) { err.textContent = t(e.message); } finally { go.disabled = false; }
   };
   const form = h('section', { class: 'card wide' }, h('h2', {}, t('Nouvelle planche')),
@@ -59,7 +59,7 @@ export default async function billets(box, K, q) {
     h('p', { class: 'muted' }, t('Avec le retour automatique, la station garde deux des trois parts (chiffrées, pour elle seule) : elle peut renvoyer la valeur à la date de fin, mais elle garde le billet en dépôt jusque-là.')),
     total, err, h('p', {}, go));
 
-  function show(r) {
+  async function show(r) {
     const pl = plane, rows = r.billets.map((b, i) => {
       const state = h('span', { class: 'muted', role: 'status' }), btn = h('button', { type: 'button' }, t('Financer'));
       const fund = async () => {
@@ -81,11 +81,12 @@ export default async function billets(box, K, q) {
     all.onclick = async () => { all.disabled = true; for (const b of r.billets) if (!b.deleted) await b.fund(); all.disabled = false; };
     const print = h('button', { type: 'button' }, '🖨️ ' + t('Imprimer la planche'));
     print.onclick = () => window.print();
-    const host = location.host;
-    const L = design.layout(), st = sty.styles?.[L.style] || r.style || {};
-    const cards = r.billets.map(b => D.card(K, L, { strip: svg(b.qr_p2, 'bs-qr'), q1: svg(b.qr_p1, 'bs-qr'), q2: svg(b.qr_verify, 'bs-qr'), amount: `${b.amount_zen} ${cur(r.look)}`, plane: r.plane, host,
+    const L = design.layout(), host = L.host || location.host, st = sty.styles?.[L.style] || r.style || {};
+    // Le fond éclairci par le voile devient une seule image : l'imprimante n'a plus de transparence à rendre.
+    const flat = await D.flatten(st.background, L.veil);
+    const cards = r.billets.map(b => D.card(K, L, { strip: svg(b.qr_p2, 'bs-qr'), q1: svg(b.qr_p1, 'bs-qr'), q2: svg(b.qr_verify, 'bs-qr'), amount: `${b.amount_zen} ${r.look?.symbol || 'Ẑ'}`, cur: cur(r.look), plane: r.plane, host,
       foot: [short(b.g1pub), b.expires_at ? t('valable jusqu’au {0}', new Date(b.expires_at * 1000).toLocaleDateString()) : '', b.return_to_issuer ? t('retour à l’émetteur') : ''].filter(Boolean).join(' · '),
-      icon: st.icon, wide: st.logo_wide, background: st.background, fold: t('SOUS LE PLI'), scan: t('À scanner'), verify: t('Vérifier') }));
+      icon: st.icon, wide: st.logo_wide, background: st.background, flat, fold: t('SOUS LE PLI'), scan: t('À scanner'), verify: t('Vérifier') }));
     sheet.replaceChildren(
       h('section', { class: 'card wide bs-warn' }, h('h2', {}, t('Planche créée')),
         h('p', { class: 'degraded', role: 'status' }, t('Les QR ne s’affichent qu’une seule fois : imprimez maintenant, puis financez chaque billet. Un billet non financé ne vaut rien.')),

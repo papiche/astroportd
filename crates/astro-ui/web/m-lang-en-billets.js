@@ -52,4 +52,6 @@ export default {
 "Éléments affichés :": "Shown elements:",
 "Composer mon billet": "Design my note",
 "Glissez chaque zone (ou choisissez-la au clavier puis les flèches) : l’aperçu est à l’échelle réelle d’un billet. Rien n’est créé tant que vous n’avez pas cliqué sur « Créer la planche ».": "Drag each zone (or select it with the keyboard, then use the arrow keys): the preview is at the real size of a note. Nothing is created until you click “Create the sheet”.",
+"Nom de la monnaie": "Currency name",
+"Texte seul, imprimé sur le billet : les QR gardent l’adresse réelle de la station. Vide : l’adresse de la station.": "Text only, printed on the note: the QRs keep the station’s real address. Empty: the station’s address.",
 };
