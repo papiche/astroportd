@@ -293,19 +293,19 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
         let mut wallets: std::collections::BTreeMap<String, Vec<Value>> = std::collections::BTreeMap::new();
         for (name, _) in crate::hosting_payer::others(&self.services.db) {
             let Ok((g, _, _)) = self.neighbour_helm(who, &name).await else { continue };
-            let rows: Vec<(String, Option<String>, String)> = g
+            let rows: Vec<(String, Option<String>, String, Option<String>)> = g
                 .db()
                 .readers()
                 .read(|c| {
-                    let mut st = c.prepare("SELECT hex, email, role FROM identities WHERE hosted = 1 AND role IN ('multipass', 'captain') ORDER BY lower(email) LIMIT 500")?;
-                    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<_>, _>>()?;
+                    let mut st = c.prepare("SELECT hex, email, role, g1pub_nostr FROM identities WHERE hosted = 1 AND role IN ('multipass', 'captain') ORDER BY lower(email) LIMIT 500")?;
+                    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<Vec<_>, _>>()?;
                     Ok(rows)
                 })
                 .await
                 .map_err(db_err)?;
-            for (hex, email, role) in rows {
+            for (hex, email, role, g1pub) in rows {
                 if let Some(e) = email {
-                    wallets.entry(e.to_ascii_lowercase()).or_default().push(json!({ "plane": name, "hex": hex, "captain": role == "captain" }));
+                    wallets.entry(e.to_ascii_lowercase()).or_default().push(json!({ "plane": name, "hex": hex, "captain": role == "captain", "g1pub": g1pub }));
                 }
             }
             planes.push(json!({ "plane": name, "look": g.look().await }));
@@ -348,7 +348,93 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
                 "website": profile["website"], "picture": profile["picture"], "wallets": ws,
             }));
         }
+        // Le solde de ceux qui n'ont ici qu'un portefeuille (lu sur la chaîne, en parallèle, 4 s au plus chacun) : l'écran n'offre
+        // d'effacer que les portefeuilles vides. `null` : illisible, donc jamais effaçable.
+        if let Some(chain) = self.services.chain.clone() {
+            use astro_duniter::Chain;
+            use std::str::FromStr;
+            let mut reads = Vec::new();
+            for (pi, p) in people.iter().enumerate().filter(|(_, p)| p["here"] != json!(true)) {
+                for (wi, w) in p["wallets"].as_array().into_iter().flatten().enumerate() {
+                    if let Some(account) = w["g1pub"].as_str().and_then(|a| astro_duniter::Account::from_str(a).ok()) {
+                        let chain = chain.clone();
+                        reads.push(async move { (pi, wi, tokio::time::timeout(std::time::Duration::from_secs(4), chain.balance(&account)).await.ok().and_then(Result::ok)) });
+                    }
+                }
+            }
+            for (pi, wi, b) in futures_util::future::join_all(reads).await {
+                if let Some(b) = b {
+                    people[pi]["wallets"][wi]["zen_cents"] = json!(crate::station::zen_of_g1(b.total.0));
+                    // Vide = zéro Ğ1 au centime près : un reste de poussière ne s'efface pas (la suppression le refuserait).
+                    people[pi]["wallets"][wi]["g1_cents"] = json!(b.total.0);
+                }
+            }
+        }
         Ok(json!({ "planes": planes, "people": people }))
+    }
+    async fn people_forget(&self, who: &Principal, email: String) -> Result<Value, ApiError> {
+        use astro_duniter::Chain;
+        use std::str::FromStr;
+        let email = email.trim().to_ascii_lowercase();
+        // Une personne qui a son MULTIPASS ici n'est pas un « portefeuille seul » : elle se supprime depuis ses comptes.
+        let here = {
+            let e = email.clone();
+            self.services.db.readers().read(move |c| Ok(c.query_row("SELECT 1 FROM identities WHERE lower(email) = ?1 AND hosted = 1 AND role IN ('multipass', 'captain')", [&e], |_| Ok(())).optional()?.is_some())).await.map_err(db_err)?
+        };
+        if here {
+            return Err(ApiError::bad_request("cette personne a son MULTIPASS sur cette station : ce n'est pas un portefeuille seul"));
+        }
+        let chain = self.services.chain.clone().ok_or_else(|| ApiError::unavailable("station non reliée à la Ğ1 : impossible de vérifier que le portefeuille est vide"))?;
+        // Tous ses portefeuilles dans les UPlanet dont ce Capitaine tient la barre, relus puis **tous** vérifiés vides avant d'en
+        // toucher un seul (jamais d'effacement à moitié).
+        let mut found = Vec::new();
+        for (name, _) in crate::hosting_payer::others(&self.services.db) {
+            let Ok((g, _, _)) = self.neighbour_helm(who, &name).await else { continue };
+            let e = email.clone();
+            let rows: Vec<(String, String, Option<String>)> = g
+                .db()
+                .readers()
+                .read(move |c| {
+                    let mut st = c.prepare("SELECT hex, role, g1pub_nostr FROM identities WHERE hosted = 1 AND role IN ('multipass', 'captain') AND lower(email) = ?1")?;
+                    Ok(st.query_map([&e], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<_>, _>>()?)
+                })
+                .await
+                .map_err(db_err)?;
+            for (hex, role, g1pub) in rows {
+                if role == "captain" {
+                    return Err(ApiError::bad_request(format!("{email} est Capitaine de « {name} » : son portefeuille ne s'efface pas")));
+                }
+                found.push((name.clone(), g.clone(), hex, g1pub));
+            }
+        }
+        if found.is_empty() {
+            return Err(ApiError::not_found("aucun portefeuille de cette personne dans vos UPlanet Ẑen"));
+        }
+        for (name, _, _, g1pub) in &found {
+            let account = g1pub.as_deref().and_then(|a| astro_duniter::Account::from_str(a).ok()).ok_or_else(|| ApiError::unavailable(format!("adresse du portefeuille de « {name} » inconnue : impossible de vérifier qu'il est vide")))?;
+            let balance = tokio::time::timeout(std::time::Duration::from_secs(8), chain.balance(&account)).await.map_err(|_| ApiError::unavailable(format!("solde du portefeuille de « {name} » illisible (réseau lent) : rien n'a été effacé")))?.map_err(|e| ApiError::unavailable(format!("solde du portefeuille de « {name} » illisible ({e}) : rien n'a été effacé")))?;
+            if balance.total.0 != 0 {
+                return Err(ApiError::bad_request(format!("le portefeuille de « {name} » n'est pas vide : rien n'a été effacé")));
+            }
+        }
+        let at = i64::try_from(unix_now()).unwrap_or(0);
+        for (name, g, hex, _) in &found {
+            g.forget_wallet(hex, at).await.map_err(|e| ApiError::bad_request(format!("« {name} » : {e}")))?;
+            // La personne qui avait accepté l'offre : l'oubli de sa station d'attache va avec le portefeuille.
+            self.services.db.writer().execute("DELETE FROM kv WHERE scope = 'wallet_holder' AND key = ?1", vec![format!("{name}:{hex}").into()]).await.map_err(db_err)?;
+        }
+        // Ses clés sur disque, en dernier (irréversible) : le dossier vivant seulement, jamais la corbeille d'un MULTIPASS retiré.
+        // Les plans d'une station partagent le dossier des comptes : une seule fois.
+        if let Some(root) = found.first().map(|f| f.1.registrar().nostr_root().to_path_buf()) {
+            let dir = root.join(&email);
+            if dir.is_dir() {
+                if let Err(e) = std::fs::remove_dir_all(&dir) {
+                    self.services.activity.publish_to(astro_core::Audience::Captain, "alert", "register", format!("portefeuille de {email} effacé, mais ses clés ne le sont pas : {e}"), None);
+                }
+            }
+        }
+        self.services.activity.publish_to(astro_core::Audience::Captain, "system", "ui:people", format!("portefeuille(s) vide(s) de {email} effacé(s) ({})", found.iter().map(|f| f.0.as_str()).collect::<Vec<_>>().join(", ")), None);
+        Ok(json!({ "forgotten": email, "wallets": found.len() }))
     }
     async fn uplanet_island(&self, who: &Principal, name: String, op: &'static str, body: Value) -> Result<Value, ApiError> {
         let (g, captain_hex, email) = self.neighbour_helm(who, &name).await?;

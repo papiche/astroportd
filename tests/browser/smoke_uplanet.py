@@ -33,7 +33,7 @@ with sync_playwright() as pw:
         noscroll = lambda what: check(not page.evaluate('document.documentElement.scrollWidth > document.documentElement.clientWidth'), f'{tag} : pas de défilement horizontal ({what})')
 
         # 1. Sans la barre de zen1 : pas de choix d'UPlanet dans Économie, et sa caisse refuse (l'ancienne adresse y mène).
-        STATE.pop('zen1_captain', None); STATE.pop('zen1_charter', None); STATE.pop('zen1_oc', None); ISLAND_ZEN1['open'] = False
+        STATE.pop('forgotten', None); STATE.pop('zen1_captain', None); STATE.pop('zen1_charter', None); STATE.pop('zen1_oc', None); ISLAND_ZEN1['open'] = False
         page.goto(f'http://127.0.0.1:{port}/#/ile'); page.wait_for_selector('main h2')
         page.wait_for_timeout(400)
         check(page.locator('#plane').count() == 0, f'{tag} : pas de choix d’UPlanet tant qu’on n’en tient qu’une')
@@ -128,11 +128,11 @@ with sync_playwright() as pw:
         check(page.locator('table.mb-list a.mb-chat').count() == page.locator('table.mb-list tbody tr').count(), f'{tag} : « Écrire » sur chaque ligne')
         o = page.locator('.mb-others')
         check('Portefeuille seul' in o.inner_text() and 'Dan' in o.inner_text() and o.locator('a[href="https://station.dan.example"]').count() == 1 and o.locator('a[href="https://dan.example/blog"]').count() == 1, f'{tag} : Dan, portefeuille seul : sa station et son site')
-        check(o.locator('a.mb-chat').get_attribute('href') == '#/chat?peer=' + 'd5' * 32, f'{tag} : écrire à Dan, sur sa clé d’ORIGIN')
+        check(o.locator('li', has_text='Dan').locator('a.mb-chat').get_attribute('href') == '#/chat?peer=' + 'd5' * 32, f'{tag} : écrire à Dan, sur sa clé d’ORIGIN')
         noscroll('Membres')
         page.screenshot(path=str(OUT / f'members-people-{tag}.png'), full_page=True)
         # Virer des Ẑ à Dan dans zen1 : la caisse de zen1 paie ; deux clics de confirmation, puis un sablier, un seul versement.
-        o.locator('button.mb-pay').click(); page.wait_for_selector('#credit[open] #cr-to')
+        o.locator('li', has_text='Dan').locator('button.mb-pay').click(); page.wait_for_selector('#credit[open] #cr-to')
         check('Virer des Â dans Monnaie libre' in page.inner_text('#credit h2') and page.input_value('#cr-to') == 'd4' * 32, f'{tag} : le portefeuille de Dan dans zen1, déjà choisi')
         page.fill('#cr-amount', '7'); page.click('#credit form button[type=submit]'); page.wait_for_selector('#credit .cr-sum')
         check('caisse de l’UPlanet Monnaie libre' in page.inner_text('#credit'), f'{tag} : le récapitulatif dit d’où part le virement')
@@ -146,10 +146,20 @@ with sync_playwright() as pw:
         page.screenshot(path=str(OUT / f'credit-zen1-{tag}.png'), full_page=True)
         page.locator('#credit button', has_text='Fermer').last.click()
 
+        # 4 ter. Portefeuille seul : l'effacement n'est offert qu'à un portefeuille vide (Dan), pas à un garni (Eve) ; deux clics.
+        page.goto(f'http://127.0.0.1:{port}/#/members'); page.wait_for_selector('.mb-others'); page.wait_for_timeout(300)
+        o = page.locator('.mb-others'); dan, eve = o.locator('li', has_text='Dan'), o.locator('li', has_text='Eve')
+        check(dan.locator('button.mb-forget').count() == 1 and 'vide' in dan.inner_text(), f'{tag} : un portefeuille vide peut s’effacer')
+        check(eve.locator('button.mb-forget').count() == 0 and '50' in eve.inner_text(), f'{tag} : un portefeuille garni montre son solde et ne s’efface pas')
+        n0 = sends('/api/v1/station/people/forget')
+        dan.locator('button.mb-forget').click(); page.wait_for_timeout(200)
+        check(sends('/api/v1/station/people/forget') == n0 and 'Confirmer' in dan.inner_text(), f'{tag} : premier clic : il demande confirmation, rien n’est effacé')
+        dan.locator('button.mb-forget').click(); page.wait_for_function("!document.querySelector('.mb-others')?.innerText.includes('Dan')"); page.wait_for_timeout(200)
+        check('Eve' in page.locator('.mb-others').inner_text(), f'{tag} : effacé au second clic, la liste suit')
         # 5. Mes Ẑen du membre : son compte dans l'UPlanet voisine, sur cette station, qui paie son hébergement.
         page.goto(f'http://127.0.0.1:{port}/#/money'); page.wait_for_selector('main .mz-wallets')
         w = page.inner_text('main .mz-wallets')
-        check('120.00 Â' in w and 'Sur cette station · UPlanet Monnaie libre' in w and 'paie votre hébergement' in w, f'{tag} : Mes autres monnaies montre le compte de la station ({w!r})')
+        check('120 Â' in w and 'Votre compte dans l’UPlanet Monnaie libre, ouvert ici' in w and 'paie votre hébergement' in w, f'{tag} : Mes autres monnaies montre le compte de la station ({w!r})')
         check(page.locator('main .mz-wallets button').count() == 0, f'{tag} : rien à retirer pour un compte de cette station')
         # Le membre choisit lui-même la monnaie de son hébergement : Â, puis de nouveau le Ẑen d'ici.
         page.select_option('#mz-payer', 'zen1'); page.locator('main section', has_text='Régler mon hébergement').get_by_role('button', name='Enregistrer').click()

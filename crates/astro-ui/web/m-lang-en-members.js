@@ -107,4 +107,9 @@ export default {
 "{0} avec uCloud ici": "{0} with uCloud here",
 "{0} portefeuille(s) seul(s)": "{0} wallet only",
 "Virer des Ẑ": "Transfer Ẑ",
+"Solde illisible pour l’instant": "Balance unreadable for now",
+"Portefeuille vide": "Empty wallet",
+"Confirmer l’effacement": "Confirm deletion",
+"{0} : portefeuille effacé.": "{0}: wallet deleted.",
+"Efface ce portefeuille vide et ses clés ici. Sa personne peut en rouvrir un depuis chez elle.": "Deletes this empty wallet and its keys here. They can open a new one from home.",
 };

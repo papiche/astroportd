@@ -65,7 +65,7 @@ with sync_playwright() as pw:
         check(page.url.endswith('/#/money'), f'{tag} : « Ouvrir Mes Ẑen » mène à Mes Ẑen')
         page.goto(f'http://127.0.0.1:{port}/#/money'); page.wait_for_selector('.mz-wallets li')
         card = page.locator('.mz-wallets li').first.inner_text()
-        check('12.50 Â' in card and 'Âstro' in card and 'marche.example.org' in card, f'{tag} : Mes portefeuilles : solde, monnaie, station')
+        check('12,50 Â' in card and 'Âstro' in card and 'marche.example.org' in card, f'{tag} : Mes portefeuilles : solde, monnaie, station')
         page.screenshot(path=str(OUT / f'wallet-money-{tag}.png'), full_page=True)
         noscroll('Mes Ẑen')
         page.locator('.mz-wallets button', has_text='Retirer de ma liste').click(); page.wait_for_timeout(400)

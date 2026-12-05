@@ -107,4 +107,9 @@ export default {
 "{0} avec uCloud ici": "{0} con uCloud aquí",
 "{0} portefeuille(s) seul(s)": "{0} solo monedero",
 "Virer des Ẑ": "Transferir Ẑ",
+"Solde illisible pour l’instant": "Saldo ilegible por ahora",
+"Portefeuille vide": "Monedero vacío",
+"Confirmer l’effacement": "Confirmar el borrado",
+"{0} : portefeuille effacé.": "{0}: monedero borrado.",
+"Efface ce portefeuille vide et ses clés ici. Sa personne peut en rouvrir un depuis chez elle.": "Borra este monedero vacío y sus claves aquí. La persona puede abrir otro desde su casa.",
 };

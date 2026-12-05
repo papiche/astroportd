@@ -796,10 +796,16 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
         }
         // Le solde se lit sur la chaîne, publique : peu importe la station qui a ouvert le portefeuille.
         if let Some(chain) = self.services.chain.clone() {
-            for w in &mut list {
-                let Some(account) = w["g1pub"].as_str().and_then(|g| astro_duniter::Account::from_str(g).ok()) else { continue };
-                if let Ok(Ok(b)) = tokio::time::timeout(std::time::Duration::from_secs(4), chain.balance(&account)).await {
-                    w["zen_cents"] = json!(crate::station::zen_of_g1(b.total.0));
+            // En parallèle : N portefeuilles lents coûtent 4 s en tout, pas 4 s chacun. Un solde illisible reste sans
+            // `zen_cents` : l'écran dit « indisponible » au lieu d'un tiret muet.
+            let reads = list.iter().enumerate().filter_map(|(i, w)| w["g1pub"].as_str().and_then(|g| astro_duniter::Account::from_str(g).ok()).map(|a| (i, a))).map(|(i, account)| {
+                let chain = chain.clone();
+                async move { (i, tokio::time::timeout(std::time::Duration::from_secs(4), chain.balance(&account)).await.ok().and_then(Result::ok)) }
+            });
+            for (i, b) in futures_util::future::join_all(reads).await {
+                if let Some(b) = b {
+                    list[i]["zen_cents"] = json!(crate::station::zen_of_g1(b.total.0));
+                    list[i]["g1_cents"] = json!(b.total.0);
                 }
             }
         }

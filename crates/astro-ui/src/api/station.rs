@@ -83,6 +83,11 @@ pub trait StationApi: Auth {
     fn people(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Ok(serde_json::json!({ "planes": [], "people": [] })) }
     }
+    /// Efface une personne qui n'a ici qu'un portefeuille (son MULTIPASS et ses fichiers sont sur un autre Astroport), seulement
+    /// si tous ses portefeuilles des UPlanet Ẑen de la station sont **vides** : `{ forgotten, wallets }`.
+    fn people_forget(&self, _who: &Principal, _email: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("UPlanet voisines non disponibles sur cette station")) }
+    }
     /// Île Ğ1 d'une UPlanet voisine (même Capitaine) : `status`, `open`, `close` ou `auto` (`{ minutes }`), comme `/station/island`.
     fn uplanet_island(&self, _who: &Principal, _name: String, _op: &'static str, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("UPlanet voisines non disponibles sur cette station")) }
@@ -144,6 +149,7 @@ pub(super) fn routes<B: StationApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/station/uplanet/{name}/coop", get(uplanet_coop::<B>).post(uplanet_coop_set::<B>))
         .route("/api/v1/station/uplanet/{name}/charter/accept", post(uplanet_charter_accept::<B>))
         .route("/api/v1/station/people", get(people::<B>))
+        .route("/api/v1/station/people/forget", post(people_forget::<B>))
         .route("/api/v1/station/uplanet/{name}/island", get(uplanet_island::<B>))
         .route("/api/v1/station/uplanet/{name}/island/{op}", post(uplanet_island_act::<B>))
         .route("/api/v1/station/uplanet/{name}/credit/{op}", post(uplanet_credit::<B>))
@@ -229,6 +235,20 @@ async fn uplanet_charter_accept<B: StationApi>(State(st): State<Arc<UiState<B>>>
 
 async fn people<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain) -> Response {
     reply(st.backend.people(&p).await)
+}
+
+#[derive(Deserialize)]
+struct ForgetBody {
+    email: String,
+}
+
+async fn people_forget<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Json(body): Json<ForgetBody>) -> Response {
+    // L'adresse sert à retrouver les portefeuilles et un dossier de clés : jamais de séparateur de chemin ni de contrôle.
+    let e = body.email.trim();
+    if e.is_empty() || e.len() > 254 || !e.contains('@') || e.contains("..") || e.chars().any(|c| c == '/' || c == '\\' || c.is_control()) {
+        return reply(Err(ApiError::bad_request("adresse invalide")));
+    }
+    reply(st.backend.people_forget(&p, e.to_owned()).await)
 }
 
 async fn uplanet_island<B: StationApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Path(name): Path<String>) -> Response {

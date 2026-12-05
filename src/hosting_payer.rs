@@ -270,6 +270,32 @@ impl Guichet {
             .flatten()
     }
 
+    /// Efface un **compte portefeuille** de ce plan (celui d'une personne dont le MULTIPASS est ailleurs) : ses données puis son
+    /// identité. Refuse un Capitaine, un compte non hébergé et un compte qui a des fichiers ici : ce n'est pas un portefeuille
+    /// seul. Le **solde** se vérifie avant, par l'appelant (il lit la chaîne) ; les clés sur disque restent à lui aussi.
+    pub async fn forget_wallet(&self, hex: &str, at: i64) -> Result<(), String> {
+        let h = hex.to_owned();
+        let (role, hosted, files): (String, bool, i64) = self
+            .db
+            .readers()
+            .read(move |c| {
+                let row = c.query_row("SELECT role, hosted FROM identities WHERE hex = ?1", [&h], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))).optional()?;
+                let files = crate::member_purge::loss(c, &h)?.files;
+                Ok(row.map(|(role, hosted)| (role, hosted, files)))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("compte inconnu dans cette UPlanet")?;
+        if role != "multipass" || !hosted {
+            return Err("seul un portefeuille hébergé dans cette UPlanet peut être effacé".into());
+        }
+        if files > 0 {
+            return Err(format!("ce compte a {files} fichier(s) dans cette UPlanet : ce n'est pas un portefeuille seul"));
+        }
+        crate::member_purge::purge(&self.db, hex).await?;
+        crate::member_purge::forget_identity(&self.db, hex, at, 0).await
+    }
+
     /// Nom, monnaie et symbole sous lesquels ce plan se présente ([`crate::coop_config::look`]).
     pub async fn look(&self) -> Value {
         crate::coop_config::look(&self.db, self.registrar.uplanet_name()).await

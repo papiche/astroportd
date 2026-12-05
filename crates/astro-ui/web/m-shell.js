@@ -37,17 +37,22 @@ export default function shell(K, me) {
   if (me.captain) { poll(); setInterval(poll, 30000); }
 
   // Solde en Ẑen du membre, discret dans l'en-tête ; un clic ouvre Mes Ẑen sur l'historique des virements. Centimes entiers, mis en forme sans flottant.
-  const zc = c => `${c < 0 ? '-' : ''}${Math.trunc(Math.abs(c) / 100)}${c % 100 ? ',' + String(Math.abs(c) % 100).padStart(2, '0') : ''}`;
-  let purse = null;
-  const balance = () => K.api('/api/v1/dashboard').then(d => {
-    const c = d.balance?.zen_cents;
+  // Autres monnaies du membre (comptes dans les UPlanet Ẑen de la station, portefeuilles offerts) : relues rarement ; la
+  // pastille « +N » dit qu'il y a autre chose que ce solde.
+  let others = [], purse = null, last = null;
+  const paintPurse = () => {
+    const c = last?.balance?.zen_cents;
     if (c == null) { purse?.remove(); purse = null; return; }
-    if (!purse) { purse = h('a', { class: 'zen-in', href: '#/money?h=1' }); tools.prepend(purse); }
-    purse.textContent = K.cur(`${zc(c)} Ẑ`);
-    purse.title = t('Voir l’historique des virements') + (d.balance.stale ? ' · ' + t('Dernier solde connu : le réseau est lent.') : '');
-    purse.setAttribute('aria-label', K.cur(`${t('Mes Ẑen')} : ${zc(c)} Ẑen`));
-  }, () => {});
-  balance(); setInterval(balance, 120000);
+    if (!purse) { purse = h('a', { class: 'zen-in' }); tools.prepend(purse); }
+    const n = others.length, names = others.map(o => o.symbol || o.currency || 'Ẑ').join(', ');
+    purse.href = n ? '#/money' : '#/money?h=1';
+    purse.textContent = K.cur(`${K.zen(c)} Ẑ`) + (n ? ` +${n}` : '');
+    purse.title = (n ? t('Mes monnaies : {0}', `Ẑ, ${names}`) : t('Voir l’historique des virements')) + (last.balance.stale ? ' · ' + t('Dernier solde connu : le réseau est lent.') : '');
+    purse.setAttribute('aria-label', K.cur(`${t('Mes Ẑen')} : ${K.zen(c)} Ẑen`) + (n ? ` ; ${t('Mes monnaies : {0}', names)}` : ''));
+  };
+  const balance = () => K.api('/api/v1/dashboard').then(d => { last = d; paintPurse(); }, () => {});
+  const lookOthers = () => K.api('/api/v1/me/wallets').then(w => { others = w.wallets || []; paintPurse(); }, () => {});
+  balance(); setInterval(balance, 120000); lookOthers(); setInterval(lookOthers, 300000);
 
   // Une seule case de recherche pour tout le uCloud, sous les sous-onglets de Fichiers (Dossiers, Photos, Médiathèque) ; son
   // texte grisé ne promet que ce que la station sait chercher (le serveur le dit).

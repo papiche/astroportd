@@ -1,9 +1,14 @@
 'use strict';
 // Moi › Mes Ẑen : solde (un geste dessus ouvre l'historique des virements, m-history.js), durée couverte, espace, loyer, parts de matériel. Reprend l'ancien écran « Mes chiffres » (#/chiffres), en mots simples.
-const zen = c => (c == null ? '—' : (c / 100).toFixed(2));
 
 export default async function money(root, K, q) {
   const { h, t, api, bytes } = K;
+  // Centimes entiers (K.zen, jamais de flottant), le même formateur que l'en-tête.
+  const zen = c => (c == null ? '—' : K.zen(c));
+  // Pas de redessin pendant une saisie ni tant que des codes à noter sont affichés : ils ne seraient plus jamais montrés.
+  let hold = false, keepCodes = false;
+  root.addEventListener('focusin', ev => { hold = !!ev.target.matches?.('select, input, textarea'); });
+  root.addEventListener('focusout', () => { hold = false; });
   // Historique des virements : ouvert d'un geste sur le solde (ici ou dans l'en-tête, `#/money?h=1`), gardé d'un redessin à l'autre.
   let hist = null;
   const showHistory = async () => {
@@ -22,6 +27,7 @@ export default async function money(root, K, q) {
         const r = await api('/api/v1/me/payer', { method: 'POST', body: { plane: sel.value || null, lang: document.documentElement.lang?.slice(0, 2) || 'fr' } });
         const row = (k, v) => [h('dt', {}, k), h('dd', {}, h('code', {}, v))];
         const c = r.created;
+        keepCodes = !!c;
         out.replaceChildren(...(c ? [h('p', { class: 'degraded' }, t('Votre compte {0} est ouvert. Notez ces codes : ils ne seront plus affichés.', label(r.payer.look))),
           h('dl', {}, row(t('Identifiant'), c.email), row(t('Code PASS'), c.pass), row(t('Jeton de connexion'), c.token), row(t('Clé de secours'), c.card))] : []));
         K.toast(r.payer ? t('Hébergement réglé en {0} dès la semaine prochaine', label(r.payer.look)) : t('Hébergement réglé en Ẑen, ici'), 1);
@@ -48,12 +54,26 @@ export default async function money(root, K, q) {
         isle.open && isle.credit ? h('p', {}, t('Vous pouvez encore promettre {0} Ẑen.', isle.available_zen)) : null,
         h('p', {}, h('a', { class: 'ck-btn', href: '#/island' }, t('Voir mes promesses'))))] : []),
       h('div', { class: 'grid' },
-        card('Solde',
+        card('Solde', h('p', { class: 'muted' }, 'UPlanet ' + (K.look().name || 'ORIGIN')),
           b.error ? h('p', { class: 'degraded', role: 'status' }, b.error) : [h('button', { type: 'button', class: 'zh-open', title: t('Voir l’historique des virements'), 'aria-label': t('{0} Ẑen : voir l’historique des virements', zen(b.zen_cents)), onclick: showHistory }, big(zen(b.zen_cents), 'Ẑen')), h('p', { class: 'muted' }, `${zen(b.g1_cents)} Ğ1`), b.stale ? h('p', { class: 'muted' }, t('Dernier solde connu : le réseau est lent.')) : null,
             h('p', { class: 'ck-acts' }, h('a', { class: 'ck-btn', href: '#/payer' }, '📷 ' + t('Payer')), h('a', { class: 'ck-btn', href: '#/recevoir' }, '📲 ' + t('Recevoir')), h('button', { type: 'button', class: 'ck-btn', onclick: showHistory }, '🧾 ' + t('Historique'))),
             h('p', {}, h('button', { type: 'button', class: 'ghost', onclick: async () => (await K.mod('m-credit.js')).default(K, me.captain ? { to: me.hex } : { mode: 'member' }) }, me.captain ? t('Verser des Ẑen') : t('Envoyer des Ẑen'))),
         // Faire circuler ses Ẑ : à portée de pouce, sous le solde, avec une phrase qui dit à quoi ça sert.
         h('p', { class: 'muted' }, h('a', { href: '#/circule', id: 'money-circule' }, '⭕ ' + t('Mon Ẑ circule')), ' · ', t('une part de ce que je reçois part toute seule vers mes proches'))]),
+        // Mes comptes dans les autres UPlanet : celles de cette station (même adresse) et les portefeuilles offerts ailleurs
+        // (bons d'un commerçant, monnaie d'une association) ; solde lu sur la chaîne.
+        ...(wl?.wallets?.length ? [card('Mes autres monnaies', h('ul', { class: 'mz-wallets' }, wl.wallets.map(x => h('li', {},
+          // Montant et sigle d'abord ; le nom de la monnaie seulement s'il apporte quelque chose.
+          h('p', {}, h('strong', {}, x.zen_cents == null ? '—' : `${zen(x.zen_cents)} ${x.symbol || 'Ẑ'}`), x.currency && x.currency !== x.symbol ? ` ${x.currency}` : '', x.label ? h('small', { class: 'muted' }, ` — ${x.label}`) : ''),
+          x.zen_cents == null ? h('p', { class: 'degraded', role: 'status' }, t('Solde indisponible pour l’instant : le réseau est lent.')) : null,
+          // Sur cette station (même adresse, autre UPlanet) : toujours là, rien à retirer ; il peut payer votre hébergement.
+          x.here ? h('p', { class: 'muted' }, t('Votre compte dans l’UPlanet {0}, ouvert ici', x.name || x.plane), x.pays_hosting ? [' · ', h('strong', {}, t('paie votre hébergement'))] : null,
+            me.captain ? [' · ', h('a', { href: '#/constellation?plane=' + encodeURIComponent(x.plane) }, t('Voir sa caisse'))] : null) :
+          h('p', { class: 'muted' }, t('Ouvert sur {0}', `${x.name || x.plane} · ${x.host}`), ' ',
+            h('button', { type: 'button', class: 'ghost', onclick: async ev => {
+              ev.target.disabled = true;
+              try { await api('/api/v1/me/wallets/forget', { method: 'POST', body: { g1pub: x.g1pub } }); K.toast(t('Retiré de votre liste : le portefeuille reste sur {0}.', x.host), 1); await draw(); } catch (e) { K.toast(e.message); ev.target.disabled = false; }
+            } }, t('Retirer de ma liste')))))))] : []),
         card('Durée couverte',
           e.weeks == null ? h('p', { class: 'muted' }, t('Solde indisponible.')) : [
             h('meter', { min: 0, max: e.max_weeks, low: 2, high: 6, optimum: e.max_weeks, value: Math.min(e.weeks, e.max_weeks), 'aria-label': t('Semaines de loyer couvertes') }),
@@ -65,17 +85,6 @@ export default async function money(root, K, q) {
         card('Dépenses des 28 jours', big(zen(ox.total_28d_cents), 'Ẑen'),
           h('p', { class: 'muted' }, `${t('Loyer')} : ${zen(ox.weekly_rent_cents)} Ẑ / ${t('semaine')} · ${t('payé')} ${zen(ox.rent_28d_cents)} Ẑ`),
           h('p', { class: 'muted' }, t('Elles paient l\'usage de la station.'))),
-        // Mes comptes dans les autres UPlanet : celles de cette station (même adresse) et les portefeuilles offerts ailleurs
-        // (bons d'un commerçant, monnaie d'une association) ; solde lu sur la chaîne.
-        ...(wl?.wallets?.length ? [card('Mes autres monnaies', h('ul', { class: 'mz-wallets' }, wl.wallets.map(x => h('li', {},
-          h('p', {}, h('strong', {}, `${x.zen_cents == null ? '—' : zen(x.zen_cents)} ${x.symbol || 'Ẑ'}`), ' ', x.currency || 'Ẑen', x.label ? h('small', { class: 'muted' }, ` — ${x.label}`) : ''),
-          // Sur cette station (même adresse, autre UPlanet) : toujours là, rien à retirer ; il peut payer votre hébergement.
-          x.here ? h('p', { class: 'muted' }, t('Sur cette station · UPlanet {0}', x.name || x.plane), x.pays_hosting ? [' · ', h('strong', {}, t('paie votre hébergement'))] : null) :
-          h('p', { class: 'muted' }, t('Ouvert sur {0}', `${x.name || x.plane} · ${x.host}`), ' ',
-            h('button', { type: 'button', class: 'ghost', onclick: async ev => {
-              ev.target.disabled = true;
-              try { await api('/api/v1/me/wallets/forget', { method: 'POST', body: { g1pub: x.g1pub } }); K.toast(t('Retiré de votre liste : le portefeuille reste sur {0}.', x.host), 1); await draw(); } catch (e) { K.toast(e.message); ev.target.disabled = false; }
-            } }, t('Retirer de ma liste')))))))] : []),
         // Régler son hébergement : en Ẑ ici, ou dans une UPlanet qui l'encaisse (Â…). Les fichiers ne bougent pas : seule la
         // monnaie qui paie change ; on entre au passage dans le salon de cette UPlanet.
         ...(wl?.hosting?.choices?.length ? [hosting(wl.hosting)] : []),
@@ -89,5 +98,5 @@ export default async function money(root, K, q) {
   };
   await draw();
   if (q?.get('h') === '1') showHistory();
-  K.every(30000, () => draw().catch(() => {}));
+  K.every(30000, () => { if (!hold && !keepCodes) draw().catch(() => {}); });
 }

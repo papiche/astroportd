@@ -483,11 +483,18 @@ class H(BaseHTTPRequestHandler):
                 charter=dict(name='Âstro', version='2.0', custom=True, sha256='ab' * 32, signed_by='cd' * 32, text='# Charte Âstro\n\nOn **partage** les factures.\n\nVoir [le site](https://exemple.org).',
                     signatories=dict(version='2.0', list=[dict(captain='alice@example.org', mine=True, here=True, current=signed, version='2.0' if signed else None, at=1 if signed else None)]))))
         # Membres : où vit chaque personne des caisses tenues (uCloud ici, ou portefeuille seul et MULTIPASS sur un autre Astroport).
+        # Styles de Ğ1Billets (m-billets.js) : aucun dans la station simulée ; sans cette route, la console note un 404.
+        if p == '/api/v1/billet/styles':
+            bg = 'data:image/svg+xml;base64,' + __import__('base64').b64encode(b'<svg xmlns="http://www.w3.org/2000/svg" width="690" height="300"><defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#d33"/><stop offset="1" stop-color="#36c"/></linearGradient></defs><rect width="690" height="300" fill="url(#g)"/></svg>').decode()
+            return self.send(200, dict(styles=dict(profile=dict(background=bg)), look=ORIGIN_LOOK, plane=''))
         if p == '/api/v1/station/people':
             if STATE.get('zen1_captain') != 'alice@example.org': return self.send(200, dict(planes=[], people=[]))
             return self.send(200, dict(planes=[dict(plane='zen1', look=ASTRO)], people=[
                 dict(email='chloe@example.org', hex='c1' * 32, here=True, home=None, name=None, website=None, picture=None, wallets=[dict(plane='zen1', hex='c2' * 32, captain=False)]),
-                dict(email='dan@example.net', hex='d5' * 32, here=False, home='https://station.dan.example', name='Dan', website='https://dan.example/blog', picture=None, wallets=[dict(plane='zen1', hex='d4' * 32, captain=False)])]))
+                *[x for x in (
+                    dict(email='dan@example.net', hex='d5' * 32, here=False, home='https://station.dan.example', name='Dan', website='https://dan.example/blog', picture=None, wallets=[dict(plane='zen1', hex='d4' * 32, captain=False, g1_cents=0, zen_cents=0)]),
+                    # Un portefeuille seul garni : jamais proposé à l'effacement.
+                    dict(email='eve@example.net', hex='e5' * 32, here=False, home=None, name='Eve', website=None, picture=None, wallets=[dict(plane='zen1', hex='e4' * 32, captain=False, g1_cents=500, zen_cents=5000)])) if x['email'] not in STATE.setdefault('forgotten', [])]]))
         # Salons des UPlanet (c-room.js) : celui de zen1, tenu par cette station ; sourdine appliquée comme le serveur.
         if p == '/api/v1/me/rooms':
             unread = sum(1 for m in ROOM['messages'] if m['n'] > ROOM['seen'] and m['author'] != ROOM['me'] and m['author'] not in ROOM['muted'])
@@ -626,6 +633,9 @@ class H(BaseHTTPRequestHandler):
             if p == base + '/trigger': return self.send(*vent_trigger(scope, body))
         if p == '/api/v1/station/hosting/levels': return self.send(*vent_levels_set(body))
         if p == '/api/v1/station/hosting/price': return self.send(*vent_price_set(body))
+        if p == '/api/v1/station/people/forget':
+            if body['email'] == 'eve@example.net': return self.send(400, dict(error="le portefeuille de « zen1 » n'est pas vide : rien n'a été effacé"))
+            STATE.setdefault('forgotten', []).append(body['email']); return self.send(200, dict(forgotten=body['email'], wallets=1))
         if p == '/api/v1/me/circles':
             if body['hex'] not in MEET['mine']: return self.send(400, dict(error="ajoutez d'abord cette personne à vos proches"))
             if body.get('level') is None: MEET['ranks'].pop(body['hex'], None)

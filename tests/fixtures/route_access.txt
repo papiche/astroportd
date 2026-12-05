@@ -19,6 +19,7 @@ GET /api/v1/billet/check anon=400 member=400
 GET /api/v1/billet/destination anon=400 member=400
 GET /api/v1/billet/issued anon=401 member=501
 GET /api/v1/billet/stats anon=401 member=403
+GET /api/v1/billet/styles anon=401 member=501
 GET /api/v1/book anon=401 member=200
 GET /api/v1/book/card anon=401 member=400
 GET /api/v1/book/duplicates anon=401 member=200
@@ -272,6 +273,7 @@ POST /api/v1/station/island/close anon=401 member=403
 POST /api/v1/station/island/open anon=401 member=403
 POST /api/v1/station/oc/sync anon=401 member=403
 POST /api/v1/station/paf anon=401 member=403
+POST /api/v1/station/people/forget anon=401 member=403
 POST /api/v1/station/planes anon=401 member=403
 POST /api/v1/station/planes/captain anon=401 member=403
 POST /api/v1/station/planes/remove anon=401 member=403

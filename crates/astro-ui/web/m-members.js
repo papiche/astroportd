@@ -266,7 +266,7 @@ export default async function members(root, K, q) {
       ...(data.ix ? [fold('📄 ' + t('Analyse des documents et photos (IA)') + ` · ${data.ix.enabled ? t('Activée') : t('Coupée')}`, indexBody(data.ix))] : []),
       ...(data.ai ? [h('div', { class: 'mb-ai' }, AA.card(K, data.ai, v => { data.ai = v; paint(); }))] : []),
       h('div', { class: 'mb-bar' }, chipsBox, h('span', { class: 'mb-tools' }, search, h('label', { for: 'mb-sort', class: 'muted' }, t('Trier')), sel)),
-      listBox, PP.others(K, data.pp));
+      listBox, PP.others(K, data.pp, email => { if (data.pp) data.pp.people = data.pp.people.filter(p => p.email !== email); paint(); }));
     // La carte de l'IA est longue : repliée elle aussi (son titre reste visible).
     const ai = root.querySelector('.mb-ai > section');
     if (ai) { const d = h('details', { class: 'card wide fold' }, h('summary', {}, h('strong', {}, '🤖 ' + t('IA de vos membres')))); d.append(...[...ai.childNodes].slice(1)); ai.replaceWith(d); }

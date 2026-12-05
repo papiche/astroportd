@@ -57,6 +57,7 @@
 .mb-where .pill { text-decoration: none; }
 .mb-chat { font-size: .85rem; white-space: nowrap; }
 .mb-pay { min-height: 2.75rem; min-width: 2.75rem; padding: 0 .5rem; }
+.mb-forget { min-height: 2.75rem; min-width: 2.75rem; padding: 0 .75rem; }
 .mb-others { margin-top: 1rem; }
 .mb-olist { list-style: none; margin: 0; padding: 0; }
 .mb-olist li { display: flex; flex-wrap: wrap; gap: .35rem 1rem; align-items: center; padding: .7rem 0; border-top: 1px solid var(--line); }

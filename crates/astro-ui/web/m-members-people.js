@@ -18,8 +18,37 @@ export function where(K, p, lk, hex) {
     peer ? h('a', { class: 'mb-chat', href: '#/chat?peer=' + peer }, '💬 ', t('Écrire')) : null);
 }
 
-// Ceux qui n'ont ici qu'un portefeuille : leur station, leur site, leurs portefeuilles.
-export function others(K, pp) {
+// Montant en centimes entiers, sans flottant : 520 → « 5,20 ».
+const zc = c => `${Math.trunc(c / 100)},${String(c % 100).padStart(2, '0')}`;
+
+// Ce que valent ses portefeuilles ici : vides (alors on peut les effacer), garnis, ou pas lisibles (réseau lent : jamais effaçables).
+function purse(K, p, lk) {
+  const { h, t } = K, ws = p.wallets || [];
+  if (ws.some(w => w.captain)) return { empty: false, text: null };
+  if (!ws.length || ws.some(w => w.g1_cents == null)) return { empty: false, text: h('small', { class: 'muted' }, t('Solde illisible pour l’instant')) };
+  if (ws.every(w => w.g1_cents === 0)) return { empty: true, text: h('small', { class: 'muted' }, t('Portefeuille vide')) };
+  return { empty: false, text: h('small', { class: 'muted' }, ws.filter(w => w.zen_cents != null).map(w => `${zc(w.zen_cents)} ${(lk.get(w.plane) || {}).symbol || 'Ẑ'}`).join(' · ') || t('Solde illisible pour l’instant')) };
+}
+
+// Effacer un portefeuille vide : deux gestes (le bouton demande de confirmer), la station revérifie le solde avant d'effacer.
+function forget(K, p, done) {
+  const { h, t, api } = K;
+  const b = h('button', { type: 'button', class: 'ghost mb-forget', onclick: async () => {
+    if (!b.dataset.sure) {
+      b.dataset.sure = '1'; b.textContent = t('Confirmer l’effacement');
+      setTimeout(() => { if (b.isConnected && b.dataset.sure) { delete b.dataset.sure; b.textContent = '🗑 ' + t('Effacer'); } }, 6000);
+      return;
+    }
+    b.disabled = true;
+    try { await api('/api/v1/station/people/forget', { method: 'POST', body: { email: p.email } }); K.toast(t('{0} : portefeuille effacé.', p.name || p.email), 1); done(p.email); }
+    catch (e) { K.toast(e.message); b.disabled = false; delete b.dataset.sure; b.textContent = '🗑 ' + t('Effacer'); }
+  } }, '🗑 ' + t('Effacer'));
+  b.title = t('Efface ce portefeuille vide et ses clés ici. Sa personne peut en rouvrir un depuis chez elle.');
+  return b;
+}
+
+// Ceux qui n'ont ici qu'un portefeuille : leur station, leur site, leurs portefeuilles. `done(email)` : l'un d'eux vient d'être effacé.
+export function others(K, pp, done = () => {}) {
   const { h, t } = K, lk = looks(pp), list = (pp?.people || []).filter(p => !p.here);
   if (!list.length) return null;
   return h('section', { class: 'card mb-others' }, h('h2', {}, t('Portefeuille seul'), ' ', h('small', { class: 'muted' }, String(list.length))),
@@ -28,5 +57,5 @@ export function others(K, pp) {
       h('span', { class: 'mb-names' }, h('strong', {}, p.name || p.email), p.name ? h('small', { class: 'muted' }, p.email) : null),
       h('small', { class: 'muted' }, p.home ? [t('MULTIPASS sur'), ' ', h('a', { href: p.home, ...ext }, short(p.home))] : t('Station d’attache inconnue')),
       p.website ? h('a', { class: 'mb-site', href: p.website, ...ext, title: p.website }, '↗ ', short(p.website)) : null,
-      where(K, p, lk)))));
+      (v => [v.text, where(K, p, lk), v.empty ? forget(K, p, done) : null])(purse(K, p, lk))))));
 }
