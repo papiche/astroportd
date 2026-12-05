@@ -435,9 +435,10 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, out)
         if p.startswith('/api/v1/me/zen/receive'):  # « Recevoir » (m-pay.js) : un vrai QR, que smoke_pay.py relit
             from urllib.parse import urlparse, parse_qs
-            a = parse_qs(urlparse(self.path).query).get('amount', [None])[0]
-            url = f'http://127.0.0.1:{self.server.server_port}/#/payer?to={"aa" * 32}' + (f'&a={a}' if a else '')
-            return self.send(200, dict(url=url, qr_svg=qr_svg(url), hex='aa' * 32, amount_zen=int(a) if a else None))
+            q = parse_qs(urlparse(self.path).query); a = q.get('amount', [None])[0]; plane = q.get('plane', [None])[0]
+            hx = 'ee' * 32 if plane else 'aa' * 32  # le compte du membre dans zen1 (comme /me/links)
+            url = f'http://127.0.0.1:{self.server.server_port}/#/payer?to={hx}' + (f'&p={plane}' if plane else '') + (f'&a={a}' if a else '')
+            return self.send(200, dict(url=url, qr_svg=qr_svg(url), hex=hx, plane=plane, amount_zen=int(a) if a else None))
         if p == '/api/v1/me/ai': return self.send(200, dict(AI_VIEW, declared=STATE.get('ai', True)))
         if p == '/api/v1/station/ai': return self.send(200, STATION_AI)
         if p == '/api/v1/station/coop': return self.send(200, COOP)
@@ -449,6 +450,8 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/contacts': return self.send(200, CONTACTS)
         if p == '/api/v1/me/links': return self.send(200, dict(plane='origin', siblings=['zen1'], keys=[dict(plane='origin', hex='aa' * 32, via='fiche'), dict(plane='zen1', hex='ee' * 32, via='station')]))
         if p == '/api/v1/island': return self.send(200, STATE.setdefault('island', island_state()))
+        if p == '/api/v1/me/zen/history' and 'plane=zen1' in self.path:  # le compte du membre dans zen1 : un virement reçu
+            return self.send(200, dict(items=[_H(9, 'in', 50, name='Dan')], next=None, indexer=True))
         if p == '/api/v1/me/zen/history':  # Mes Ẑen › historique (m-history.js) : deux pages, la seconde par le curseur
             return self.send(200, ZEN_HISTORY[1] if 'after=' in self.path else ZEN_HISTORY[0])
         if p == '/api/v1/station/island': return self.send(200, ISLAND_STATION)
@@ -742,7 +745,9 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/chat/prefs': STATE.setdefault('prefs', []).append(body); return self.send(200, dict(peer=body['peer']))
         if p == '/api/v1/chat/settings': STATE['receipts'] = body['receipts']; return self.send(200, dict(receipts=body['receipts']))
         if p == '/api/v1/chat/delete': STATE['chat'] = [m for m in STATE['chat'] if m['id'] != body['id']]; return self.send(200, dict(deleted=True))
-        if p == '/api/v1/me/zen/recipients': return self.send(200, dict(recipients=[dict(to='cash', label='cash'), dict(to='ab' * 32, label='lea@example.org')], max_zen=10000))
+        if p.split('?')[0] == '/api/v1/me/zen/recipients':
+            if 'plane=zen1' in p: return self.send(200, dict(recipients=[dict(to='cash', label='cash'), dict(to='f1' * 32, label='dan@example.net')], max_zen=10000))
+            return self.send(200, dict(recipients=[dict(to='cash', label='cash'), dict(to='ab' * 32, label='lea@example.org')], max_zen=10000))
         if p == '/api/v1/faces/delete-photos': return self.send(200, dict(deleted=len({f['path'] for f in STATE['faces'] if f['id'] in body['ids']}), missing=0, bytes=0))
         if p == '/api/v1/faces/assign':
             for f in STATE['faces']:

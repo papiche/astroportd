@@ -10,7 +10,7 @@
 // fait en le scannant est une rencontre PROUVÉE, l'ajout depuis une liste, un lien ou un code de paiement une NOMINATION.
 import { watch } from '/ui/scan-cam.js';
 
-const HEX = /^[0-9a-f]{64}$/, PROOF = /^\d{1,12}\.[0-9a-f]{128}$/;
+const HEX = /^[0-9a-f]{64}$/, PROOF = /^\d{1,12}\.[0-9a-f]{128}$/, PLANE = /^[A-Za-z0-9._-]{1,64}$/;
 const zen = c => (c / 100).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const B32 = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
 // npub (bech32, NIP-19) → clé hex. La somme de contrôle n'est pas refaite : le QR corrige ses erreurs, la station refuse un inconnu.
@@ -22,15 +22,15 @@ const npubHex = s => {
   return out.length === 32 ? out.map(b => b.toString(16).padStart(2, '0')).join('') : null;
 };
 const amountOf = v => { const a = Number(v); return Number.isInteger(a) && a > 0 && a <= 1e6 ? a : null; };
-/** Ce que dit un QR : `{ to, a, m }` (clé hex, montant en Ẑen, preuve de présence), ou null si ce n'est pas une personne. */
+/** Ce que dit un QR : `{ to, a, m, p }` (clé hex, montant en Ẑen, preuve de présence, UPlanet de la station si le code se règle dans une autre que ORIGIN), ou null si ce n'est pas une personne. */
 export function parse(text) {
   const s = String(text || '').trim(), n = s.replace(/^nostr:/i, '');
-  if (/^npub1/i.test(n)) { const to = npubHex(n); return to ? { to, a: null, m: null } : null; }
+  if (/^npub1/i.test(n)) { const to = npubHex(n); return to ? { to, a: null, m: null, p: null } : null; }
   try {
     const u = new URL(s), [path, qs] = u.hash.slice(1).split('?');
     if (path !== '/payer' && path !== '/rencontre') return null;
     const q = new URLSearchParams(qs || ''), to = (q.get('to') || '').toLowerCase(), m = q.get('m') || '';
-    return HEX.test(to) ? { to, a: amountOf(q.get('a')), m: path === '/rencontre' && PROOF.test(m) ? m : null } : null;
+    return HEX.test(to) ? { to, a: amountOf(q.get('a')), m: path === '/rencontre' && PROOF.test(m) ? m : null, p: path === '/payer' && PLANE.test(q.get('p') || '') ? q.get('p') : null } : null;
   } catch { return null; }
 }
 /** Lien d'un portefeuille offert (`https://<station>/wallet/<jeton>`) : `{ origin, token }`, sinon null. */
@@ -42,32 +42,53 @@ const qrImg = (K, svg, alt) => K.h('img', { alt, width: 256, height: 256, src: '
 export default async function pay(root, K, qs) {
   const link = K.h('link', { rel: 'stylesheet', href: '/ui/m-pay.css' }); document.head.append(link); K.cleanup(() => link.remove());
   const me = await K.api('/api/v1/me'), hash = location.hash;
-  return hash.startsWith('#/recevoir') ? receive(root, K, me) : face(root, K, qs, me, hash.startsWith('#/rencontre'));
+  return hash.startsWith('#/recevoir') ? receive(root, K, me, qs) : face(root, K, qs, me, hash.startsWith('#/rencontre'));
 }
 
-async function receive(root, K, me) {
+async function receive(root, K, me, qs) {
   const { h, t, api } = K;
+  // Ses comptes dans les autres UPlanet de cette station : on choisit sur quelle monnaie on se fait payer (`?plane=` d'emblée).
+  const wl = await api('/api/v1/me/wallets').catch(() => null), here = (wl?.wallets || []).filter(x => x.here);
+  let plane = qs?.get('plane') || ''; if (!here.some(x => x.plane === plane)) plane = '';
+  const cur = () => here.find(x => x.plane === plane)?.currency || 'Ẑen';
+  const inCur = x => x.replace('Ẑen', cur());
   const qr = h('div', { class: 'pay-qr' });
   const said = h('p', { class: 'ok pay-got', role: 'status', 'aria-live': 'polite' });
   const amount = h('input', { id: 'pay-amount', type: 'number', min: 1, max: 1000000, step: 1, inputmode: 'numeric', placeholder: t('libre') });
+  const amountLabel = h('label', { for: 'pay-amount' });
+  const words = () => { amountLabel.textContent = inCur(t('Montant précis (Ẑen)')); };
+  let base, seen, seenH;
   const draw = async () => {
-    const a = amountOf(amount.value);
+    const a = amountOf(amount.value), q = new URLSearchParams();
+    if (a) q.set('amount', a);
+    if (plane) q.set('plane', plane);
+    const qq = q.toString();
     let r;
-    try { r = await api(`/api/v1/me/zen/receive${a ? `?amount=${a}` : ''}`); } catch (e) { qr.replaceChildren(h('p', { class: 'err', role: 'alert' }, e.message)); return; }
-    qr.replaceChildren(h('p', { class: 'pay-ask' }, r.amount_zen ? t('{0} Ẑen demandés', r.amount_zen) : t('Montant au choix de la personne')),
+    try { r = await api(`/api/v1/me/zen/receive${qq ? `?${qq}` : ''}`); } catch (e) { qr.replaceChildren(h('p', { class: 'err', role: 'alert' }, e.message)); return; }
+    qr.replaceChildren(h('p', { class: 'pay-ask' }, r.amount_zen ? inCur(t('{0} Ẑen demandés', r.amount_zen)) : t('Montant au choix de la personne')),
       qrImg(K, r.qr_svg, t('Mon code pour être payé')), h('p', { class: 'pay-who' }, me.email || ''));
   };
+  const pick = here.length ? h('p', { class: 'pay-row' }, h('label', { for: 'pay-plane' }, t('Dans quelle monnaie ?')), ' ',
+    h('select', { id: 'pay-plane', onchange: ev => { plane = ev.target.value; base = seen = seenH = undefined; said.textContent = ''; words(); draw(); look().catch(() => {}); } },
+      h('option', { value: '', selected: !plane }, `${K.look().symbol || 'Ẑ'} ORIGIN`), ...here.map(x => h('option', { value: x.plane, selected: x.plane === plane }, `${x.symbol || 'Ẑ'} ${x.name || x.plane}`)))) : null;
+  words();
   // Le code s'affiche tout de suite (montant libre) ; le montant précis se règle juste dessous, sur une ligne, sans changer d'écran.
   root.replaceChildren(
-    h('section', { class: 'card' }, qr, said,
+    h('section', { class: 'card' }, pick, qr, said,
       h('form', { class: 'pay-form pay-row', onsubmit: ev => { ev.preventDefault(); draw(); } },
-        h('label', { for: 'pay-amount' }, t('Montant précis (Ẑen)')), amount, h('button', { type: 'submit' }, t('Demander'))),
+        amountLabel, amount, h('button', { type: 'submit' }, t('Demander'))),
       h('p', { class: 'muted pay-help' }, t('Montrez ce code à la personne qui vous paie : elle le vise avec « Payer » dans son application.'))),
     h('p', { class: 'pay-acts' }, h('a', { class: 'ck-btn', href: '#/payer' }, '📷 ', t('Payer quelqu\'un'))));
-  await draw();
-  // Dire quand l'argent arrive : le solde monte, ou une promesse arrive (réseau Ğ1 coupé).
-  let base, seen;
-  const look = async () => {
+  // Dire quand l'argent arrive : le solde monte, ou une promesse arrive (réseau Ğ1 coupé). Dans une autre UPlanet : un virement entrant de plus.
+  async function look() {
+    if (plane) {
+      const r = await api('/api/v1/me/zen/history?plane=' + encodeURIComponent(plane)).catch(() => null);
+      if (!r?.items) return;
+      if (!seenH) { seenH = new Set(r.items.map(x => x.id)); return; }
+      const fresh = r.items.filter(x => x.dir === 'in' && !seenH.has(x.id)); r.items.forEach(x => seenH.add(x.id));
+      if (fresh.length) { said.textContent = '✅ ' + inCur(t('Paiement reçu : +{0} Ẑen', zen(fresh.reduce((n, x) => n + x.zen_cents, 0)))); navigator.vibrate?.([60, 60, 60]); }
+      return;
+    }
     const [d, isle] = await Promise.all([api('/api/v1/dashboard').catch(() => null), api('/api/v1/island').catch(() => null)]);
     const z = d?.balance?.zen_cents, got = (isle?.promises || []).filter(p => !p.sent);
     if (!seen) { seen = new Set(got.map(p => p.id)); base = z; return; }
@@ -75,7 +96,8 @@ async function receive(root, K, me) {
     if (fresh.length) said.textContent = '🏝️ ' + t('Promesse reçue : {0} Ẑen, réglée en Ğ1 au retour du réseau', fresh.map(p => p.amount_zen).join(' + '));
     else if (z != null && base != null && z > base) { said.textContent = '✅ ' + t('Paiement reçu : +{0} Ẑen', zen(z - base)); navigator.vibrate?.([60, 60, 60]); }
     if (z != null) base = z;
-  };
+  }
+  await draw();
   await look().catch(() => {});
   K.every(8000, () => look().catch(() => {}));
 }
@@ -104,8 +126,21 @@ async function face(root, K, qs, me, meet) {
   };
 
   // La fiche d'une personne : son nom connu ici, où en est le lien, Payer et Devenir proches.
+  // Un code qui se règle dans une AUTRE UPlanet de la station (`p`) : pas de fiche de proche (le nom vient de ce plan, jamais du QR) ;
+  // le récapitulatif du versement nomme le destinataire que CE plan connaît.
+  const planePerson = async c => {
+    const wl = await api('/api/v1/me/wallets').catch(() => null), w = (wl?.wallets || []).find(x => x.here && x.plane === c.p);
+    if (!w) { panel.replaceChildren(h('p', { class: 'err', role: 'alert' }, t('Ce code est un paiement dans l’UPlanet « {0} », où vous n’avez pas de compte sur cette station.', c.p)), h('p', { class: 'pay-acts' }, again())); return; }
+    const name = w.name || c.p, cur = w.currency || 'Ẑen';
+    const note = h('p', { class: 'degraded', role: 'status' }, '⚠️ ', t('Ce code ne donne pas de nom : vérifiez la personne dans le récapitulatif avant de confirmer.'));
+    panel.replaceChildren(h('h3', { class: 'pay-name' }, t('Payer dans {0}', name)), note,
+      h('p', { class: 'pay-acts' }, h('button', { type: 'button', class: 'big-btn', onclick: async () => (await K.mod('m-credit.js')).default(K, { mode: 'member', to: c.to, amount: c.a || undefined, note, plane: c.p, planeLabel: name, cur, sym: w.symbol }) },
+        '💸 ', c.a ? t('Payer {0} Ẑen', c.a).replace('Ẑen', cur) : t('Payer'))),
+      h('p', { class: 'pay-acts' }, again()));
+  };
   const person = async c => {
     quiet();
+    if (c.p && !meet) return planePerson(c);
     let v;
     try { v = await api(`/api/v1/me/meet/${c.to}`); } catch (e) { panel.replaceChildren(h('p', { class: 'err', role: 'alert' }, e.message), h('p', { class: 'pay-acts' }, again())); return; }
     const err = h('p', { class: 'err', role: 'alert' });

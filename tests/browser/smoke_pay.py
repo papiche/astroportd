@@ -62,10 +62,13 @@ with sync_playwright() as pw:
         got = p.evaluate("""async () => { const { parse } = await import('/ui/m-pay.js'); return [
             parse('https://x.example/#/payer?to=' + 'EF'.repeat(32) + '&a=7'), parse('https://x.example/#/payer?to=' + 'ef'.repeat(32) + '&a=-2'),
             parse('https://x.example/#/cloud?to=' + 'ef'.repeat(32)), parse('https://x.example/#/payer?to=abc'), parse('g1LsRGbH5st3WZfdF2SpknxM12'),
-            parse('nostr:npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6'), parse('npub1abc')]; }""")
-        check(got[0] == dict(to=EF, a=7, m=None) and got[1] == dict(to=EF, a=None, m=None), f'{name} : code « Recevoir » lu (clé en minuscules, montant invalide ignoré)')
+            parse('nostr:npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6'), parse('npub1abc'),
+            parse('https://x.example/#/payer?to=' + 'ef'.repeat(32) + '&p=zen1&a=3'), parse('https://x.example/#/payer?to=' + 'ef'.repeat(32) + '&p=a/b'), parse('https://x.example/#/rencontre?to=' + 'ef'.repeat(32) + '&p=zen1')]; }""")
+        check(got[0] == dict(to=EF, a=7, m=None, p=None) and got[1] == dict(to=EF, a=None, m=None, p=None), f'{name} : code « Recevoir » lu (clé en minuscules, montant invalide ignoré)')
         check(got[2] is None and got[3] is None and got[4] is None and got[6] is None, f'{name} : autre page, clé tronquée, adresse Ğ1 seule, npub abîmé : refusés')
-        check(got[5] == dict(to='3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d', a=None, m=None), f'{name} : un npub d\'une autre application est accepté')
+        check(got[5] == dict(to='3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d', a=None, m=None, p=None), f'{name} : un npub d\'une autre application est accepté')
+
+        check(got[7] == dict(to=EF, a=3, m=None, p='zen1') and got[8]['p'] is None and got[9]['p'] is None, f'{name} : le nom de l’UPlanet d’un code « Recevoir » est lu, mais jamais s’il est mal écrit ni dans un code « rencontre »')
 
         # Payer en filmant le QR (une seule fois : la caméra simulée est la même pour tout le navigateur).
         if name == 'mobile':

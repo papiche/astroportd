@@ -42,4 +42,8 @@ export default {
 "{0} : une connaissance. Vérifiez son nom dans le récapitulatif avant de confirmer.": "{0}: an acquaintance. Check their name in the summary before confirming.",
 "Montant précis (Ẑen)": "Exact amount (Ẑen)",
 "Demander": "Request",
+"Dans quelle monnaie ?": "In which currency?",
+"Payer dans {0}": "Pay in {0}",
+"Ce code est un paiement dans l’UPlanet « {0} », où vous n’avez pas de compte sur cette station.": "This code is a payment in the “{0}” UPlanet, where you have no account on this station.",
+"Ce code ne donne pas de nom : vérifiez la personne dans le récapitulatif avant de confirmer.": "This code gives no name: check the person in the summary before confirming.",
 };

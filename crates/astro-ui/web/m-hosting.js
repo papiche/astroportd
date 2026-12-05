@@ -104,6 +104,7 @@ export default async function hosting(root, K, q) {
         h('section', { class: 'card' },
           h('h3', {}, t('Solde du compte technique')),
           h('div', { class: 'hs-wallet' }, h('p', { class: 'big', id: 'hs-balance' }, w.zen_cents == null ? '—' : fmtZen(w.zen_cents), h('small', { class: 'muted' }, ` ${sym}`)), h('code', { class: 'muted', title: w.address || '' }, short(w.address))),
+          w.zen_cents == null ? h('p', { class: 'degraded', role: 'status' }, t('Solde indisponible pour l’instant : le réseau est lent.')) : null,
           h('p', { class: 'muted' }, t('Les loyers des MULTIPASS hébergés arrivent ici ; chaque dimanche, la station garde la part Armateur et verse celle du Capitaine.'))),
         h('section', { class: 'card' },
           h('h3', {}, t('Niveaux de la semaine')),

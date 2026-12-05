@@ -141,6 +141,7 @@ pub struct Guichet {
     desk: std::sync::OnceLock<Desk>,
     island: std::sync::OnceLock<crate::ui_backend::IslandFn>,
     credit: std::sync::OnceLock<crate::ui_backend::BilletFn>,
+    member_credit: std::sync::OnceLock<crate::ui_backend::BilletFn>,
     ventilation: std::sync::OnceLock<crate::ui_backend::VentFn>,
 }
 
@@ -163,7 +164,7 @@ pub struct Desk {
 impl Guichet {
     /// Guichet du plan servi par `registrar` et `db`.
     pub fn new(registrar: Arc<Registrar>, db: Arc<Db>) -> Self {
-        Self { registrar, db, billets: None, desk: std::sync::OnceLock::new(), island: std::sync::OnceLock::new(), credit: std::sync::OnceLock::new(), ventilation: std::sync::OnceLock::new() }
+        Self { registrar, db, billets: None, desk: std::sync::OnceLock::new(), island: std::sync::OnceLock::new(), credit: std::sync::OnceLock::new(), member_credit: std::sync::OnceLock::new(), ventilation: std::sync::OnceLock::new() }
     }
 
     /// Ğ1Billets de ce plan : un plan voisin (ORIGIN) y émet au nom du **même** Capitaine, et sa page `/scan` y encaisse
@@ -210,6 +211,17 @@ impl Guichet {
     /// Ẑ au nom du même Capitaine, **entre portefeuilles de ce plan** (la caisse paie depuis les siens). Une seule fois.
     pub fn attach_credit(&self, credit: crate::ui_backend::BilletFn) {
         let _ = self.credit.set(credit);
+    }
+
+    /// Attache les opérations d'un **membre** sur son propre portefeuille de ce plan (`recipients`, `preview`, `send`) : le plan
+    /// voisin (ORIGIN) y agit au nom du membre qui y a un compte (même adresse), chez lui (sa base, ses clés). Une seule fois.
+    pub fn attach_member_credit(&self, credit: crate::ui_backend::BilletFn) {
+        let _ = self.member_credit.set(credit);
+    }
+
+    /// Opérations d'un membre sur son portefeuille de ce plan, si la caisse tourne.
+    pub fn member_credit(&self) -> Option<&crate::ui_backend::BilletFn> {
+        self.member_credit.get()
     }
 
     /// Caisse de versement de ce plan, si elle tourne (chaîne Ğ1 présente).

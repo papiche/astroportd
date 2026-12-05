@@ -146,6 +146,31 @@ with sync_playwright() as pw:
         page.screenshot(path=str(OUT / f'credit-zen1-{tag}.png'), full_page=True)
         page.locator('#credit button', has_text='Fermer').last.click()
 
+        # 4 bis bis. Mes monnaies : sur un compte de cette station, les mêmes gestes qu'ORIGIN (Payer, Recevoir, Historique).
+        page.goto(f'http://127.0.0.1:{port}/#/money'); page.wait_for_selector('main .mz-wallets .ck-btn'); page.wait_for_timeout(200)
+        row = page.locator('main .mz-wallets li').first
+        check(row.locator('.ck-btn').count() == 3, f'{tag} : le compte d’une autre UPlanet a Payer, Recevoir et Historique')
+        row.locator('button', has_text='Historique').click(); page.wait_for_selector('#historique .zh-list li')
+        h_ = page.inner_text('#historique')
+        check('Monnaie libre' in h_ and 'Dan' in h_ and '+5,00 Â' in h_, f'{tag} : l’historique est celui de son compte là-bas, dans sa monnaie ({h_[:90]!r})')
+        row.locator('button', has_text='Payer').click(); page.wait_for_selector('#credit[open] #cr-to')
+        check('Envoyer depuis Monnaie libre' in page.inner_text('#credit h2') and 'dan@example.net' in page.inner_text('#credit #cr-to'), f'{tag} : Payer ouvre le versement depuis ce compte, vers ses proches de ce plan')
+        page.fill('#cr-amount', '4'); page.click('#credit form button[type=submit]'); page.wait_for_selector('#credit .cr-sum')
+        check(any(q == '/api/v1/me/zen/recipients?plane=zen1' for q, _ in STATE['posts']) and any(q == '/api/v1/me/zen/preview' and b_.get('plane') == 'zen1' for q, b_ in STATE['posts']), f'{tag} : les appels portent le nom du plan')
+        check('Âstro' in page.inner_text('#credit .cr-sum') and 'Monnaie libre' in page.inner_text('#credit'), f'{tag} : le récapitulatif parle la monnaie de ce plan')
+        page.keyboard.press('Escape')
+        row.locator('a', has_text='Recevoir').click(); page.wait_for_selector('.pay-qr img')
+        check(page.input_value('#pay-plane') == 'zen1' and 'Âstro' in page.inner_text('main'), f'{tag} : Recevoir s’ouvre sur ce compte, en sa monnaie')
+
+        # Un code « Recevoir » d'une autre UPlanet (`&p=`) : on paie depuis son compte de ce plan ; sans compte là-bas, il le dit.
+        page.goto(f'http://127.0.0.1:{port}/#/payer?to={"f1" * 32}&p=zen1&a=3'); page.wait_for_selector('.pay-name')
+        check('Payer dans Monnaie libre' in page.inner_text('main') and 'ne donne pas de nom' in page.inner_text('main'), f'{tag} : un code d’une autre UPlanet : payer dans ce plan, sans nom venu du code')
+        page.click('main button.big-btn'); page.wait_for_selector('#credit[open] #cr-to')
+        check('Envoyer depuis Monnaie libre' in page.inner_text('#credit h2') and page.input_value('#cr-to') == 'f1' * 32 and page.input_value('#cr-amount') == '3', f'{tag} : le versement est prêt : ce plan, ce destinataire, ce montant')
+        page.keyboard.press('Escape')
+        page.goto(f'http://127.0.0.1:{port}/#/payer?to={"f1" * 32}&p=zen9&a=3'); page.wait_for_selector('main .err')
+        check('n’avez pas de compte sur cette station' in page.inner_text('main'), f'{tag} : sans compte dans ce plan, c’est dit')
+
         # 4 ter. Portefeuille seul : l'effacement n'est offert qu'à un portefeuille vide (Dan), pas à un garni (Eve) ; deux clics.
         page.goto(f'http://127.0.0.1:{port}/#/members'); page.wait_for_selector('.mb-others'); page.wait_for_timeout(300)
         o = page.locator('.mb-others'); dan, eve = o.locator('li', has_text='Dan'), o.locator('li', has_text='Eve')
@@ -160,7 +185,7 @@ with sync_playwright() as pw:
         page.goto(f'http://127.0.0.1:{port}/#/money'); page.wait_for_selector('main .mz-wallets')
         w = page.inner_text('main .mz-wallets')
         check('120 Â' in w and 'Votre compte dans l’UPlanet Monnaie libre, ouvert ici' in w and 'paie votre hébergement' in w, f'{tag} : Mes autres monnaies montre le compte de la station ({w!r})')
-        check(page.locator('main .mz-wallets button').count() == 0, f'{tag} : rien à retirer pour un compte de cette station')
+        check(page.locator('main .mz-wallets button', has_text='Retirer').count() == 0, f'{tag} : rien à retirer pour un compte de cette station')
         # Le membre choisit lui-même la monnaie de son hébergement : Â, puis de nouveau le Ẑen d'ici.
         page.select_option('#mz-payer', 'zen1'); page.locator('main section', has_text='Régler mon hébergement').get_by_role('button', name='Enregistrer').click()
         page.wait_for_selector('main a[href="#/salon?plane=zen1"]')

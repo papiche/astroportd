@@ -1634,9 +1634,15 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         // Le guichet de ce plan prête ses versements du Capitaine (pas ceux des membres) au plan voisin du même processus.
         if let Some(g) = astroportd::hosting_payer::own(&db) {
             let svc = svc.clone();
+            let member_svc = svc.clone();
             g.attach_credit(Arc::new(move |_ip, op, body| {
                 let svc = svc.clone();
                 Box::pin(async move { svc.handle(op, &body).await })
+            }));
+            // Les opérations d'un membre sur son propre portefeuille de ce plan (le plan voisin les lui ouvre, sous son identité ici).
+            g.attach_member_credit(Arc::new(move |_ip, op, body| {
+                let svc = member_svc.clone();
+                Box::pin(async move { svc.handle_member(op, &body).await })
             }));
         }
         ui = ui.with_zen_credit(Arc::new(move |_ip, op, body| {

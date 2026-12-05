@@ -50,6 +50,15 @@ pub trait CoopApi: Auth {
     fn member_history(&self, _who: &Principal, _after: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("historique des virements non disponible sur cette station")) }
     }
+    /// Historique des virements du membre dans **son compte d'une autre UPlanet** de la station (`plane`) : comme
+    /// [`CoopApi::member_history`], lu sur l'adresse Ğ1 de ce compte.
+    fn member_history_in(&self, _who: &Principal, _plane: String, _after: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("UPlanet voisines non disponibles sur cette station")) }
+    }
+    /// Clé du compte du membre dans une autre UPlanet de la station : `{ hex, plane }` (pour son QR « Recevoir »).
+    fn member_plane_account(&self, _who: &Principal, _plane: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("UPlanet voisines non disponibles sur cette station")) }
+    }
     /// Vision de la constellation d'une **autre** UPlanet de la station (`plane`), pour le Capitaine qui en tient la barre : la
     /// même que [`CoopApi::cooperative_view`], rendue par le guichet de ce plan et vue par la clé du Capitaine là-bas.
     fn cooperative_view_of(&self, _who: &Principal, _plane: String, _ledger: Option<(u64, usize)>) -> impl Future<Output = Result<Value, ApiError>> + Send {
@@ -433,14 +442,23 @@ async fn zen_credit_send<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Captain(
     no_store(reply(st.backend.zen_credit(&p, "send", body).await))
 }
 
-async fn member_zen_recipients<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
-    no_store(reply(st.backend.zen_credit(&p, "member_recipients", Value::Null).await))
+#[derive(Deserialize)]
+struct RecipientsQuery {
+    /// Compte du membre dans une autre UPlanet de la station (son nom) ; absent : ORIGIN.
+    plane: Option<String>,
+}
+
+async fn member_zen_recipients<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Query(q): Query<RecipientsQuery>) -> Response {
+    let body = q.plane.filter(|n| !n.is_empty()).map_or(Value::Null, |n| json!({ "plane": n }));
+    no_store(reply(st.backend.zen_credit(&p, "member_recipients", body).await))
 }
 
 /// Montant demandé dans un QR « Recevoir » : 1 à 1 000 000 Ẑen entiers, ou rien (le payeur choisit).
 #[derive(Deserialize)]
 struct ReceiveQuery {
     amount: Option<u32>,
+    /// Compte du membre dans une autre UPlanet de la station (son nom) ; absent : ORIGIN.
+    plane: Option<String>,
 }
 
 /// « Recevoir » : l'adresse `<station>/#/payer?to=<clé>[&a=<Ẑen>]` du membre et son QR. Le payeur la scanne depuis son
@@ -452,17 +470,31 @@ async fn member_zen_receive<B: CoopApi>(State(st): State<Arc<UiState<B>>>, heade
         Some(a @ 1..=1_000_000) => Some(a),
         Some(_) => return reply(Err(ApiError::bad_request("montant de 1 à 1 000 000 Ẑen"))),
     };
-    let mut url = format!("{}/#/payer?to={}", origin_of(&st, &headers).trim_end_matches('/'), p.hex);
+    // Dans une autre UPlanet de la station : la clé du compte de ce plan, et le nom du plan (`p`) pour que le payeur règle depuis le sien.
+    let plane = q.plane.filter(|n| !n.is_empty());
+    let hex = match &plane {
+        Some(n) => match st.backend.member_plane_account(&p, n.clone()).await {
+            Ok(v) => v["hex"].as_str().unwrap_or_default().to_owned(),
+            Err(e) => return reply(Err(e)),
+        },
+        None => p.hex.clone(),
+    };
+    let mut url = format!("{}/#/payer?to={}", origin_of(&st, &headers).trim_end_matches('/'), hex);
+    if let Some(n) = &plane {
+        url.push_str(&format!("&p={n}"));
+    }
     if let Some(a) = amount {
         url.push_str(&format!("&a={a}"));
     }
     let Some(svg) = crate::qr::svg(&url) else { return reply(Err(ApiError::unavailable("QR impossible pour cette adresse"))) };
-    private(Json(json!({ "url": url, "qr_svg": svg, "hex": p.hex, "amount_zen": amount })).into_response())
+    private(Json(json!({ "url": url, "qr_svg": svg, "hex": hex, "plane": plane, "amount_zen": amount })).into_response())
 }
 
 #[derive(serde::Deserialize)]
 struct HistoryQuery {
     after: Option<String>,
+    /// Compte du membre dans une autre UPlanet de la station (son nom) ; absent : ORIGIN.
+    plane: Option<String>,
 }
 
 /// « Mes Ẑen » : historique des virements du membre connecté. Le curseur vient de la page précédente : borné et sans
@@ -472,7 +504,10 @@ async fn member_zen_history<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authe
     if after.as_ref().is_some_and(|a| a.len() > 256 || !a.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'=' | b'+' | b'/' | b'-' | b'_'))) {
         return reply(Err(ApiError::bad_request("curseur invalide")));
     }
-    no_store(reply(st.backend.member_history(&p, after).await))
+    match q.plane.filter(|n| !n.is_empty()) {
+        Some(plane) => no_store(reply(st.backend.member_history_in(&p, plane, after).await)),
+        None => no_store(reply(st.backend.member_history(&p, after).await)),
+    }
 }
 
 async fn member_zen_preview<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<Value>) -> Response {

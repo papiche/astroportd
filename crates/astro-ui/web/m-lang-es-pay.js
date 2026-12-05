@@ -42,4 +42,8 @@ export default {
 "{0} : une connaissance. Vérifiez son nom dans le récapitulatif avant de confirmer.": "{0}: un conocido. Compruebe su nombre en el resumen antes de confirmar.",
 "Montant précis (Ẑen)": "Importe exacto (Ẑen)",
 "Demander": "Pedir",
+"Dans quelle monnaie ?": "¿En qué moneda?",
+"Payer dans {0}": "Pagar en {0}",
+"Ce code est un paiement dans l’UPlanet « {0} », où vous n’avez pas de compte sur cette station.": "Este código es un pago en la UPlanet «{0}», donde no tienes cuenta en esta estación.",
+"Ce code ne donne pas de nom : vérifiez la personne dans le récapitulatif avant de confirmer.": "Este código no da ningún nombre: comprueba a la persona en el resumen antes de confirmar.",
 };

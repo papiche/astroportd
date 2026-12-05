@@ -424,12 +424,12 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
             self.services.db.writer().execute("DELETE FROM kv WHERE scope = 'wallet_holder' AND key = ?1", vec![format!("{name}:{hex}").into()]).await.map_err(db_err)?;
         }
         // Ses clés sur disque, en dernier (irréversible) : le dossier vivant seulement, jamais la corbeille d'un MULTIPASS retiré.
-        // Les plans d'une station partagent le dossier des comptes : une seule fois.
-        if let Some(root) = found.first().map(|f| f.1.registrar().nostr_root().to_path_buf()) {
-            let dir = root.join(&email);
+        // Chaque plan a son propre dossier de comptes : une fois par portefeuille effacé.
+        for (name, g, _, _) in &found {
+            let dir = g.registrar().nostr_root().join(&email);
             if dir.is_dir() {
                 if let Err(e) = std::fs::remove_dir_all(&dir) {
-                    self.services.activity.publish_to(astro_core::Audience::Captain, "alert", "register", format!("portefeuille de {email} effacé, mais ses clés ne le sont pas : {e}"), None);
+                    self.services.activity.publish_to(astro_core::Audience::Captain, "alert", "register", format!("portefeuille de {email} dans « {name} » effacé, mais ses clés ne le sont pas : {e}"), None);
                 }
             }
         }

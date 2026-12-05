@@ -10,9 +10,15 @@ export default async function money(root, K, q) {
   root.addEventListener('focusin', ev => { hold = !!ev.target.matches?.('select, input, textarea'); });
   root.addEventListener('focusout', () => { hold = false; });
   // Historique des virements : ouvert d'un geste sur le solde (ici ou dans l'en-tête, `#/money?h=1`), gardé d'un redessin à l'autre.
-  let hist = null;
-  const showHistory = async () => {
-    hist ??= (await K.mod('m-history.js')).default(K);
+  // Une seule liste ouverte à la fois : celle d'ORIGIN, ou celle du compte d'une autre UPlanet (`w` : le portefeuille).
+  let hist = null, histKey = '';
+  const showHistory = async w => {
+    const key = w?.plane || '';
+    if (!hist || histKey !== key) {
+      hist?.remove();
+      hist = (await K.mod('m-history.js')).default(K, w ? { plane: w.plane, label: w.name || w.plane, symbol: w.symbol } : {});
+      histKey = key;
+    }
     if (!root.contains(hist)) root.append(hist);
     hist.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   };
@@ -66,6 +72,11 @@ export default async function money(root, K, q) {
           // Montant et sigle d'abord ; le nom de la monnaie seulement s'il apporte quelque chose.
           h('p', {}, h('strong', {}, x.zen_cents == null ? '—' : `${zen(x.zen_cents)} ${x.symbol || 'Ẑ'}`), x.currency && x.currency !== x.symbol ? ` ${x.currency}` : '', x.label ? h('small', { class: 'muted' }, ` — ${x.label}`) : ''),
           x.zen_cents == null ? h('p', { class: 'degraded', role: 'status' }, t('Solde indisponible pour l’instant : le réseau est lent.')) : null,
+          // Les mêmes gestes qu'ORIGIN sur un compte de cette station : payer, se faire payer, voir les virements.
+          x.here && x.g1pub ? h('p', { class: 'ck-acts' },
+            h('button', { type: 'button', class: 'ck-btn', onclick: async () => (await K.mod('m-credit.js')).default(K, { mode: 'member', plane: x.plane, planeLabel: x.name || x.plane, cur: x.currency, sym: x.symbol }) }, '💸 ' + t('Payer')),
+            h('a', { class: 'ck-btn', href: '#/recevoir?plane=' + encodeURIComponent(x.plane) }, '📲 ' + t('Recevoir')),
+            h('button', { type: 'button', class: 'ck-btn', onclick: () => showHistory(x) }, '🧾 ' + t('Historique'))) : null,
           // Sur cette station (même adresse, autre UPlanet) : toujours là, rien à retirer ; il peut payer votre hébergement.
           x.here ? h('p', { class: 'muted' }, t('Votre compte dans l’UPlanet {0}, ouvert ici', x.name || x.plane), x.pays_hosting ? [' · ', h('strong', {}, t('paie votre hébergement'))] : null,
             me.captain ? [' · ', h('a', { href: '#/constellation?plane=' + encodeURIComponent(x.plane) }, t('Voir sa caisse'))] : null) :

@@ -7,16 +7,19 @@
 //    Réseau Ğ1 coupé et île ouverte par la station : même geste, mais l'envoi devient une PROMESSE réglée en Ğ1 au retour du
 //    réseau (le serveur bascule seul) ; l'écran le dit avant, dans le récapitulatif et après.
 //    `note` : un mot montré avant le formulaire (« Payer » par QR : proche ou non).
+//  - Membre depuis son compte d'une AUTRE UPlanet de la station (`mode: 'member'` + `plane`, `cur`, `sym`, `planeLabel`) : même geste, la caisse
+//    de cette UPlanet paie de SON portefeuille là-bas, vers un proche de cette UPlanet ; les routes `/me/zen/*` portent `plane`.
 //  - Capitaine dans une UPlanet voisine (`plane` : son nom) : même geste, par `/station/uplanet/<plane>/credit/*` ; la caisse de
 //    cette UPlanet paie depuis ses portefeuilles vers un portefeuille de la même UPlanet (`to` : celui de l'ami, déjà choisi ;
 //    `cur`, `sym` : le nom et le symbole de sa monnaie).
+// Nom de la monnaie dans les montants écrits à la main (hors `t`) : celle de l'UPlanet quand on agit dans une autre.
 const c2 = c => (c / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const short = a => a && a.length > 16 ? `${a.slice(0, 6)}…${a.slice(-6)}` : (a || '');
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`).replace(/[^A-Za-z0-9-]/g, '');
 const KINDS = [['usage', 'Crédit d\'usage'], ['satellite', 'Part sociale satellite'], ['constellation', 'Part sociale constellation']];
 
 export default async function credit(K, opts = {}) {
-  const { h } = K, member = opts.mode === 'member', pl = opts.plane;
+  const { h } = K, member = opts.mode === 'member', pl = opts.plane, mp = member && !!pl, U = pl && opts.cur ? opts.cur : 'Ẑen';
   // Dans une UPlanet voisine, sa monnaie a son nom et son symbole (`cur`, `sym`) : « 7 Âstro envoyés », pas « 7 Ẑen ».
   const t = (...a) => { const x = K.t(...a); return pl && opts.cur ? x.replace(/Ẑen|Ẑ/g, m => (m === 'Ẑ' ? opts.sym || m : opts.cur)) : x; };
   const base = member ? '/api/v1/me/zen' : pl ? `/api/v1/station/uplanet/${encodeURIComponent(pl)}/credit` : '/api/v1/station/zen-credit';
@@ -25,13 +28,13 @@ export default async function credit(K, opts = {}) {
   if (!dlg) { dlg = h('dialog', { id: 'credit', 'aria-labelledby': 'credit-t' }); document.body.append(dlg); }
   const close = h('button', { type: 'button', class: 'x', 'aria-label': t('Fermer'), onclick: () => dlg.close() }, '×');
   const body = h('div', {}, h('p', { class: 'muted' }, t('Chargement…')));
-  dlg.replaceChildren(close, h('h2', { id: 'credit-t' }, member ? t('Envoyer des Ẑen') : pl ? t('Virer des Ẑ dans {0}', opts.planeLabel || pl) : t('Verser des Ẑen')), body);
+  dlg.replaceChildren(close, h('h2', { id: 'credit-t' }, member ? (mp ? t('Envoyer depuis {0}', opts.planeLabel || pl) : t('Envoyer des Ẑen')) : pl ? t('Virer des Ẑ dans {0}', opts.planeLabel || pl) : t('Verser des Ẑen')), body);
   if (!dlg.open) dlg.showModal();
   let list;
-  try { list = await K.api(`${base}/recipients`, { method: 'POST', body: {} }); }
+  try { list = await K.api(`${base}/recipients${mp ? '?plane=' + encodeURIComponent(pl) : ''}`, { method: 'POST', body: {} }); }
   catch (e) { body.replaceChildren(h('p', { class: 'err', role: 'alert' }, e.message)); return; }
   const max = list.max_zen;
-  const isle = member ? await K.api('/api/v1/island').catch(() => null) : null;
+  const isle = member && !mp ? await K.api('/api/v1/island').catch(() => null) : null;
   const warn = isle?.open ? h('p', { class: 'degraded', role: 'status' }, '🏝️ ', t('Réseau Ğ1 coupé : vos envois deviennent des promesses, réglées en Ğ1 dès son retour.')) : null;
   // Le chat propose d'envoyer à un MULTIPASS hors de cette liste (constellation) : il s'y ajoute, le serveur vérifie.
   if (member && opts.to && !list.recipients.some(r => r.to === opts.to)) list.recipients.push({ to: opts.to, label: opts.label || opts.to.slice(0, 8) });
@@ -50,6 +53,7 @@ export default async function credit(K, opts = {}) {
     ev.preventDefault(); err.textContent = '';
     const req = { to: to.value, amount_zen: Number(amount.value) };
     if (kind) req.kind = kind.value;
+    if (mp) req.plane = pl;
     if (!Number.isInteger(req.amount_zen) || req.amount_zen < 1 || req.amount_zen > max) { err.textContent = t('De 1 à {0} Ẑen par versement.', max); return; }
     const k = `${req.to}|${req.kind || ''}|${req.amount_zen}`;
     if (k !== key) { key = k; id = newId(); } // une autre demande est un autre versement
@@ -67,12 +71,12 @@ export default async function credit(K, opts = {}) {
         h('h3', {}, t('Récapitulatif')),
         h('dl', { class: 'cr-sum' },
           h('dt', {}, t('Destinataire')), h('dd', {}, who, q.address ? [h('br'), h('code', { title: q.address }, short(q.address))] : null),
-          h('dt', {}, t('Montant')), h('dd', { class: 'big' }, `${c2(q.amount_zen_cents)} Ẑen`),
+          h('dt', {}, t('Montant')), h('dd', { class: 'big' }, `${c2(q.amount_zen_cents)} ${U}`),
           h('dt', {}, isl ? t('Promis, réglé au retour du réseau') : member ? t('Débité de votre portefeuille') : t('Débité du Ğ1 maître')), h('dd', {}, `${c2(q.g1_cents)} Ğ1`, q.activation_g1_cents ? ` (${t('dont {0} Ğ1 d\'activation du nouveau compte', c2(q.activation_g1_cents))})` : ''),
-          h('dt', {}, isl ? t('Vous pourrez encore promettre') : member ? t('Il vous restera') : t('Reste sur le maître')), h('dd', {}, `${c2(q.payer_after_g1_cents)} Ğ1 ≈ ${c2(q.payer_after_zen_cents)} Ẑen`),
-          q.split?.length ? [h('dt', {}, t('Répartition')), h('dd', {}, q.split.map(x => h('div', {}, `${x.label} : ${c2(x.zen_cents)} Ẑen`)))] : null),
+          h('dt', {}, isl ? t('Vous pourrez encore promettre') : member ? t('Il vous restera') : t('Reste sur le maître')), h('dd', {}, `${c2(q.payer_after_g1_cents)} Ğ1 ≈ ${c2(q.payer_after_zen_cents)} ${U}`),
+          q.split?.length ? [h('dt', {}, t('Répartition')), h('dd', {}, q.split.map(x => h('div', {}, `${x.label} : ${c2(x.zen_cents)} ${U}`)))] : null),
         isl ? h('p', { class: 'degraded', role: 'status' }, '🏝️ ', t('Réseau Ğ1 coupé : ceci est une promesse. Votre station la réglera en Ğ1 depuis votre portefeuille dès le retour du réseau ; gardez-y de quoi la payer.')) :
-        h('p', { class: 'muted' }, member ? t('Le virement part de votre portefeuille, depuis cette station. Il est définitif.') : pl ? t('Le virement part de la caisse de l’UPlanet {0} vers un portefeuille de la même UPlanet. Il est définitif.', opts.planeLabel || pl) : t('Le versement passe par un portefeuille de la coopérative (UPLANETNAME ou SOCIETY), comme le faisait la commande historique : la première transaction du MULTIPASS reste le Ğ1 maître.')),
+        h('p', { class: 'muted' }, member ? (mp ? t('Le virement part de votre compte dans {0}, depuis cette station. Il est définitif.', opts.planeLabel || pl) : t('Le virement part de votre portefeuille, depuis cette station. Il est définitif.')) : pl ? t('Le virement part de la caisse de l’UPlanet {0} vers un portefeuille de la même UPlanet. Il est définitif.', opts.planeLabel || pl) : t('Le versement passe par un portefeuille de la coopérative (UPLANETNAME ou SOCIETY), comme le faisait la commande historique : la première transaction du MULTIPASS reste le Ğ1 maître.')),
         K.sure(t('Envoyer {0} Ẑen', req.amount_zen), send, t('{0} Ẑen quittent {1} vers {2}', req.amount_zen, member ? t('votre portefeuille') : t('le Ğ1 maître'), who), { class: '' }));
     } catch (e) { step.replaceChildren(); err.textContent = e.message; }
   };

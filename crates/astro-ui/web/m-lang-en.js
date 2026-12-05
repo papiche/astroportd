@@ -739,4 +739,6 @@ export default {
 "Trésorerie": "Treasury",
 "R&D": "R&D",
 "Calculée sur votre compte {0}, qui paie votre hébergement.": "Computed on your {0} account, which pays for your hosting.",
+"Envoyer depuis {0}": "Send from {0}",
+"Le virement part de votre compte dans {0}, depuis cette station. Il est définitif.": "The transfer leaves your account in {0}, from this station. It is final.",
 };

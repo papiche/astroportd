@@ -1280,6 +1280,91 @@ async fn the_captain_entrusts_a_members_bill_to_her_account_in_a_zen_uplanet() {
     let _ = std::fs::remove_dir_all(&zdir);
 }
 
+/// Un membre atteint SON compte dans une UPlanet Ẑen voisine (même email) : sa clé là-bas pour son QR « Recevoir », jamais celle
+/// d'un autre ; sans compte dans ce plan, ou plan inconnu ou mal écrit, c'est refusé. Rien n'est créé par ces lectures.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_reaches_her_own_account_in_a_neighbour_uplanet() {
+    let zdir = std::env::temp_dir().join(format!("astroportd-ui-member-plane-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&zdir);
+    std::fs::create_dir_all(&zdir).unwrap();
+    let zdb = Arc::new(Db::open(&zdir.join("uplanet.db"), 2).unwrap());
+    zdb.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'captain', 'bob@example.org', 1)", vec![V::Text("b5".repeat(32))]).await.unwrap();
+    let zreg = Arc::new(astroportd::register::Registrar::new(zdb.clone(), zdir.join("nostr"), "ac".repeat(32), Arc::new(|hex| derive_dav_token(SECRET, hex)), astroportd::register::Limits::default()));
+    astroportd::coop_config::admit_hosting_for_tests(&"ac".repeat(32));
+    let zg = Arc::new(astroportd::hosting_payer::Guichet::new(zreg, zdb.clone()));
+    astroportd::hosting_payer::open_guichet("zenmember", zg.clone());
+    let zen = astroportd::person_keys::Sibling { name: "zenmember".into(), db: zdir.join("uplanet.db"), game: None, origin: false };
+    let b = bench_planes("memberplane", None, |_| {}, None, vec![zen]).await;
+    let (alice, bob) = (basic("alice@example.org", &ALICE), basic("bob@example.org", &BOB));
+
+    // Sans compte dans ce plan : refusé (404), et rien n'est créé par la lecture.
+    let none = b.get("/api/v1/me/zen/receive?plane=zenmember", &alice).await;
+    assert_eq!(none.0, StatusCode::NOT_FOUND, "{}", none.1);
+    let n: i64 = zdb.readers().read(|c| Ok(c.query_row("SELECT COUNT(*) FROM identities WHERE role = 'multipass'", [], |r| r.get(0))?)).await.unwrap();
+    assert_eq!(n, 0, "une lecture ne crée jamais de compte");
+    // Plan inconnu, nom mal écrit : refusés.
+    assert_eq!(b.get("/api/v1/me/zen/receive?plane=zen-inconnue", &alice).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(b.get("/api/v1/me/zen/receive?plane=a%2Fb", &alice).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(b.get("/api/v1/me/zen/history?plane=zen-inconnue", &alice).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(b.post("/api/v1/me/zen/preview", &alice, json!({ "plane": "zen-inconnue", "to": "cash", "amount_zen": 1 })).await.0, StatusCode::NOT_FOUND);
+    // Le plan d'ORIGIN lui-même n'est pas un « plan voisin ».
+    assert_ne!(b.get("/api/v1/me/zen/receive?plane=origin", &alice).await.0, StatusCode::OK);
+
+    // Le Capitaine lui ouvre un compte dans ce plan : sa clé là-bas sert au QR « Recevoir », avec le nom du plan.
+    let (s, r) = b.post(&format!("/api/v1/station/accounts/{}/payer", hex(&ALICE)), &bob, json!({ "plane": "zenmember", "lang": "fr" })).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let theirs = r["payer"]["hex"].as_str().unwrap().to_owned();
+    let (s, rec) = b.get("/api/v1/me/zen/receive?plane=zenmember&amount=5", &alice).await;
+    assert_eq!(s, StatusCode::OK, "{rec}");
+    assert_eq!(rec["hex"], theirs.as_str());
+    assert_ne!(rec["hex"], hex(&ALICE).as_str(), "une clé par UPlanet");
+    let url = rec["url"].as_str().unwrap();
+    assert!(url.contains(&format!("to={theirs}")) && url.contains("&p=zenmember") && url.ends_with("&a=5"), "{url}");
+    // Sans plan, c'est toujours son compte ORIGIN.
+    let own = b.get("/api/v1/me/zen/receive", &alice).await.1;
+    assert_eq!(own["hex"], hex(&ALICE).as_str());
+    assert!(own["plane"].is_null());
+    // Bob (Capitaine d'ORIGIN et de ce plan) n'obtient que SA clé, jamais celle d'Alice.
+    let (s, bobs) = b.get("/api/v1/me/zen/receive?plane=zenmember", &bob).await;
+    assert!(s == StatusCode::OK && bobs["hex"] != theirs.as_str() || s == StatusCode::NOT_FOUND, "{bobs}");
+    // Un compte non authentifié n'y a pas accès.
+    assert_eq!(b.get("/api/v1/me/zen/receive?plane=zenmember", &basic("alice@example.org", &BOB)).await.0, StatusCode::UNAUTHORIZED);
+
+    // Aperçu, destinataires et envoi depuis ce plan : la caisse de CE plan agit sous l'identité qu'Alice y a (jamais sa clé ORIGIN,
+    // jamais une autre), sans clé `captain`, et le nom du plan ne lui est pas transmis.
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<(String, serde_json::Value)>::new()));
+    let log = seen.clone();
+    zg.attach_member_credit(Arc::new(move |_ip, op, body| {
+        let log = log.clone();
+        Box::pin(async move {
+            log.lock().unwrap().push((op.to_owned(), body.clone()));
+            Ok(json!({ "op": op, "ok": true }))
+        })
+    }));
+    for (uri, op) in [("/api/v1/me/zen/recipients", "recipients"), ("/api/v1/me/zen/preview", "preview"), ("/api/v1/me/zen/send", "send")] {
+        // Les destinataires se demandent par `?plane=` (pas de corps) ; l'aperçu et l'envoi portent `plane` dans leur corps.
+        let uri = if op == "recipients" { format!("{uri}?plane=zenmember") } else { uri.to_owned() };
+        let (s, r) = b.post(&uri, &alice, json!({ "plane": "zenmember", "to": "cash", "amount_zen": 3, "credit_id": "x" })).await;
+        assert_eq!((s, r["op"].as_str()), (StatusCode::OK, Some(op)), "{uri} {r}");
+    }
+    {
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls.len(), 3);
+        for (_, body) in calls.iter() {
+            assert_eq!(body["_who"]["hex"], theirs.as_str(), "sous l'identité d'Alice dans ce plan");
+            assert_eq!(body["_who"]["email"], "alice@example.org");
+            assert_eq!(body["_who"]["captain"], false);
+            assert!(body.get("plane").is_none(), "le nom du plan ne passe pas à la caisse");
+            assert_ne!(body["_who"]["hex"], hex(&ALICE).as_str());
+        }
+    }
+    // Sans `plane`, le geste reste dans ORIGIN : la caisse du plan n'est pas appelée.
+    let before = seen.lock().unwrap().len();
+    let _ = b.post("/api/v1/me/zen/preview", &alice, json!({ "to": "cash", "amount_zen": 3 })).await;
+    assert_eq!(seen.lock().unwrap().len(), before, "pas de plan : pas d'appel à la caisse du plan");
+    let _ = std::fs::remove_dir_all(&zdir);
+}
+
 /// Station M : ORIGIN + l'UPlanet Ẑen « zenbons » d'un commerçant. Son Capitaine (Bob) offre un portefeuille ; Alice, hébergée sur
 /// une AUTRE station (H), l'accepte depuis chez elle : H signe la demande avec la clé d'Alice et donne l'email de son MULTIPASS.
 /// Le compte est ouvert dans zenbons (gratuit, preuve d'usage notée : sa primale partira), le portefeuille s'ajoute à ses Ẑen.

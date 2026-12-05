@@ -740,4 +740,6 @@ export default {
 "Trésorerie": "Tesorería",
 "R&D": "I+D",
 "Calculée sur votre compte {0}, qui paie votre hébergement.": "Calculada sobre tu cuenta {0}, que paga tu alojamiento.",
+"Envoyer depuis {0}": "Enviar desde {0}",
+"Le virement part de votre compte dans {0}, depuis cette station. Il est définitif.": "La transferencia sale de tu cuenta en {0}, desde esta estación. Es definitiva.",
 };

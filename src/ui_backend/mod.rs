@@ -686,6 +686,19 @@ async fn neighbour_helm(own: &Arc<astro_db::Db>, who: &Principal, name: &str) ->
     }
 }
 
+/// Le compte d'un **membre** dans une UPlanet voisine de la station (même adresse e-mail que son compte ici) : `(guichet,
+/// identité du membre là-bas, son adresse Ğ1)`. Rien n'est créé : sans compte dans ce plan, c'est une erreur. Le nom du plan
+/// est borné, et seul l'e-mail de la session ouvre un compte : jamais celui d'un autre.
+async fn member_in_plane(own: &Arc<astro_db::Db>, who: &Principal, name: &str) -> Result<(Arc<crate::hosting_payer::Guichet>, Principal, Option<String>), ApiError> {
+    if name.is_empty() || name.len() > 64 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')) {
+        return Err(ApiError::bad_request("nom d'UPlanet invalide"));
+    }
+    let g = crate::hosting_payer::guichet(name).filter(|g| !g.serves(own)).ok_or_else(|| ApiError::not_found(format!("UPlanet « {name} » inconnue ou pas servie par cette station")))?;
+    let email = who.email.clone().ok_or_else(|| ApiError::bad_request("votre compte n'a pas d'adresse : pas de portefeuille dans une autre UPlanet"))?;
+    let (hex, g1pub) = g.account_of(&email).await.ok_or_else(|| ApiError::not_found(format!("vous n'avez pas de compte dans l'UPlanet « {name} »")))?;
+    Ok((g, Principal { hex, email: Some(email), captain: false }, g1pub))
+}
+
 fn registered_json(reg: &crate::register::Registered) -> Value {
     let a = &reg.account;
     json!({

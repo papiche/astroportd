@@ -107,6 +107,17 @@ impl<B: BlobStore> CoopApi for CoopBackend<B> {
         f(op, who.hex.clone(), body).await.map_err(island_error)
     }
     async fn zen_credit(&self, who: &Principal, op: &'static str, body: Value) -> Result<Value, ApiError> {
+        // Un membre qui agit depuis son compte d'une AUTRE UPlanet de la station (`plane`) : la caisse de ce plan fait le geste
+        // sous l'identité qu'il y a (même adresse e-mail), jamais sous celle d'un autre ; sans compte là-bas, c'est une erreur.
+        if let (Some(rest), Some(plane)) = (op.strip_prefix("member_"), body.get("plane").and_then(Value::as_str).filter(|p| !p.is_empty()).map(str::to_owned)) {
+            let (g, me, _) = super::member_in_plane(&self.services.db, who, &plane).await?;
+            let f = g.member_credit().ok_or_else(|| ApiError::unavailable(format!("versement de Ẑen non activé dans l'UPlanet « {plane} »")))?;
+            let mut body = body;
+            if let Some(m) = body.as_object_mut() {
+                m.remove("plane");
+            }
+            return f(None, rest, who_body(&me, body)).await.map_err(billet_api_error);
+        }
         let f = self.zen_credit.as_ref().ok_or_else(|| ApiError::unavailable("versement de Ẑen non activé sur cette station"))?;
         f(None, op, who_body(who, body)).await.map_err(billet_api_error)
     }
@@ -178,6 +189,19 @@ impl<B: BlobStore> CoopApi for CoopBackend<B> {
             eprintln!("interface : historique des virements : {e}");
             ApiError::unavailable("l'historique des virements ne répond pas pour l'instant : réessayez dans un moment")
         })
+    }
+    async fn member_history_in(&self, who: &Principal, plane: String, after: Option<String>) -> Result<Value, ApiError> {
+        let (_, _, g1pub) = super::member_in_plane(&self.services.db, who, &plane).await?;
+        let f = self.member_history.as_ref().ok_or_else(|| ApiError::unavailable("historique des virements non disponible sur cette station"))?;
+        let g1pub = g1pub.ok_or_else(|| ApiError::unavailable(format!("adresse de votre compte dans « {plane} » inconnue")))?;
+        f(g1pub, after).await.map_err(|e| {
+            eprintln!("interface : historique des virements de « {plane} » : {e}");
+            ApiError::unavailable("l'historique des virements ne répond pas pour l'instant : réessayez dans un moment")
+        })
+    }
+    async fn member_plane_account(&self, who: &Principal, plane: String) -> Result<Value, ApiError> {
+        let (_, me, _) = super::member_in_plane(&self.services.db, who, &plane).await?;
+        Ok(json!({ "hex": me.hex, "plane": plane }))
     }
     async fn cooperative_view(&self, who: &Principal, ledger: Option<(u64, usize)>) -> Result<Value, ApiError> {
         let f = self.constellation.as_ref().ok_or_else(|| ApiError::unavailable("vision de la constellation non activée"))?;
