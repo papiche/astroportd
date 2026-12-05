@@ -108,6 +108,11 @@ pub trait OnboardApi: Auth {
     fn wallet_offer_accept(&self, _headers: &HeaderMap, _method: &str, _uri: &Uri, _token: String, _body: Vec<u8>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("portefeuilles offerts non disponibles sur cette station")) }
     }
+    /// Opération du **détenteur** d'un portefeuille offert par cette station (`history`, `recipients`, `preview`, `send`), signée
+    /// (NIP-98, corps lié) par sa station d'attache : il agit depuis chez lui.
+    fn wallet_account(&self, _headers: &HeaderMap, _method: &str, _uri: &Uri, _op: String, _body: Vec<u8>) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("portefeuilles offerts non disponibles sur cette station")) }
+    }
     /// Demande l'envoi des photos d'une invitation acceptée depuis une autre station (NIP-98).
     fn invite_deliver(&self, _headers: &HeaderMap, _method: &str, _uri: &Uri, _token: String, _body: Vec<u8>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("invitations non disponibles sur cette station")) }
@@ -156,6 +161,7 @@ pub(super) fn routes<B: OnboardApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/wallet-offer/{token}", get(wallet_offer_preview::<B>))
         .route("/api/v1/room/{plane}", get(room_host_read::<B>).post(room_host_post::<B>).layer(axum::extract::DefaultBodyLimit::max(ROOM_BODY_BYTES)))
         .route("/api/v1/wallet-offer/{token}/accept", post(wallet_offer_accept::<B>).layer(axum::extract::DefaultBodyLimit::max(REMOTE_BODY_BYTES)))
+        .route("/api/v1/wallet-account/{op}", post(wallet_account::<B>).layer(axum::extract::DefaultBodyLimit::max(REMOTE_BODY_BYTES)))
         .route("/api/v1/invite/{token}/deliver", post(invite_deliver::<B>).layer(axum::extract::DefaultBodyLimit::max(REMOTE_BODY_BYTES)))
         .route("/api/v1/invites/remote-accept", post(invite_accept_elsewhere::<B>))
         .route("/api/v1/station/welcome", get(welcome_list::<B>).post(welcome_create::<B>))
@@ -430,6 +436,16 @@ async fn wallet_offer_accept<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, h
     }
     let mut r = reply(st.backend.wallet_offer_accept(&headers, method.as_str(), &uri, token, body.to_vec()).await);
     // Les codes du portefeuille ne sont rendus qu'une fois : jamais en cache.
+    r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    r
+}
+
+/// Opération du détenteur d'un portefeuille offert ici, depuis sa station (signature NIP-98 liée au corps) : jamais en cache.
+async fn wallet_account<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap, method: Method, uri: Uri, Path(op): Path<String>, body: axum::body::Bytes) -> Response {
+    if !nostr_scheme(&headers) || body.len() > REMOTE_BODY_BYTES || op.len() > 16 {
+        return unauthorized();
+    }
+    let mut r = reply(st.backend.wallet_account(&headers, method.as_str(), &uri, op, body.to_vec()).await);
     r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
     r
 }

@@ -1532,7 +1532,13 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         Err(e) => eprintln!("contrôle local indisponible : {e}"),
     }
     // Portefeuilles offerts par les UPlanet Ẑen de la station, et portefeuilles des membres ouverts sur d'autres stations.
-    let wallet_offers = Arc::new(astroportd::wallet_offer::WalletOffers::new(db.clone(), station_planes(&a.db).1, wallet_keys, dav.config.public_base_url.clone()).with_publisher(publish_fn(&event_publisher)));
+    let wallet_offers = Arc::new(astroportd::wallet_offer::WalletOffers::new(db.clone(), station_planes(&a.db).1, wallet_keys, dav.config.public_base_url.clone()).with_publisher(publish_fn(&event_publisher)).with_history({
+        let history = constellation.clone();
+        Arc::new(move |wallet, after| {
+            let c = history.clone();
+            Box::pin(async move { c.member_history(&wallet, after.as_deref()).await })
+        })
+    }));
     // Salons des UPlanet Ẑen : ceux que la station sert (hôte) et ceux des portefeuilles de ses membres (client).
     // Seulement dans ORIGIN : c'est là que vivent les MULTIPASS et les portefeuilles offerts ; un salon n'a qu'un hôte.
     let rooms = (uplanet_name == astroportd::init::ORIGIN_UPLANETNAME).then(|| Arc::new(astroportd::plane_room::Rooms::new(db.clone(), room_keys, wallet_offers.clone(), dav.config.public_base_url.clone()).with_alerts(activity.clone(), Some(web_push.clone()))));

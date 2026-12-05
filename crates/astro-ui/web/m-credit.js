@@ -9,6 +9,8 @@
 //    `note` : un mot montré avant le formulaire (« Payer » par QR : proche ou non).
 //  - Membre depuis son compte d'une AUTRE UPlanet de la station (`mode: 'member'` + `plane`, `cur`, `sym`, `planeLabel`) : même geste, la caisse
 //    de cette UPlanet paie de SON portefeuille là-bas, vers un proche de cette UPlanet ; les routes `/me/zen/*` portent `plane`.
+//  - Membre sur un portefeuille OFFERT PAR UNE AUTRE STATION (`mode: 'member'` + `remote` : son adresse Ğ1, `plane`, `cur`, `sym`, `planeLabel`) :
+//    même geste ; sa station signe la demande et celle qui tient le portefeuille l'exécute (`/api/v1/me/wallets/remote`).
 //  - Capitaine dans une UPlanet voisine (`plane` : son nom) : même geste, par `/station/uplanet/<plane>/credit/*` ; la caisse de
 //    cette UPlanet paie depuis ses portefeuilles vers un portefeuille de la même UPlanet (`to` : celui de l'ami, déjà choisi ;
 //    `cur`, `sym` : le nom et le symbole de sa monnaie).
@@ -22,6 +24,9 @@ export default async function credit(K, opts = {}) {
   const { h } = K, member = opts.mode === 'member', pl = opts.plane, mp = member && !!pl, U = pl && opts.cur ? opts.cur : 'Ẑen';
   // Dans une UPlanet voisine, sa monnaie a son nom et son symbole (`cur`, `sym`) : « 7 Âstro envoyés », pas « 7 Ẑen ».
   const t = (...a) => { const x = K.t(...a); return pl && opts.cur ? x.replace(/Ẑen|Ẑ/g, m => (m === 'Ẑ' ? opts.sym || m : opts.cur)) : x; };
+  // Les trois appels (destinataires, aperçu, envoi) : ORIGIN, un compte d'une autre UPlanet d'ici, ou un portefeuille tenu par une autre station.
+  const call = (op, req) => opts.remote ? K.api('/api/v1/me/wallets/remote', { method: 'POST', body: { g1pub: opts.remote, op, ...req } })
+    : K.api(`${base}/${op}${op === 'recipients' && mp ? '?plane=' + encodeURIComponent(pl) : ''}`, { method: 'POST', body: req });
   const base = member ? '/api/v1/me/zen' : pl ? `/api/v1/station/uplanet/${encodeURIComponent(pl)}/credit` : '/api/v1/station/zen-credit';
   const link = h('link', { rel: 'stylesheet', href: '/ui/m-credit.css' }); document.head.append(link);
   let dlg = document.getElementById('credit');
@@ -31,7 +36,7 @@ export default async function credit(K, opts = {}) {
   dlg.replaceChildren(close, h('h2', { id: 'credit-t' }, member ? (mp ? t('Envoyer depuis {0}', opts.planeLabel || pl) : t('Envoyer des Ẑen')) : pl ? t('Virer des Ẑ dans {0}', opts.planeLabel || pl) : t('Verser des Ẑen')), body);
   if (!dlg.open) dlg.showModal();
   let list;
-  try { list = await K.api(`${base}/recipients${mp ? '?plane=' + encodeURIComponent(pl) : ''}`, { method: 'POST', body: {} }); }
+  try { list = await call('recipients', {}); }
   catch (e) { body.replaceChildren(h('p', { class: 'err', role: 'alert' }, e.message)); return; }
   const max = list.max_zen;
   const isle = member && !mp ? await K.api('/api/v1/island').catch(() => null) : null;
@@ -58,9 +63,9 @@ export default async function credit(K, opts = {}) {
     const k = `${req.to}|${req.kind || ''}|${req.amount_zen}`;
     if (k !== key) { key = k; id = newId(); } // une autre demande est un autre versement
     try {
-      const q = await K.api(`${base}/preview`, { method: 'POST', body: req });
+      const q = await call('preview', req);
       const who = q.email || t('la trésorerie de la coopérative'), isl = q.island;
-      const send = () => K.api(`${base}/send`, { method: 'POST', body: { ...req, credit_id: id, confirm: true } }).then(r => {
+      const send = () => call('send', { ...req, credit_id: id, confirm: true }).then(r => {
         const said = r.island ? t('Promesse de {0} Ẑen faite à {1} : réglée en Ğ1 au retour du réseau', req.amount_zen, who) : t('{0} Ẑen envoyés à {1}', req.amount_zen, who);
         K.toast(said, 1);
         body.replaceChildren(h('p', { class: 'ok', role: 'status' }, r.island ? '🏝️ ' : '✅ ', said), h('menu', {}, h('button', { type: 'button', onclick: () => dlg.close() }, t('Fermer'))));

@@ -123,6 +123,11 @@ pub trait AccountApi: Auth {
     fn my_wallet_join(&self, _who: &Principal, _url: String, _confirm: bool, _lang: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("portefeuilles non disponibles sur cette station")) }
     }
+    /// Le membre agit sur un portefeuille qu'il détient sur **une autre station** (`g1pub`, `op` : `history`, `recipients`, `preview`
+    /// ou `send`, et le corps de l'opération) : sa station le signe et l'envoie à celle qui tient le portefeuille.
+    fn my_wallet_remote(&self, _who: &Principal, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("portefeuilles non disponibles sur cette station")) }
+    }
     /// Le membre retire un portefeuille de sa liste.
     fn my_wallet_forget(&self, _who: &Principal, _g1pub: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("portefeuilles non disponibles sur cette station")) }
@@ -219,6 +224,7 @@ pub(super) fn routes<B: AccountApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/station/wallet-offers/{token}/revoke", post(wallet_offer_revoke::<B>))
         .route("/api/v1/me/wallets", get(my_wallets::<B>).post(my_wallet_join::<B>))
         .route("/api/v1/me/wallets/forget", post(my_wallet_forget::<B>))
+        .route("/api/v1/me/wallets/remote", post(my_wallet_remote::<B>))
         .route("/api/v1/me/payer", post(my_payer::<B>))
 }
 
@@ -334,6 +340,10 @@ async fn my_wallet_join<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed
 #[derive(Deserialize)]
 struct ForgetBody {
     g1pub: String,
+}
+
+async fn my_wallet_remote<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<Value>) -> Response {
+    crate::api::coop::no_store(reply(st.backend.my_wallet_remote(&p, body).await))
 }
 
 async fn my_wallet_forget<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<ForgetBody>) -> Response {

@@ -842,6 +842,17 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
         }
         Ok(v)
     }
+    async fn my_wallet_remote(&self, who: &Principal, body: Value) -> Result<Value, ApiError> {
+        /// Codes d'erreur de la caisse de l'autre station que l'interface sait traduire (les autres n'ont que leur message).
+        const KNOWN: [&str; 16] = ["zen_credit_bad_id", "zen_credit_bad_op", "zen_credit_chain", "zen_credit_id_reused", "zen_credit_island", "zen_credit_island_cash", "zen_credit_island_closed", "zen_credit_island_frozen", "zen_credit_island_invalid", "zen_credit_island_no_credit", "zen_credit_island_short", "zen_credit_not_captain", "zen_credit_no_wallet", "zen_credit_poor", "zen_credit_unconfirmed", "zen_credit_unknown_outcome"];
+        let w = self.wallets.as_ref().ok_or_else(|| ApiError::unavailable("portefeuilles non disponibles sur cette station"))?;
+        let g1pub = body["g1pub"].as_str().filter(|g| !g.is_empty() && g.len() <= 64).ok_or_else(|| ApiError::bad_request("portefeuille attendu"))?;
+        let op = body["op"].as_str().filter(|o| !o.is_empty() && o.len() <= 16).ok_or_else(|| ApiError::bad_request("opération attendue"))?;
+        w.remote_call(&who.hex, g1pub, op, &body).await.map_err(|(msg, code)| match code {
+            Some(c) => KNOWN.iter().find(|k| **k == c).map_or_else(|| ApiError::bad_request(msg.clone()), |k| ApiError::bad_request(msg.clone()).with_code(k)),
+            None => ApiError::unavailable(msg),
+        })
+    }
     async fn my_wallet_forget(&self, who: &Principal, g1pub: String) -> Result<Value, ApiError> {
         self.wallet_service()?.forget(&who.hex, &g1pub).await.map_err(offer_error)
     }

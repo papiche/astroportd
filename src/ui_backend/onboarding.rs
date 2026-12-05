@@ -83,6 +83,13 @@ impl<B: BlobStore> OnboardApi for OnboardBackend<B> {
         let lang = b["lang"].as_str().filter(|l| !l.is_empty()).unwrap_or("fr");
         w.accept(&token, &signer, email, b["name"].as_str().unwrap_or_default(), b["home"].as_str(), lang).await.map_err(offer_error)
     }
+    async fn wallet_account(&self, headers: &HeaderMap, method: &str, uri: &Uri, op: String, body: Vec<u8>) -> Result<Value, ApiError> {
+        let w = self.wallets.as_ref().ok_or_else(|| ApiError::unavailable("portefeuilles offerts non disponibles sur cette station"))?;
+        // L'identité vient de la signature (corps lié) ; `holder_call` la compare au détenteur enregistré de CE portefeuille.
+        let signer = self.nostr_caller(headers, method, uri, &body).await?;
+        let b: Value = serde_json::from_slice(&body).map_err(|_| ApiError::bad_request("JSON attendu : { \"plane\": …, \"hex\": …, … }"))?;
+        w.holder_call(&signer, &op, &b).await.map_err(offer_error)
+    }
     async fn register_info(&self) -> Result<Value, ApiError> {
         let r = self.registrar.as_ref().ok_or_else(|| ApiError::unavailable("inscription non disponible sur cette station"))?;
         let limits = r.limits();

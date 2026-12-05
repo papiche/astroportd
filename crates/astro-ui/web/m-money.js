@@ -13,10 +13,10 @@ export default async function money(root, K, q) {
   // Une seule liste ouverte à la fois : celle d'ORIGIN, ou celle du compte d'une autre UPlanet (`w` : le portefeuille).
   let hist = null, histKey = '';
   const showHistory = async w => {
-    const key = w?.plane || '';
+    const key = w ? (w.here ? w.plane : 'r:' + w.g1pub) : '';
     if (!hist || histKey !== key) {
       hist?.remove();
-      hist = (await K.mod('m-history.js')).default(K, w ? { plane: w.plane, label: w.name || w.plane, symbol: w.symbol } : {});
+      hist = (await K.mod('m-history.js')).default(K, w ? { plane: w.plane, label: w.here ? (w.name || w.plane) : `${w.name || w.plane} · ${w.host}`, symbol: w.symbol, ...(w.here ? {} : { remote: w.g1pub }) } : {});
       histKey = key;
     }
     if (!root.contains(hist)) root.append(hist);
@@ -80,11 +80,15 @@ export default async function money(root, K, q) {
           // Sur cette station (même adresse, autre UPlanet) : toujours là, rien à retirer ; il peut payer votre hébergement.
           x.here ? h('p', { class: 'muted' }, t('Votre compte dans l’UPlanet {0}, ouvert ici', x.name || x.plane), x.pays_hosting ? [' · ', h('strong', {}, t('paie votre hébergement'))] : null,
             me.captain ? [' · ', h('a', { href: '#/constellation?plane=' + encodeURIComponent(x.plane) }, t('Voir sa caisse'))] : null) :
+          // Tenu par une autre station : sa station signe vos demandes et celle qui tient le portefeuille les exécute.
+          [x.g1pub ? h('p', { class: 'ck-acts' },
+            h('button', { type: 'button', class: 'ck-btn', onclick: async () => (await K.mod('m-credit.js')).default(K, { mode: 'member', remote: x.g1pub, plane: x.plane, planeLabel: `${x.name || x.plane} · ${x.host}`, cur: x.currency, sym: x.symbol }) }, '💸 ' + t('Payer')),
+            h('button', { type: 'button', class: 'ck-btn', onclick: () => showHistory(x) }, '🧾 ' + t('Historique'))) : null,
           h('p', { class: 'muted' }, t('Ouvert sur {0}', `${x.name || x.plane} · ${x.host}`), ' ',
             h('button', { type: 'button', class: 'ghost', onclick: async ev => {
               ev.target.disabled = true;
               try { await api('/api/v1/me/wallets/forget', { method: 'POST', body: { g1pub: x.g1pub } }); K.toast(t('Retiré de votre liste : le portefeuille reste sur {0}.', x.host), 1); await draw(); } catch (e) { K.toast(e.message); ev.target.disabled = false; }
-            } }, t('Retirer de ma liste')))))))] : []),
+            } }, t('Retirer de ma liste')))]))))] : []),
         card('Durée couverte', ...(() => {
           // Hébergement payé par un autre compte (Â…) : la jauge se calcule sur SON solde, pas sur celui d'ORIGIN (sinon « 0 semaine »).
           const px = (wl?.wallets || []).find(x => x.pays_hosting), rent = e.weekly_rent_cents;

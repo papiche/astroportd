@@ -68,6 +68,17 @@ with sync_playwright() as pw:
         check('12,50 Â' in card and 'Âstro' in card and 'marche.example.org' in card, f'{tag} : Mes portefeuilles : solde, monnaie, station')
         page.screenshot(path=str(OUT / f'wallet-money-{tag}.png'), full_page=True)
         noscroll('Mes Ẑen')
+        # Un portefeuille tenu par une autre station : Payer et Historique, sans Recevoir ; la station signe et relaie.
+        row = page.locator('.mz-wallets li').first
+        check(row.locator('.ck-btn').count() == 2 and row.locator('a', has_text='Recevoir').count() == 0, f'{tag} : sur un portefeuille d’une autre station : Payer et Historique')
+        row.locator('button', has_text='Historique').click(); page.wait_for_selector('#historique .zh-list li')
+        check('Marc' in page.inner_text('#historique') and 'marche.example.org' in page.inner_text('#historique h2'), f'{tag} : l’historique est celui du portefeuille, tenu là-bas')
+        row.locator('button', has_text='Payer').click(); page.wait_for_selector('#credit[open] #cr-to')
+        check('marche.example.org' in page.inner_text('#credit h2') and 'clara@example.net' in page.inner_text('#credit #cr-to'), f'{tag} : Payer ouvre le versement depuis ce portefeuille, vers ses proches de là-bas')
+        page.fill('#cr-amount', '2'); page.click('#credit form button[type=submit]'); page.wait_for_selector('#credit .cr-sum')
+        sent = posts('/api/v1/me/wallets/remote')
+        check({x.get('op') for x in sent} >= {'history', 'recipients', 'preview'} and all(x.get('g1pub') == WALLETS['mine'][0]['g1pub'] for x in sent), f'{tag} : chaque appel désigne ce portefeuille (history, recipients, preview)')
+        page.keyboard.press('Escape')
         page.locator('.mz-wallets button', has_text='Retirer de ma liste').click(); page.wait_for_timeout(400)
         check(posts('/api/v1/me/wallets/forget')[-1]['g1pub'].startswith('5') and page.locator('.mz-wallets').count() == 0, f'{tag} : retiré de la liste')
 

@@ -159,7 +159,7 @@ async fn bench_planes(tag: &str, ollama: Option<&str>, tune: impl FnOnce(&mut Da
     let site = Arc::new(astroportd::public_site::Site::new(dav.clone(), "ConstellationDeTest".into()));
     let mut local_fetch = astroportd::fetch::FetchLimits::new(64 * 1024);
     local_fetch.allow_private = true;
-    let wallets = Arc::new(astroportd::wallet_offer::WalletOffers::new(db.clone(), siblings, Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), None).with_fetch_limits(local_fetch.clone()).with_publisher(wallet_publish));
+    let wallets = Arc::new(astroportd::wallet_offer::WalletOffers::new(db.clone(), siblings, Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), None).with_fetch_limits(local_fetch.clone()).with_publisher(wallet_publish).with_history(Arc::new(|wallet, after| Box::pin(async move { Ok(json!({ "items": [{ "id": "t1", "at": 1_790_000_000, "dir": "in", "zen_cents": 500, "other": wallet, "after": after }], "next": null, "indexer": true })) }))));
     let rooms = Arc::new(astroportd::plane_room::Rooms::new(db.clone(), Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), wallets.clone(), None).with_fetch_limits(local_fetch).with_alerts(bus.clone(), None));
     let ui = StationUi::new(services, dav.clone(), memory, client, true).with_stations(Arc::new(astroportd::beacon::Stations::new(db.clone(), "ConstellationDeTest".into(), Some("12D3KooWTest".into())))).with_feedback(Arc::new(astroportd::feedback::Feedback::new(db.clone(), "ConstellationDeTest".into(), bus.clone()))).with_oc(Arc::new(astroportd::oc_member::OcMember::new(db.clone(), "ConstellationDeTest".into()))).with_site(site.clone()).with_planes_home(dir.join("home")).with_unit_exe(std::path::PathBuf::from("/usr/bin/astroportd")).with_agents(agents).with_ai(member_ai).with_registrar(registrar).with_wallet_offers(wallets).with_rooms(rooms.clone()).with_invites(invites.clone()).with_welcome(Arc::new(astroportd::welcome::Welcome::new(db.clone(), invites, Some(bus.clone())))).with_account(account_svc).with_book(address_book).with_chat(chat.clone()).with_people(people).with_contacts(links).with_coop(
         Arc::new(|| Box::pin(async { Ok(json!({ "exists": false, "sections": [] })) })),
@@ -1376,7 +1376,8 @@ async fn a_captain_offers_a_wallet_to_a_friend_hosted_on_another_station() {
     let zdb = Arc::new(Db::open(&zdir.join("uplanet.db"), 2).unwrap());
     zdb.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'captain', 'bob@example.org', 1)", vec![V::Text("b4".repeat(32))]).await.unwrap();
     let zreg = Arc::new(astroportd::register::Registrar::new(zdb.clone(), zdir.join("nostr"), "cd".repeat(32), Arc::new(|hex| derive_dav_token(SECRET, hex)), astroportd::register::Limits::default()));
-    astroportd::hosting_payer::open_guichet("zenbons", Arc::new(astroportd::hosting_payer::Guichet::new(zreg, zdb.clone())));
+    let zg = Arc::new(astroportd::hosting_payer::Guichet::new(zreg, zdb.clone()));
+    astroportd::hosting_payer::open_guichet("zenbons", zg.clone());
     let zen = astroportd::person_keys::Sibling { name: "zenbons".into(), db: zdir.join("uplanet.db"), game: None, origin: false };
     let m = bench_planes("wallet-m", None, |_| {}, None, vec![zen]).await;
     let h = bench("wallet-h", None).await;
@@ -1453,6 +1454,62 @@ async fn a_captain_offers_a_wallet_to_a_friend_hosted_on_another_station() {
     assert_eq!(s, StatusCode::UNAUTHORIZED, "sans signature");
     // L'offre refusée reste utilisable.
     assert_eq!(call(&m.app, Method::GET, &format!("/api/v1/wallet-offer/{}", o3["token"].as_str().unwrap()), None, &[], vec![]).await.0, StatusCode::OK);
+
+    // Le détenteur agit depuis chez lui sur ce portefeuille tenu par M : sa station signe, M exécute sous SON compte de zenbons.
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<(String, Value)>::new()));
+    let log = seen.clone();
+    zg.attach_member_credit(Arc::new(move |_ip, op, body| {
+        let log = log.clone();
+        Box::pin(async move {
+            log.lock().unwrap().push((op.to_owned(), body.clone()));
+            if body["amount_zen"].as_u64().unwrap_or(0) > 100 {
+                return Err(astroportd::billet::BilletError::Refused("zen_credit_poor", "solde insuffisant dans cette UPlanet".into()));
+            }
+            Ok(json!({ "op": op, "recipients": [{ "to": "cash", "label": "cash" }] }))
+        })
+    }));
+    let g1w = mine["wallets"][0]["g1pub"].as_str().unwrap().to_owned();
+    for op in ["recipients", "preview", "send"] {
+        let (s, r) = h.post("/api/v1/me/wallets/remote", &alice, json!({ "g1pub": g1w, "op": op, "to": "cash", "amount_zen": 3, "credit_id": "x", "confirm": true })).await;
+        assert_eq!((s, r["op"].as_str()), (StatusCode::OK, Some(op)), "{op} {r}");
+    }
+    {
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["recipients", "preview", "send"]);
+        for (_, body) in calls.iter() {
+            assert_eq!(body["_who"]["hex"], zen_hex.as_str(), "sous le compte d'Alice dans zenbons");
+            assert_eq!((body["_who"]["email"].as_str(), body["_who"]["captain"].as_bool()), (Some("alice@example.org"), Some(false)));
+            assert!(["plane", "hex", "g1pub", "op"].iter().all(|k| body.get(*k).is_none()), "rien de l'enveloppe ne passe à la caisse : {body}");
+            assert_ne!(body["_who"]["hex"], hex(&ALICE).as_str());
+        }
+    }
+    // L'historique du portefeuille se lit de la même façon (sur son adresse Ğ1, jamais une autre) ; le curseur passe, borné.
+    let (s, r) = h.post("/api/v1/me/wallets/remote", &alice, json!({ "g1pub": g1w, "op": "history", "after": "abc123" })).await;
+    assert_eq!((s, r["items"][0]["id"].as_str(), r["items"][0]["other"].as_str(), r["items"][0]["after"].as_str()), (StatusCode::OK, Some("t1"), Some(g1w.as_str()), Some("abc123")), "{r}");
+    assert_ne!(h.post("/api/v1/me/wallets/remote", &alice, json!({ "g1pub": g1w, "op": "history", "after": "bad cursor\"; DROP" })).await.0, StatusCode::OK, "curseur hostile refusé");
+    // Une erreur d'usage de la caisse (solde…) revient avec son message et son code, telle quelle.
+    let (s, r) = h.post("/api/v1/me/wallets/remote", &alice, json!({ "g1pub": g1w, "op": "send", "to": "cash", "amount_zen": 500 })).await;
+    assert_eq!((s, r["code"].as_str(), r["error"].as_str()), (StatusCode::BAD_REQUEST, Some("zen_credit_poor"), Some("solde insuffisant dans cette UPlanet")), "{r}");
+    // Opération inconnue, portefeuille hors de sa liste : refusés chez elle, sans appel.
+    let calls_before = seen.lock().unwrap().len();
+    assert_ne!(h.post("/api/v1/me/wallets/remote", &alice, json!({ "g1pub": g1w, "op": "drain" })).await.0, StatusCode::OK);
+    assert_ne!(h.post("/api/v1/me/wallets/remote", &alice, json!({ "g1pub": "g1Inconnu", "op": "send" })).await.0, StatusCode::OK);
+    assert_eq!(seen.lock().unwrap().len(), calls_before);
+    // Chez M, seule la clé qui a accepté l'offre agit : celle de Bob (Capitaine de M) ne dépense pas le portefeuille d'Alice, ni la
+    // clé d'Alice un autre compte ; sans signature, rien.
+    let target = format!("{origin}/api/v1/wallet-account/send");
+    let signed = |who: &[u8; 32], hexa: &str| {
+        let body = json!({ "plane": "zenbons", "hex": hexa, "to": "cash", "amount_zen": 1, "credit_id": "y" }).to_string();
+        let auth = astro_crypto::nip98::authorization_header(who, "POST", &target, Some(body.as_bytes()), now()).unwrap();
+        (auth, body)
+    };
+    let (auth, body) = signed(&BOB, &zen_hex);
+    assert_eq!(status(astroportd::fetch::post_json_with(&target, &body, &[("authorization", auth)], &lim).await), 403, "Bob n'est pas le détenteur du portefeuille d'Alice");
+    let (auth, body) = signed(&ALICE, &"b4".repeat(32));
+    assert_eq!(status(astroportd::fetch::post_json_with(&target, &body, &[("authorization", auth)], &lim).await), 403, "Alice n'est pas détentrice du compte du Capitaine");
+    let (s, _, _) = call(&m.app, Method::POST, "/api/v1/wallet-account/send", None, &[("content-type", "application/json")], b"{}".to_vec()).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED, "sans signature");
+    assert_eq!(seen.lock().unwrap().len(), calls_before, "aucun de ces refus n'atteint la caisse");
 
     // Le Capitaine voit les offres en cours et les portefeuilles ouverts ; il retire une offre.
     let list = m.get("/api/v1/station/wallet-offers", &bob).await.1;

@@ -129,18 +129,27 @@ pub struct WalletOffers {
     public_base: Option<String>,
     /// Publication des événements des membres (ici et sur leurs relais) : la liste chiffrée de leurs portefeuilles.
     publish: Option<crate::register::PublishFn>,
+    /// Historique des virements d'une adresse Ğ1 (le même que « Mes Ẑen ») : lu pour le détenteur d'un portefeuille offert.
+    history: Option<crate::ui_backend::MemberHistoryFn>,
 }
 
 impl WalletOffers {
     /// `siblings` : les autres plans de la station ; `keys` : clés des comptes hébergés (signature des acceptations).
     pub fn new(db: Arc<Db>, siblings: Vec<Sibling>, keys: Arc<dyn KeySource>, public_base: Option<String>) -> Self {
-        Self { db, siblings, keys, fetch: FetchLimits::new(64 * 1024), public_base: public_base.map(|b| b.trim_end_matches('/').to_owned()), publish: None }
+        Self { db, siblings, keys, fetch: FetchLimits::new(64 * 1024), public_base: public_base.map(|b| b.trim_end_matches('/').to_owned()), publish: None, history: None }
     }
 
     /// Publie (ici et sur les relais) la liste chiffrée des portefeuilles des membres.
     #[must_use]
     pub fn with_publisher(mut self, publish: crate::register::PublishFn) -> Self {
         self.publish = Some(publish);
+        self
+    }
+
+    /// Lecture de l'historique des virements, pour les portefeuilles que cette station a offerts ([`Self::holder_call`]).
+    #[must_use]
+    pub fn with_history(mut self, history: crate::ui_backend::MemberHistoryFn) -> Self {
+        self.history = Some(history);
         self
     }
 
@@ -328,6 +337,67 @@ impl WalletOffers {
         Ok(json!({ "plane": plane, "look": Self::look(&plane).await, "hex": hex, "g1pub": g1pub, "email": email, "created": created }))
     }
 
+    // ── Station qui tient le portefeuille offert : son détenteur agit depuis chez lui ─────────────────
+
+    /// Opérations du **détenteur** d'un portefeuille que cette station a offert, signées (NIP-98) par sa station d'attache :
+    /// `history`, `recipients`, `preview`, `send`. `signer` est la clé prouvée par la signature, jamais une déclaration : elle doit
+    /// être celle qui a accepté l'offre (`wallet_holder`). L'opération se fait sous l'identité du compte dans CE plan, jamais
+    /// une autre ; le corps ne porte ni identité ni nom de plan à la caisse. Une erreur d'usage (solde, destinataire…) revient en
+    /// `{ ok: false, error, code }` pour que la station du détenteur la dise telle quelle.
+    ///
+    /// # Errors
+    /// Demande mal formée, signataire qui n'est pas le détenteur, plan ou compte inconnu, caisse absente.
+    pub async fn holder_call(&self, signer: &str, op: &str, body: &Value) -> Result<Value, OfferError> {
+        let op: &'static str = match op {
+            "history" => "history",
+            "recipients" => "recipients",
+            "preview" => "preview",
+            "send" => "send",
+            _ => return Err(OfferError::Invalid("opération inconnue".into())),
+        };
+        let plane = body["plane"].as_str().filter(|p| !p.is_empty() && p.len() <= 64 && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))).ok_or_else(|| OfferError::Invalid("UPlanet attendue".into()))?;
+        let hex = body["hex"].as_str().filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).ok_or_else(|| OfferError::Invalid("compte attendu".into()))?.to_ascii_lowercase();
+        // Le détenteur, et lui seul : celui dont la station a signé l'acceptation de cette offre.
+        let holder = self.kv_get(HOLDER_SCOPE, &format!("{plane}:{hex}")).await?.and_then(|(raw, _)| serde_json::from_str::<Value>(&raw).ok()).and_then(|h| h["holder"].as_str().map(str::to_owned));
+        if holder.as_deref() != Some(signer) {
+            return Err(OfferError::Forbidden("cette clé n'est pas celle du détenteur de ce portefeuille".into()));
+        }
+        let g = crate::hosting_payer::guichet(plane).filter(|g| !g.serves(&self.db)).ok_or_else(|| OfferError::Unavailable(format!("l'UPlanet « {plane} » ne tourne pas avec ce plan")))?;
+        let h = hex.clone();
+        let account: Option<(String, Option<String>)> = g
+            .db()
+            .readers()
+            .read(move |c| Ok(c.query_row("SELECT email, g1pub_nostr FROM identities WHERE hex = ?1 AND hosted = 1 AND role = 'multipass'", [h], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?))).optional()?.and_then(|(e, g1)| e.map(|e| (e, g1)))))
+            .await
+            .map_err(internal)?;
+        let (email, g1pub) = account.ok_or_else(|| OfferError::NotFound("ce portefeuille n'existe plus dans cette UPlanet".into()))?;
+        if op == "history" {
+            let f = self.history.as_ref().ok_or_else(|| OfferError::Unavailable("historique des virements non disponible sur cette station".into()))?;
+            let after = body["after"].as_str().filter(|a| !a.is_empty());
+            if after.is_some_and(|a| a.len() > 256 || !a.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'=' | b'+' | b'/' | b'-' | b'_'))) {
+                return Err(OfferError::Invalid("curseur invalide".into()));
+            }
+            let g1pub = g1pub.ok_or_else(|| OfferError::Unavailable("adresse du portefeuille inconnue".into()))?;
+            return match f(g1pub, after.map(str::to_owned)).await {
+                Ok(v) => Ok(json!({ "ok": true, "result": v })),
+                Err(e) => {
+                    eprintln!("portefeuille offert : historique de « {plane} » : {e}");
+                    Ok(json!({ "ok": false, "error": "l'historique des virements ne répond pas pour l'instant : réessayez dans un moment", "code": "history_unavailable" }))
+                }
+            };
+        }
+        let f = g.member_credit().ok_or_else(|| OfferError::Unavailable(format!("versement de Ẑen non activé dans l'UPlanet « {plane} »")))?;
+        let mut payload = body.as_object().cloned().unwrap_or_default();
+        for k in ["plane", "hex", "g1pub", "op", "after"] {
+            payload.remove(k);
+        }
+        payload.insert("_who".into(), json!({ "hex": hex, "email": email, "captain": false }));
+        Ok(match f(None, op, Value::Object(payload)).await {
+            Ok(v) => json!({ "ok": true, "result": v }),
+            Err(e) => json!({ "ok": false, "error": e.to_string(), "code": e.code() }),
+        })
+    }
+
     // ── Station de l'ami ─────────────────────────────────────────────────────────────────────────────────────────────────
 
     async fn signed(&self, member: &str, method: &str, url: &str, body: Option<&str>) -> Result<String, OfferError> {
@@ -397,6 +467,45 @@ impl WalletOffers {
         // seraient plus) et l'échec est dit.
         let saved = self.save(member, mine).await.err().map(|e| e.to_string());
         Ok(json!({ "wallet": entry, "created": got["created"], "warning": saved }))
+    }
+
+    /// Agit sur un portefeuille que `member` détient sur **une autre station** (`g1pub` : celui de sa liste) : sa station signe la
+    /// demande avec sa clé (qui ne la quitte pas) et la station qui tient le portefeuille l'exécute (`holder_call`).
+    /// `op` : `history`, `recipients`, `preview`, `send`. Rend le résultat tel que la station l'a donné ; une erreur d'usage
+    /// (solde, destinataire…) revient avec son message et son code.
+    ///
+    /// # Errors
+    /// `(message, code)` : portefeuille absent de la liste ou local, station injoignable, signature refusée, ou refus de la caisse.
+    pub async fn remote_call(&self, member: &str, g1pub: &str, op: &str, payload: &Value) -> Result<Value, (String, Option<String>)> {
+        let fail = |m: String| (m, None::<String>);
+        if !matches!(op, "history" | "recipients" | "preview" | "send") {
+            return Err(fail("opération inconnue".into()));
+        }
+        let entry = self.mine(member).await.map_err(|e| fail(e.to_string()))?.into_iter().find(|w| w["g1pub"].as_str() == Some(g1pub)).ok_or_else(|| fail("ce portefeuille n'est pas dans votre liste".into()))?;
+        let origin = entry["origin"].as_str().filter(|o| !o.is_empty()).ok_or_else(|| fail("station de ce portefeuille inconnue".into()))?.to_owned();
+        if self.is_here(&origin) {
+            return Err(fail("ce portefeuille est sur cette station : utilisez ses gestes habituels".into()));
+        }
+        let mut body = payload.as_object().cloned().unwrap_or_default();
+        for k in ["plane", "hex", "g1pub", "op", "_who"] {
+            body.remove(k);
+        }
+        body.insert("plane".into(), entry["plane"].clone());
+        body.insert("hex".into(), entry["hex"].clone());
+        let body = Value::Object(body).to_string();
+        let u = format!("{origin}/api/v1/wallet-account/{op}");
+        let auth = self.signed(member, "POST", &u, Some(&body)).await.map_err(|e| fail(e.to_string()))?;
+        let raw = crate::fetch::post_json_with(&u, &body, &[("authorization", auth)], &self.fetch).await.map_err(|e| fail(match e {
+            FetchError::Status(401 | 403) => "la station qui tient ce portefeuille a refusé votre signature : êtes-vous toujours son détenteur ?".to_owned(),
+            FetchError::Status(404 | 410) => "ce portefeuille n'existe plus sur la station qui l'a offert".to_owned(),
+            other => format!("station qui tient ce portefeuille injoignable ({other})"),
+        }))?;
+        let v: Value = serde_json::from_slice(&raw).map_err(|_| fail("réponse illisible de la station qui tient ce portefeuille".into()))?;
+        if v["ok"].as_bool() == Some(true) {
+            Ok(v["result"].clone())
+        } else {
+            Err((v["error"].as_str().unwrap_or("refusé par la station qui tient ce portefeuille").chars().take(300).collect(), v["code"].as_str().map(str::to_owned)))
+        }
     }
 
     /// Dernier événement de la liste de `member` : `(contenu chiffré, date)`.

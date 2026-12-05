@@ -736,6 +736,13 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/me/payer':  # le membre choisit la monnaie de son hébergement (comme set_payer, compte déjà ouvert)
             STATE['my_payer'] = body.get('plane')
             return self.send(200, dict(hex='aa' * 32, payer=dict(plane='zen1', hex='ee' * 32, look=ASTRO) if body.get('plane') else None, created=None))
+        if p == '/api/v1/me/wallets/remote':  # portefeuille tenu par une autre station : la nôtre signe, elle exécute (le résultat revient tel quel)
+            op = body.get('op')
+            if op == 'history': return self.send(200, dict(items=[_H(7, 'in', 20, name='Marc')], next=None, indexer=True))
+            if op == 'recipients': return self.send(200, dict(recipients=[dict(to='cash', label='cash'), dict(to='d7' * 32, label='clara@example.net')], max_zen=10000))
+            if op == 'preview': return self.send(200, dict(kind='member', payer='member', to=body['to'], email='clara@example.net', address='g1LsRGbH5st3WZfdF2SpknxM12W1THsmU5iFzwgKWLHDQqZDq', amount_zen_cents=body['amount_zen'] * 100, g1_cents=body['amount_zen'] * 10, activation_g1_cents=0, payer_g1_cents=1500, payer_after_g1_cents=1500 - body['amount_zen'] * 10, payer_after_zen_cents=(1500 - body['amount_zen'] * 10) * 10, split=[], max_zen=10000))
+            if op == 'send': return self.send(200, dict(ok=True, amount_zen_cents=body['amount_zen'] * 100))
+            return self.send(503, dict(error='opération inconnue'))
         if p == '/api/v1/me/wallets/forget': WALLETS['mine'] = []; return self.send(200, dict(forgotten=body.get('g1pub')))
         if p == '/api/v1/chat/send':
             q = next((x for x in STATE['chat'] if x['id'] == body.get('reply')), None)

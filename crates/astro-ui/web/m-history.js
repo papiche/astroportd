@@ -9,6 +9,8 @@ export const short = a => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '');
 // `opts` : { plane, label, symbol } pour le compte du membre dans une autre UPlanet de la station (sa monnaie, son historique).
 export default function history(K, opts = {}) {
   const { h, t, api } = K, plane = opts.plane || '', sym = opts.symbol || 'Ẑ';
+  // Un portefeuille tenu par une autre station (`opts.remote` : son adresse Ğ1) : sa station le demande à celle qui le tient.
+  const page = after => (opts.remote ? api('/api/v1/me/wallets/remote', { method: 'POST', body: { g1pub: opts.remote, op: 'history', ...(after ? { after } : {}) } }) : api('/api/v1/me/zen/history' + query(after)));
   const query = after => { const q = new URLSearchParams(); if (plane) q.set('plane', plane); if (after) q.set('after', after); const s = q.toString(); return s ? '?' + s : ''; };
   const list = h('ul', { class: 'zh-list' }), note = h('p', { class: 'muted', role: 'status' });
   const more = h('button', { type: 'button', class: 'ghost', hidden: true }, t('Voir plus'));
@@ -25,7 +27,7 @@ export default function history(K, opts = {}) {
     if (busy) return;
     busy = true; more.disabled = true;
     try {
-      const r = await api('/api/v1/me/zen/history' + query(next));
+      const r = await page(next);
       note.className = 'muted';
       note.textContent = !r.indexer ? t('Cette station ne lit pas encore le détail des virements : votre solde reste juste, seul l’historique manque.')
         : !list.childElementCount && !r.items.length ? t('Aucun virement pour l’instant. Ce que vous recevez et envoyez s’affichera ici.') : '';
