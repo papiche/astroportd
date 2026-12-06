@@ -408,9 +408,12 @@ impl<B: BlobStore> SocialApi for SocialBackend<B> {
             people.push(json!({ "hex": hex, "label": invites.display_name(&hex).await, "level": level, "ranked": ranked.is_some(), "friends": friends, "met_verified": met }));
         }
         people.sort_by(|a, b| b["level"].as_u64().cmp(&a["level"].as_u64()).then_with(|| a["label"].as_str().map(str::to_lowercase).cmp(&b["label"].as_str().map(str::to_lowercase))));
+        // Ce qui est relié à chaque étage (calculé ici, rien n'en sort) : échanges des 30 derniers jours, articles réservés dont
+        // l'étage est destinataire.
+        let floors = floor_facts(db, &who.hex, &people).await;
         let (rights, _) = px::load_rights(db, invites.keys().as_ref(), &who.hex).await.unwrap_or_default();
         let rights: Vec<Value> = px::RIGHTS.iter().map(|(k, name, def)| json!({ "right": k, "name": name, "min": px::min_level(&rights, k), "default": def })).collect();
-        Ok(json!({ "levels": px::LEVELS.iter().map(|(l, n)| json!({ "level": l, "name": n })).collect::<Vec<_>>(), "people": people, "rights": rights }))
+        Ok(json!({ "levels": px::LEVELS.iter().map(|(l, n)| json!({ "level": l, "name": n })).collect::<Vec<_>>(), "people": people, "rights": rights, "floors": floors }))
     }
     async fn circle_right(&self, who: &Principal, right: String, min: Option<u8>) -> Result<Value, ApiError> {
         use crate::proximity as px;
@@ -660,4 +663,48 @@ impl<B: BlobStore> SocialApi for SocialBackend<B> {
         }
         Ok(json!({ "reply": reply }))
     }
+}
+
+/// Faits de chaque étage des cercles : `[{ level, people, met, msgs_out, msgs_in, articles }]` (30 derniers jours pour les messages ;
+/// `articles` : articles réservés de `me` dont au moins un destinataire est à cet étage). Une lecture qui échoue donne des zéros :
+/// la tour reste utilisable sans ses chiffres.
+async fn floor_facts(db: &astro_db::Db, me: &str, people: &[Value]) -> Vec<Value> {
+    use std::collections::HashMap;
+    let level_of: HashMap<String, u64> = people.iter().filter_map(|p| Some((p["hex"].as_str()?.to_owned(), p["level"].as_u64()?))).collect();
+    let (o, since) = (me.to_owned(), now_secs() - 30 * 86_400);
+    let read = db
+        .readers()
+        .read(move |c| {
+            let mut msgs: Vec<(String, bool, i64)> = Vec::new();
+            let mut st = c.prepare("SELECT peer, mine, COUNT(*) FROM chat_messages WHERE owner_hex = ?1 AND at >= ?2 GROUP BY peer, mine")?;
+            for r in st.query_map(rusqlite::params![&o, since], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? == 1, r.get::<_, i64>(2)?)))? {
+                msgs.push(r?);
+            }
+            // Un article réservé : `-` + `audience` ; ses destinataires : les tags `p`.
+            let mut arts: HashMap<i64, Vec<String>> = HashMap::new();
+            let mut st = c.prepare(
+                "SELECT t.event_id, t.value FROM nostr_tags t WHERE t.name = 'p' AND t.event_id IN \
+                 (SELECT e.seq FROM nostr_events e WHERE e.kind = 30023 AND e.pubkey = ?1 AND EXISTS (SELECT 1 FROM nostr_tags a WHERE a.event_id = e.seq AND a.name = 'audience'))",
+            )?;
+            for r in st.query_map([&o], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+                let (id, who) = r?;
+                arts.entry(id).or_default().push(who);
+            }
+            Ok((msgs, arts))
+        })
+        .await;
+    let (msgs, arts) = read.unwrap_or_default();
+    let mut out = Vec::new();
+    for level in (1..=5u64).rev() {
+        let here: Vec<&Value> = people.iter().filter(|p| p["level"].as_u64() == Some(level)).collect();
+        let (mut sent, mut got) = (0, 0);
+        for (peer, mine, n) in &msgs {
+            if level_of.get(peer) == Some(&level) {
+                if *mine { sent += n } else { got += n }
+            }
+        }
+        let articles = arts.values().filter(|to| to.iter().any(|k| level_of.get(k) == Some(&level))).count();
+        out.push(json!({ "level": level, "people": here.len(), "met": here.iter().filter(|p| p["met_verified"] == true).count(), "msgs_out": sent, "msgs_in": got, "articles": articles }));
+    }
+    out
 }

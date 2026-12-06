@@ -44,7 +44,7 @@ const nameOf = l => LEVELS.find(x => x[0] === l)[2];
 export default async function circles(root, K) {
   const { h, t, api } = K;
   const css = h('link', { rel: 'stylesheet', href: '/ui/m-circles.css' }); document.head.append(css); K.cleanup(() => css.remove());
-  let w = null, sel = null;
+  let w = null, sel = null, fl = null;
   const draw = v => {
     const rights = v.rights || [], who = v.people.find(p => p.hex === sel) || null;
     const move = (p, level) => level < 1 || level > 5 || level === p.level ? 0 : (sel = p.hex, api('/api/v1/me/circles', { method: 'POST', body: { hex: p.hex, level } })
@@ -77,11 +77,14 @@ export default async function circles(root, K) {
       b.addEventListener('keydown', ev => { if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') { ev.preventDefault(); move(p, p.level + (ev.key === 'ArrowUp' ? 1 : -1)); } });
       return b;
     };
-    const lanes = LEVELS.map(([l]) => l);
+    const PRESETS = [['Prudent', { chat: 3, call: 4, files: 4 }], ['Équilibré', {}], ['Ouvert', { chat: 1, call: 1, files: 2 }]];
+    const preset = ([name, set]) => Promise.all(rights.map(r => api('/api/v1/me/circles/right', { method: 'POST', body: { right: r.right, min: set[r.right] ?? null } })))
+      .then(() => api('/api/v1/me/circles')).then(n => { draw(n); K.toast(t('Portes : {0}', t(name)), 1); }, e => K.toast(e.message, 0));
+    const same = set => rights.every(r => r.min === (set[r.right] ?? r.default));
     const floor = ([l, ico, name]) => {
       const here = v.people.filter(p => p.level === l);
-      return h('div', { class: 'ci-floor', 'data-l': l, style: `--h:${HUE[l]}` },
-        h('div', { class: 'ci-name' }, h('span', { class: 'ci-ico', 'aria-hidden': 'true' }, ico), h('strong', {}, t(name)), h('small', { class: 'muted' }, String(here.length)), h('small', { class: 'muted ci-says' }, t(SAYS[l]))),
+      return h('div', { class: 'ci-floor' + (l === fl && !who ? ' picked' : ''), 'data-l': l, style: `--h:${HUE[l]}` },
+        h('button', { type: 'button', class: 'ci-name', title: t('Voir ce qui est relié à cet étage'), onclick: () => { fl = l; sel = null; draw(v); } }, h('span', { class: 'ci-ico', 'aria-hidden': 'true' }, ico), h('strong', {}, t(name)), h('small', { class: 'muted' }, String(here.length)), h('small', { class: 'muted ci-says' }, t(SAYS[l]))),
         h('div', { class: 'ci-faces' }, here.length ? here.map(face) : h('span', { class: 'muted small' }, t('vide'))),
         rights.map(r => h('button', { type: 'button', class: 'ci-lane' + (l >= r.min ? ' on' : '') + (l === r.min ? ' edge' : ''), 'aria-pressed': String(l >= r.min),
           title: t('{0} : à partir de {1}', rname(K, r), t(nameOf(l))), 'aria-label': t('{0} : à partir de {1}', rname(K, r), t(nameOf(l))),
@@ -91,7 +94,17 @@ export default async function circles(root, K) {
       h('div', { class: 'ci-head' }, h('span', {}, ''), h('span', {}, ''),
         rights.map(r => { const [i] = RIGHTS[r.right] || ['•']; return h('span', { class: 'ci-doorname', title: rname(K, r) }, i); })),
       h('div', { class: 'ci-stack' }, LEVELS.map(floor)));
-    const detail = who ? h('section', { class: 'card ci-detail' },
+    const facts = fl ? (v.floors || []).find(f => f.level === fl) : null;
+    const fcard = () => { const [, ico, name] = LEVELS.find(x => x[0] === fl), here = v.people.filter(p => p.level === fl);
+      return h('section', { class: 'card ci-detail' },
+        h('h3', {}, `${ico} ${t(name)}`), h('p', { class: 'muted' }, t(SAYS[fl])),
+        h('ul', { class: 'ci-can' },
+          h('li', {}, '👥 ', t('{0} personnes', here.length), facts && facts.met ? [' · ', h('span', { class: 'ok' }, '✓ ', t('{0} rencontrées en personne', facts.met))] : ''),
+          facts ? h('li', {}, '💬 ', t('{0} messages envoyés · {1} reçus (30 jours)', facts.msgs_out, facts.msgs_in)) : '',
+          facts ? h('li', {}, '📰 ', t('{0} articles réservés lui sont destinés', facts.articles)) : '',
+          rights.map(r => { const ok = fl >= r.min; return h('li', { class: ok ? 'ok' : 'muted' }, ok ? '✓ ' : '✗ ', (RIGHTS[r.right] || [''])[0], ' ', t((RIGHTS[r.right] || [])[3] || r.name)); })),
+        here.length ? h('p', { class: 'ci-names' }, here.map(p => h('button', { type: 'button', class: 'ghost', onclick: () => { sel = p.hex; draw(v); } }, p.label))) : h('p', { class: 'muted' }, t('Personne à cet étage pour l\'instant : glissez-y un visage.'))); };
+    const detail = !who && fl ? fcard() : who ? h('section', { class: 'card ci-detail' },
       h('h3', {}, h('span', { class: 'ci-face static', style: `--fh:${hueOf(who.hex)}`, 'aria-hidden': 'true' }, initials(who.label)), ' ', who.label),
       h('p', { class: 'muted' }, t('Cercle : {0}', t(nameOf(who.level))), who.ranked ? '' : ' · ' + t('rangé par défaut'),
         who.met_verified ? [' · ', h('span', { class: 'ok' }, '✓ ', t('rencontré en personne'))] : '', who.friends ? '' : [' · ', h('span', {}, '⏳ ', t('pas encore réciproque'))]),
@@ -103,6 +116,7 @@ export default async function circles(root, K) {
     root.replaceChildren(
       h('p', { class: 'muted' }, '🔒 ', t('Montez ou descendez vos proches : plus un proche est haut, plus il a de droits chez vous. C\'est privé : personne, pas même eux, ne sait où vous les avez rangés.')),
       v.people.length ? h('div', { class: 'ci-wrap' }, tower, detail) : h('div', { class: 'card' }, h('p', {}, t('Vous ne suivez encore personne.')), h('p', { class: 'ck-acts' }, h('a', { class: 'ck-btn', href: '#/people' }, '👥 ' + t('Ouvrir mon carnet')))),
+      v.people.length ? h('p', { class: 'ck-acts ci-presets' }, h('span', { class: 'muted' }, t('Réglage rapide des portes :')), PRESETS.map(pr => h('button', { type: 'button', class: 'ck-btn ' + (same(pr[1]) ? '' : 'ghost'), 'aria-pressed': String(same(pr[1])), onclick: () => preset(pr) }, t(pr[0])))) : '',
       v.people.length ? h('p', { class: 'ci-legend' }, rights.map(r => h('span', {}, (RIGHTS[r.right] || ['•'])[0], ' ', t((RIGHTS[r.right] || [])[1] || r.name), ' ', t('dès {0}', t(nameOf(r.min)))))) : '',
       v.people.length ? h('p', { class: 'muted small' }, t('Les trois colonnes de droite sont vos portes : touchez un étage pour dire à partir d\'où la porte s\'ouvre. Elles ne règlent que ce que votre station accepte ; vous ne pouvez pas empêcher les autres de ranger vos proches à leur façon.')) : '',
       h('p', { class: 'ck-acts' }, h('a', { class: 'ck-btn', href: '#/rencontre' }, '🤝 ' + t('Se rencontrer'))),

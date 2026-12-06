@@ -235,7 +235,8 @@ def meet_status(x):
 def circles():  # Mes cercles (m-circles.js) : ceux que je suis, du plus proche au plus lointain
     people = [dict(hex=x, label=MEET_NAMES.get(x, x[:8]), level=meet_level(x), ranked=x in MEET['ranks'], friends=x in MEET['back'], met_verified=bool(MEET['met'].get(x, {}).get('verified'))) for x in MEET['mine']]
     rights = [dict(right=k, name=n, min=MEET['rights'].get(k, d), default=d) for k, n, d in RIGHTS]
-    return dict(levels=[], people=sorted(people, key=lambda p: (-p['level'], p['label'].lower())), rights=rights)
+    floors = [dict(level=l, people=sum(1 for p in people if p['level'] == l), met=sum(1 for p in people if p['level'] == l and p['met_verified']), msgs_out=4 * l, msgs_in=2 * l, articles=l % 3) for l in (5, 4, 3, 2, 1)]
+    return dict(levels=[], people=sorted(people, key=lambda p: (-p['level'], p['label'].lower())), rights=rights, floors=floors)
 
 
 

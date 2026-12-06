@@ -140,10 +140,19 @@ with sync_playwright() as pw:
         # Les portes : écrire dès Contact, sonner dès Connaissance, fichiers dès Ami (comportement d'avant les cercles).
         lane = lambda l, i: floor(l).locator('.ci-lane').nth(i)
         check(lane(1, 0).get_attribute('aria-pressed') == 'true' and lane(1, 1).get_attribute('aria-pressed') == 'false' and lane(2, 1).get_attribute('aria-pressed') == 'true' and lane(2, 2).get_attribute('aria-pressed') == 'false' and lane(3, 2).get_attribute('aria-pressed') == 'true', f'{name} : portes par défaut : écrire dès Contact, sonner dès Connaissance, fichiers dès Ami')
-        lane(4, 1).click(); p.wait_for_function("document.querySelector('.ci-floor[data-l=\"3\"] .ci-lane:nth-of-type(2)') && document.querySelector('.ci-floor[data-l=\"3\"] .ci-lane:nth-of-type(2)').getAttribute('aria-pressed') === 'false'")
+        lane(4, 1).click(); p.wait_for_function("document.querySelectorAll('.ci-floor[data-l=\"3\"] .ci-lane')[1] && document.querySelectorAll('.ci-floor[data-l=\"3\"] .ci-lane')[1].getAttribute('aria-pressed') === 'false'")
         check(MEET['rights'] == {'call': 4}, f'{name} : un clic sur un étage règle la porte « sonner » dès Proche')
-        lane(2, 1).click(); p.wait_for_function("document.querySelector('.ci-floor[data-l=\"2\"] .ci-lane:nth-of-type(2)').getAttribute('aria-pressed') === 'true'")
+        lane(2, 1).click(); p.wait_for_function("document.querySelectorAll('.ci-floor[data-l=\"2\"] .ci-lane')[1].getAttribute('aria-pressed') === 'true'")
         check(MEET['rights'] == {}, f'{name} : retour à Connaissance = valeur par défaut, rien de gardé')
+        # Un étage se touche : ce qui lui est relié (personnes, échanges, articles réservés, portes).
+        floor(3).locator('.ci-name').click(); p.wait_for_selector('.ci-detail:has-text("2 personnes")')
+        fc = p.inner_text('.ci-detail')
+        check('12 messages envoyés · 6 reçus' in fc and '1 rencontrées en personne' in fc and 'articles réservés' in fc and '✓' in fc, f'{name} : un étage dit ses personnes, ses échanges, ses articles réservés et ses portes')
+        # Réglage rapide : « Prudent » règle les trois portes d'un clic, « Équilibré » revient aux valeurs par défaut.
+        p.click('.ci-presets button:has-text("Prudent")'); p.wait_for_function("document.querySelector('.ci-presets button[aria-pressed=\"true\"]')?.innerText === 'Prudent'")
+        check(MEET['rights'] == {'chat': 3, 'call': 4, 'files': 4}, f'{name} : « Prudent » règle les trois portes')
+        p.click('.ci-presets button:has-text("Équilibré")'); p.wait_for_function("document.querySelector('.ci-presets button[aria-pressed=\"true\"]')?.innerText === 'Équilibré'")
+        check(MEET['rights'] == {}, f'{name} : « Équilibré » = les valeurs par défaut')
         # Toucher un visage : ce qu'il peut faire ; ▲ ▼ ; glisser vers un autre étage ; flèches du clavier.
         floor(1).locator('.ci-face').first.click(); p.wait_for_selector('.ci-detail .ci-can')
         det = p.inner_text('.ci-detail')
