@@ -408,7 +408,23 @@ impl<B: BlobStore> SocialApi for SocialBackend<B> {
             people.push(json!({ "hex": hex, "label": invites.display_name(&hex).await, "level": level, "ranked": ranked.is_some(), "friends": friends, "met_verified": met }));
         }
         people.sort_by(|a, b| b["level"].as_u64().cmp(&a["level"].as_u64()).then_with(|| a["label"].as_str().map(str::to_lowercase).cmp(&b["label"].as_str().map(str::to_lowercase))));
-        Ok(json!({ "levels": px::LEVELS.iter().map(|(l, n)| json!({ "level": l, "name": n })).collect::<Vec<_>>(), "people": people }))
+        let (rights, _) = px::load_rights(db, invites.keys().as_ref(), &who.hex).await.unwrap_or_default();
+        let rights: Vec<Value> = px::RIGHTS.iter().map(|(k, name, def)| json!({ "right": k, "name": name, "min": px::min_level(&rights, k), "default": def })).collect();
+        Ok(json!({ "levels": px::LEVELS.iter().map(|(l, n)| json!({ "level": l, "name": n })).collect::<Vec<_>>(), "people": people, "rights": rights }))
+    }
+    async fn circle_right(&self, who: &Principal, right: String, min: Option<u8>) -> Result<Value, ApiError> {
+        use crate::proximity as px;
+        let invites = self.invites.as_ref().ok_or_else(|| ApiError::unavailable("les cercles ne sont pas disponibles sur cette station"))?;
+        let fail = |e: String| {
+            eprintln!("interface : seuils des cercles : {e}");
+            ApiError::internal("seuils illisibles")
+        };
+        let (mut rights, at) = px::load_rights(&self.services.db, invites.keys().as_ref(), &who.hex).await.map_err(fail)?;
+        px::set_right(&mut rights, &right, min).map_err(ApiError::bad_request)?;
+        let now = u64::try_from(now_secs()).unwrap_or(0);
+        let e = px::rights_event(invites.keys().as_ref(), &who.hex, &rights, now, at).map_err(fail)?;
+        invites.store_and_publish(e, "seuils des cercles").await.map_err(fail)?;
+        self.circles(who, None).await
     }
     async fn wot(&self, who: &Principal) -> Result<Value, ApiError> {
         use astro_economy::wot::{Cert, Params, Wot};

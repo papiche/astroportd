@@ -40,8 +40,13 @@ pub trait SocialApi: Auth {
         async { Err(ApiError::unavailable("« Se rencontrer » n'est pas disponible sur cette station")) }
     }
     /// « Mes cercles » : niveaux de proximité, privés. `set` = `(clé, niveau 1..=5 | None pour le défaut)`.
-    /// Rend `{ levels, people: [{ hex, label, level, ranked, friends, met_verified }] }`.
+    /// Rend `{ levels, people: [{ hex, label, level, ranked, friends, met_verified }], rights: [{ right, name, min, default }] }`.
     fn circles(&self, _who: &Principal, _set: Option<(String, Option<u8>)>) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("les cercles ne sont pas disponibles sur cette station")) }
+    }
+    /// Seuil d'un droit (`chat`, `call`, `files`) : cercle minimum (1..=5, `None` = défaut) que le membre exige, pour lui seul.
+    /// Rend la même vue que [`Self::circles`].
+    fn circle_right(&self, _who: &Principal, _right: String, _min: Option<u8>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("les cercles ne sont pas disponibles sur cette station")) }
     }
     /// Toile de confiance N² (`astro_economy::wot`) vue par le membre : `{ member, root, certs, needed, reached_pct,
@@ -228,6 +233,7 @@ pub(super) fn routes<B: SocialApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/presence", get(presence_get::<B>).post(presence_set::<B>))
         .route("/api/v1/me/meet", get(meet_list::<B>))
         .route("/api/v1/me/circles", get(circles_get::<B>).post(circles_set::<B>))
+        .route("/api/v1/me/circles/right", post(circle_right_set::<B>))
         .route("/api/v1/me/wot", get(wot_get::<B>))
         .route("/api/v1/me/meet/code", get(meet_code::<B>))
         .route("/api/v1/me/meet/{hex}", get(meet_get::<B>).post(meet_follow::<B>))
@@ -465,6 +471,20 @@ async fn circles_set<B: SocialApi>(State(st): State<Arc<UiState<B>>>, Authed(p):
         return reply(Err(ApiError::bad_request("niveau de 1 (Contact) à 5 (Famille)")));
     }
     private(reply(st.backend.circles(&p, Some((to, b.level))).await))
+}
+
+/// Régler une porte : `{ "right": "chat" | "call" | "files", "min": 1..5 | null }`.
+#[derive(Deserialize)]
+struct RightBody {
+    right: String,
+    min: Option<u8>,
+}
+
+async fn circle_right_set<B: SocialApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<RightBody>) -> Response {
+    if b.min.is_some_and(|l| !(1..=5).contains(&l)) {
+        return reply(Err(ApiError::bad_request("cercle de 1 (Contact) à 5 (Famille)")));
+    }
+    private(reply(st.backend.circle_right(&p, b.right, b.min).await))
 }
 
 /// Opération « Se rencontrer ».

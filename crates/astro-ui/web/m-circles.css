@@ -1,0 +1,34 @@
+/* Cercles : la tour de cinq étages (m-circles.js). Teintes translucides : valables en clair comme en sombre. */
+.ci-wrap { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(14rem, 1fr); gap: 1rem; align-items: start; }
+@media (max-width: 760px) { .ci-wrap { grid-template-columns: minmax(0, 1fr); } }
+.ci-tower { perspective: 1100px; }
+.ci-head, .ci-floor { display: grid; grid-template-columns: minmax(6.5rem, 1fr) minmax(5rem, 2fr) repeat(3, 2.6rem); gap: .35rem; align-items: center; }
+.ci-head { font-size: .8rem; text-align: center; padding: 0 .4rem; }
+.ci-doorname { grid-column: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ci-stack { display: grid; gap: .4rem; transform: rotateX(6deg) rotateY(-8deg); transform-origin: 50% 0; transition: transform .25s; }
+.ci-floor { --h: 200; min-height: 4.2rem; padding: .35rem .5rem; border-radius: .6rem; border-left: .45rem solid hsl(var(--h) 65% 48%); background: hsl(var(--h) 70% 50% / .13);
+  box-shadow: 0 .35rem 0 hsl(var(--h) 55% 40% / .28); }
+.ci-floor.over { outline: 3px dashed hsl(var(--h) 65% 48%); background: hsl(var(--h) 70% 50% / .28); }
+.ci-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .35rem; line-height: 1.2; }
+.ci-says { flex-basis: 100%; font-size: .72rem; }
+.ci-faces { display: flex; flex-wrap: wrap; gap: .3rem; min-height: 2.75rem; align-items: center; }
+.ci-face { --fh: 200; width: 2.75rem; height: 2.75rem; min-width: 44px; min-height: 44px; padding: 0; border-radius: 50%; border: 2px solid hsl(var(--fh) 55% 42%);
+  background: hsl(var(--fh) 60% 55% / .35); color: inherit; font-weight: 700; touch-action: none; cursor: grab; user-select: none; }
+.ci-face.on { outline: 3px solid hsl(var(--fh) 70% 45%); outline-offset: 2px; }
+.ci-face.pending { border-style: dashed; }
+.ci-face.drag { position: relative; z-index: 9; cursor: grabbing; box-shadow: 0 .6rem 1rem rgba(0, 0, 0, .35); }
+.ci-face.static { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; min-width: 0; min-height: 0; cursor: default; font-size: .8rem; vertical-align: middle; }
+.ci-lane { min-width: 0; width: 2.6rem; height: 2.6rem; min-height: 44px; padding: 0; border: 1px solid transparent; border-radius: .4rem; background: transparent; color: inherit; cursor: pointer; }
+.ci-lane.on { background: hsl(var(--h) 70% 50% / .3); border-color: hsl(var(--h) 60% 45% / .6); }
+.ci-lane.edge { font-size: 1.15rem; }
+.ci-legend { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; font-weight: 600; margin: .8rem 0 .2rem; }
+.ci-detail h3 { margin-top: 0; }
+.ci-can { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .2rem; }
+@media (max-width: 480px) {
+  .ci-says { display: none; }
+  .ci-head { grid-template-columns: 1fr repeat(3, 2.3rem); } .ci-head span:nth-child(2) { display: none; }
+  .ci-floor { grid-template-columns: minmax(0, 1fr) repeat(3, 2.3rem); row-gap: .1rem; }
+  .ci-name { grid-column: 1; grid-row: 1; } .ci-faces { grid-column: 1; grid-row: 2; }
+  .ci-lane { width: 2.3rem; grid-row: 1 / 3; align-self: center; } .ci-stack { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) { .ci-stack { transform: none; transition: none; } }

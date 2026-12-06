@@ -226,14 +226,16 @@ ISLAND_ZEN1 = dict(open=False, island=None, opened_at=None, snapshot_at=17899900
 
 # « Se rencontrer » (m-pay.js) : je suis 'aa'*32 ; Léa et Marc sont déjà des proches ; Zoé est dans la constellation.
 MEET_NAMES = {'ab' * 32: 'Léa', 'cd' * 32: 'Marc', '12' * 32: 'Zoé', 'ef' * 32: 'efefefef', '34' * 32: 'Hugo'}
-MEET = dict(mine={'ab' * 32, 'cd' * 32}, back={'ab' * 32, 'cd' * 32}, met={}, asks=[], ranks={})
+MEET = dict(mine={'ab' * 32, 'cd' * 32}, back={'ab' * 32, 'cd' * 32}, met={}, asks=[], ranks={}, rights={})
+RIGHTS = [('chat', 'Me écrire', 1), ('call', 'Me faire sonner', 2), ('files', 'Me envoyer des fichiers', 3)]
 def meet_level(x): return MEET['ranks'].get(x, 3 if x in MEET['back'] else 1) if x in MEET['mine'] else None
 def meet_status(x):
     m = MEET['met'].get(x)
     return dict(hex=x, label=MEET_NAMES.get(x, x[:8]), i_follow=x in MEET['mine'], follows_me=x in MEET['back'], friends=x in MEET['mine'] and x in MEET['back'], met=m, met_back=None, level=meet_level(x))
 def circles():  # Mes cercles (m-circles.js) : ceux que je suis, du plus proche au plus lointain
     people = [dict(hex=x, label=MEET_NAMES.get(x, x[:8]), level=meet_level(x), ranked=x in MEET['ranks'], friends=x in MEET['back'], met_verified=bool(MEET['met'].get(x, {}).get('verified'))) for x in MEET['mine']]
-    return dict(levels=[], people=sorted(people, key=lambda p: (-p['level'], p['label'].lower())))
+    rights = [dict(right=k, name=n, min=MEET['rights'].get(k, d), default=d) for k, n, d in RIGHTS]
+    return dict(levels=[], people=sorted(people, key=lambda p: (-p['level'], p['label'].lower())), rights=rights)
 
 
 
@@ -639,6 +641,12 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/station/people/forget':
             if body['email'] == 'eve@example.net': return self.send(400, dict(error="le portefeuille de « zen1 » n'est pas vide : rien n'a été effacé"))
             STATE.setdefault('forgotten', []).append(body['email']); return self.send(200, dict(forgotten=body['email'], wallets=1))
+        if p == '/api/v1/me/circles/right':
+            d = {k: v for k, _, v in RIGHTS}
+            if body['right'] not in d: return self.send(400, dict(error='droit inconnu'))
+            if body.get('min') is None or body['min'] == d[body['right']]: MEET['rights'].pop(body['right'], None)
+            else: MEET['rights'][body['right']] = body['min']
+            return self.send(200, circles())
         if p == '/api/v1/me/circles':
             if body['hex'] not in MEET['mine']: return self.send(400, dict(error="ajoutez d'abord cette personne à vos proches"))
             if body.get('level') is None: MEET['ranks'].pop(body['hex'], None)

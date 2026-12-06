@@ -721,17 +721,14 @@ impl Chat {
         Ok(json!({ "deleted": deleted }))
     }
 
+    /// `sender` peut-il écrire à `owner` ? Cercle minimum « Me écrire » (défaut : tout suivi, amis d'amis compris, ou compte d'ici).
     async fn follows(&self, owner: &str, sender: &str) -> bool {
-        let (o, s) = (owner.to_owned(), sender.to_owned());
-        self.db
-            .readers()
-            .read(move |c| {
-                let follows = c.query_row("SELECT 1 FROM social_graph WHERE owner_hex = ?1 AND pubkey = ?2 AND level IN (1, 2)", [&o, &s], |r| r.get::<_, i64>(0)).optional()?.is_some();
-                let local = c.query_row("SELECT 1 FROM identities WHERE hex = ?1 AND hosted = 1", [&s], |r| r.get::<_, i64>(0)).optional()?.is_some();
-                Ok(follows || local)
-            })
-            .await
-            .unwrap_or(false)
+        crate::proximity::may(&self.db, self.keys.as_ref(), owner, sender, "chat").await
+    }
+
+    /// `sender` peut-il faire sonner `owner` ? Cercle minimum « Me faire sonner » (défaut : Connaissance, ou compte d'ici).
+    async fn rings(&self, owner: &str, sender: &str) -> bool {
+        crate::proximity::may(&self.db, self.keys.as_ref(), owner, sender, "call").await
     }
 
     async fn owners(&self) -> Vec<String> {
@@ -854,7 +851,7 @@ impl Chat {
         let (Some(ty), Some(call), Ok(id)) = (v["type"].as_str().filter(|t| CALL_TYPES.contains(t)), Self::call_id(&v), rumor.id()) else { return 0 };
         // Seul un proche fait sonner. Un participant d'appel de groupe qui n'est pas un proche n'est admis que dans une salle où
         // un proche a invité le membre, et seulement s'il figure sur la liste de cet hôte (jamais pour ouvrir une salle).
-        let friend = self.follows(owner, sender).await;
+        let friend = self.rings(owner, sender).await;
         let key = (owner.to_owned(), call.clone());
         let in_room = {
             let mut rooms = self.rooms.lock().unwrap_or_else(|e| e.into_inner());

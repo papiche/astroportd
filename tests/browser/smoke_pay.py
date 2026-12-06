@@ -127,17 +127,39 @@ with sync_playwright() as pw:
         check('56' * 32 not in MEET['mine'], f'{name} : code expiré : dit clairement, rien n\'est ajouté')
         # Mes cercles : défauts (ami réciproque = Ami, suivi sans retour = Contact), ranger d'un geste, effet sur le paiement.
         MEET.update(mine={AB, 'cd' * 32, Z}, back={AB, 'cd' * 32}, ranks={}, met={AB: dict(how='qr', verified=True)})
-        p.goto(f'http://127.0.0.1:{port}/#/people'); p.click('main .ab-more summary'); p.click('main a[href="#/cercles"]'); p.wait_for_selector('.ci-list')  # « Mes cercles » est dans « ⋯ Plus »
-        rings = p.locator('.ci-ring')
-        check(rings.count() == 2 and 'Léa' in rings.nth(0).inner_text() and 'Marc' in rings.nth(0).inner_text() and 'Zoé' in rings.nth(1).inner_text(), f'{name} : amis réciproques en « Ami », suivi sans retour en « Contact » (seuls les cercles habités ont une carte)')
-        check('Vides pour l’instant' in p.inner_text('main') or "Vides pour l'instant" in p.inner_text('main'), f'{name} : les cercles vides tiennent en une ligne')
-        check('rencontré en personne' in rings.nth(0).inner_text() and 'pas encore réciproque' in rings.nth(1).inner_text(), f'{name} : rencontre vérifiée et lien non réciproque signalés')
+        MEET['rights'] = {}
+        p.goto(f'http://127.0.0.1:{port}/#/people')
+        # « Cercles » est un sous-onglet visible de Proches (pas caché dans un menu) : on le trouve sans chercher.
+        check(p.is_visible('nav a[href="#/cercles"], .seg a[href="#/cercles"], a[href="#/cercles"]:has-text("Cercles")'), f'{name} : « Cercles » est un onglet visible de Proches')
+        p.click('a[href="#/cercles"]:has-text("Cercles")'); p.wait_for_selector('.ci-tower')
+        floor = lambda l: p.locator(f'.ci-floor[data-l="{l}"]')
+        check(p.locator('.ci-floor').count() == 5 and 'Famille' in floor(5).inner_text() and 'Contact' in floor(1).inner_text(), f'{name} : cinq étages, Famille en haut, Contact en bas')
+        check('Léa' in floor(3).locator('.ci-face').first.get_attribute('title') + floor(3).locator('.ci-face').nth(1).get_attribute('title') and floor(1).locator('.ci-face').first.get_attribute('title') == 'Zoé', f'{name} : amis réciproques à l\'étage Ami, suivi sans retour à Contact')
+        check(floor(1).locator('.ci-face.pending').count() == 1, f'{name} : lien non réciproque signalé sur le visage')
         check(p.is_visible('text=pas même eux'), f'{name} : l\'écran dit que c\'est privé')
+        # Les portes : écrire dès Contact, sonner dès Connaissance, fichiers dès Ami (comportement d'avant les cercles).
+        lane = lambda l, i: floor(l).locator('.ci-lane').nth(i)
+        check(lane(1, 0).get_attribute('aria-pressed') == 'true' and lane(1, 1).get_attribute('aria-pressed') == 'false' and lane(2, 1).get_attribute('aria-pressed') == 'true' and lane(2, 2).get_attribute('aria-pressed') == 'false' and lane(3, 2).get_attribute('aria-pressed') == 'true', f'{name} : portes par défaut : écrire dès Contact, sonner dès Connaissance, fichiers dès Ami')
+        lane(4, 1).click(); p.wait_for_function("document.querySelector('.ci-floor[data-l=\"3\"] .ci-lane:nth-of-type(2)') && document.querySelector('.ci-floor[data-l=\"3\"] .ci-lane:nth-of-type(2)').getAttribute('aria-pressed') === 'false'")
+        check(MEET['rights'] == {'call': 4}, f'{name} : un clic sur un étage règle la porte « sonner » dès Proche')
+        lane(2, 1).click(); p.wait_for_function("document.querySelector('.ci-floor[data-l=\"2\"] .ci-lane:nth-of-type(2)').getAttribute('aria-pressed') === 'true'")
+        check(MEET['rights'] == {}, f'{name} : retour à Connaissance = valeur par défaut, rien de gardé')
+        # Toucher un visage : ce qu'il peut faire ; ▲ ▼ ; glisser vers un autre étage ; flèches du clavier.
+        floor(1).locator('.ci-face').first.click(); p.wait_for_selector('.ci-detail .ci-can')
+        det = p.inner_text('.ci-detail')
+        check('Zoé' in det and '✓' in det and '✗' in det, f'{name} : la fiche dit ce que Zoé peut faire chez moi')
+        p.click('.ci-detail button:has-text("Monter")'); p.wait_for_function("document.querySelector('.ci-floor[data-l=\"2\"] .ci-face')")
+        check(MEET['ranks'].get(Z) == 2, f'{name} : « Monter » range Zoé en Connaissance')
+        src = floor(2).locator('.ci-face').first.bounding_box(); dst = floor(5).bounding_box()
+        p.mouse.move(src['x'] + src['width'] / 2, src['y'] + src['height'] / 2); p.mouse.down(); p.mouse.move(dst['x'] + dst['width'] / 2, dst['y'] + dst['height'] / 2, steps=8); p.mouse.up()
+        p.wait_for_function("document.querySelector('.ci-floor[data-l=\"5\"] .ci-face')")
+        check(MEET['ranks'].get(Z) == 5, f'{name} : glisser un visage vers l\'étage Famille le range en Famille')
+        floor(5).locator('.ci-face').first.focus(); p.keyboard.press('ArrowDown'); p.wait_for_function("document.querySelector('.ci-floor[data-l=\"4\"] .ci-face')")
+        check(MEET['ranks'].get(Z) == 4, f'{name} : flèche bas au clavier : un étage plus bas')
         p.click('#ci-wot summary')  # la toile de confiance est repliée en bas de Mes cercles
         wot = p.locator('#ci-wot').inner_text()
         check('3 sur 5' in wot and 'Montrez votre code' in wot and 'Léa, Marc, Ana' in wot and 'pas encore actif' in wot, f'{name} : toile de confiance : où j\'en suis, qui me tient, dividende pas encore actif')
-        p.select_option(f'.ci-ring >> nth=0 >> li:has-text("Léa") select', '5'); p.wait_for_function("document.querySelectorAll('.ci-ring')[0].innerText.includes('Léa')")
-        check(MEET['ranks'] == {AB: 5}, f'{name} : Léa rangée en Famille d\'un geste')
+        MEET['ranks'].pop(Z, None); MEET['ranks'][AB] = 5  # la suite attend Léa en Famille
         p.screenshot(path=str(OUT / f'circles-{name}.png'), full_page=True)
         STATE['wot'] = dict(member=True, root=False, certs=6, needed=5, reached_pct=90, mutual=4, certifiers=['Léa'], web=dict(members=43, referees=30, roots=4))
         p.reload(); p.wait_for_selector('#ci-wot')

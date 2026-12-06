@@ -4,7 +4,7 @@
 //! chiffré, la clé de fichier et le nom, rien d'autre ; le contenu ne voyage pas dans le message. Ici, pour chaque MULTIPASS
 //! hébergé, la station :
 //! 1. ouvre les enveloppes qui lui sont adressées (la signature du scellé prouve l'expéditeur) ;
-//! 2. ne garde que les envois de **proches réciproques** (double suivi) : tout le reste est refusé sans bruit ;
+//! 2. ne garde que les envois de proches rangés au cercle minimum « Me envoyer des fichiers » (défaut : Ami) : tout le reste est refusé sans bruit ;
 //! 3. rapatrie le blob **par le maillage interne** (protocole de blobs, empreinte vérifiée — aucun kubo requis) ;
 //! 4. le range sous `/Partages/De_<expéditeur>/` : même blob, même clé, aucune copie ni ré-encodage ;
 //! 5. prévient le titulaire (flux personnel et message privé de BRO).
@@ -114,20 +114,6 @@ impl<B: BlobStore> ShareInbox<B> {
         self.db.writer().execute("INSERT OR IGNORE INTO claimed(owner, event_id, at) VALUES (?1, ?2, ?3)", vec![CLAIM.to_owned().into(), id.to_owned().into(), now.into()]).await.is_ok_and(|r| r.changes > 0)
     }
 
-    /// `owner` et `sender` se suivent-ils mutuellement ?
-    async fn mutual(&self, owner: &str, sender: &str) -> bool {
-        let (o, s) = (owner.to_owned(), sender.to_owned());
-        self.db
-            .readers()
-            .read(move |c| {
-                let follows = c.query_row("SELECT 1 FROM social_graph WHERE owner_hex = ?1 AND pubkey = ?2 AND level = 1", [&o, &s], |r| r.get::<_, i64>(0)).optional()?.is_some();
-                let back = c.query_row("SELECT 1 FROM nostr_events e JOIN nostr_tags t ON t.event_id = e.seq WHERE e.kind = 3 AND e.pubkey = ?1 AND t.name = 'p' AND t.value = ?2 LIMIT 1", [&s, &o], |r| r.get::<_, i64>(0)).optional()?.is_some();
-                Ok(follows && back)
-            })
-            .await
-            .unwrap_or(false)
-    }
-
     /// Nom sous lequel ranger les envois de `sender` : email connu, sinon nom de son profil, sinon sa clé.
     async fn label(&self, sender: &str) -> String {
         let s = sender.to_owned();
@@ -222,7 +208,7 @@ impl<B: BlobStore> ShareInbox<B> {
             stats.ignored += 1;
             return;
         };
-        if !self.mutual(owner, &sender).await {
+        if !crate::proximity::may(&self.db, self.keys.as_ref(), owner, &sender, "files").await {
             self.claim(&wrap.id, now).await;
             stats.ignored += 1;
             return;

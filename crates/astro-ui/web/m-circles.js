@@ -1,5 +1,7 @@
 'use strict';
-// Proches › Mes cercles (#/cercles) : ranger ses proches en cinq cercles, du plus proche au plus lointain (src/proximity.rs).
+// Proches › Cercles (#/cercles) : une TOUR de cinq étages (Famille en haut, Contact en bas) où l'on monte ou descend ses proches
+// (glisser un visage, ou ▲ ▼ au clavier), et trois portes réglables (écrire, sonner, fichiers) : chacune s'ouvre à partir d'un étage
+// (src/proximity.rs).
 // Privé : chiffré pour le membre seul, jamais dans sa liste de contacts publique. Par défaut, un ami réciproque est « Ami »,
 // une personne suivie sans retour « Contact » : on ne range que les exceptions, d'un geste (un menu par personne).
 export const LEVELS = [[5, '🏠', 'Famille'], [4, '💛', 'Proche'], [3, '🤝', 'Ami'], [2, '👋', 'Connaissance'], [1, '📇', 'Contact']];
@@ -30,31 +32,79 @@ function web(K, w) {
     h('p', { class: 'muted small' }, t('La toile compte {0} membres. Elle préparera un dividende universel entre nous ; il n\'est pas encore actif.', w.web.members)));
 }
 
+// Droits réglables (clés de src/proximity.rs::RIGHTS) : icône, ce que ça permet.
+// [icône, nom court, « Me … », verbe]
+const RIGHTS = { chat: ['💬', 'Écrire', 'Me écrire', 'Écrire'], call: ['📞', 'Sonner', 'Me faire sonner', 'Faire sonner'], files: ['📎', 'Fichiers', 'Me envoyer des fichiers', 'Envoyer des fichiers'] };
+const rname = (K, r) => K.t((RIGHTS[r.right] || [])[2] || r.name);
+const HUE = { 5: 340, 4: 28, 3: 48, 2: 160, 1: 210 };
+const initials = s => (String(s).trim().split(/\s+/).slice(0, 2).map(w => [...w][0] || '').join('') || '?').toUpperCase();
+const hueOf = hex => [...String(hex)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
+const nameOf = l => LEVELS.find(x => x[0] === l)[2];
+
 export default async function circles(root, K) {
   const { h, t, api } = K;
-  const link = h('link', { rel: 'stylesheet', href: '/ui/m-pay.css' }); document.head.append(link); K.cleanup(() => link.remove());
-  let w = null;
+  const css = h('link', { rel: 'stylesheet', href: '/ui/m-circles.css' }); document.head.append(css); K.cleanup(() => css.remove());
+  let w = null, sel = null;
   const draw = v => {
-    const set = (p, level) => api('/api/v1/me/circles', { method: 'POST', body: { hex: p.hex, level } })
-      .then(n => { draw(n); K.toast(t('{0} : {1}', p.label, t(LEVELS.find(x => x[0] === level)[2])), 1); }, e => K.toast(e.message, 0));
-    // Les cercles où il y a quelqu'un, en cartes ; les cercles vides, en une ligne (pas quatre cartes « Personne pour l'instant »).
-    const empty = LEVELS.filter(([l]) => !v.people.some(p => p.level === l));
-    const groups = LEVELS.filter(([l]) => v.people.some(p => p.level === l)).map(([l, ico, name]) => {
-      const who = v.people.filter(p => p.level === l);
-      return h('section', { class: 'card ci-ring' },
-        h('h3', {}, `${ico} ${t(name)} `, h('small', { class: 'muted' }, String(who.length))),
-        h('p', { class: 'muted' }, t(SAYS[l])),
-        who.length ? h('ul', { class: 'files ci-list' }, who.map(p => h('li', {},
-          h('span', { class: 'ci-who' }, h('strong', {}, p.label),
-            p.met_verified ? h('small', { class: 'ok' }, ' ✓ ', t('rencontré en personne')) : null,
-            p.friends ? null : h('small', { class: 'muted' }, ' ⏳ ', t('pas encore réciproque'))),
-          levelSelect(K, p, lv => set(p, lv)))))
-          : h('p', { class: 'muted' }, t('Personne pour l\'instant.')));
-    });
+    const rights = v.rights || [], who = v.people.find(p => p.hex === sel) || null;
+    const move = (p, level) => level < 1 || level > 5 || level === p.level ? 0 : (sel = p.hex, api('/api/v1/me/circles', { method: 'POST', body: { hex: p.hex, level } })
+      .then(n => { draw(n); K.toast(t('{0} : {1}', p.label, t(nameOf(level))), 1); }, e => K.toast(e.message, 0)));
+    const setRight = (r, min) => api('/api/v1/me/circles/right', { method: 'POST', body: { right: r.right, min } })
+      .then(n => { draw(n); K.toast(t('{0} : à partir de {1}', rname(K, r), t(nameOf(min))), 1); }, e => K.toast(e.message, 0));
+    // Un visage : glisser vers un autre étage (souris, doigt) ; ↑ ↓ au clavier ; toucher = voir ses droits.
+    const face = p => {
+      const b = h('button', { type: 'button', class: 'ci-face' + (p.hex === sel ? ' on' : '') + (p.friends ? '' : ' pending'), style: `--fh:${hueOf(p.hex)}`,
+        title: p.label, 'aria-label': t('{0}, cercle {1}. Flèches haut et bas pour le changer.', p.label, t(nameOf(p.level))) }, initials(p.label));
+      let from = null;
+      b.addEventListener('pointerdown', ev => { from = { x: ev.clientX, y: ev.clientY, on: false }; b.setPointerCapture(ev.pointerId); });
+      b.addEventListener('pointermove', ev => {
+        if (!from) return;
+        const dx = ev.clientX - from.x, dy = ev.clientY - from.y;
+        if (!from.on && Math.hypot(dx, dy) < 8) return;
+        from.on = true; b.classList.add('drag'); b.style.transform = `translate(${dx}px,${dy}px)`;
+        document.querySelectorAll('.ci-floor').forEach(f => f.classList.remove('over'));
+        b.style.pointerEvents = 'none'; const f = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.ci-floor'); b.style.pointerEvents = ''; f?.classList.add('over');
+      });
+      const end = ev => {
+        if (!from) return;
+        const was = from; from = null; b.classList.remove('drag'); b.style.transform = '';
+        if (!was.on) { sel = p.hex; draw(v); return; }
+        b.style.pointerEvents = 'none'; const f = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.ci-floor'); b.style.pointerEvents = '';
+        document.querySelectorAll('.ci-floor').forEach(x => x.classList.remove('over'));
+        if (f) move(p, Number(f.dataset.l)); else draw(v);
+      };
+      b.addEventListener('pointerup', end); b.addEventListener('pointercancel', () => { from = null; b.classList.remove('drag'); b.style.transform = ''; });
+      b.addEventListener('keydown', ev => { if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') { ev.preventDefault(); move(p, p.level + (ev.key === 'ArrowUp' ? 1 : -1)); } });
+      return b;
+    };
+    const lanes = LEVELS.map(([l]) => l);
+    const floor = ([l, ico, name]) => {
+      const here = v.people.filter(p => p.level === l);
+      return h('div', { class: 'ci-floor', 'data-l': l, style: `--h:${HUE[l]}` },
+        h('div', { class: 'ci-name' }, h('span', { class: 'ci-ico', 'aria-hidden': 'true' }, ico), h('strong', {}, t(name)), h('small', { class: 'muted' }, String(here.length)), h('small', { class: 'muted ci-says' }, t(SAYS[l]))),
+        h('div', { class: 'ci-faces' }, here.length ? here.map(face) : h('span', { class: 'muted small' }, t('vide'))),
+        rights.map(r => h('button', { type: 'button', class: 'ci-lane' + (l >= r.min ? ' on' : '') + (l === r.min ? ' edge' : ''), 'aria-pressed': String(l >= r.min),
+          title: t('{0} : à partir de {1}', rname(K, r), t(nameOf(l))), 'aria-label': t('{0} : à partir de {1}', rname(K, r), t(nameOf(l))),
+          onclick: () => l !== r.min && setRight(r, l) }, l === r.min ? (RIGHTS[r.right] || ['•'])[0] : '')));
+    };
+    const tower = h('div', { class: 'ci-tower' },
+      h('div', { class: 'ci-head' }, h('span', {}, ''), h('span', {}, ''),
+        rights.map(r => { const [i] = RIGHTS[r.right] || ['•']; return h('span', { class: 'ci-doorname', title: rname(K, r) }, i); })),
+      h('div', { class: 'ci-stack' }, LEVELS.map(floor)));
+    const detail = who ? h('section', { class: 'card ci-detail' },
+      h('h3', {}, h('span', { class: 'ci-face static', style: `--fh:${hueOf(who.hex)}`, 'aria-hidden': 'true' }, initials(who.label)), ' ', who.label),
+      h('p', { class: 'muted' }, t('Cercle : {0}', t(nameOf(who.level))), who.ranked ? '' : ' · ' + t('rangé par défaut'),
+        who.met_verified ? [' · ', h('span', { class: 'ok' }, '✓ ', t('rencontré en personne'))] : '', who.friends ? '' : [' · ', h('span', {}, '⏳ ', t('pas encore réciproque'))]),
+      h('p', { class: 'ck-acts' },
+        h('button', { type: 'button', class: 'ck-btn', disabled: who.level >= 5, onclick: () => move(who, who.level + 1) }, '▲ ', t('Monter')),
+        h('button', { type: 'button', class: 'ck-btn ghost', disabled: who.level <= 1, onclick: () => move(who, who.level - 1) }, '▼ ', t('Descendre'))),
+      h('ul', { class: 'ci-can' }, rights.map(r => { const ok = who.level >= r.min; return h('li', { class: ok ? 'ok' : 'muted' }, ok ? '✓ ' : '✗ ', (RIGHTS[r.right] || [''])[0], ' ', t((RIGHTS[r.right] || [])[3] || r.name), ok ? '' : ' — ' + t('à partir de {0}', t(nameOf(r.min)))); }))
+    ) : h('section', { class: 'card ci-detail muted' }, h('p', {}, '👆 ', t('Touchez un visage pour voir ce qu\'il peut faire chez vous, ou glissez-le vers un autre étage.')));
     root.replaceChildren(
-      h('p', { class: 'muted' }, '🔒 ', t('Rangez vos proches du plus proche au plus lointain. C\'est privé : personne, pas même eux, ne sait où vous les avez rangés.')),
-      v.people.length ? h('div', { class: 'grid' }, groups) : h('p', { class: 'muted' }, t('Vous ne suivez encore personne.')),
-      v.people.length && empty.length ? h('p', { class: 'muted ci-empty' }, t('Vides pour l\'instant : {0}. Le menu de chaque personne la range où vous voulez.', empty.map(([, ico, name]) => `${ico} ${t(name)}`).join(' · '))) : '',
+      h('p', { class: 'muted' }, '🔒 ', t('Montez ou descendez vos proches : plus un proche est haut, plus il a de droits chez vous. C\'est privé : personne, pas même eux, ne sait où vous les avez rangés.')),
+      v.people.length ? h('div', { class: 'ci-wrap' }, tower, detail) : h('div', { class: 'card' }, h('p', {}, t('Vous ne suivez encore personne.')), h('p', { class: 'ck-acts' }, h('a', { class: 'ck-btn', href: '#/people' }, '👥 ' + t('Ouvrir mon carnet')))),
+      v.people.length ? h('p', { class: 'ci-legend' }, rights.map(r => h('span', {}, (RIGHTS[r.right] || ['•'])[0], ' ', t((RIGHTS[r.right] || [])[1] || r.name), ' ', t('dès {0}', t(nameOf(r.min)))))) : '',
+      v.people.length ? h('p', { class: 'muted small' }, t('Les trois colonnes de droite sont vos portes : touchez un étage pour dire à partir d\'où la porte s\'ouvre. Elles ne règlent que ce que votre station accepte ; vous ne pouvez pas empêcher les autres de ranger vos proches à leur façon.')) : '',
       h('p', { class: 'ck-acts' }, h('a', { class: 'ck-btn', href: '#/rencontre' }, '🤝 ' + t('Se rencontrer'))),
       w ? web(K, w) : '');
   };
