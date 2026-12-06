@@ -1476,14 +1476,15 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
             background.push(tokio::spawn(presence.clone().run(relay.subscribe(), stop_watch.clone())));
         }
         // Un seul réveilleur (Web Push) pour la discussion et les salons : la pause entre deux réveils vaut pour les deux.
-        let chat = Arc::new(astroportd::chat::Chat::new(db.clone(), chat_keys, deliver, publish_local, activity.clone()).with_people(people.clone()).with_turn_opt(turn).with_push(web_push.clone()));
+        let floor_keys = Arc::new(astroportd::floor_keys::FloorKeys::new(db.clone(), chat_keys.clone(), deliver.clone()));
+        let chat = Arc::new(astroportd::chat::Chat::new(db.clone(), chat_keys, deliver, publish_local, activity.clone()).with_floor_keys(floor_keys.clone()).with_people(people.clone()).with_turn_opt(turn).with_push(web_push.clone()));
         if !economy {
             background.push(tokio::spawn(chat.clone().run(Duration::from_secs(3), relay.subscribe(), stop_watch.clone())));
         }
         println!("chat : conversations privées 1 à 1 (NIP-17), réception dès l'arrivée (contrôle toutes les 3 s) ; présence visio sur option");
-        (chat, presence)
+        (chat, presence, floor_keys)
     };
-    let (chat, presence) = chat;
+    let (chat, presence, floor_keys) = chat;
     let charter_accept = Arc::new(astroportd::charter_accept::CharterAccept::new(db.clone(), ui_keys, publish_fn(&event_publisher), uplanet_name.to_string()));
     let constellation = astroportd::constellation::Constellation::new(db.clone(), ui_chain, ui_wallets.clone(), uplanet_name.to_string(), squid_urls.clone()).with_acceptances(charter_accept.clone());
     let constellation = Arc::new(match &billets {
@@ -1546,7 +1547,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         background.push(tokio::spawn(r.clone().run(stop_watch.clone())));
     }
     let vent_invites = invites.clone();
-    let mut ui = StationUi::new(services.clone(), dav.clone(), memory, ollama, true).with_setup(setup_code).with_conf_path(conf_path.clone()).with_blobs_dir(a.blobs.clone()).with_ice(stun_port, turn.map(|t| t.0), a.ice_servers.clone()).with_presence(presence).with_chat(chat).with_people(people.clone()).with_agents(agents).with_cosurf(cosurf).with_ai(member_ai).with_reading(reading.clone()).with_seer(index_local.clone()).with_pull(pull).with_organize(organize).with_registrar(registrar.clone()).with_stations(stations.clone()).with_invites(invites).with_wallet_offers(wallet_offers).with_beacon_nudge(beacon_nudge.clone()).with_welcome(welcome).with_contacts(links.clone()).with_account(account_svc).with_book(address_book)
+    let mut ui = StationUi::new(services.clone(), dav.clone(), memory, ollama, true).with_setup(setup_code).with_conf_path(conf_path.clone()).with_blobs_dir(a.blobs.clone()).with_ice(stun_port, turn.map(|t| t.0), a.ice_servers.clone()).with_presence(presence).with_chat(chat).with_floor_keys(floor_keys).with_people(people.clone()).with_agents(agents).with_cosurf(cosurf).with_ai(member_ai).with_reading(reading.clone()).with_seer(index_local.clone()).with_pull(pull).with_organize(organize).with_registrar(registrar.clone()).with_stations(stations.clone()).with_invites(invites).with_wallet_offers(wallet_offers).with_beacon_nudge(beacon_nudge.clone()).with_welcome(welcome).with_contacts(links.clone()).with_account(account_svc).with_book(address_book)
         .with_admin(admin_fn.clone());
     ui = ui.with_feedback(Arc::new(astroportd::feedback::Feedback::new(db.clone(), uplanet_name.to_string(), activity.clone()))).with_oc(Arc::new(astroportd::oc_member::OcMember::new(db.clone(), uplanet_name.to_string())));
     if let Some(f) = thumbs_fn {

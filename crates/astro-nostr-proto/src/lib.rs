@@ -56,6 +56,8 @@ pub mod kind {
     pub const VISIO_RING: u32 = 24316;
     /// Signal d'appel visio (offre, réponse, raccrochage…) : **rumeur privée** emballée en NIP-59, jamais publiée en clair.
     pub const CALL_SIGNAL: u32 = 25050;
+    /// Clé d'étage remise à un proche (rumeur NIP-59, jamais publiée seule) : voir `astroportd::floor_keys`.
+    pub const FLOOR_KEY: u32 = 25051;
     /// Article long (annonces UMAP/SECTOR/REGION).
     pub const LONG_FORM: u32 = 30023;
     /// Données applicatives (`d` tag par usage).

@@ -174,6 +174,7 @@ pub struct Chat {
     publish_local: DeliverFn,
     activity: ActivityBus,
     people: Option<Arc<crate::person_keys::PersonKeys>>,
+    floor_keys: Option<Arc<crate::floor_keys::FloorKeys>>,
     /// Relais d'appel de la station : secret des identifiants et port UDP.
     turn: Option<([u8; 32], u16)>,
     /// Salles d'appel de groupe où un ami a invité le membre : `(membre, salle) → (hôte, participants, échéance)`. Un
@@ -188,7 +189,13 @@ pub struct Chat {
 impl Chat {
     /// `deliver` remet l'enveloppe à l'ami ; `publish_local` la publie sur le relai de cette station (copie de l'expéditeur).
     pub fn new(db: Arc<Db>, keys: Arc<dyn KeySource>, deliver: DeliverFn, publish_local: DeliverFn, activity: ActivityBus) -> Self {
-        Self { db, keys, deliver, publish_local, activity, people: None, turn: None, rooms: std::sync::Mutex::default(), push: None, previews: crate::link_preview::Previews::default() }
+        Self { db, keys, deliver, publish_local, activity, people: None, floor_keys: None, turn: None, rooms: std::sync::Mutex::default(), push: None, previews: crate::link_preview::Previews::default() }
+    }
+
+    /// Clés d'étage reçues des proches (rumeur privée, rangée sous le nom de son auteur).
+    pub fn with_floor_keys(mut self, fk: Arc<crate::floor_keys::FloorKeys>) -> Self {
+        self.floor_keys = Some(fk);
+        self
     }
 
     /// Réveille les navigateurs abonnés d'un membre quand un message lui arrive.
@@ -930,6 +937,15 @@ impl Chat {
         let (sender, rumor) = (opened.sender, opened.rumor);
         if rumor.kind == kind::CALL_SIGNAL {
             return self.handle_call(owner, &sender, &rumor).await;
+        }
+        // Clé d'étage : seul un proche qui a ce droit d'écrire la remet ; elle n'entre pas dans la conversation.
+        if rumor.kind == kind::FLOOR_KEY {
+            if let Some(fk) = &self.floor_keys {
+                if self.follows(owner, &sender).await {
+                    fk.receive(owner, &sender, &rumor).await;
+                }
+            }
+            return 0;
         }
         // Accusé de lecture : marque « lus » nos messages à cet ami, rien n'entre dans la conversation.
         if rumor.kind == kind::CHAT && rumor.tags.iter().any(|t| t.first().map(String::as_str) == Some("t") && t.get(1).map(String::as_str) == Some(RECEIPT_TAG)) {

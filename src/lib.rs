@@ -111,6 +111,7 @@ pub mod station_geo;
 pub mod visio_diag;
 pub mod intrusion_guard;
 pub mod island;
+pub mod floor_keys;
 pub mod proximity;
 pub mod member_activity;
 pub mod member_purge;

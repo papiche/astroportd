@@ -22,6 +22,8 @@ pub struct AccountBackend<B: BlobStore> {
     pub(super) wallets: Option<Arc<crate::wallet_offer::WalletOffers>>,
     /// Clés des membres (cercles chiffrés) et noms affichés.
     pub(super) invites: Option<Arc<crate::invites::Invites<B>>>,
+    /// Clés d'étage : sceller et lire les textes réservés.
+    pub(super) floor_keys: Option<Arc<crate::floor_keys::FloorKeys>>,
 }
 
 impl_auth!(AccountBackend);
@@ -29,6 +31,22 @@ impl_auth!(AccountBackend);
 impl<B: BlobStore> AccountBackend<B> {
     fn wallet_service(&self) -> Result<&Arc<crate::wallet_offer::WalletOffers>, ApiError> {
         self.wallets.as_ref().ok_or_else(|| ApiError::unavailable("portefeuilles non disponibles sur cette station"))
+    }
+
+    /// Un texte scellé relu pour `reader` : `(contenu, tags)` comme s'ils n'avaient jamais été chiffrés (titre, chapeau, image et étiquettes
+    /// remis dans les tags). `None` si `reader` n'a aucune clé qui convienne.
+    async fn unsealed(&self, reader: &str, author: &str, content: &str, tags_json: &str) -> Option<(String, String)> {
+        let plain = self.floor_keys.as_ref()?.unseal(reader, author, content, tags_json).await?;
+        let v: Value = serde_json::from_str(&plain).ok()?;
+        let mut tags: Vec<Vec<String>> = serde_json::from_str(tags_json).ok()?;
+        tags.retain(|t| t.first().map(String::as_str) != Some("title"));
+        for (name, key) in [("title", "title"), ("summary", "summary"), ("image", "image")] {
+            if let Some(x) = v[key].as_str().filter(|x| !x.is_empty()) {
+                tags.push(vec![name.to_owned(), x.to_owned()]);
+            }
+        }
+        tags.extend(v["tags"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|t| vec!["t".to_owned(), t.to_owned()]));
+        Some((v["content"].as_str().unwrap_or_default().to_owned(), serde_json::to_string(&tags).ok()?))
     }
 
     /// Adresse publique de la station (`https://…`), pour un lien à donner ou à mettre en QR.
@@ -389,6 +407,8 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
                 let is_reply = body["tags"].as_array().is_some_and(|t| t.iter().any(|x| matches!(x[0].as_str(), Some("e" | "a"))));
                 let d_tag = body["tags"].as_array().and_then(|t| t.iter().find(|x| x[0].as_str() == Some("d"))).and_then(|x| x[1].as_str()).map(str::to_owned);
                 let mut kept_spec: Option<Value> = None;
+                // « À la carte » avec les clés d'étage : (étages à clés, personnes à enveloppe personnelle, personnes suivies et leur étage).
+                let mut plan: Option<(Vec<u8>, Vec<String>, crate::proximity::Ranks)> = None;
                 if audience != "public" && (body["kind"] == 30_023 || (body["kind"] == 1 && !is_reply)) {
                     let db = &self.services.db;
                     let groups_of = || {
@@ -425,6 +445,11 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
                             .map_err(db_err)?;
                         let to = crate::proximity::recipients(&who.hex, &spec, &placed, &near, &groups_of().await.map_err(db_err)?);
                         kept_spec = Some(json!({ "circles": spec.circles, "people": spec.people, "groups": spec.groups, "except": spec.except }));
+                        // Sans exception, les étages cochés ont leur clé ; les autres lecteurs une enveloppe personnelle. Écarter quelqu'un d'un étage
+                        // coché ne se fait qu'avec des enveloppes personnelles pour tous (la clé d'étage le laisserait lire).
+                        let floors = if spec.except.is_empty() { spec.circles.clone() } else { Vec::new() };
+                        let persons: Vec<String> = to.iter().filter(|k| !placed.get(*k).is_some_and(|l| floors.contains(l))).cloned().collect();
+                        plan = Some((floors, persons, placed));
                         to
                     } else {
                         return Err(ApiError::bad_request("public : public, friends, custom ou group:<id>"));
@@ -436,11 +461,43 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
                     if body["tags"].is_null() {
                         body["tags"] = json!([]);
                     }
+                    let (kind, text) = (body["kind"].clone(), body["content"].clone());
                     let tags = body["tags"].as_array_mut().ok_or_else(|| ApiError::bad_request("tags attendus"))?;
                     tags.retain(|t| !matches!(t[0].as_str(), Some("-" | "p" | "audience")));
-                    tags.push(json!(["-"]));
-                    tags.push(json!(["audience", audience]));
-                    tags.extend(to.into_iter().map(|k| json!(["p", k])));
+                    let mut sealed_content = None;
+                    if let (Some((levels, persons, placed)), Some(fk)) = (plan, &self.floor_keys) {
+                        // Scellé : le texte (et le titre, le chapeau, l'image) ne sort qu'chiffré ; aucun tag `p` ne dit qui lit.
+                        if persons.len() > crate::floor_keys::MAX_PERSONAL {
+                            return Err(ApiError::bad_request("trop de lecteurs nommés : cochez des étages plutôt que des personnes"));
+                        }
+                        let pick = |name: &str| tags.iter().find(|t| t[0].as_str() == Some(name)).and_then(|t| t[1].as_str()).map(str::to_owned);
+                        let plain = if kind == 30_023 {
+                            let topics: Vec<String> = tags.iter().filter(|t| t[0].as_str() == Some("t")).filter_map(|t| t[1].as_str().map(str::to_owned)).collect();
+                            json!({ "title": pick("title"), "summary": pick("summary"), "image": pick("image"), "tags": topics, "content": text }).to_string()
+                        } else {
+                            json!({ "content": text }).to_string()
+                        };
+                        let now = u64::try_from(now_secs()).unwrap_or(0);
+                        let sealed = fk.seal(&who.hex, &plain, &levels, &persons, &placed, now).await.map_err(|e| {
+                            eprintln!("interface : sceller un texte : {e}");
+                            ApiError::internal("impossible de sceller ce texte")
+                        })?;
+                        tags.retain(|t| matches!(t[0].as_str(), Some("d" | "published_at")));
+                        if kind == 30_023 {
+                            tags.push(json!(["title", "Texte réservé"]));
+                        }
+                        tags.push(json!(["-"]));
+                        tags.push(json!(["audience", audience]));
+                        tags.extend(sealed.tags.into_iter().map(|t| json!(t)));
+                        sealed_content = Some(sealed.content);
+                    } else {
+                        tags.push(json!(["-"]));
+                        tags.push(json!(["audience", audience]));
+                        tags.extend(to.into_iter().map(|k| json!(["p", k])));
+                    }
+                    if let Some(c) = sealed_content {
+                        body["content"] = json!(c);
+                    }
                 }
                 // Ce qui a été coché reste privé, pour rouvrir l'article tel qu'on l'a laissé (jamais dans l'événement).
                 if let Some(d) = d_tag.filter(|_| body["kind"] == 30_023) {
@@ -472,7 +529,7 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
                                     (SELECT p.content FROM nostr_events p WHERE p.pubkey = e.pubkey AND p.kind = 0 ORDER BY p.created_at DESC LIMIT 1), \
                                     (SELECT i.email FROM identities i WHERE i.hex = e.pubkey) \
                              FROM nostr_events e WHERE e.kind = 30023 AND e.d_tag IS NOT NULL AND e.pubkey IN ({marks}) \
-                               AND (instr(e.tags, '[\"-\"]') = 0 OR EXISTS (SELECT 1 FROM nostr_tags t WHERE t.event_id = e.seq AND t.name = 'p' AND t.value = ?)) \
+                               AND (instr(e.tags, '[\"-\"]') = 0 OR instr(e.tags, '[\"encrypted\"') > 0 OR EXISTS (SELECT 1 FROM nostr_tags t WHERE t.event_id = e.seq AND t.name = 'p' AND t.value = ?)) \
                              ORDER BY e.created_at DESC LIMIT 60"
                         );
                         let mut st = c.prepare(&sql)?;
@@ -483,21 +540,28 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
                     .await
                     .map_err(db_err)?;
                 let now = now_secs();
-                let posts: Vec<Value> = rows
-                    .into_iter()
-                    .filter_map(|(author, content, tags, d, created, profile, email)| {
-                        let reserved = tags.contains("[\"-\"]");
-                        let a = crate::public_blog::parse_article(&content, &tags, d, created);
-                        if a.published > now {
-                            return None;
+                let mut posts: Vec<Value> = Vec::new();
+                for (author, content, tags, d, created, profile, email) in rows {
+                    let reserved = tags.contains("[\"-\"]");
+                    // Scellé : on ne le montre que si l'on a la clé de l'étage (ou une enveloppe personnelle).
+                    let (content, tags) = if tags.contains("[\"encrypted\"") {
+                        match self.unsealed(&who.hex, &author, &content, &tags).await {
+                            Some(x) => x,
+                            None => continue,
                         }
-                        let p: Value = profile.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or(Value::Null);
-                        let name = p["display_name"].as_str().or_else(|| p["name"].as_str()).filter(|s| !s.trim().is_empty()).map_or_else(|| format!("{}…", &author[..8.min(author.len())]), str::to_owned);
-                        Some(json!({ "author": author, "name": name, "picture": p["picture"], "site": email.map(|e| format!("/site/{}/", crate::public_site::name_of(&e))),
-                            "d": a.slug, "title": a.title, "summary": a.summary, "image": a.image, "tags": a.tags, "published_at": a.published, "reserved": reserved,
-                            "minutes": crate::public_blog::reading_minutes(&a.content), "html": crate::public_blog::markdown(&a.content) }))
-                    })
-                    .collect();
+                    } else {
+                        (content, tags)
+                    };
+                    let a = crate::public_blog::parse_article(&content, &tags, d, created);
+                    if a.published > now {
+                        continue;
+                    }
+                    let p: Value = profile.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or(Value::Null);
+                    let name = p["display_name"].as_str().or_else(|| p["name"].as_str()).filter(|s| !s.trim().is_empty()).map_or_else(|| format!("{}…", &author[..8.min(author.len())]), str::to_owned);
+                    posts.push(json!({ "author": author, "name": name, "picture": p["picture"], "site": email.map(|e| format!("/site/{}/", crate::public_site::name_of(&e))),
+                        "d": a.slug, "title": a.title, "summary": a.summary, "image": a.image, "tags": a.tags, "published_at": a.published, "reserved": reserved,
+                        "minutes": crate::public_blog::reading_minutes(&a.content), "html": crate::public_blog::markdown(&a.content) }));
+                }
                 Ok(json!({ "posts": posts }))
             }
             "preview" => {
@@ -541,14 +605,15 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
                     }).await.map_err(db_err)?.into_iter().filter_map(|(k, v)| Some((k, serde_json::from_str(&v).ok()?))).collect()
                 };
                 let now = now_secs();
-                let posts: Vec<Value> = rows
-                    .into_iter()
-                    .map(|(kind, content, tags, d, created)| {
-                        let spec = specs.get(&d).cloned();
-                        let a = crate::public_blog::parse_article(&content, &tags, d, created);
-                        json!({ "draft": kind == 30_024, "audience_spec": spec, "audience": serde_json::from_str::<Vec<Vec<String>>>(&tags).ok().and_then(|t| t.into_iter().find(|x| x.first().map(String::as_str) == Some("audience")).and_then(|x| x.get(1).cloned())).unwrap_or_else(|| "public".into()), "d": a.slug, "title": a.title, "summary": a.summary, "image": a.image, "tags": a.tags, "published_at": a.published, "updated_at": created, "scheduled": kind == 30_023 && a.published > now, "content": a.content })
-                    })
-                    .collect();
+                let mut posts: Vec<Value> = Vec::new();
+                for (kind, content, tags, d, created) in rows {
+                    let spec = specs.get(&d).cloned();
+                    let audience = serde_json::from_str::<Vec<Vec<String>>>(&tags).ok().and_then(|t| t.into_iter().find(|x| x.first().map(String::as_str) == Some("audience")).and_then(|x| x.get(1).cloned())).unwrap_or_else(|| "public".into());
+                    // Scellé : l'auteur le relit avec sa propre enveloppe ; sans elle (station restaurée sans sa clé), le texte reste fermé.
+                    let (content, tags) = if tags.contains("[\"encrypted\"") { self.unsealed(&who.hex, &who.hex, &content, &tags).await.unwrap_or((String::new(), tags)) } else { (content, tags) };
+                    let a = crate::public_blog::parse_article(&content, &tags, d, created);
+                    posts.push(json!({ "draft": kind == 30_024, "audience_spec": spec, "audience": audience, "d": a.slug, "title": a.title, "summary": a.summary, "image": a.image, "tags": a.tags, "published_at": a.published, "updated_at": created, "scheduled": kind == 30_023 && a.published > now, "content": a.content }));
+                }
                 let name = crate::public_site::name_of(who.email.as_deref().unwrap_or_default());
                 let h = who.hex.clone();
                 let groups: Vec<Value> = self

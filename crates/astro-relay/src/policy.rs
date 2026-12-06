@@ -299,6 +299,10 @@ impl Policy {
         // Article ou note réservés (NIP-23 / NIP-01 + NIP-70 `["-"]`) : son auteur et ses destinataires `p` (étages cochés, personnes nommées,
         // amis ou membres d'un groupe), jamais le public.
         if matches!(e.kind, 1 | 30_023) && is_protected(e) {
+            // Scellé (clés d'étage) : il n'est qu'un chiffré, sans destinataire nommé ; il circule, seules les clés le lisent.
+            if e.tag_value("encrypted").is_some() {
+                return true;
+            }
             return auth.contains(&e.pubkey) || p_tags(e).any(|p| auth.contains(p));
         }
         match self.rule(e.kind).read {
@@ -493,6 +497,8 @@ mod tests {
         assert!(!p.can_read(&reserved, &auth(&[3]), &c), "pas même pour le cercle s'il n'est pas destinataire");
         assert!(p.can_read(&reserved, &auth(&[2]), &c) && p.can_read(&reserved, &auth(&[1]), &c), "destinataire et auteur");
         let note = ev(1, 1, vec![vec!["-".into()], to(2)]);
+        let sealed = ev(1, 30_023, vec![vec!["d".into(), "s".into()], vec!["-".into()], vec!["encrypted".into(), "floors-v1".into()]]);
+        assert!(p.can_read(&sealed, &AuthState::default(), &c), "un texte scellé n'est qu'un chiffré : sans destinataire à cacher");
         assert!(!p.can_read(&note, &AuthState::default(), &c) && !p.can_read(&note, &auth(&[3]), &c), "une note réservée ne sort pas non plus");
         assert!(p.can_read(&note, &auth(&[2]), &c) && p.can_read(&note, &auth(&[1]), &c), "note : destinataire et auteur");
         let draft = ev(2, 30_024, vec![vec!["d".into(), "x".into()]]);

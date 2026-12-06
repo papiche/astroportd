@@ -64,7 +64,7 @@ export function audiencePicker(K, me, init = {}) {
         (me.groups || []).length ? h('div', { class: 'au-groups' }, h('b', {}, '👥 ', t('Groupes de discussion')), (me.groups || []).map(g => h('label', { class: 'au-group' },
           h('input', { type: 'checkbox', checked: spec.groups.includes(g.id), onchange: () => { toggle(spec.groups, g.id); draw(); } }), ' ', g.name || t('Groupe'), ' ', h('small', { class: 'muted' }, `(${g.members})`)))) : '',
         h('p', { class: 'au-sum' + (n || spec.groups.length ? '' : ' warn') }, n || spec.groups.length
-          ? [`🔒 ${n === 1 ? t('1 personne lira') : t('{0} personnes liront', n)}`, spec.groups.length ? ' ' + t('+ {0} groupe(s)', spec.groups.length) : '', ' · ', t('seules ces personnes le reçoivent ; jamais sur votre site public.')]
+          ? [`🔒 ${n === 1 ? t('1 personne lira') : t('{0} personnes liront', n)}`, spec.groups.length ? ' ' + t('+ {0} groupe(s)', spec.groups.length) : '', ' · ', t('texte chiffré : seules ces personnes peuvent le lire ; jamais sur votre site public.')]
           : t('Personne n\'est coché : cochez un étage, nommez quelqu\'un ou choisissez un groupe.')));
     }
     box.replaceChildren(...parts);

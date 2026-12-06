@@ -141,7 +141,7 @@ async fn bench_planes(tag: &str, ollama: Option<&str>, tune: impl FnOnce(&mut Da
         });
         Arc::new(astroportd::person_keys::PersonKeys::new(db.clone(), "origin".into(), siblings.clone(), Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), publish))
     };
-    let chat = {
+    let (chat, floor_keys) = {
         // Relai local pour tous : Alice et Bob sont hébergés ici, les enveloppes entrent par le vrai relai.
         let relay = relay.clone();
         let local: astroportd::chat::DeliverFn = Arc::new(move |_to, e| {
@@ -151,7 +151,8 @@ async fn bench_planes(tag: &str, ollama: Option<&str>, tune: impl FnOnce(&mut Da
                 if ok { Ok(()) } else { Err(why) }
             })
         });
-        Arc::new(astroportd::chat::Chat::new(db.clone(), Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), local.clone(), local, bus.clone()).with_people(people.clone()))
+        let fk = Arc::new(astroportd::floor_keys::FloorKeys::new(db.clone(), Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), local.clone()));
+        (Arc::new(astroportd::chat::Chat::new(db.clone(), Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), local.clone(), local, bus.clone()).with_people(people.clone()).with_floor_keys(fk.clone())), fk)
     };
     let wallet_publish = relay_publish.clone();
     let account_svc = Arc::new(astroportd::account::AccountService::new(db.clone(), dir.join("nostr"), Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), SECRET.to_vec(), relay_publish, None).with_activity(bus.clone()));
@@ -161,7 +162,7 @@ async fn bench_planes(tag: &str, ollama: Option<&str>, tune: impl FnOnce(&mut Da
     local_fetch.allow_private = true;
     let wallets = Arc::new(astroportd::wallet_offer::WalletOffers::new(db.clone(), siblings, Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), None).with_fetch_limits(local_fetch.clone()).with_publisher(wallet_publish).with_history(Arc::new(|wallet, after| Box::pin(async move { Ok(json!({ "items": [{ "id": "t1", "at": 1_790_000_000, "dir": "in", "zen_cents": 500, "other": wallet, "after": after }], "next": null, "indexer": true })) }))));
     let rooms = Arc::new(astroportd::plane_room::Rooms::new(db.clone(), Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), wallets.clone(), None).with_fetch_limits(local_fetch).with_alerts(bus.clone(), None));
-    let ui = StationUi::new(services, dav.clone(), memory, client, true).with_stations(Arc::new(astroportd::beacon::Stations::new(db.clone(), "ConstellationDeTest".into(), Some("12D3KooWTest".into())))).with_feedback(Arc::new(astroportd::feedback::Feedback::new(db.clone(), "ConstellationDeTest".into(), bus.clone()))).with_oc(Arc::new(astroportd::oc_member::OcMember::new(db.clone(), "ConstellationDeTest".into()))).with_site(site.clone()).with_planes_home(dir.join("home")).with_unit_exe(std::path::PathBuf::from("/usr/bin/astroportd")).with_agents(agents).with_ai(member_ai).with_registrar(registrar).with_wallet_offers(wallets).with_rooms(rooms.clone()).with_invites(invites.clone()).with_welcome(Arc::new(astroportd::welcome::Welcome::new(db.clone(), invites, Some(bus.clone())))).with_account(account_svc).with_book(address_book).with_chat(chat.clone()).with_people(people).with_contacts(links).with_coop(
+    let ui = StationUi::new(services, dav.clone(), memory, client, true).with_stations(Arc::new(astroportd::beacon::Stations::new(db.clone(), "ConstellationDeTest".into(), Some("12D3KooWTest".into())))).with_feedback(Arc::new(astroportd::feedback::Feedback::new(db.clone(), "ConstellationDeTest".into(), bus.clone()))).with_oc(Arc::new(astroportd::oc_member::OcMember::new(db.clone(), "ConstellationDeTest".into()))).with_site(site.clone()).with_planes_home(dir.join("home")).with_unit_exe(std::path::PathBuf::from("/usr/bin/astroportd")).with_agents(agents).with_ai(member_ai).with_registrar(registrar).with_wallet_offers(wallets).with_rooms(rooms.clone()).with_invites(invites.clone()).with_floor_keys(floor_keys).with_welcome(Arc::new(astroportd::welcome::Welcome::new(db.clone(), invites, Some(bus.clone())))).with_account(account_svc).with_book(address_book).with_chat(chat.clone()).with_people(people).with_contacts(links).with_coop(
         Arc::new(|| Box::pin(async { Ok(json!({ "exists": false, "sections": [] })) })),
         Arc::new(|values| Box::pin(async move { Ok(json!({ "saved": values.keys().collect::<Vec<_>>() })) })),
     ).with_admin(Arc::new(|section, body| Box::pin(async move {
@@ -2479,16 +2480,27 @@ async fn the_member_writes_his_blog_and_the_station_signs_only_what_it_should() 
     let (s, r) = b.post("/api/v1/me/blog/publish", &alice, custom.clone()).await;
     assert_eq!(s, StatusCode::OK, "{r}");
     let tags = r["event"]["tags"].as_array().unwrap();
-    assert!(tags.contains(&json!(["-"])) && tags.contains(&json!(["p", bh])) && tags.contains(&json!(["audience", "custom"])), "étage Ami coché : Bob lit : {tags:?}");
+    assert!(tags.contains(&json!(["-"])) && tags.contains(&json!(["audience", "custom"])) && tags.iter().any(|t| t[0] == "wrap") && tags.iter().any(|t| t[0] == "encrypted"), "scellé sous la clé de l'étage Ami : {tags:?}");
+    assert!(tags.iter().all(|t| t[0] != "p"), "aucun tag `p` : rien ne dit qui lit : {tags:?}");
+    assert!(!r["event"]["content"].as_str().unwrap().contains("Texte"), "le texte est chiffré");
+    assert!(!tags.iter().any(|t| t[0] == "title" && t[1] == "a-la-carte"), "le titre aussi");
     custom["audience_spec"] = json!({ "circles": [3], "except": [bh.clone()] });
     assert_eq!(b.post("/api/v1/me/blog/publish", &alice, custom.clone()).await.0, StatusCode::BAD_REQUEST, "Bob écarté : plus personne");
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await; // un article remplacé dans la même seconde perdrait l'égalité d'horodatage
     custom["audience_spec"] = json!({ "circles": [3], "people": ["77".repeat(32)] });
     let (_, r) = b.post("/api/v1/me/blog/publish", &alice, custom).await;
+    assert!(r["event"].is_object(), "publication : {r}");
     assert!(!r["event"]["tags"].as_array().unwrap().contains(&json!(["p", "77".repeat(32)])), "un nom hors de son N¹/N² est ignoré");
     let (_, list) = b.get("/api/v1/me/blog", &alice).await;
     let mine = list["posts"].as_array().unwrap().iter().find(|p| p["d"] == "a-la-carte").unwrap();
     assert_eq!(mine["audience"], "custom");
     assert_eq!(mine["audience_spec"]["circles"], json!([3]), "ce qui a été coché est gardé pour rouvrir l'article : {mine}");
+    assert!(mine["content"].as_str().unwrap().contains("Texte **fort**") && mine["title"] == "a-la-carte", "l'auteur relit son texte scellé : {mine}");
+    // Bob (étage Ami d'Alice) reçoit la clé de l'étage, puis lit ; Alice n'a rien envoyé d'autre que cette clé.
+    assert!(b.chat.poll_once().await == 0, "la clé n'entre pas dans une conversation");
+    let (_, fr) = b.get("/api/v1/me/blog/friends", &bob).await;
+    let read = fr["posts"].as_array().unwrap().iter().find(|p| p["d"] == "a-la-carte").unwrap_or(&Value::Null).clone();
+    assert!(read["html"].as_str().is_some_and(|h| h.contains("Texte")) && read["reserved"] == true && read["title"] == "a-la-carte", "Bob lit avec la clé de son étage : {fr}");
     // Une note réservée aux mêmes étages : protégée ; une réponse (tag `e`) reste publique.
     let (_, r) = b.post("/api/v1/me/blog/publish", &alice, json!({ "kind": 1, "content": "Entre nous", "audience": "custom", "audience_spec": { "circles": [3] } })).await;
     assert!(r["event"]["tags"].as_array().unwrap().contains(&json!(["-"])), "note réservée : {r}");

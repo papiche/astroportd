@@ -396,7 +396,13 @@ impl<B: BlobStore> SocialApi for SocialBackend<B> {
             let Some((_, friends, _)) = rows.iter().find(|r| r.0 == to) else {
                 return Err(ApiError::bad_request("ajoutez d'abord cette personne à vos proches"));
             };
+            let before = ranks.get(&to).copied().unwrap_or_else(|| px::default_level(*friends));
             px::set(&mut ranks, &to, level, *friends).map_err(ApiError::bad_request)?;
+            // Quitter un étage : les clés suivantes de cet étage changent (la personne ne reçoit pas les nouvelles).
+            let after = ranks.get(&to).copied().unwrap_or_else(|| px::default_level(*friends));
+            if after != before {
+                crate::floor_keys::revoke(db, &who.hex, before).await;
+            }
             let now = u64::try_from(now_secs()).unwrap_or(0);
             let e = px::event(invites.keys().as_ref(), &who.hex, &ranks, now, at).map_err(fail)?;
             invites.store_and_publish(e, "cercles").await.map_err(fail)?;

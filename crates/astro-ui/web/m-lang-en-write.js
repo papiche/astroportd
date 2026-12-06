@@ -90,7 +90,7 @@ export default {
 "Groupes de discussion": "Discussion groups",
 "{0} personnes liront": "{0} people will read it",
 "+ {0} groupe(s)": "+ {0} group(s)",
-"seules ces personnes le reçoivent ; jamais sur votre site public.": "only these people receive it; never on your public site.",
+"texte chiffré : seules ces personnes peuvent le lire ; jamais sur votre site public.": "encrypted: only these people can read it; never on your public site.",
 "Personne n'est coché : cochez un étage, nommez quelqu'un ou choisissez un groupe.": "Nobody is ticked: tick a floor, name someone or pick a group.",
 "1 personne lira": "1 person will read it",
 };
