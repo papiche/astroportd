@@ -36,7 +36,7 @@ Pour la mettre en ligne (HTTPS, nom de domaine, ports, service au démarrage) : 
 
 | Vous êtes… | Lisez |
 |---|---|
-| **Curieux**, sans rien installer | [La carte](https://map.astroport.one) · [le comparatif](docs/COMPARATIF.md) |
+| **Curieux**, sans rien installer | [Le G1FabLab](https://g1sms.fr) · [le comparatif](docs/COMPARATIF.md) |
 | **Membre** d'une station | [Bienvenue sur notre station](docs/BIENVENUE.md) |
 | **Capitaine** : vous ouvrez une station | [Le guide du Capitaine illustré](docs/guide.html) ([version texte](docs/GUIDE.md)) |
 | **Fondateur** d'une coopérative | [Les constellations](docs/CONSTELLATIONS.md) · [la configuration coopérative](docs/CONFIG_COOP.md) · [le manuel des membres](docs/UPLANET_ManuelDesMembresEtDesContributeurs.md) · [la charte](docs/CHARTE_UPLANET.md) |

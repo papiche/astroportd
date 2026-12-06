@@ -15,7 +15,7 @@ export default async function about(root, K) {
       h('p', { class: 'muted' }, version, t('Logiciel libre sous licence'), ' ', out('https://www.gnu.org/licenses/agpl-3.0.html', 'AGPL-3.0'))),
     h('section', { class: 'card wide' }, h('h2', {}, '🙏 ', t('Crédits')),
       h('ul', {},
-        item(t('Conception et développement'), t('Fred et les contributeurs du Ğ1FabLab, avec les Capitaines qui testent les stations.'), out('https://qo-op.com', 'qo-op.com')),
+        item(t('Conception et développement'), t('Fred et les contributeurs du Ğ1FabLab, avec les Capitaines qui testent les stations.'), out('https://g1sms.fr', 'G1FabLab')),
         item(t('Construit sur des logiciels libres'), 'Nostr · IPFS · libp2p · Duniter (Ğ1) · Rust · SQLite · ONNX Runtime · wasmtime'),
         item(t('Intelligence locale'), 'PP-OCRv6 (PaddleOCR, Apache-2.0) · SigLIP 2 (Google, Apache-2.0) · Multilingual E5 (Microsoft, MIT) · Whisper (OpenAI, Apache-2.0)'),
         item(t('Données'), t('Villes : GeoNames, licence CC BY 4.0.'), out('https://www.geonames.org', 'geonames.org')))),
