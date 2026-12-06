@@ -33,12 +33,30 @@ with sync_playwright() as pw:
         p.goto(f'http://127.0.0.1:{port}/#/write?tab=article'); p.wait_for_selector('.wr-title')
         p.fill('.wr-title', 'Pourquoi une coopérative ?'); p.fill('.wr-md', '## Trois tiers\nTexte.'); p.wait_for_timeout(700)
         check(p.inner_text('.wr-preview').startswith('Trois tiers'), f'{name} : aperçu en direct')
-        p.select_option('select[aria-label="Qui peut lire"]', 'friends')
+        p.click('.au-modes button:has-text("Mes amis")')
         p.click('button:text-is("Publier")'); p.wait_for_timeout(500)
         sent = [x for u, x in STATE['posts'] if u == '/api/v1/me/blog/publish']
-        check(sent[0] == dict(kind=1, content='Four allumé.', tags=[]), f'{name} : note publiée')
+        check(sent[0] == dict(kind=1, content='Four allumé.', tags=[], audience='public'), f'{name} : note publiée (publique par défaut)')
         art = next((x for x in sent if x['kind'] == 30023), {})
         check(['d', 'pourquoi-une-cooperative'] in art.get('tags', []) and art.get('audience') == 'friends', f'{name} : article réservé aux amis, identifiant tiré du titre')
+        # « À la carte » : la tour en miniature. On coche l'étage Ami, on écarte Marc, on publie : le serveur reçoit étages, noms, groupes, exceptions.
+        p.goto(f'http://127.0.0.1:{port}/#/write?tab=article&new=2'); p.wait_for_selector('.wr-title')
+        p.fill('.wr-title', 'Fête du village'); p.fill('.wr-md', 'Rendez-vous samedi.')
+        p.click('.au-modes button:has-text("À la carte")'); p.wait_for_selector('.au-floor')
+        check(p.locator('.au-floor').count() == 5 and 'Famille' in p.locator('.au-floor').first.inner_text(), f'{name} : cinq étages à cocher, Famille en haut')
+        check('Personne n' in p.inner_text('.au-sum'), f'{name} : rien de coché : l\'écran le dit')
+        p.click('.au-floor[data-l="3"]'); p.wait_for_function("document.querySelector('.au-sum').innerText.includes('2 personnes liront')")
+        p.select_option('select[aria-label="Sauf…"]', label='Marc'); p.wait_for_function("document.querySelector('.au-sum').innerText.includes('1 personne lira')")
+        p.locator('.wr-aud').screenshot(path=str(OUT / f'audience-{name}.png'))
+        p.click('button:text-is("Publier")'); p.wait_for_timeout(500)
+        art2 = [x for u, x in STATE['posts'] if u == '/api/v1/me/blog/publish' and x['kind'] == 30023][-1]
+        check(art2.get('audience') == 'custom' and art2.get('audience_spec') == {'circles': [3], 'people': [], 'groups': [], 'except': ['cd' * 32]}, f'{name} : l\'article part avec ses étages cochés et son exception')
+        # Une note réservée : même tour, dans l'éditeur de note.
+        p.goto(f'http://127.0.0.1:{port}/#/write'); p.wait_for_selector('textarea'); p.fill('textarea', 'Entre nous.')
+        p.click('.au-modes button:has-text("À la carte")'); p.wait_for_selector('.au-floor'); p.click('.au-floor[data-l="5"]'); p.click('.au-floor[data-l="3"]')
+        p.click('button:text-is("Publier la note")'); p.wait_for_timeout(400)
+        note2 = [x for u, x in STATE['posts'] if u == '/api/v1/me/blog/publish' and x['kind'] == 1][-1]
+        check(note2.get('audience') == 'custom' and sorted(note2['audience_spec']['circles']) == [3, 5], f'{name} : une note peut elle aussi être réservée à des étages')
         # Partage du téléphone → favori privé, fichier .url exact (pas du JSON).
         p.goto(f'http://127.0.0.1:{port}/#/'); p.wait_for_timeout(300); p.evaluate(SEED)
         p.goto(f'http://127.0.0.1:{port}/#/write?shared=1'); p.wait_for_selector('.wr-choice')

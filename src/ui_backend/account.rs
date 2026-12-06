@@ -20,6 +20,8 @@ pub struct AccountBackend<B: BlobStore> {
     pub(super) people: Option<Arc<crate::person_keys::PersonKeys>>,
     /// Portefeuilles offerts (Capitaine) et portefeuilles des membres ouverts ailleurs.
     pub(super) wallets: Option<Arc<crate::wallet_offer::WalletOffers>>,
+    /// Clés des membres (cercles chiffrés) et noms affichés.
+    pub(super) invites: Option<Arc<crate::invites::Invites<B>>>,
 }
 
 impl_auth!(AccountBackend);
@@ -379,29 +381,74 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
         let site = self.site.as_ref().ok_or_else(|| ApiError::unavailable("site public non activé sur cette station"))?;
         match op {
             "publish" => {
-                // Public d'un article : tout le monde (défaut), mes amis réciproques, ou un groupe du chat. Réservé = NIP-70 `["-"]` et un
-                // `p` par destinataire : le relai ne le livre qu'à eux (et à l'auteur), le site public ne le montre jamais.
+                // Public d'un article ou d'une note : tout le monde (défaut), mes amis réciproques, un groupe du chat, ou « à la carte » (étages
+                // cochés de la tour, personnes nommées de son N¹/N², groupes, exceptions). Réservé = NIP-70 `["-"]` et un `p` par destinataire :
+                // le relai ne le livre qu'à eux (et à l'auteur), le site public ne le montre jamais. Une réponse ou un commentaire reste public.
                 let mut body = body;
                 let audience = body["audience"].as_str().unwrap_or("public").to_owned();
-                if audience != "public" && body["kind"] == 30_023 {
+                let is_reply = body["tags"].as_array().is_some_and(|t| t.iter().any(|x| matches!(x[0].as_str(), Some("e" | "a"))));
+                let d_tag = body["tags"].as_array().and_then(|t| t.iter().find(|x| x[0].as_str() == Some("d"))).and_then(|x| x[1].as_str()).map(str::to_owned);
+                let mut kept_spec: Option<Value> = None;
+                if audience != "public" && (body["kind"] == 30_023 || (body["kind"] == 1 && !is_reply)) {
+                    let db = &self.services.db;
+                    let groups_of = || {
+                        let h = who.hex.clone();
+                        async move {
+                            db.readers()
+                                .read(move |c| {
+                                    let mut st = c.prepare("SELECT id, members FROM chat_groups WHERE owner_hex = ?1 LIMIT 100")?;
+                                    let rows = st.query_map([&h], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+                                    Ok(rows.into_iter().map(|(id, m)| (id, serde_json::from_str::<Vec<String>>(&m).unwrap_or_default())).collect::<std::collections::BTreeMap<_, _>>())
+                                })
+                                .await
+                        }
+                    };
                     let to: Vec<String> = if audience == "friends" {
-                        crate::public_blog::reciprocal(&self.services.db, &who.hex).await
+                        crate::public_blog::reciprocal(db, &who.hex).await
                     } else if let Some(id) = audience.strip_prefix("group:") {
-                        let (h, id) = (who.hex.clone(), id.to_owned());
-                        let members: Option<String> = self.services.db.readers().read(move |c| Ok(rusqlite::OptionalExtension::optional(c.query_row("SELECT members FROM chat_groups WHERE owner_hex = ?1 AND id = ?2", [&h, &id], |r| r.get(0)))?)).await.map_err(db_err)?;
-                        serde_json::from_str(&members.ok_or_else(|| ApiError::bad_request("groupe inconnu"))?).unwrap_or_default()
+                        groups_of().await.map_err(db_err)?.remove(id).ok_or_else(|| ApiError::bad_request("groupe inconnu"))?
+                    } else if audience == "custom" {
+                        let invites = self.invites.as_ref().ok_or_else(|| ApiError::unavailable("les cercles ne sont pas disponibles sur cette station"))?;
+                        let spec = crate::proximity::Spec::parse(&body["audience_spec"]);
+                        if spec.is_empty() {
+                            return Err(ApiError::bad_request("cochez au moins un étage, une personne ou un groupe"));
+                        }
+                        let placed = crate::proximity::placed(db, invites.keys().as_ref(), &who.hex).await;
+                        let h = who.hex.clone();
+                        let near: std::collections::BTreeSet<String> = db
+                            .readers()
+                            .read(move |c| {
+                                let mut st = c.prepare("SELECT pubkey FROM social_graph WHERE owner_hex = ?1 AND level IN (1, 2) LIMIT 5000")?;
+                                Ok(st.query_map([&h], |r| r.get::<_, String>(0))?.collect::<Result<_, _>>()?)
+                            })
+                            .await
+                            .map_err(db_err)?;
+                        let to = crate::proximity::recipients(&who.hex, &spec, &placed, &near, &groups_of().await.map_err(db_err)?);
+                        kept_spec = Some(json!({ "circles": spec.circles, "people": spec.people, "groups": spec.groups, "except": spec.except }));
+                        to
                     } else {
-                        return Err(ApiError::bad_request("public : public, friends ou group:<id>"));
+                        return Err(ApiError::bad_request("public : public, friends, custom ou group:<id>"));
                     };
                     let to: Vec<String> = to.into_iter().filter(|k| k != &who.hex && k.len() == 64).take(400).collect();
                     if to.is_empty() {
-                        return Err(ApiError::bad_request("personne à qui réserver cet article : aucun ami réciproque ou groupe vide"));
+                        return Err(ApiError::bad_request("personne à qui réserver ce texte : aucun lecteur dans ce que vous avez coché"));
+                    }
+                    if body["tags"].is_null() {
+                        body["tags"] = json!([]);
                     }
                     let tags = body["tags"].as_array_mut().ok_or_else(|| ApiError::bad_request("tags attendus"))?;
                     tags.retain(|t| !matches!(t[0].as_str(), Some("-" | "p" | "audience")));
                     tags.push(json!(["-"]));
                     tags.push(json!(["audience", audience]));
                     tags.extend(to.into_iter().map(|k| json!(["p", k])));
+                }
+                // Ce qui a été coché reste privé, pour rouvrir l'article tel qu'on l'a laissé (jamais dans l'événement).
+                if let Some(d) = d_tag.filter(|_| body["kind"] == 30_023) {
+                    let key = format!("{}:{d}", who.hex);
+                    let _ = match &kept_spec {
+                        Some(v) => self.services.db.writer().execute("INSERT OR REPLACE INTO kv(scope, key, value, updated_at) VALUES ('article_audience', ?1, ?2, ?3)", vec![key.into(), v.to_string().into(), now_secs().into()]).await,
+                        None => self.services.db.writer().execute("DELETE FROM kv WHERE scope = 'article_audience' AND key = ?1", vec![key.into()]).await,
+                    };
                 }
                 let v = self.account_service()?.publish_post(&who.hex, &body).await.map_err(account_error)?;
                 Ok(json!({ "event": v }))
@@ -486,12 +533,20 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
                     })
                     .await
                     .map_err(db_err)?;
+                let specs: std::collections::HashMap<String, Value> = {
+                    let prefix = format!("{}:", who.hex);
+                    self.services.db.readers().read(move |c| {
+                        let mut st = c.prepare("SELECT key, value FROM kv WHERE scope = 'article_audience' AND key LIKE ?1 || '%'")?;
+                        Ok(st.query_map([&prefix], |r| Ok((r.get::<_, String>(0)?[prefix.len()..].to_owned(), r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?)
+                    }).await.map_err(db_err)?.into_iter().filter_map(|(k, v)| Some((k, serde_json::from_str(&v).ok()?))).collect()
+                };
                 let now = now_secs();
                 let posts: Vec<Value> = rows
                     .into_iter()
                     .map(|(kind, content, tags, d, created)| {
+                        let spec = specs.get(&d).cloned();
                         let a = crate::public_blog::parse_article(&content, &tags, d, created);
-                        json!({ "draft": kind == 30_024, "audience": serde_json::from_str::<Vec<Vec<String>>>(&tags).ok().and_then(|t| t.into_iter().find(|x| x.first().map(String::as_str) == Some("audience")).and_then(|x| x.get(1).cloned())).unwrap_or_else(|| "public".into()), "d": a.slug, "title": a.title, "summary": a.summary, "image": a.image, "tags": a.tags, "published_at": a.published, "updated_at": created, "scheduled": kind == 30_023 && a.published > now, "content": a.content })
+                        json!({ "draft": kind == 30_024, "audience_spec": spec, "audience": serde_json::from_str::<Vec<Vec<String>>>(&tags).ok().and_then(|t| t.into_iter().find(|x| x.first().map(String::as_str) == Some("audience")).and_then(|x| x.get(1).cloned())).unwrap_or_else(|| "public".into()), "d": a.slug, "title": a.title, "summary": a.summary, "image": a.image, "tags": a.tags, "published_at": a.published, "updated_at": created, "scheduled": kind == 30_023 && a.published > now, "content": a.content })
                     })
                     .collect();
                 let name = crate::public_site::name_of(who.email.as_deref().unwrap_or_default());
@@ -507,7 +562,25 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
                     })
                     .await
                     .map_err(db_err)?;
-                Ok(json!({ "posts": posts, "groups": groups, "theme": site.theme(&who.hex).await, "site": format!("/site/{name}/"), "hex": who.hex }))
+                // Amis d'amis (N²) parmi lesquels nommer un lecteur : leurs noms seuls, jamais plus de 300.
+                let h = who.hex.clone();
+                let n2: Vec<String> = self
+                    .services
+                    .db
+                    .readers()
+                    .read(move |c| {
+                        let mut st = c.prepare("SELECT pubkey FROM social_graph WHERE owner_hex = ?1 AND level = 2 AND pubkey <> ?1 AND pubkey NOT IN (SELECT pubkey FROM social_graph WHERE owner_hex = ?1 AND level = 1) LIMIT 300")?;
+                        Ok(st.query_map([&h], |r| r.get::<_, String>(0))?.collect::<Result<_, _>>()?)
+                    })
+                    .await
+                    .map_err(db_err)?;
+                let mut near: Vec<Value> = Vec::with_capacity(n2.len());
+                if let Some(inv) = &self.invites {
+                    for hex in n2 {
+                        near.push(json!({ "hex": hex, "label": inv.display_name(&hex).await }));
+                    }
+                }
+                Ok(json!({ "posts": posts, "groups": groups, "near": near, "theme": site.theme(&who.hex).await, "site": format!("/site/{name}/"), "hex": who.hex }))
             }
         }
     }

@@ -3,6 +3,7 @@
 // retrouver ses articles. La station signe pour le membre (sa clé ne quitte jamais la station) : notes (kind 1), articles (30023),
 // brouillons (30024), retraits (5). Aussi : répondre à une note ou commenter un article (#/write?reply=…|a=…&to=…) et recevoir
 // ce que le téléphone partage (« Partager » → Astroport : #/write?shared=1, déposé par le service worker).
+import { audiencePicker } from './m-write-audience.js';
 const A = '/api/v1/me/blog', LOCAL = 'astro-write-draft';
 const slugify = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'article';
 const keep = { get: () => { try { return JSON.parse(localStorage.getItem(LOCAL) || 'null'); } catch { return null; } }, set: v => { try { localStorage.setItem(LOCAL, JSON.stringify(v)); } catch { /* navigation privée */ } }, del: () => { try { localStorage.removeItem(LOCAL); } catch { /* idem */ } } };
@@ -62,6 +63,7 @@ export default async function write(root, K) {
       }
     };
     const pick = picker(true, addImages);
+    const who = reply || coord ? null : audiencePicker(K, me, {});
     const go = h('button', { type: 'button', onclick: async () => {
       const text = ta.value.trim();
       if (!text) return ta.focus();
@@ -69,7 +71,7 @@ export default async function write(root, K) {
       // NIP-10 (réponse à une note : marqueur « root » en 4e place) ; NIP-23 (commentaire d'article : son adresse en `a`).
       const tags = (reply ? [['e', reply, '', 'root'], ['p', to || '']] : coord ? [['a', coord], ['p', to || '']] : []).filter(x => x[1]);
       try {
-        await publish({ kind: 1, content: text, tags });
+        await publish({ kind: 1, content: text, tags, ...(who ? who.get() : {}) });
         K.toast(reply || coord ? t('Réponse publiée') : t('Note publiée'), 1); ta.value = ''; thumbs.replaceChildren(); tick();
         if (reply || coord) history.length > 1 ? history.back() : (location.hash = '#/write');
       } catch (e) { K.toast(e.message); }
@@ -77,7 +79,7 @@ export default async function write(root, K) {
     } }, reply || coord ? t('Répondre') : t('Publier la note'));
     return h('section', { class: 'card wide wr-note' },
       reply || coord ? h('p', { class: 'wr-ctx' }, '💬 ', coord ? t('Vous commentez un article.') : t('Vous répondez à une note.'), ' ', t('Votre réponse est publique et signée de votre nom.')) : null,
-      ta, thumbs, h('div', { class: 'wr-bar' }, h('button', { type: 'button', class: 'ghost', onclick: () => pick.click() }, '📷 ', t('Images')), count, h('span', { class: 'sp' }), go), pick,
+      ta, thumbs, who ? h('div', { class: 'wr-aud' }, h('b', {}, '👁 ', t('Qui peut lire')), who) : null, h('div', { class: 'wr-bar' }, h('button', { type: 'button', class: 'ghost', onclick: () => pick.click() }, '📷 ', t('Images')), count, h('span', { class: 'sp' }), go), pick,
       files.length ? (addImages(files), null) : null);
   }
 
@@ -90,7 +92,7 @@ export default async function write(root, K) {
       tags: h('input', { placeholder: t('Étiquettes, séparées par des virgules'), 'aria-label': t('Étiquettes'), value: (a.tags || []).join(', ') }),
       body: h('textarea', { class: 'wr-md', rows: 18, placeholder: t('Écrivez ici. **gras**, *italique*, ## intertitre, > citation, - liste'), 'aria-label': t('Texte de l’article'), value: a.content || '' }),
       when: h('input', { type: 'datetime-local', 'aria-label': t('Date de publication') }),
-      audience: h('select', { 'aria-label': t('Qui peut lire') }, [['public', '🌍 ' + t('Tout le monde')], ['friends', '🤝 ' + t('Mes amis')], ...(me.groups || []).map(g => ['group:' + g.id, '👥 ' + (g.name || t('Groupe')) + ` (${g.members})`])].map(([v, l]) => h('option', { value: v, selected: (a.audience || 'public') === v }, l))),
+      audience: audiencePicker(K, me, a),
     };
     if (a.published_at) f.when.value = new Date((a.published_at - new Date().getTimezoneOffset() * 60) * 1000).toISOString().slice(0, 16);
     let cover = a.image || '', d = a.d || '';
@@ -132,7 +134,7 @@ export default async function write(root, K) {
       if (f.summary.value.trim()) tags.push(['summary', f.summary.value.trim()]);
       if (cover) tags.push(['image', cover]);
       for (const x of new Set(f.tags.value.split(',').map(s => s.trim().replace(/^#/, '').toLowerCase()).filter(Boolean))) tags.push(['t', x]);
-      return { kind, content: f.body.value, tags, ...(kind === 30023 ? { audience: f.audience.value } : {}) };
+      return { kind, content: f.body.value, tags, ...(kind === 30023 ? f.audience.get() : {}) };
     };
     const act = (label, cls, run) => h('button', { type: 'button', class: cls, onclick: async ev => { ev.target.disabled = true; try { await run(); } catch (e) { K.toast(e.message); } ev.target.disabled = false; } }, label);
     const draft = act(t('Enregistrer le brouillon'), 'ghost', async () => { const ev = event(30024); if (!ev) return; await publish(ev); K.toast(t('Brouillon enregistré'), 1); });
@@ -152,8 +154,8 @@ export default async function write(root, K) {
     const fresh = h('button', { type: 'button', class: 'ghost', onclick: () => { keep.del(); location.hash = '#/write?tab=article&new=' + Date.now(); } }, t('Nouvel article'));
     const panes = h('div', { class: 'wr-panes' }, h('div', { class: 'wr-edit' }, h('div', { class: 'wr-tools', role: 'toolbar', 'aria-label': t('Mise en forme') }, tools), f.body), h('div', { class: 'wr-side' }, h('div', { class: 'wr-side-h' }, h('b', {}, t('Aperçu')), minutes), preview));
     return h('section', { class: 'card wide wr-article' }, coverBox, coverPick, imgPick, f.title, f.summary, panes, f.tags,
-      h('div', { class: 'wr-bar' }, h('label', { class: 'wr-when' }, '👁 ', t('Qui peut lire'), ' ', f.audience), h('label', { class: 'wr-when' }, '📅 ', t('Publier le'), ' ', f.when), h('span', { class: 'sp' }), ...[remove, fresh, draft, go].filter(Boolean)),
-      h('p', { class: 'muted wr-hint' }, t('Réservé à vos amis ou à un groupe : seuls eux le lisent, dans leur application ; il n’apparaît jamais sur votre site public.')),
+      h('div', { class: 'wr-aud' }, h('b', {}, '👁 ', t('Qui peut lire')), f.audience),
+      h('div', { class: 'wr-bar' }, h('label', { class: 'wr-when' }, '📅 ', t('Publier le'), ' ', f.when), h('span', { class: 'sp' }), ...[remove, fresh, draft, go].filter(Boolean)),
       h('p', { class: 'muted wr-hint' }, known ? t('Vous modifiez un article : le publier remplace la version en ligne.') : t('Rien n’est perdu : votre texte est gardé sur cet appareil jusqu’à la publication.')));
   }
 

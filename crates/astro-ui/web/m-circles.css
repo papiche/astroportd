@@ -37,3 +37,24 @@
 }
 @media (prefers-reduced-motion: reduce) { .ci-stack { transform: none; transition: none; } }
 .ci-floor .ci-name { background: transparent; border: 0; box-shadow: none; padding: 0; min-height: 0; text-align: left; color: inherit; }
+
+/* « Qui peut lire » d'une note ou d'un article (m-write-audience.js) : la tour en miniature. */
+.wr-aud { display: grid; gap: .4rem; margin: .6rem 0; }
+.au-modes { display: flex; flex-wrap: wrap; gap: .4rem; }
+.au-modes button[aria-pressed="true"] { background: var(--accent, #a85a1f); color: #fff; }
+.au-tower { display: grid; gap: .3rem; }
+.au-floor { --h: 200; display: grid; grid-template-columns: 1.4rem minmax(7rem, auto) 1fr auto; align-items: center; gap: .5rem; text-align: left; min-height: 44px; padding: .25rem .6rem; color: inherit;
+  border: 1px solid hsl(var(--h) 60% 45% / .5); border-left-width: .4rem; border-radius: .5rem; background: hsl(var(--h) 70% 50% / .07); }
+.au-floor.on { background: hsl(var(--h) 70% 50% / .3); font-weight: 600; }
+.au-faces { display: flex; gap: .15rem; align-items: center; min-width: 0; overflow: hidden; }
+.au-dot { --fh: 200; font-style: normal; font-size: .62rem; width: 1.4rem; height: 1.4rem; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid hsl(var(--fh) 55% 42%); background: hsl(var(--fh) 60% 55% / .35); }
+.au-names, .au-groups { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; position: relative; }
+.au-chip { color: inherit; min-height: 36px; border-radius: 1rem; padding: .1rem .7rem; }
+.au-chip.add { background: hsl(160 60% 50% / .25); border: 1px solid hsl(160 55% 35%); }
+.au-chip.del { background: hsl(0 70% 55% / .18); border: 1px solid hsl(0 55% 40%); text-decoration: line-through; }
+.au-found { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .3rem; flex-basis: 100%; }
+.au-group { display: inline-flex; align-items: center; gap: .3rem; }
+.au-sum { font-weight: 600; margin: .2rem 0 0; }
+.au-sum.warn { color: var(--warn, #b35a00); }
+@media (max-width: 480px) { .au-floor { grid-template-columns: 1.4rem 1fr auto; } .au-faces { display: none; } }

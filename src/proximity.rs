@@ -205,6 +205,67 @@ pub async fn may(db: &Db, keys: &dyn KeySource, owner: &str, other: &str, right:
     level >= min
 }
 
+/// Ce que le membre coche pour **un** article ou une note : des étages, des personnes nommées, des groupes, et des exceptions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Spec {
+    /// Étages (1 à 5) dont tout le monde lit.
+    pub circles: Vec<u8>,
+    /// Personnes nommées (de son N¹ ou N²).
+    pub people: Vec<String>,
+    /// Groupes de discussion UPlanet (identifiants).
+    pub groups: Vec<String>,
+    /// Personnes écartées, même si leur étage est coché.
+    pub except: Vec<String>,
+}
+
+impl Spec {
+    /// Lit `{ circles, people, groups, except }` ; ignore tout ce qui n'est pas un niveau 1..=5, une clé valide ou un texte.
+    pub fn parse(v: &serde_json::Value) -> Self {
+        let keys = |k: &str| -> Vec<String> { v[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).filter(|x| is_hex64(x)).map(str::to_ascii_lowercase).take(MAX_RANKED).collect()).unwrap_or_default() };
+        Self {
+            circles: v["circles"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64().and_then(|l| u8::try_from(l).ok())).filter(|l| (1..=5).contains(l)).collect()).unwrap_or_default(),
+            people: keys("people"),
+            groups: v["groups"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).filter(|g| g.len() <= 64).map(str::to_owned).take(50).collect()).unwrap_or_default(),
+            except: keys("except"),
+        }
+    }
+
+    /// Rien de coché ?
+    pub fn is_empty(&self) -> bool {
+        self.circles.is_empty() && self.people.is_empty() && self.groups.is_empty()
+    }
+}
+
+/// Lecteurs d'un article : `placed` (personnes suivies et leur étage), `near` (N¹ ∪ N², où l'on choisit des noms),
+/// `groups` (groupe → membres). Un nom hors de `near` est ignoré ; `owner` n'est jamais dans la liste ; au plus 400.
+pub fn recipients(owner: &str, spec: &Spec, placed: &Ranks, near: &std::collections::BTreeSet<String>, groups: &BTreeMap<String, Vec<String>>) -> Vec<String> {
+    let mut out: std::collections::BTreeSet<String> = placed.iter().filter(|(_, l)| spec.circles.contains(l)).map(|(k, _)| k.clone()).collect();
+    out.extend(spec.people.iter().filter(|k| near.contains(*k)).cloned());
+    for g in &spec.groups {
+        out.extend(groups.get(g).into_iter().flatten().filter(|k| is_hex64(k)).cloned());
+    }
+    out.retain(|k| k != owner && !spec.except.contains(k));
+    out.into_iter().take(400).collect()
+}
+
+/// Personnes que `owner` suit, avec leur étage : celui qu'il a choisi, sinon le défaut (Ami si elles le suivent aussi, Contact sinon).
+pub async fn placed(db: &Db, keys: &dyn KeySource, owner: &str) -> Ranks {
+    let o = owner.to_owned();
+    let rows: Vec<(String, bool)> = db
+        .readers()
+        .read(move |c| {
+            let mut st = c.prepare(
+                "SELECT g.pubkey, EXISTS (SELECT 1 FROM nostr_events e JOIN nostr_tags t ON t.event_id = e.seq WHERE e.kind = 3 AND e.pubkey = g.pubkey AND t.name = 'p' AND t.value = ?1) \
+                 FROM social_graph g WHERE g.owner_hex = ?1 AND g.level = 1 AND g.pubkey <> ?1 LIMIT 2000",
+            )?;
+            Ok(st.query_map([&o], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? == 1)))?.collect::<Result<Vec<_>, _>>()?)
+        })
+        .await
+        .unwrap_or_default();
+    let ranks = load(db, keys, owner).await.map(|r| r.0).unwrap_or_default();
+    rows.into_iter().map(|(k, back)| { let l = ranks.get(&k).copied().unwrap_or_else(|| default_level(back)); (k, l) }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,5 +363,20 @@ mod tests {
         db.writer().transaction(move |tx| astro_db::events::insert_event(tx, &e).map(|_| ())).await.unwrap();
         assert!(!may(&zoe, "chat").await && may(&bob, "chat").await && may(&eve, "chat").await, "Eve est Proche (rangée), donc écrit encore");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_audience_is_the_floors_ticked_plus_names_and_groups_minus_exceptions() {
+        let k = |c: &str| c.repeat(32);
+        let (me, lea, paul, zoe, ana, eve) = (k("a1"), k("b1"), k("c1"), k("d1"), k("e1"), k("f1"));
+        let placed: Ranks = [(lea.clone(), 5), (paul.clone(), 3), (ana.clone(), 3), (eve.clone(), 1)].into_iter().collect();
+        let near: std::collections::BTreeSet<String> = [lea.clone(), paul.clone(), ana.clone(), eve.clone(), zoe.clone()].into_iter().collect();
+        let groups: BTreeMap<String, Vec<String>> = [("g1".to_owned(), vec![eve.clone(), me.clone(), "pas-une-cle".into()])].into_iter().collect();
+        let spec = Spec::parse(&serde_json::json!({ "circles": [5, 3, 9, "x"], "people": [zoe.clone(), k("99"), "zzz"], "groups": ["g1", "inconnu"], "except": [paul.clone()] }));
+        assert_eq!(spec.circles, vec![5, 3]);
+        let to = recipients(&me, &spec, &placed, &near, &groups);
+        let want: std::collections::BTreeSet<_> = [lea.clone(), ana, zoe, eve].into_iter().collect();
+        assert_eq!(to.iter().cloned().collect::<std::collections::BTreeSet<_>>(), want, "Famille + Ami − Paul + Zoé nommée + groupe ; ni moi, ni l'inconnu hors N¹/N²");
+        assert!(Spec::parse(&serde_json::json!({})).is_empty() && recipients(&me, &Spec::default(), &placed, &near, &groups).is_empty());
     }
 }

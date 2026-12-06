@@ -2467,6 +2467,33 @@ async fn the_member_writes_his_blog_and_the_station_signs_only_what_it_should() 
     b.db.writer().execute("INSERT OR REPLACE INTO social_graph(owner_hex, pubkey, level, updated_at) VALUES (?1, ?2, 1, 1)", vec![bh.clone().into(), ah.clone().into()]).await.unwrap();
     let (_, fr) = b.get("/api/v1/me/blog/friends", &bob).await;
     assert!(fr["posts"].as_array().unwrap().iter().any(|p| p["d"] == "en-famille" && p["reserved"] == true), "{fr}");
+    // « À la carte » : étages cochés de la tour, noms, exceptions. Alice suit Bob (qui la suit) : il est « Ami » par défaut.
+    b.db.writer().execute("INSERT OR REPLACE INTO social_graph(owner_hex, pubkey, level, updated_at) VALUES (?1, ?2, 1, 1)", vec![ah.clone().into(), bh.clone().into()]).await.unwrap();
+    let mut custom = art("a-la-carte", now - 4);
+    custom["audience"] = json!("custom");
+    custom["audience_spec"] = json!({ "circles": [] });
+    assert_eq!(b.post("/api/v1/me/blog/publish", &alice, custom.clone()).await.0, StatusCode::BAD_REQUEST, "rien de coché : refusé");
+    custom["audience_spec"] = json!({ "circles": [5] });
+    assert_eq!(b.post("/api/v1/me/blog/publish", &alice, custom.clone()).await.0, StatusCode::BAD_REQUEST, "l'étage Famille est vide : personne ne lirait");
+    custom["audience_spec"] = json!({ "circles": [3, 4] });
+    let (s, r) = b.post("/api/v1/me/blog/publish", &alice, custom.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let tags = r["event"]["tags"].as_array().unwrap();
+    assert!(tags.contains(&json!(["-"])) && tags.contains(&json!(["p", bh])) && tags.contains(&json!(["audience", "custom"])), "étage Ami coché : Bob lit : {tags:?}");
+    custom["audience_spec"] = json!({ "circles": [3], "except": [bh.clone()] });
+    assert_eq!(b.post("/api/v1/me/blog/publish", &alice, custom.clone()).await.0, StatusCode::BAD_REQUEST, "Bob écarté : plus personne");
+    custom["audience_spec"] = json!({ "circles": [3], "people": ["77".repeat(32)] });
+    let (_, r) = b.post("/api/v1/me/blog/publish", &alice, custom).await;
+    assert!(!r["event"]["tags"].as_array().unwrap().contains(&json!(["p", "77".repeat(32)])), "un nom hors de son N¹/N² est ignoré");
+    let (_, list) = b.get("/api/v1/me/blog", &alice).await;
+    let mine = list["posts"].as_array().unwrap().iter().find(|p| p["d"] == "a-la-carte").unwrap();
+    assert_eq!(mine["audience"], "custom");
+    assert_eq!(mine["audience_spec"]["circles"], json!([3]), "ce qui a été coché est gardé pour rouvrir l'article : {mine}");
+    // Une note réservée aux mêmes étages : protégée ; une réponse (tag `e`) reste publique.
+    let (_, r) = b.post("/api/v1/me/blog/publish", &alice, json!({ "kind": 1, "content": "Entre nous", "audience": "custom", "audience_spec": { "circles": [3] } })).await;
+    assert!(r["event"]["tags"].as_array().unwrap().contains(&json!(["-"])), "note réservée : {r}");
+    let (_, r) = b.post("/api/v1/me/blog/publish", &alice, json!({ "kind": 1, "content": "Merci", "tags": [["e", "ab".repeat(32), "", "root"]], "audience": "custom", "audience_spec": { "circles": [3] } })).await;
+    assert!(!r["event"]["tags"].as_array().unwrap().contains(&json!(["-"])), "une réponse reste publique : {r}");
     // Thème : seulement l'un des trois.
     assert_eq!(b.post("/api/v1/me/blog/settings", &alice, json!({ "theme": "kraft" })).await.0, StatusCode::OK);
     assert_eq!(b.post("/api/v1/me/blog/settings", &alice, json!({ "theme": "<x>" })).await.0, StatusCode::BAD_REQUEST);

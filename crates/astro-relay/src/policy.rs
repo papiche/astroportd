@@ -296,8 +296,9 @@ impl Policy {
 
     /// L'événement peut-il être livré à cette connexion ?
     pub fn can_read(&self, e: &Event, auth: &AuthState, circle: &dyn CircleProvider) -> bool {
-        // Article réservé (NIP-23 + NIP-70 `["-"]`) : son auteur et ses destinataires `p` (amis ou membres d'un groupe), jamais le public.
-        if e.kind == 30_023 && is_protected(e) {
+        // Article ou note réservés (NIP-23 / NIP-01 + NIP-70 `["-"]`) : son auteur et ses destinataires `p` (étages cochés, personnes nommées,
+        // amis ou membres d'un groupe), jamais le public.
+        if matches!(e.kind, 1 | 30_023) && is_protected(e) {
             return auth.contains(&e.pubkey) || p_tags(e).any(|p| auth.contains(p));
         }
         match self.rule(e.kind).read {
@@ -491,6 +492,9 @@ mod tests {
         assert!(!p.can_read(&reserved, &AuthState::default(), &c), "un article réservé ne sort jamais en public");
         assert!(!p.can_read(&reserved, &auth(&[3]), &c), "pas même pour le cercle s'il n'est pas destinataire");
         assert!(p.can_read(&reserved, &auth(&[2]), &c) && p.can_read(&reserved, &auth(&[1]), &c), "destinataire et auteur");
+        let note = ev(1, 1, vec![vec!["-".into()], to(2)]);
+        assert!(!p.can_read(&note, &AuthState::default(), &c) && !p.can_read(&note, &auth(&[3]), &c), "une note réservée ne sort pas non plus");
+        assert!(p.can_read(&note, &auth(&[2]), &c) && p.can_read(&note, &auth(&[1]), &c), "note : destinataire et auteur");
         let draft = ev(2, 30_024, vec![vec!["d".into(), "x".into()]]);
         assert!(p.can_read(&draft, &auth(&[2]), &c) && !p.can_read(&draft, &auth(&[3]), &c), "un brouillon n'est lu que par son auteur");
     }
