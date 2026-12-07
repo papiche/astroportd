@@ -40,6 +40,7 @@ GET /api/v1/cosurf/screen anon=401 member=400
 GET /api/v1/cosurf/view anon=401 member=400
 GET /api/v1/dashboard anon=401 member=200
 GET /api/v1/devices anon=401 member=200
+GET /api/v1/expenses anon=401 member=501
 GET /api/v1/faces anon=401 member=200
 GET /api/v1/faces/board anon=401 member=200
 GET /api/v1/faces/folders anon=401 member=200
@@ -195,6 +196,8 @@ POST /api/v1/cosurf/level anon=401 member=422
 POST /api/v1/cosurf/stop anon=401 member=422
 POST /api/v1/devices anon=401 member=400
 POST /api/v1/devices/revoke anon=401 member=422
+POST /api/v1/expenses anon=401 member=501
+POST /api/v1/expenses/{id}/vote anon=401 member=403
 POST /api/v1/faces/assign anon=401 member=422
 POST /api/v1/faces/auto-share anon=401 member=422
 POST /api/v1/faces/delete-photos anon=401 member=422

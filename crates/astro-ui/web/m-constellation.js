@@ -107,13 +107,38 @@ export default async function constellation(box, K, q) {
     return;
   }
   const me = await K.api('/api/v1/me').catch(() => ({})), c = ov.charter || {}, hist = ov.history || {};
+  const ex = await K.api('/api/v1/expenses' + qs).catch(() => null);
   const total = ov.wallets.reduce((n, w) => n + (w.zen_cents || 0), 0);
 
-  const rows = ov.wallets.map(w => h('tr', { class: w.name === 'INTRUSION' && w.g1_cents > 0 ? 'cs-bad' : '' }, h('td', {}, h('strong', {}, w.name)), h('td', { class: 'muted', title: w.address }, `${w.address.slice(0, 6)}…${w.address.slice(-4)}`),
+  // Santé de la coopérative : les quatre portefeuilles que la clôture hebdomadaire alimente, en tête et en grand ; les autres restent dans le tableau.
+  const byName = new Map(ov.wallets.map(w => [w.name, w]));
+  const HEALTH = [['TREASURY', 'Trésorerie', 'Le fonctionnement courant'], ['RND', 'Recherche et développement', 'Les projets et les nouveautés'], ['ASSETS', 'Actifs durables', 'Machines et biens durables'], ['IMPOT', 'Provision d\'impôt', 'Mise de côté pour l\'impôt sur les sociétés']].filter(([n]) => byName.has(n));
+  const tile = ([n, label, hint]) => { const w = byName.get(n), known = w.zen_cents != null; return h('div', { class: 'cs-tile', title: w.address }, h('span', { class: 'muted' }, t(label)), h('b', {}, known ? g1(w.zen_cents) + ' Ẑ' : '—'), h('small', { class: 'muted' }, !known ? t('Solde indisponible pour l’instant : le réseau est lent.') : ex?.pending?.[n] ? t('{0} dépense(s) à approuver', ex.pending[n]) : t(hint))); };
+  const rest = HEALTH.length ? ov.wallets.filter(w => !HEALTH.some(([n]) => n === w.name)) : ov.wallets;
+  const rows = rest.map(w => h('tr', { class: w.name === 'INTRUSION' && w.g1_cents > 0 ? 'cs-bad' : '' }, h('td', {}, h('strong', {}, w.name)), h('td', { class: 'muted', title: w.address }, `${w.address.slice(0, 6)}…${w.address.slice(-4)}`),
     h('td', { class: 'n' }, g1(w.g1_cents)), h('td', { class: 'n' }, g1(w.zen_cents)), h('td', { class: w.primal === 'verified' ? 'ok' : w.primal === 'foreign' || w.primal === 'unknown' ? 'down' : '' }, t(PRIMAL[w.primal] || w.primal))));
+  // Dépenses (brûler des Ẑen) : journal public, demande de tout membre, vote des Capitaines. Rien ne part sans pièce publique ni quorum.
+  const ST = { pending: ['⏳', 'En attente'], approved: ['✅', 'Approuvée'], rejected: ['⛔', 'Refusée'], paid: ['🔥', 'Payée'] };
+  const vote = (id, approve) => async () => { try { await K.api(`/api/v1/expenses/${id}/vote${qs}`, { method: 'POST', body: { approve } }); constellation(box, K, q); } catch (e) { K.toast(e.message); } };
+  const fx = { w: h('select', { 'aria-label': t('Portefeuille') }, HEALTH.map(([n, l]) => h('option', { value: n }, t(l)))), a: h('input', { inputMode: 'decimal', size: 8, 'aria-label': t('Montant (Ẑ)') }), m: h('input', { maxLength: 300, 'aria-label': t('Pourquoi cette dépense ?') }), l: h('input', { type: 'url', placeholder: 'https://…', 'aria-label': t('Lien vers la facture ou le ticket de caisse') }) };
+  const ask = ev => { ev.preventDefault(); const cents = toCents(fx.a.value); if (!Number.isInteger(cents) || cents % 10) return K.toast(t('Montant invalide')); K.api('/api/v1/expenses' + qs, { method: 'POST', body: { wallet: fx.w.value, zen_cents: cents, motive: fx.m.value, link: fx.l.value } }).then(() => { K.toast(t('Demande publiée : les Capitaines vont la lire.'), 1); constellation(box, K, q); }, e => K.toast(e.message)); };
+  const spend = ex && HEALTH.length ? h('details', { class: 'cs-spend' }, h('summary', {}, h('strong', {}, t('Dépenses de la coopérative')), ' · ', Object.values(ex.pending).reduce((n, v) => n + v, 0) ? t('{0} à approuver', Object.values(ex.pending).reduce((n, v) => n + v, 0)) : t('rien en attente')),
+    h('p', { class: 'muted' }, t('Payer avec l\'argent commun renvoie les Ẑen à la coopérative. Chaque dépense a une pièce lue des seuls Capitaines et leur accord : trois au moins, la majorité au-delà.')),
+    ex.missing_captains ? h('p', { class: 'degraded', role: 'status' }, ex.captains ? t('Cette UPlanet n\'a que {0} Capitaine(s) : une approbation suffit. Il en manque {1} pour la règle complète (trois approbations au moins).', ex.captains, ex.missing_captains) : t('Aucun Capitaine connu : personne ne peut approuver une dépense.')) : null,
+    ex.i_am_captain ? h('details', { class: 'cs-how' }, h('summary', {}, t('Comment voter ? (Capitaines)')), h('ol', {}, [
+      t('Lisez la demande et sa pièce (le lien « pièce »), puis Approuvez ou Refusez. Une voix par Capitaine ; vous pouvez changer d\'avis : votre dernier vote compte.'),
+      t('Avec {0} Capitaine(s), une demande est approuvée à {1} approbation(s) ({2} pour la vôtre) ; elle est refusée quand les refus rendent ce nombre impossible.', ex.captains, ex.quorum, ex.quorum_own),
+      t('Moins de trois Capitaines : une approbation suffit, même pour sa propre demande. Dès trois : la majorité, trois au moins, et l\'auteur ne vote pas la sienne.'),
+      t('Si l\'auteur modifie sa demande, tous les votes sont à refaire.'),
+      t('Une fois approuvée, la station de tour renvoie les Ẑen à la coopérative (lundi, mardi ou mercredi) et publie la preuve. Rien n\'est brûlé avant.')].map(x => h('li', {}, x)))) : null,
+    ex.expenses.length ? h('ul', { class: 'cs-exp' }, ex.expenses.slice(0, 20).map(e => h('li', {}, `${ST[e.status][0]} `, h('strong', {}, `${g1(e.zen_cents)} Ẑ`), ` · ${t((HEALTH.find(x => x[0] === e.wallet) || [])[1] || e.wallet)} — ${e.motive} · `, h('em', {}, t(ST[e.status][1])), e.status === 'paid' ? null : ' · ' + t('{0} approbation(s) sur {1}', e.approvals.length, e.quorum), ' · ', e.link ? h('a', { href: e.link, rel: 'noopener', target: '_blank' }, t('pièce')) : t('pièce réservée aux Capitaines'),
+      ex.i_am_captain && e.status === 'pending' ? [' ', h('button', { type: 'button', class: 'ck-btn', onclick: vote(e.id, true) }, t('Approuver')), ' ', h('button', { type: 'button', class: 'ghost', onclick: vote(e.id, false) }, t('Refuser'))] : null))) : h('p', { class: 'muted' }, t('Aucune dépense pour l\'instant.')),
+    h('form', { class: 'row', onsubmit: ask }, h('p', {}, h('strong', {}, t('Demander une dépense'))), fx.w, ' ', fx.a, ' Ẑ ', fx.m, ' ', fx.l, ' ', h('button', { type: 'submit', class: 'ck-btn' }, t('Publier la demande'))),
+    h('p', { class: 'muted' }, t('La demande (montant et justification) est publique ; la pièce n\'est lue que par les Capitaines.'))) : null;
   const wallets = h('section', { class: 'card wide' }, h('h2', {}, t('Portefeuilles de la coopérative')),
     h('p', { class: 'muted' }, t('Visibles par tous les membres : l\'argent commun n\'a rien de caché. Soldes lus sur la chaîne Ğ1.')),
     ov.chain ? null : h('p', { class: 'degraded', role: 'status' }, t('Cette station n\'est pas reliée à la chaîne Ğ1 : les soldes ne sont pas disponibles.')),
+    HEALTH.length ? [h('h3', {}, t('Santé de la coopérative')), h('p', { class: 'muted' }, t('Alimentés chaque semaine par la clôture 3×1/3.')), h('div', { class: 'cs-health', role: 'group', 'aria-label': t('Santé de la coopérative') }, HEALTH.map(tile)), spend, h('h3', {}, t('Autres portefeuilles'))] : null,
     h('div', { class: 'tw' }, h('table', { class: 'cs-wallets' }, h('thead', {}, h('tr', {}, h('th', {}, t('Portefeuille')), h('th', {}, t('Adresse')), h('th', { class: 'n' }, 'Ğ1'), h('th', { class: 'n' }, 'Ẑen'), h('th', {}, t('Transaction primale')))), h('tbody', {}, rows))),
     h('p', {}, h('strong', {}, t('Total : {0} Ẑen', g1(total)))));
 
@@ -157,7 +182,7 @@ export default async function constellation(box, K, q) {
   const vigil = vg && h('section', { class: 'card wide' + (vg.alert ? ' cs-alert' : ''), id: 'cs-vigil' }, h('h2', {}, vg.alert ? '🚨 ' : '🛡️ ', t('Vigilance des portefeuilles')),
     vg.error ? h('p', { class: 'degraded' }, vg.error) : null,
     vg.officials?.bad?.length ? h('div', { role: 'alert' }, h('p', { class: 'down' }, h('strong', {}, t('Portefeuilles officiels non conformes :'))), h('ul', {}, vg.officials.bad.map(o => h('li', {}, h('strong', {}, o.name), ' ', ...addr(o.address), ' ← ', o.primal ? who(o.primal) : t('aucune'))))) : vg.officials ? h('p', { class: 'ok' }, t('Portefeuilles officiels conformes sur la chaîne : {0}/{1}', vg.officials.checked - vg.officials.unverified, vg.officials.checked)) : null,
-    vg.intrusion?.above_reserve_cents > 0 ? h('p', { class: 'down', role: 'alert' }, t('INTRUSION détient {0} Ğ1 au-delà de sa réserve de 1 Ğ1 : décidez de leur renvoi (rien n\'est déplacé automatiquement).', g1(vg.intrusion.above_reserve_cents))) : null,
+    vg.intrusion?.above_reserve_cents > 0 ? h('p', { class: 'down', role: 'alert' }, t('INTRUSION détient {0} Ğ1 au-delà de sa réserve de 1 Ğ1 : ils repartent vers le Ğ1 maître, chaque semaine, par la station de tour.', g1(vg.intrusion.above_reserve_cents))) : null,
     intruders || h('p', { class: 'ok' }, t('Aucune intrusion.')),
     wrong,
     vg.unknown_source_cents ? h('p', { class: 'muted' }, t('{0} Ğ1 renvoyés sans émetteur retrouvé (vidage complet).', g1(vg.unknown_source_cents))) : null,
@@ -220,5 +245,5 @@ export default async function constellation(box, K, q) {
   const banner2 = vg?.alert ? h('p', { class: 'card cs-alert down', role: 'alert' }, '🚨 ', vg.intruders?.length ? t('Des Ğ1 venus de l\'extérieur de cette UPlanet ont été renvoyés vers INTRUSION.') : t('INTRUSION détient des Ğ1 au-delà de sa réserve.'), ' ', h('button', { type: 'button', onclick: () => document.getElementById('cs-vigil')?.scrollIntoView({ behavior: 'smooth' }) }, t('Voir les intrus'))) : null;
   const title = (plane && till?.look?.name) || c.name || plane || t('Ma UPlanet');
   box.replaceChildren(...[banner2, h('h2', {}, title), h('p', { class: 'muted' }, c.name ? t('Le nom de cette constellation') : t('Cette constellation n\'a pas encore de nom : le Capitaine le choisit dans la configuration coopérative.')),
-    ...(till ? tillCards(K, till, plane) : []), map, wallets, deposit, ocCard, billets, regie, charter].filter(Boolean));
+    ...(till ? tillCards(K, till, plane) : []), wallets, map, deposit, ocCard, billets, regie, charter].filter(Boolean));
 }

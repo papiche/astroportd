@@ -32,6 +32,8 @@ pub(super) struct Parts<'a> {
     pub sisters: Option<Arc<std::sync::Mutex<Vec<String>>>>,
     /// Emplacement de l'île, lu par la ventilation (rempli quand l'île est construite).
     pub vent_island: astroportd::ventilation::IslandSlot,
+    /// Dépenses de la coopérative : rempli quand le service est construit, lu par l'interface.
+    pub expenses: astroportd::expenses::ExpensesSlot,
 }
 
 type Background = Vec<tokio::task::JoinHandle<()>>;
@@ -364,11 +366,28 @@ pub(super) fn funds(p: &Parts<'_>, funds_chain: Option<Arc<RpcPool<SubxtConnecto
                 }
                 // Correction des intrusions prouvées (primale étrangère, deux indexeurs d'accord) : renvoi vers INTRUSION.
                 let guard_wallets = Arc::new(astroportd::coop_wallets::Wallets::new(uplanet_name.to_string(), db.clone()).with_secrets_dir(secrets_dir.clone()));
-                let guard = Arc::new(astroportd::intrusion_guard::IntrusionGuard::new(db.clone(), chain.clone(), guard_wallets.clone(), activity.clone()));
+                // Les portefeuilles coopératifs se dérivent de UPLANETNAME : toute station de l'UPlanet peut signer. Les rôles élus
+                // (`roles.rs`, calcul déterministe sur l'annuaire des balises) décident quelle station agit, pour que deux stations
+                // ne corrigent pas le même virement ni ne vident INTRUSION en même temps.
+                let roles = Arc::new(match p.services_peer.clone() {
+                    Some(me) => astroportd::roles::Roles::new(uplanet_name.to_string(), me.clone(), astroportd::roles::roster_of(Arc::new(astroportd::beacon::Stations::new(db.clone(), uplanet_name.to_string(), Some(me))))),
+                    None => astroportd::roles::Roles::alone(uplanet_name.to_string(), "station".to_owned()),
+                });
+                let guard = Arc::new(astroportd::intrusion_guard::IntrusionGuard::new(db.clone(), chain.clone(), guard_wallets.clone(), activity.clone()).with_roles(roles.clone()));
+                // Chaque semaine, INTRUSION est vidé (au-dessus de la réserve) vers UPLANETNAME_G1 de la même UPlanet, par la station de tour.
+                let sweep_intrusion = Arc::new(astroportd::intrusion_sweep::IntrusionSweep::new(db.clone(), chain.clone(), guard_wallets.clone(), roles.clone(), activity.clone()));
+                background.push(tokio::spawn(sweep_intrusion.run(stop_watch.clone())));
                 let origin = astroportd::init::is_origin(uplanet_name.as_str());
                 let mut funds_watch = astroportd::funds::FundsWatch::new(db.clone(), activity.clone(), master.clone(), indexer, notify.clone(), nostr_dir.clone()).with_guard(guard_wallets.clone(), guard.hook());
                 // Ventilation sur réception : chaque titulaire qui a signé une règle voit sa part partir à ses destinataires vérifiés.
                 let keys: Arc<dyn astro_crypto::KeySource> = Arc::new(astro_crypto::FileKeySource::new(secrets_dir));
+                // Dépenses de la coopérative (TREASURY, RND, ASSETS, IMPOT) : justification publique, quorum de Capitaines, puis brûlage
+                // vers UPLANETNAME_G1 par la station de tour (`expenses.rs`).
+                if let Some(publisher) = &p.node_publisher {
+                    let expenses = Arc::new(astroportd::expenses::Expenses::new(db.clone(), uplanet_name.to_string(), keys.clone(), super::publish_fn(publisher), chain.clone(), guard_wallets.clone(), roles, activity.clone()));
+                    let _ = p.expenses.set(expenses.clone().port());
+                    background.push(tokio::spawn(expenses.run(stop_watch.clone())));
+                }
                 funds_watch = funds_watch.with_ventilation(Arc::new(astroportd::ventilation::Ventilation::new(db.clone(), chain.clone(), keys, guard_wallets.clone(), master, a.weekly_costs, activity.clone()).with_island_slot(p.vent_island.clone())));
                 if origin {
                     // ORIGIN est un bac à sable public : les virements « venus d'ailleurs » y sont détectés et signalés, jamais renvoyés.

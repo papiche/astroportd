@@ -159,6 +159,8 @@ pub struct Desk {
     /// Vision de sa constellation (portefeuilles, économie rejouée, vigilance), vue par une de ses clés : l'écran Caisse est le
     /// même pour toutes les UPlanet de la station.
     pub constellation: crate::ui_backend::ConstellationFn,
+    /// Dépenses de sa coopérative (emplacement rempli quand le service de ce plan est construit).
+    pub expenses: crate::expenses::ExpensesSlot,
 }
 
 impl Guichet {

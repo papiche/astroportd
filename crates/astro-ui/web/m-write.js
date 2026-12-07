@@ -63,6 +63,21 @@ export default async function write(root, K) {
       }
     };
     const pick = picker(true, addImages);
+    // Aperçu : le texte tel que les lecteurs le verront (retours à la ligne, liens cliquables, images de la station affichées).
+    const view = h('div', { class: 'wr-preview wr-notepv', 'aria-live': 'polite', hidden: true });
+    const draw = () => {
+      if (!ta.value.trim()) return view.replaceChildren(h('p', { class: 'muted' }, t('L’aperçu apparaît ici, tel que vos lecteurs le verront.')));
+      view.replaceChildren(...ta.value.trim().split('\n').map(line => h('p', {}, ...line.split(/(https?:\/\/\S+)/).map((part, i) => {
+        if (i % 2 === 0) return part;
+        let u; try { u = new URL(part); } catch { return part; }
+        return u.origin === location.origin && u.pathname.startsWith('/ipfs/') ? h('img', { src: u.href, alt: '' }) : h('a', { href: u.href, rel: 'noopener', target: '_blank' }, part);
+      }))));
+    };
+    const eye = h('button', { type: 'button', class: 'ghost', 'aria-pressed': 'false', onclick: () => {
+      const on = view.hidden; view.hidden = !on; ta.hidden = on; thumbs.hidden = on;
+      eye.replaceChildren(on ? '✏️ ' + t('Écrire') : '👁 ' + t('Aperçu')); eye.setAttribute('aria-pressed', String(on));
+      if (on) draw(); else ta.focus();
+    } }, '👁 ', t('Aperçu'));
     const who = reply || coord ? null : audiencePicker(K, me, {});
     const go = h('button', { type: 'button', onclick: async () => {
       const text = ta.value.trim();
@@ -79,7 +94,7 @@ export default async function write(root, K) {
     } }, reply || coord ? t('Répondre') : t('Publier la note'));
     return h('section', { class: 'card wide wr-note' },
       reply || coord ? h('p', { class: 'wr-ctx' }, '💬 ', coord ? t('Vous commentez un article.') : t('Vous répondez à une note.'), ' ', t('Votre réponse est publique et signée de votre nom.')) : null,
-      ta, thumbs, who ? h('div', { class: 'wr-aud' }, h('b', {}, '👁 ', t('Qui peut lire')), who) : null, h('div', { class: 'wr-bar' }, h('button', { type: 'button', class: 'ghost', onclick: () => pick.click() }, '📷 ', t('Images')), count, h('span', { class: 'sp' }), go), pick,
+      ta, view, thumbs, who ? h('div', { class: 'wr-aud' }, h('b', {}, '👁 ', t('Qui peut lire')), who) : null, h('div', { class: 'wr-bar' }, h('button', { type: 'button', class: 'ghost', onclick: () => pick.click() }, '📷 ', t('Images')), eye, count, h('span', { class: 'sp' }), go), pick,
       files.length ? (addImages(files), null) : null);
   }
 

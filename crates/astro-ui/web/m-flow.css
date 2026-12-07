@@ -29,6 +29,13 @@
 .cs-bil { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .6rem; margin: .6rem 0; }
 .cs-bil div { background: var(--panel2); border-radius: var(--r); padding: .6rem .8rem; }
 .cs-bil b { display: block; font-size: 1.6rem; line-height: 1.1; }
+.cs-health { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .6rem; margin: .6rem 0 1rem; }
+.cs-tile { display: flex; flex-direction: column; gap: .15rem; background: var(--panel2); border-radius: var(--r); padding: .7rem .9rem; min-height: 3rem; }
+.cs-spend { margin: .4rem 0 1rem; }
+.cs-exp { padding-left: 1.1rem; display: grid; gap: .4rem; }
+.cs-spend form { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.cs-spend form p { flex-basis: 100%; margin: 0; }
+.cs-tile b { font-size: 1.5rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
 /* Vigilance du Capitaine : alerte fixe (jamais clignotante), ligne suspecte teintée. */
 .cs-alert { border: 2px solid var(--bad); }
 .cs-bad td { background: color-mix(in srgb, var(--bad) 10%, transparent); }

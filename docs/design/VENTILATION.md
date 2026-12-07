@@ -129,6 +129,15 @@ Une règle est attachée à **un portefeuille source** (`owner`) :
 - **Désactivée pour ORIGIN** : ses portefeuilles ne déclenchent plus de renvoi. `INTRUSION` d'ORIGIN existe toujours (puits du NODE, primale du maître) mais aucune analyse n'y renvoie. Raison : ORIGIN est un bac à sable public (`UPLANETNAME` = 64 zéros), des virements « venus d'ailleurs » y sont normaux.
 - Reste identique : jamais sur une primale non prouvée, jamais la réserve, une fois par virement.
 
+### 6.3 Portefeuilles partagés : quelle station agit (`roles.rs`)
+
+Les clés de `TREASURY`, `RND`, `ASSETS`, `IMPOT`, `INTRUSION`… se dérivent de `UPLANETNAME` : **toute station de l'UPlanet peut signer**. Les marques anti-doublon (`kv`) sont locales : sans règle commune, chaque station qui voit le même virement le renvoie à son tour (et, avec un plafond « ce qui dépasse 1 Ğ1 », une seconde station pouvait renvoyer de l'argent légitime). Même principe que le bail géographique : aucun vote ni verrou, un **calcul déterministe** que chaque station refait avec l'annuaire des balises (`beacon::Stations`).
+
+- **Rang** par rôle et par semaine ISO : `SHA-256(UPLANETNAME ‖ rôle ‖ semaine ‖ PeerID)` ; le plus petit est le **titulaire**, les suivants les **suppléants** (*rendezvous hashing* : le titulaire tourne, et l'arrivée d'une station ne déplace qu'une part des rôles). Une station muette depuis 12 h sort de l'annuaire. **Une station seule est toujours titulaire** : sous trois stations, une suffit.
+- **`COOPERATIVE`** : seule la titulaire de la semaine corrige les intrusions reçues par un portefeuille coopératif partagé (`coop_wallets::is_shared`). Les comptes d'un membre et le `HOSTING` (clés que la station est seule à tenir) ne sont pas concernés. Si la titulaire est éteinte, le virement n'est pas corrigé : c'est visible dans la vigilance de l'écran Économie, comme tout virement reçu pendant un arrêt.
+- **`INTRUSION`** → **`UPLANETNAME_G1`** de la même UPlanet (`intrusion_sweep.rs`) : ce que le portefeuille détient au-dessus de 1 Ğ1. La titulaire balaie le **lundi**, la suivante le **mardi** si le portefeuille n'est pas vide, la troisième le **mercredi** : deux stations n'ont jamais leur tour le même jour et le montant est le solde du moment. Des fonds arrivés après le lundi peuvent donc partir dès le mardi (*au plus tard sous trois jours, au moins chaque semaine*). Mémo `UPLANET:INTRUSION>G1:<semaine>`, journal `intrusion_sweep`, marque avant signature, issue inconnue jamais rejouée (une heure de repos). La clé d'`INTRUSION` n'est donnée qu'à ce balayage (`Wallets::intrusion_signer`) : `signer_of` la refuse toujours, pour que la correction des intrusions ne puisse jamais signer depuis le puits.
+- Renvoyer vers le maître n'est pas définitif : `UPLANETNAME_G1` reste sous la garde de la coopérative.
+
 ## 7. Interface
 
 **Ma station › Économie › Compte d'hébergement** (Capitaine ; le choix d'un destinataire puise dans tout son cercle N¹ ∪ N²) :

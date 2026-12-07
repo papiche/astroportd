@@ -3,7 +3,8 @@
 use super::*;
 
 /// Ajoute à `ui` les fonctions qui s'appuient sur la base, le publieur d'événements, le partage et la sauvegarde.
-pub(super) fn wire<B: astro_dav::BlobStore>(mut ui: StationUi<B>, db: &Arc<Db>, event_publisher: &Arc<EventPublisher>, uplanet_name: &str, sharing: &Arc<astroportd::sharing::Sharing<astroportd::mesh_outbox::MeshOutbox>>, backup: &Arc<Backup>, constellation: &Arc<astroportd::constellation::Constellation<RpcPool<SubxtConnector>>>) -> StationUi<B> {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn wire<B: astro_dav::BlobStore>(mut ui: StationUi<B>, db: &Arc<Db>, event_publisher: &Arc<EventPublisher>, uplanet_name: &str, sharing: &Arc<astroportd::sharing::Sharing<astroportd::mesh_outbox::MeshOutbox>>, backup: &Arc<Backup>, constellation: &Arc<astroportd::constellation::Constellation<RpcPool<SubxtConnector>>>, expenses: &astroportd::expenses::ExpensesSlot) -> StationUi<B> {
     let (for_coop_get, for_coop_set) = (db.clone(), (db.clone(), event_publisher.clone()));
     let coop_name = uplanet_name.to_owned();
     let coop_name2 = uplanet_name.to_owned();
@@ -36,7 +37,7 @@ pub(super) fn wire<B: astro_dav::BlobStore>(mut ui: StationUi<B>, db: &Arc<Db>, 
     });
     // Le même bureau, au guichet de ce plan : ORIGIN y règle la coopérative d'une UPlanet voisine au nom du même Capitaine.
     if let Some(g) = astroportd::hosting_payer::own(db) {
-        g.attach_desk(astroportd::hosting_payer::Desk { coop_get: coop_get.clone(), coop_set: coop_set.clone(), charter: charter.clone(), constellation: desk_view });
+        g.attach_desk(astroportd::hosting_payer::Desk { coop_get: coop_get.clone(), coop_set: coop_set.clone(), charter: charter.clone(), constellation: desk_view, expenses: expenses.clone() });
     }
     ui = ui.with_coop(coop_get, coop_set);
     ui = ui.with_constellation(

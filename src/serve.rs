@@ -957,6 +957,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     let island_chain = chain.clone();
     let vent_chain = chain.clone();
     let vent_island: astroportd::ventilation::IslandSlot = Arc::default();
+    let expenses_slot: astroportd::expenses::ExpensesSlot = Arc::default();
     let peer_id = p2p_handle.as_ref().map(|h| h.peer_id().to_string()).or_else(|| station.discovered.as_ref().map(|d| d.node.peer_id.clone()));
     let services_peer = peer_id.clone();
     let info = StationInfo { node_hex: node_hex.clone(), peer_id, domain: public_domain(&a).cloned(), started: std::time::Instant::now() };
@@ -1119,6 +1120,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         crawl_nudge: crawl_nudge.clone(),
         beacon_nudge: beacon_nudge.clone(),
         vent_island: vent_island.clone(),
+        expenses: expenses_slot.clone(),
         site_wants: std::sync::Mutex::new(Some(site_want_rx)),
         sisters: economy.then(|| {
             let (list, task) = astroportd::uplanet_mesh::spawn_sisters(db.clone(), uplanet_name.clone(), mesh.as_ref().map(|h| h.peer_id().to_string()), stop_watch.clone());
@@ -1705,7 +1707,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
             Box::pin(async move { m.attest_credit(&owner, &path).await })
         }),
     });
-    let ui = ui::wire(ui, &db, &event_publisher, &uplanet_name, &sharing, &backup, &constellation);
+    let ui = ui::wire(ui, &db, &event_publisher, &uplanet_name, &sharing, &backup, &constellation, &expenses_slot);
+    let ui = ui.with_expenses(expenses_slot.clone());
 
     // Reverse proxy : les routes gardées exigent un compte de la station (Basic ou NIP-98).
     let gate: Gate = {

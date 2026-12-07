@@ -20,11 +20,44 @@ pub struct CoopBackend<B: BlobStore> {
     pub(super) ventilation: Option<VentFn>,
     pub(super) stations: Option<Arc<crate::beacon::Stations>>,
     pub(super) oc: Option<Arc<crate::oc_member::OcMember>>,
+    pub(super) expenses: Option<crate::expenses::ExpensesSlot>,
 }
 
 impl_auth!(CoopBackend);
 
 impl<B: BlobStore> CoopBackend<B> {
+    /// Appel d'une opération des dépenses au nom d'un compte authentifié ; une erreur de demande (montant, document, quorum…)
+    /// est dite telle quelle à l'appelant. `plane` : une UPlanet Ẑen voisine de la station, qui a **ses propres** dépenses sur
+    /// **ses** portefeuilles : la lecture est publique, la demande se signe de la clé du membre là-bas, le vote de celle du
+    /// Capitaine de ce plan.
+    async fn expenses_call(&self, who: &Principal, plane: Option<String>, op: &'static str, body: Value) -> Result<Value, ApiError> {
+        let Some(name) = plane else {
+            let f = self.expenses.as_ref().and_then(|s| s.get()).ok_or_else(|| ApiError::unavailable("dépenses non activées sur cette station"))?;
+            return f(who.hex.clone(), op, body).await.map_err(ApiError::bad_request);
+        };
+        let own = &self.services.db;
+        let (g, hex) = match op {
+            "vote" => {
+                let (g, captain_hex, _) = super::neighbour_helm(own, who, &name).await?;
+                (g, captain_hex)
+            }
+            "submit" => {
+                let (g, me, _) = super::member_in_plane(own, who, &name).await?;
+                (g, me.hex)
+            }
+            _ => {
+                let g = crate::hosting_payer::guichet(&name).filter(|g| !g.serves(own)).ok_or_else(|| ApiError::not_found(format!("UPlanet « {name} » inconnue ou pas servie par ce processus")))?;
+                // Le Capitaine de ce plan voit ses boutons de vote ; tout autre membre lit la même liste publique.
+                let hex = match super::neighbour_helm(own, who, &name).await {
+                    Ok((_, captain_hex, _)) => captain_hex,
+                    Err(_) => who.hex.clone(),
+                };
+                (g, hex)
+            }
+        };
+        let f = g.desk().and_then(|d| d.expenses.get()).ok_or_else(|| ApiError::unavailable(format!("dépenses non activées dans l'UPlanet « {name} »")))?;
+        f(hex, op, body).await.map_err(ApiError::bad_request)
+    }
     /// Appel d'une opération de billet au nom d'un compte authentifié.
     async fn billet_call(&self, op: &'static str, who: &Principal, body: Value) -> Result<Value, ApiError> {
         if let Some((name, g)) = self.sibling_plane(&body)? {
@@ -217,6 +250,17 @@ impl<B: BlobStore> CoopApi for CoopBackend<B> {
             eprintln!("interface : constellation de « {plane} » : {e}");
             ApiError::internal("constellation indisponible")
         })
+    }
+    async fn expenses(&self, who: &Principal, plane: Option<String>) -> Result<Value, ApiError> {
+        self.expenses_call(who, plane, "list", Value::Null).await
+    }
+    async fn expense_submit(&self, who: &Principal, plane: Option<String>, body: Value) -> Result<Value, ApiError> {
+        let out = self.expenses_call(who, plane, "submit", body).await?;
+        self.services.activity.publish_to(astro_core::Audience::Captain, "system", "ui:expenses", format!("demande de dépense {} déposée par {}", out["id"].as_str().unwrap_or("?"), who.email.as_deref().unwrap_or("un membre")), None);
+        Ok(out)
+    }
+    async fn expense_vote(&self, who: &Principal, plane: Option<String>, id: String, approve: bool) -> Result<Value, ApiError> {
+        self.expenses_call(who, plane, "vote", json!({ "id": id, "approve": approve })).await
     }
     async fn charter_accept(&self, who: &Principal, sha256: &str) -> Result<Value, ApiError> {
         let f = self.charter.as_ref().ok_or_else(|| ApiError::unavailable("acceptation de la charte non activée"))?;

@@ -29,6 +29,12 @@ with sync_playwright() as pw:
         p.on('console', lambda m: m.type == 'error' and 'Service Worker' not in m.text and errors.append(m.text))
         # Note et article.
         p.goto(f'http://127.0.0.1:{port}/#/write'); p.wait_for_selector('textarea')
+        # Aperçu de la note : retours à la ligne et liens cliquables, puis retour à l'écriture sans rien perdre.
+        p.fill('.wr-note textarea', 'Ticket de caisse\nhttps://exemple.org/ticket.pdf'); p.click('.wr-note button:has-text("Aperçu")')
+        check(p.is_visible('.wr-notepv') and not p.is_visible('.wr-note textarea'), f'{name} : l’aperçu de la note remplace le champ')
+        check(p.locator('.wr-notepv p').count() == 2 and p.get_attribute('.wr-notepv a', 'href') == 'https://exemple.org/ticket.pdf', f'{name} : lignes et lien dans l’aperçu')
+        p.click('.wr-note button:has-text("Écrire")')
+        check(p.is_visible('.wr-note textarea') and not p.is_visible('.wr-notepv') and p.input_value('.wr-note textarea').startswith('Ticket'), f'{name} : retour à l’écriture, texte gardé')
         p.fill('textarea', 'Four allumé.'); p.click('button:text-is("Publier la note")'); p.wait_for_timeout(300)
         p.goto(f'http://127.0.0.1:{port}/#/write?tab=article'); p.wait_for_selector('.wr-title')
         p.fill('.wr-title', 'Pourquoi une coopérative ?'); p.fill('.wr-md', '## Trois tiers\nTexte.'); p.wait_for_timeout(700)

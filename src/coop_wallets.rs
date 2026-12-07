@@ -73,6 +73,7 @@ pub struct Wallets {
     tech: OnceCell<Arc<Ed25519Signer>>,
     coop: OnceCell<Arc<Coop>>,
     master: OnceCell<Arc<Ed25519Signer>>,
+    intrusion: OnceCell<Arc<Ed25519Signer>>,
     targets: OnceCell<Arc<Vec<(String, Account)>>>,
 }
 
@@ -89,6 +90,13 @@ const PRIMAL_SUFFIXES: [(&str, Option<&str>); 9] = [
     ("CAPITAL", Some("CAPITAL")),
     ("AMORTISSEMENT", Some("AMORTISSEMENT")),
 ];
+
+/// Le portefeuille nommé `label` est-il un portefeuille coopératif **partagé** : sa clé dérive de `UPLANETNAME`, donc toute
+/// station de l'UPlanet peut signer (contrairement à `HOSTING`, que seul le Capitaine signe, et à un MULTIPASS hébergé).
+/// `INTRUSION` n'en fait pas partie : il est vidé par son propre rôle ([`crate::roles::ROLE_INTRUSION`]).
+pub fn is_shared(label: &str) -> bool {
+    PRIMAL_SUFFIXES.iter().any(|(l, _)| *l == label && *l != "INTRUSION")
+}
 
 /// Compte `<UPLANETNAME>.<suffixe>` : (signataire, adresse).
 fn derive(uplanet_name: &str, suffix: &str) -> Result<(Ed25519Signer, Account), String> {
@@ -130,7 +138,7 @@ impl Wallets {
     /// Portefeuilles de la constellation `uplanet_name` ; l'email du Capitaine et les adresses du NODE et du Capitaine
     /// sont lus dans `db`.
     pub fn new(uplanet_name: String, db: Arc<Db>) -> Self {
-        Self { uplanet_name, db, secrets_dir: None, tech: OnceCell::new(), coop: OnceCell::new(), master: OnceCell::new(), targets: OnceCell::new() }
+        Self { uplanet_name, db, secrets_dir: None, tech: OnceCell::new(), coop: OnceCell::new(), master: OnceCell::new(), intrusion: OnceCell::new(), targets: OnceCell::new() }
     }
 
     /// Dossier des comptes où se trouve le `.secret.dunikey` du MULTIPASS du Capitaine : sans lui, le compte technique
@@ -146,7 +154,7 @@ impl Wallets {
         let (t, c, g) = (OnceCell::new(), OnceCell::new(), OnceCell::new());
         let targets = vec![("HOSTING".to_owned(), tech.account()), ("IMPOT".to_owned(), coop.impot), ("TREASURY".to_owned(), coop.treasury), ("RND".to_owned(), coop.rnd), ("ASSETS".to_owned(), coop.assets)];
         let _ = (t.set(Arc::new(tech)), c.set(Arc::new(coop)), g.set(Arc::new(targets)));
-        Self { uplanet_name: String::new(), db, secrets_dir: None, tech: t, coop: c, master: OnceCell::new(), targets: g }
+        Self { uplanet_name: String::new(), db, secrets_dir: None, tech: t, coop: c, master: OnceCell::new(), intrusion: OnceCell::new(), targets: g }
     }
 
     /// Ajoute un portefeuille coopératif nommé (tests : `INTRUSION`, `SOCIETY`…).
@@ -180,6 +188,33 @@ impl Wallets {
         .await
         .map_err(|e| e.to_string())??;
         Ok(Arc::new(signer))
+    }
+
+    /// Portefeuille `INTRUSION` déjà connu (tests).
+    pub fn with_intrusion_signer(self, signer: Ed25519Signer) -> Self {
+        let _ = self.intrusion.set(Arc::new(signer));
+        self
+    }
+
+    /// Signataire du portefeuille `INTRUSION`, **réservé au balayage vers `UPLANETNAME_G1`** ([`crate::intrusion_sweep`]) :
+    /// [`Self::signer_of`] le refuse exprès, pour que la correction des intrusions ne puisse jamais signer depuis le puits.
+    /// La clé doit être celle de l'adresse connue de `INTRUSION` ([`Self::targets`]).
+    pub async fn intrusion_signer(&self) -> Result<Arc<Ed25519Signer>, String> {
+        let signer = self
+            .intrusion
+            .get_or_try_init(|| async {
+                let name = self.uplanet_name.clone();
+                let (signer, _) = tokio::task::spawn_blocking(move || derive(&name, "INTRUSION")).await.map_err(|e| e.to_string())??;
+                Ok::<_, String>(Arc::new(signer))
+            })
+            .await?
+            .clone();
+        let known = self.targets().await?.iter().find(|(n, _)| n == "INTRUSION").map(|(_, a)| *a);
+        match known {
+            Some(a) if a == signer.account() => Ok(signer),
+            Some(_) => Err("la clé dérivée n'est pas celle du portefeuille INTRUSION connu : rien n'est signé".to_owned()),
+            None => Err("portefeuille INTRUSION inconnu".to_owned()),
+        }
     }
 
     /// Portefeuille maître `UPLANETNAME_G1` : il finance les transactions primales.

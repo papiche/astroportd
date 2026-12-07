@@ -2813,6 +2813,7 @@ async fn the_captain_opens_the_till_of_a_neighbour_uplanet_and_the_member_sees_h
     let (zget, zset, zsigned) = (zdb.clone(), zdb.clone(), signed.clone());
     let zname = "cd".repeat(32);
     let (n1, n2) = (zname.clone(), zname.clone());
+    let zexp: astroportd::expenses::ExpensesSlot = Arc::default();
     zg.attach_desk(astroportd::hosting_payer::Desk {
         coop_get: Arc::new(move || {
             let (db, name) = (zget.clone(), n1.clone());
@@ -2829,6 +2830,7 @@ async fn the_captain_opens_the_till_of_a_neighbour_uplanet_and_the_member_sees_h
             zsigned.lock().unwrap().push((captain, sha.clone()));
             Box::pin(async move { Ok(json!({ "version": "1.0", "sha256": sha })) })
         }),
+        expenses: zexp.clone(),
         // Sa constellation, vue par une de ses clés : l'écran Caisse est le même que celui d'ORIGIN.
         constellation: Arc::new(move |viewer, ledger| Box::pin(async move { Ok(json!({ "plane": "zendesk", "viewer": viewer, "ledger": ledger.is_some() })) })),
     });
@@ -2892,6 +2894,25 @@ async fn the_captain_opens_the_till_of_a_neighbour_uplanet_and_the_member_sees_h
         isl_calls.lock().unwrap().clone(),
         vec![("status".into(), zbob.clone(), Value::Null), ("open".into(), zbob.clone(), Value::Null), ("auto".into(), zbob.clone(), json!({ "minutes": 30 }))]
     );
+    // Ses dépenses : pas encore câblées = 501 ; câblées, la lecture est publique (la clé du Capitaine LÀ-BAS voit les boutons de vote),
+    // la demande se signe de la clé du membre là-bas, le vote de celle du Capitaine là-bas, jamais d'un membre.
+    assert_eq!(b.get("/api/v1/expenses?plane=zendesk", &bob).await.0, StatusCode::NOT_IMPLEMENTED);
+    let exp_calls: Arc<std::sync::Mutex<Vec<(String, String, Value)>>> = Arc::default();
+    let exp_log = exp_calls.clone();
+    let _ = zexp.set(Arc::new(move |hex, op, body| {
+        exp_log.lock().unwrap().push((hex, op.to_owned(), body));
+        Box::pin(async move { Ok(json!({ "op": op })) })
+    }));
+    assert_eq!(b.get("/api/v1/expenses?plane=zendesk", &bob).await.1["op"], "list");
+    assert_eq!(b.get("/api/v1/expenses?plane=zendesk", &alice).await.1["op"], "list", "la liste est publique");
+    assert_eq!(b.post("/api/v1/expenses?plane=zendesk", &alice, json!({ "wallet": "RND", "zen_cents": 1000, "motive": "x", "link": "https://exemple.org/f" })).await.1["op"], "submit");
+    assert_eq!(b.post("/api/v1/expenses/abcdef0123456789/vote?plane=zendesk", &bob, json!({ "approve": true })).await.1["op"], "vote");
+    assert_eq!(b.post("/api/v1/expenses/abcdef0123456789/vote?plane=zendesk", &alice, json!({ "approve": true })).await.0, StatusCode::FORBIDDEN, "un membre ne vote pas");
+    let calls = exp_calls.lock().unwrap().clone();
+    assert_eq!(calls.iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["list", "list", "submit", "vote"]);
+    assert_eq!((calls[0].0.as_str(), calls[3].0.as_str()), (zbob.as_str(), zbob.as_str()), "le Capitaine est lu et vote avec sa clé dans « zendesk »");
+    assert_ne!(calls[2].0, hex(&ALICE), "la demande de la membre est signée de sa clé dans « zendesk », pas de celle d'ORIGIN");
+    assert_eq!(calls[3].2, json!({ "id": "abcdef0123456789", "approve": true }));
     // Les personnes de ses caisses : Alice a son uCloud ici ; Dan n'a qu'un portefeuille, son MULTIPASS est sur sa station.
     let zdan = "d4".repeat(32);
     zdb.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'multipass', 'dan@example.net', 1)", vec![V::Text(zdan.clone())]).await.unwrap();

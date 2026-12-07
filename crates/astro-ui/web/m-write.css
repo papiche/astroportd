@@ -13,6 +13,7 @@
 .wr-bar button, .wr-bar .btn { min-height: 44px; }
 .wr-ctx { background: var(--bg); border-radius: var(--r); padding: .6rem .8rem; margin: 0 0 .6rem; }
 .wr-note textarea { font-size: 1.05rem; min-height: 8rem; }
+.wr-note [hidden] { display: none; } .wr-notepv { min-height: 8rem; } .wr-notepv p { min-height: 1.2em; white-space: pre-wrap; overflow-wrap: anywhere; }
 .wr-thumbs { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
 .wr-thumbs:empty { display: none; }
 .wr-thumb { width: 5rem; height: 5rem; object-fit: cover; border-radius: .5rem; background: var(--bg); display: inline-block; }

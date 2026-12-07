@@ -20,6 +20,7 @@ use astro_duniter::{Amount, Chain, ChainError, Ed25519Signer, TransferMode};
 use serde_json::json;
 
 use crate::coop_wallets::Wallets;
+use crate::roles::{ROLE_COOP, Roles};
 use crate::station::RESERVE_G1_CENTS;
 
 /// Marques : `kv(intrusion_fix, <bloc>:<émetteur>:<portefeuille>)` = `sending` | `done:<centimes>` | `short` | `unknown`.
@@ -59,12 +60,23 @@ pub struct IntrusionGuard<C: Chain> {
     chain: Arc<C>,
     wallets: Arc<Wallets>,
     activity: ActivityBus,
+    roles: Option<Arc<Roles>>,
 }
 
 impl<C: Chain> IntrusionGuard<C> {
     /// Garde de la constellation de `wallets`.
     pub fn new(db: Arc<Db>, chain: Arc<C>, wallets: Arc<Wallets>, activity: ActivityBus) -> Self {
-        Self { db, chain, wallets, activity }
+        Self { db, chain, wallets, activity, roles: None }
+    }
+
+    /// Les portefeuilles coopératifs partagés (clé dérivée de `UPLANETNAME`, donc signable par toute station) ne sont
+    /// corrigés que par la station **titulaire de la semaine** ([`ROLE_COOP`]) : sans cela, chaque station de l'UPlanet
+    /// voit le même virement et le renvoie à son tour, la marque anti-doublon n'étant que locale. Les comptes d'un membre
+    /// et le HOSTING (clés que cette station est seule à tenir) ne sont pas concernés.
+    #[must_use]
+    pub fn with_roles(mut self, roles: Arc<Roles>) -> Self {
+        self.roles = Some(roles);
+        self
     }
 
     async fn mark(&self, key: &str) -> Option<String> {
@@ -89,6 +101,12 @@ impl<C: Chain> IntrusionGuard<C> {
 
     /// Renvoie un virement intrusif. Rend les centimes renvoyés (0 : rien, déjà fait ou impossible — le Capitaine le sait).
     pub async fn correct(&self, fix: Fix) -> u64 {
+        if let Some(roles) = &self.roles
+            && crate::coop_wallets::is_shared(&fix.label)
+            && !roles.is_holder(ROLE_COOP, now().unsigned_abs()).await
+        {
+            return 0; // la station titulaire de la semaine s'en charge ; on ne signe ni ne marque rien ici
+        }
         let wallet = fix.signer.account();
         let key = format!("{}:{}:{}", fix.block, fix.from, wallet.ss58());
         if self.mark(&key).await.is_some() {
@@ -226,6 +244,41 @@ mod tests {
         later.block = 84_300;
         assert_eq!(guard.correct(later).await, 0);
         assert_eq!(chain.balances.lock().unwrap()[&member.account()], 100, "la réserve de 1 Ğ1 reste");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn only_the_weekly_holder_corrects_a_shared_wallet_but_a_member_account_is_always_corrected() {
+        let dir = std::env::temp_dir().join(format!("astroportd-intrusion-roles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Arc::new(Db::open(&dir.join("u.db"), 2).unwrap());
+        let intrusion = Account([9; 32]);
+        let coop = Coop { node: Account([1; 32]), captain: Account([2; 32]), impot: Account([3; 32]), treasury: Account([4; 32]), rnd: Account([5; 32]), assets: Account([6; 32]) };
+        let wallets = Arc::new(Wallets::fixed(db.clone(), Ed25519Signer::from_seed([0x44; 32]), coop).with_master(Ed25519Signer::from_seed([0x01; 32])).with_target("INTRUSION", intrusion));
+        let shared = Arc::new(Ed25519Signer::from_seed([0x33; 32]));
+        let member = Arc::new(Ed25519Signer::from_seed([0x22; 32]));
+        let chain = Arc::new(Ledger { balances: Mutex::new(std::collections::HashMap::from([(shared.account(), 100 + 3_700), (member.account(), 100 + 900)])), sent: Mutex::new(Vec::new()) });
+        // Deux stations voient le même virement : l'une est titulaire cette semaine, l'autre non.
+        let week = astro_core::week::iso_week(now().unsigned_abs());
+        let ordered = crate::roles::order("s", ROLE_COOP, &week, ["12D3KooWp", "12D3KooWq"]);
+        let roles_of = |me: &str| {
+            let list = ordered.clone();
+            Arc::new(Roles::new("s".into(), me.to_owned(), Arc::new(move || {
+                let list = list.clone();
+                Box::pin(async move { list })
+            })))
+        };
+        let follower = IntrusionGuard::new(db.clone(), chain.clone(), wallets.clone(), ActivityBus::new()).with_roles(roles_of(&ordered[1]));
+        let holder = IntrusionGuard::new(db.clone(), chain.clone(), wallets, ActivityBus::new()).with_roles(roles_of(&ordered[0]));
+        let fix = |label: &str, signer: &Arc<Ed25519Signer>, cents| Fix { label: label.into(), signer: signer.clone(), from: "g1NYitPsi37wXYZ".into(), primal: "g1KA5dcr4S".into(), cents, block: 90_000 };
+
+        assert_eq!(follower.correct(fix("TREASURY", &shared, 3_700)).await, 0, "la suppléante laisse faire la titulaire");
+        assert!(chain.sent.lock().unwrap().is_empty(), "elle n'a rien signé");
+        assert_eq!(holder.correct(fix("TREASURY", &shared, 3_700)).await, 3_700, "la titulaire renvoie");
+        assert_eq!(chain.sent.lock().unwrap().len(), 1);
+        // Le compte d'un membre n'est tenu que par cette station : aucune élection.
+        assert_eq!(follower.correct(fix("ana@ex.org", &member, 900)).await, 900);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

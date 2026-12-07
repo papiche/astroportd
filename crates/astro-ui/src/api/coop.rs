@@ -73,6 +73,18 @@ pub trait CoopApi: Auth {
     fn charter_accept(&self, _who: &Principal, _sha256: &str) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("acceptation de la charte non disponible sur cette station")) }
     }
+    /// Dépenses de la coopérative (publiques) : `{ expenses, pending, captains, i_am_captain, section, wallets }`.
+    fn expenses(&self, _who: &Principal, _plane: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("dépenses non disponibles sur cette station")) }
+    }
+    /// Un membre dépose une demande de dépense : `{ wallet, zen_cents, motive, doc }`.
+    fn expense_submit(&self, _who: &Principal, _plane: Option<String>, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("dépenses non disponibles sur cette station")) }
+    }
+    /// Un Capitaine approuve (`true`) ou refuse (`false`) la demande `id`.
+    fn expense_vote(&self, _who: &Principal, _plane: Option<String>, _id: String, _approve: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("dépenses non disponibles sur cette station")) }
+    }
     /// Versement de Ẑen par le Capitaine : `op` = `recipients`, `preview` (devis) ou `send` (confirmé) ; réservé au Capitaine.
     fn zen_credit(&self, _who: &Principal, _op: &'static str, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("versement de Ẑen non disponible sur cette station")) }
@@ -164,6 +176,8 @@ pub(super) fn routes<B: CoopApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/constellation", get(constellation_get::<B>))
         .route("/api/v1/constellation/ledger", get(constellation_ledger::<B>))
         .route("/api/v1/constellation/charter/accept", post(charter_accept::<B>))
+        .route("/api/v1/expenses", get(expenses_get::<B>).post(expense_submit::<B>))
+        .route("/api/v1/expenses/{id}/vote", post(expense_vote::<B>))
         .route("/api/v1/billet/check", get(billet_check::<B>))
         .route("/api/v1/billet/destination", get(billet_destination::<B>))
         .route("/api/v1/billet/identify", post(billet_identify::<B>))
@@ -568,6 +582,27 @@ struct CharterBody {
 
 async fn charter_accept<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Json(body): Json<CharterBody>) -> Response {
     reply(st.backend.charter_accept(&p, &body.sha256).await)
+}
+
+fn plane_of(q: PlaneQuery) -> Option<String> {
+    q.plane.filter(|n| !n.is_empty() && n.len() <= 64)
+}
+
+async fn expenses_get<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Query(q): Query<PlaneQuery>) -> Response {
+    reply(st.backend.expenses(&p, plane_of(q)).await)
+}
+
+async fn expense_submit<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Query(q): Query<PlaneQuery>, Json(body): Json<Value>) -> Response {
+    reply(st.backend.expense_submit(&p, plane_of(q), body).await)
+}
+
+#[derive(serde::Deserialize)]
+struct VoteBody {
+    approve: bool,
+}
+
+async fn expense_vote<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Path(id): Path<String>, Query(q): Query<PlaneQuery>, Json(body): Json<VoteBody>) -> Response {
+    reply(st.backend.expense_vote(&p, plane_of(q), id, body.approve).await)
 }
 
 #[derive(serde::Deserialize)]
