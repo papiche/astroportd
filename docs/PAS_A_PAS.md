@@ -671,13 +671,21 @@ Une même station peut tenir plusieurs monnaies. **ORIGIN**, le commun, garde le
 **Pour qui.** Le Capitaine, ou un membre qu'il a autorisé (case **Ğ1Billets** dans *Membres*).
 **Il faut.** Des Ẑen sur le portefeuille de l'UPlanet choisie, et une imprimante.
 
-1. Ouvrez **Moi › Mes Ẑen › Mes Ğ1Billets**. Choisissez l'**UPlanet (1)** : celle de la station, ou une autre dont vous tenez la barre. La valeur se donne dans **son** sigle (2). Réglez le nombre de billets et la durée, puis touchez **Créer la planche (3)**.
+1. Ouvrez **Moi › Mes Ẑen › Mes Ğ1Billets**. Choisissez l'**UPlanet (1)** : celle de la station, ou une autre dont vous tenez la barre. La valeur se donne dans **son** sigle (2). Réglez le nombre de billets et la durée, puis touchez **Créer la planche (3)**. Le bandeau *Créer › Imprimer › Financer › Suivre* dit où vous en êtes.
 
    ![Nouvelle planche : UPlanet, valeur, création](img/pas/pas-imprimer-billets-1.webp)
 
-2. **Imprimez la planche (1)** tout de suite : les QR ne s'affichent qu'une fois. Puis **financez** chaque billet, ou **Tout financer (2)** : un billet non financé ne vaut rien.
+2. *Facultatif* : **Suivi et destination (1)**. **Traceur** : au scan, le téléphone propose de partager sa position, et le porteur peut refuser (le billet s'encaisse quand même). **À destination** : le billet **ne s'encaisse que sur place**. Donnez le lieu, **latitude (2)** et longitude, ou **Ma position actuelle**, et le **rayon autorisé (3)**. Un téléphone peut tricher : c'est une preuve de bonne foi, pas une garantie. Un billet avec un lieu ne s'encaisse qu'après un court délai (environ une demi-heure) : le temps que les stations s'échangent le billet.
+
+   ![Suivi et destination : lieu et rayon](img/pas/pas-imprimer-billets-3.webp)
+
+3. **Imprimez la planche (1)** tout de suite : les QR ne s'affichent qu'une fois. Puis **financez** chaque billet, ou **Tout financer (2)** : un billet non financé ne vaut rien.
 
    ![Planche créée : imprimer, puis financer](img/pas/pas-imprimer-billets-2.webp)
+
+4. **Suivez** vos billets dans **Mes billets créés** : filtres par état, et, pour un billet traçant, **🧭 étapes (1)**. Chaque étape laissée par un porteur (note, lien, photo) s'y affiche avec la **position exacte (2)**, que **vous seul** voyez ; le public ne voit qu'une position arrondie à environ 1 km, sur `map.astroport.one`. **Retirer (3)** efface une étape du carnet public.
+
+   ![Mes billets créés : le carnet de route d'un billet traçant](img/pas/pas-imprimer-billets-4.webp)
 
 **Ce que vous devez voir.** Chaque billet porte sa valeur et sa monnaie (« 20 Âstro ») ; **Mes billets créés** les suit jusqu'à leur encaissement.
 **Si ça ne marche pas.** *Une UPlanet est grisée dans la liste ?* Vous n'en tenez pas encore la barre ([21](#m21)). *Le financement échoue ?* Approvisionnez d'abord le portefeuille de cette UPlanet. Avec une date de fin et le retour automatique, la valeur d'un billet non encaissé revient sur votre portefeuille.
@@ -695,10 +703,14 @@ Une même station peut tenir plusieurs monnaies. **ORIGIN**, le commun, garde le
 
    ![Encaisser : scanner, ou saisir le texte](img/pas/pas-encaisser-billet-1.webp)
 
-3. Dites **où envoyer la valeur** : votre compte (après connexion) ou n'importe quelle adresse Ğ1. Puis confirmez.
+3. *Billet traçant ou à destination ?* La carte du billet le dit **avant tout** (1) : à quelle distance du lieu prévu il s'encaisse, ou que votre position sera demandée, vérifiée, puis transmise à l'émetteur seul. Son **carnet de route (2)** est public (position arrondie). Quand vous tenez le billet (les deux QR lus), vous pouvez y **ajouter** une note, un lien ou une photo : tout est public.
+
+   ![Un billet à destination : l'avertissement et le carnet de route](img/pas/pas-encaisser-billet-2.webp)
+
+4. Dites **où envoyer la valeur** : votre compte (après connexion) ou n'importe quelle adresse Ğ1. Puis confirmez.
 
 **Ce que vous devez voir.** L'écran confirme l'encaissement et le montant arrivé ; le billet ne vaut plus rien ensuite.
-**Si ça ne marche pas.** *« Ce billet a déjà été encaissé ».* Quelqu'un l'a encaissé avant vous ; un billet jamais financé est vide, lui aussi : voyez avec la personne qui vous l'a donné. *Un billet d'une UPlanet sans adresse publique* s'encaisse par l'adresse d'ORIGIN de la même station : le QR y mène tout seul.
+**Si ça ne marche pas.** *« Ce billet a déjà été encaissé ».* Quelqu'un l'a encaissé avant vous ; un billet jamais financé est vide, lui aussi : voyez avec la personne qui vous l'a donné. *« …vous n’y êtes pas encore ».* Le billet ne s'encaisse que près du lieu prévu : l'écran ne dit jamais où. *« Ce billet vient d’être créé : réessayez dans quelques minutes ».* Un billet traçant attend que les stations se soient échangé ses règles (environ une demi-heure). *Un billet d'une UPlanet sans adresse publique* s'encaisse par l'adresse d'ORIGIN de la même station : le QR y mène tout seul.
 
 <a id="m26"></a>
 

@@ -147,6 +147,25 @@ def _billet_made(pg):
     _billet_form(pg); pg.click('button:has-text("Créer la planche")'); pg.wait_for_selector('.bs-bill')
 
 
+def _billet_place(pg):
+    """Le choix « à destination » : la liste de suivi et ses coordonnées apparaissent."""
+    _billet_form(pg); pg.select_option('#bs-place', 'require'); pg.fill('#bs-lat', '45.7640'); pg.fill('#bs-lon', '4.8357'); pg.wait_for_timeout(200)
+
+
+def _billet_list(pg):
+    """Mes billets créés : un billet financé en attente, un traceur avec son carnet (position exacte visible de l'émetteur seul), un encaissé."""
+    place = dict(mode='ask', radius_m=0)
+    M.STATE['billets_list'] = [
+        dict(g1pub='g1' + 'A' * 42, status='ready', amount_zen=20, expires_at=None, return_to_issuer=False, place=dict(mode='require', radius_m=500), steps=[]),
+        dict(g1pub='g1' + 'B' * 42, status='ready', amount_zen=10, expires_at=None, return_to_issuer=False, place=place, steps=[
+            dict(id=1, at=1790000000, lat=45.76, lon=4.83, note='Passé de main en main au marché de Lyon.', blog='https://exemple.org/billet-voyageur', has_photo=False, exact=dict(lat=45.76412, lon=4.83571)),
+            dict(id=2, at=1790400000, lat=43.3, lon=5.37, note='Arrivé à Marseille, merci Nadia !', has_photo=True, exact=dict(lat=43.29651, lon=5.36978))]),
+        dict(g1pub='g1' + 'C' * 42, status='redeemed', amount_zen=10, expires_at=None, return_to_issuer=False, place=place, steps=[], scan=dict(lat=48.8566, lon=2.3522)),
+    ]
+    pg.reload(); pg.wait_for_selector('#bs-plane option[value=zen1]', state='attached'); pg.select_option('#bs-plane', 'zen1')
+    pg.wait_for_selector('.bs-steps-d'); pg.evaluate("document.querySelectorAll('.bs-steps-d').forEach(d => d.open = true)")
+
+
 def _circule_friend(pg):
     """Mon Ẑ circule : préréglage « un proche », Léa choisie, 10 %."""
     M.vent_reset(); pg.reload(); pg.wait_for_selector('#vt-p-friend'); pg.click('#vt-p-friend')
@@ -270,9 +289,14 @@ PROCEDURES = {
              marks=['#bs-plane', '#bs-amount', 'button:has-text("Créer la planche")']),
         dict(url='/#/billets', server='capitaine', wide=430, height=1100, prep=_billet_made, region='section.card:has(h2:has-text("Planche créée"))',
              marks=['button:has-text("Imprimer la planche")', 'button:has-text("Tout financer")']),
+        dict(url='/#/billets', server='capitaine', wide=430, height=1100, prep=_billet_place, region='section.card:has(h2:has-text("Nouvelle planche"))',
+             marks=['#bs-place', '#bs-lat', '#bs-radius']),
+        dict(url='/#/billets', server='capitaine', wide=430, height=1100, prep=_billet_list, region='section.card:has(h2:has-text("Mes billets créés"))',
+             marks=['.bs-steps-d summary', '.bs-steps-d a >> nth=0', 'button:has-text("Retirer") >> nth=0']),
     ],
     'encaisser-billet': [
         dict(url='/scan', login=False, wait='#cam-on', open=['details.sc-manual'], marks=['#cam-on', '#manual']),
+        dict(url='/scan?g1pub=g1' + 'Z' * 42, login=False, wait='#carnet:not([hidden])', hold=700, region='main', marks=['.sc-place', '#carnet-list']),
     ],
     'payeur': [
         dict(url='/#/members', server='capitaine', wide=430, height=900, wait='table.mb-list', region='tr:has-text("chloe@example.org")', marks=['#mb-p-' + 'cc' * 6]),

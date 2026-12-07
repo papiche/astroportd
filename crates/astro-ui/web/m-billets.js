@@ -143,7 +143,7 @@ export default async function billets(box, K, q) {
       s.note ? h('p', { class: 'bs-note' }, s.note) : null,
       s.blog ? h('p', {}, h('a', { href: s.blog, target: '_blank', rel: 'noopener noreferrer nofollow' }, '🔗 ', s.blog.replace(/^https:\/\//, '').slice(0, 50))) : null,
       s.has_photo ? h('span', { class: 'muted' }, '🖼 ', t('photo publique')) : null, ' ',
-      K.sure(t('Retirer'), async ev => { ev.target.disabled = true; try { await K.api('/api/v1/billet/step/hide', { method: 'POST', body: { plane, g1pub: b.g1pub, id: Number(s.id) } }); K.toast(t('Étape retirée du carnet public')); loadList(); } catch (e) { ev.target.disabled = false; K.toast(t(e.message)); } }, t('Retirer cette étape du carnet public ?')))))));
+      K.sure(t('Retirer'), async ev => { ev.target.disabled = true; try { await K.api('/api/v1/billet/step/hide', { method: 'POST', body: { plane, g1pub: b.g1pub, id: Number(s.id) } }); K.toast(t('Étape retirée du carnet public')); loadList(); } catch (e) { ev.target.disabled = false; K.toast(t(e.message)); } }, t('Retirer cette étape du carnet public ?'))))));
   function drawList() {
     const todo = issued.filter(b => b.status === 'empty'), live = issued.filter(b => b.status === 'ready' || b.status === 'pending');
     const circ = live.reduce((a, b) => a + (b.amount_zen || 0), 0), sym = coinLook?.symbol || 'Ẑ';
@@ -157,7 +157,7 @@ export default async function billets(box, K, q) {
       h('p', { class: 'muted' }, t('{0} billet(s) créé(s) · {1} {2} en circulation.', issued.length, circ, sym)), alert, chips,
       rows.length ? h('div', { class: 'tw' }, h('table', { class: 'bs-list' }, h('thead', {}, h('tr', {}, ['Billet', 'Valeur', 'État', 'Fin', ''].map(x => h('th', {}, x ? t(x) : '')))),
         h('tbody', {}, rows.map(b => h('tr', {}, h('td', {}, h('code', { title: b.g1pub }, short(b.g1pub))), h('td', {}, `${b.amount_zen ?? '—'} ${cur(coinLook)}${b.return_to_issuer ? ' ↩' : ''}${b.place ? (b.place.mode === 'require' ? ' 🎯' : ' 📍') : ''}`),
-          h('td', {}, h('span', { class: 'bs-state' }, h('i', { class: DOT[b.status] || 'bs-s-todo' }), t(STATUS[b.status] || b.status), b.scan ? [' · ', h('a', { href: `https://www.openstreetmap.org/?mlat=${b.scan.lat}&mlon=${b.scan.lon}#map=15/${b.scan.lat}/${b.scan.lon}`, target: '_blank', rel: 'noopener noreferrer' }, '📍 ', t('encaissé ici'))] : null, b.steps?.length ? stepsNode(b) : null)), h('td', {}, b.expires_at ? new Date(b.expires_at * 1000).toLocaleDateString() : '—'),
+          h('td', {}, h('div', { class: 'bs-statecell' }, h('span', { class: 'bs-state' }, h('i', { class: DOT[b.status] || 'bs-s-todo' }), t(STATUS[b.status] || b.status), b.scan ? [' · ', h('a', { href: `https://www.openstreetmap.org/?mlat=${b.scan.lat}&mlon=${b.scan.lon}#map=15/${b.scan.lat}/${b.scan.lon}`, target: '_blank', rel: 'noopener noreferrer' }, '📍 ', t('encaissé ici'))] : null), b.steps?.length ? stepsNode(b) : null)), h('td', {}, b.expires_at ? new Date(b.expires_at * 1000).toLocaleDateString() : '—'),
           h('td', { class: 'bs-act' }, b.status === 'empty' ? [(() => { const bt = h('button', { type: 'button', class: 'primary' }, t('Financer')); bt.onclick = async () => { if (await fundOne(b, bt)) loadList(); }; return bt; })(), ' ', drop(b)] : null)))))) : h('p', { class: 'muted' }, t('Aucun billet dans cette catégorie.')),
       h('p', { class: 'muted' }, t('↩ : la valeur revient sur votre portefeuille à la date de fin si le billet n’est pas encaissé. 📍 : traceur. 🎯 : à destination.'))));
   }

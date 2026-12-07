@@ -479,7 +479,7 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/station/candidate': return self.send(200, STATE.get('candidate') or dict(on=False, note=None, since=None))  # smoke_join.py
         if p == '/api/v1/billet/issued':  # Le Capitaine émet aussi dans les UPlanet de la station dont il tient la barre.
             zen = 'plane=zen1' in self.path
-            return self.send(200, dict(billets=[], look=ASTRO if zen else ORIGIN_LOOK, **({} if zen else dict(planes=[dict(plane='zen1', look=ASTRO, captain=bool(STATE.get('zen1_captain')))]))))
+            return self.send(200, dict(billets=STATE.get('billets_list', []) if zen else [], look=ASTRO if zen else ORIGIN_LOOK, **({} if zen else dict(planes=[dict(plane='zen1', look=ASTRO, captain=bool(STATE.get('zen1_captain')))]))))
         # Caisse d'une UPlanet voisine (m-constellation.js `?plane=`) : seulement si le Capitaine en tient la barre (smoke_uplanet.py).
         if p in ('/api/v1/constellation', '/api/v1/constellation/ledger') and 'plane=zen1' in self.path:
             if STATE.get('zen1_captain') != 'alice@example.org': return self.send(403, dict(error='vous ne tenez pas la barre de « zen1 »'))
@@ -489,6 +489,11 @@ class H(BaseHTTPRequestHandler):
                 charter=dict(name='Âstro', version='2.0', custom=True, sha256='ab' * 32, signed_by='cd' * 32, text='# Charte Âstro\n\nOn **partage** les factures.\n\nVoir [le site](https://exemple.org).',
                     signatories=dict(version='2.0', list=[dict(captain='alice@example.org', mine=True, here=True, current=signed, version='2.0' if signed else None, at=1 if signed else None)]))))
         # Membres : où vit chaque personne des caisses tenues (uCloud ici, ou portefeuille seul et MULTIPASS sur un autre Astroport).
+        # Page /scan d'un billet traçant « à destination » (docs/pas) : ce que lit tout le monde, et son carnet de route public.
+        if p == '/api/v1/billet/check':
+            return self.send(200, dict(g1pub='g1' + 'Z' * 42, status='ready', zen_cents=2000, value_g1_cents=200, authentic=True, expires_at=None, place=dict(mode='require', radius_m=500)))
+        if p == '/api/v1/billet/carnet':
+            return self.send(200, dict(steps=[dict(id=1, at=1790000000, lat=45.76, lon=4.83, note='Passé de main en main au marché de Lyon.', blog='https://exemple.org/billet-voyageur'), dict(id=2, at=1790400000, lat=43.3, lon=5.37, note='Arrivé à Marseille, merci Nadia !')]))
         # Styles de Ğ1Billets (m-billets.js) : aucun dans la station simulée ; sans cette route, la console note un 404.
         if p == '/api/v1/billet/styles':
             bg = 'data:image/svg+xml;base64,' + __import__('base64').b64encode(b'<svg xmlns="http://www.w3.org/2000/svg" width="690" height="300"><defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#d33"/><stop offset="1" stop-color="#36c"/></linearGradient></defs><rect width="690" height="300" fill="url(#g)"/></svg>').decode()

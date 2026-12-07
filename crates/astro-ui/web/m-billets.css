@@ -67,4 +67,5 @@
 
 .bs-place { margin: .4rem 0; padding: .6rem .8rem; border-left: 4px solid var(--warn); background: var(--panel2); border-radius: .4rem; }
 
+.bs-statecell { min-width: 0; flex: 1; text-align: right; } .bs-statecell .bs-steps-d { text-align: left; }
 .bs-steps-d { margin-top: .3rem; } .bs-steps-d ol { padding-left: 1.2rem; } .bs-note { margin: .1rem 0; white-space: pre-wrap; }
