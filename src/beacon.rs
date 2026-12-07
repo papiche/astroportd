@@ -355,7 +355,7 @@ pub struct Beacon<P: Publisher> {
 
 /// Les relais où la balise de cette UPlanet ne doit pas aller : ceux d'ORIGIN, si la couche partage le NODE d'ORIGIN.
 fn keeps_off_origin(shares_origin_node: bool, relay: &str) -> bool {
-    shares_origin_node && relay == crate::coop_config::DEFAULT_ORIGIN_RELAY
+    shares_origin_node && crate::coop_config::is_default_origin_relay(relay)
 }
 
 /// Place libre et taille du disque qui porte `dir`, en Go entiers (`None` : illisible).
@@ -635,6 +635,9 @@ mod tests {
         assert!(keeps_off_origin(true, origin), "couche Ẑen sur le NODE d'ORIGIN : jamais sur le relai ORIGIN");
         assert!(!keeps_off_origin(true, "wss://relay.autre.org"), "son propre relai reste permis");
         assert!(!keeps_off_origin(false, origin), "ORIGIN annonce toujours sur son relai");
+        for gite in crate::coop_config::ORIGIN_GITE_RELAYS {
+            assert!(keeps_off_origin(true, gite), "les gîtes d'ORIGIN sont ORIGIN aussi : {gite}");
+        }
     }
 
     use super::*;

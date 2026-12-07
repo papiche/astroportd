@@ -291,17 +291,35 @@ impl<B: BlobStore> CoopApi for CoopBackend<B> {
     async fn billet_delete(&self, who: &Principal, body: Value) -> Result<Value, ApiError> {
         self.billet_call("delete", who, body).await
     }
+    async fn billet_hide_step(&self, who: &Principal, body: Value) -> Result<Value, ApiError> {
+        self.billet_call("hide_step", who, body).await
+    }
     async fn billet_issued(&self, who: &Principal, plane: Option<String>) -> Result<Value, ApiError> {
         self.billet_call("issued", who, json!({ "plane": plane })).await
     }
     async fn billet_styles(&self, who: &Principal) -> Result<Value, ApiError> {
         self.billet_call("styles", who, json!({})).await
     }
-    async fn billet_stats(&self) -> Result<Value, ApiError> {
-        let f = self.billet.as_ref().ok_or_else(|| ApiError::unavailable("Ğ1Billets non activés sur cette station"))?;
-        let mut r = f(None, "stats", json!({})).await.map_err(billet_api_error)?;
-        // Ajouter la devise pour l'affichage
-        r["currency"] = json!(crate::coop_config::look(&self.services.db, &self.services.uplanet_name).await["symbol"]);
+    async fn billet_stats(&self, who: &Principal, plane: Option<String>) -> Result<Value, ApiError> {
+        // Une UPlanet voisine : ses propres témoins et sa propre devise ; la liste des UPlanet accompagne toujours la réponse.
+        let mut r = if let Some((name, g)) = self.sibling_plane(&json!({ "plane": plane }))? {
+            let mut r = Self::billet_elsewhere(&name, &g, "stats", who, json!({})).await?;
+            r["currency"] = g.look().await["symbol"].clone();
+            r["plane"] = json!(name);
+            r
+        } else {
+            let f = self.billet.as_ref().ok_or_else(|| ApiError::unavailable("Ğ1Billets non activés sur cette station"))?;
+            let mut r = f(None, "stats", json!({})).await.map_err(billet_api_error)?;
+            r["currency"] = json!(crate::coop_config::look(&self.services.db, &self.services.uplanet_name).await["symbol"]);
+            r
+        };
+        let mut planes = vec![json!({ "plane": "", "look": crate::coop_config::look(&self.services.db, &self.services.uplanet_name).await })];
+        for (name, g) in crate::hosting_payer::others(&self.services.db) {
+            if g.billets().is_some() {
+                planes.push(json!({ "plane": name, "look": g.look().await }));
+            }
+        }
+        r["planes"] = json!(planes);
         Ok(r)
     }
     async fn constellation(&self, _who: &Principal) -> Result<Value, ApiError> {

@@ -117,6 +117,10 @@ pub trait CoopApi: Auth {
     fn billet_delete(&self, _who: &Principal, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("Ğ1Billets non disponibles sur cette station")) }
     }
+    /// Retire une étape du carnet d'un billet de l'appelant : `{ g1pub, id }`.
+    fn billet_hide_step(&self, _who: &Principal, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("Ğ1Billets non disponibles sur cette station")) }
+    }
     /// Les billets créés par l'appelant, avec leur état (`plane` : dans une autre UPlanet de la station, pour son Capitaine).
     fn billet_issued(&self, _who: &Principal, _plane: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("Ğ1Billets non disponibles sur cette station")) }
@@ -125,8 +129,8 @@ pub trait CoopApi: Auth {
     fn billet_styles(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("Ğ1Billets non disponibles sur cette station")) }
     }
-    /// Statistiques globales des Ğ1Billets de l'UPlanet (Capitaine).
-    fn billet_stats(&self) -> impl Future<Output = Result<Value, ApiError>> + Send {
+    /// Statistiques des Ğ1Billets d'une UPlanet (Capitaine) ; `plane` : une autre UPlanet de la station.
+    fn billet_stats(&self, _who: &Principal, _plane: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("Ğ1Billets non disponibles sur cette station")) }
     }
     /// Ğ1Billet (public : le billet est un titre au porteur) : `op` = `check` (adresse), `identify` (deux parts), `destination` ou
@@ -182,6 +186,9 @@ pub(super) fn routes<B: CoopApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/billet/destination", get(billet_destination::<B>))
         .route("/api/v1/billet/identify", post(billet_identify::<B>))
         .route("/api/v1/billet/redeem", post(billet_redeem::<B>))
+        .route("/api/v1/billet/carnet", get(billet_carnet::<B>))
+        .route("/api/v1/billet/step", post(billet_step::<B>))
+        .route("/api/v1/billet/step/hide", post(billet_hide_step::<B>))
         .route("/api/v1/billet/issue", post(billet_issue::<B>))
         .route("/api/v1/billet/fund", post(billet_fund::<B>))
         .route("/api/v1/billet/delete", post(billet_delete::<B>))
@@ -421,6 +428,20 @@ async fn billet_destination<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Query
     no_store(reply(st.backend.billet(client_ip(&req), "destination", serde_json::json!({ "g1pub": q.g1pub, "plane": q.plane })).await))
 }
 
+/// Le carnet de route d'un billet traçant : public (une carte le lit sans compte), position arrondie.
+async fn billet_carnet<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Query(q): Query<BilletQuery>, req: axum::extract::Request) -> Response {
+    no_store(reply(st.backend.billet(client_ip(&req), "carnet", serde_json::json!({ "g1pub": q.g1pub, "plane": q.plane })).await))
+}
+
+/// Ajoute une étape au carnet : deux parts (preuve que le billet est en main), note, lien, photo réduite, position facultative.
+async fn billet_step<B: CoopApi>(State(st): State<Arc<UiState<B>>>, req: axum::extract::Request) -> Response {
+    billet_post_sized(st, "step", req, 128 * 1024).await
+}
+
+async fn billet_hide_step<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<Value>) -> Response {
+    no_store(reply(st.backend.billet_hide_step(&p, body).await))
+}
+
 /// Deux parts : reconnaître le billet sans y toucher.
 async fn billet_identify<B: CoopApi>(State(st): State<Arc<UiState<B>>>, req: axum::extract::Request) -> Response {
     billet_post(st, "identify", req).await
@@ -559,13 +580,18 @@ async fn billet_styles<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Authed(p):
     no_store(reply(st.backend.billet_styles(&p).await))
 }
 
-async fn billet_stats<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Captain(_p): Captain) -> Response {
-    no_store(reply(st.backend.billet_stats().await))
+async fn billet_stats<B: CoopApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Query(q): Query<PlaneQuery>) -> Response {
+    no_store(reply(st.backend.billet_stats(&p, q.plane).await))
 }
 
 async fn billet_post<B: CoopApi>(st: Arc<UiState<B>>, op: &'static str, req: axum::extract::Request) -> Response {
+    billet_post_sized(st, op, req, 1024).await
+}
+
+/// Comme `billet_post`, avec une taille de corps bornée à `max` octets (la photo d'une étape en demande plus que deux parts).
+async fn billet_post_sized<B: CoopApi>(st: Arc<UiState<B>>, op: &'static str, req: axum::extract::Request, max: usize) -> Response {
     let ip = client_ip(&req);
-    let Ok(bytes) = axum::body::to_bytes(req.into_body(), 1024).await else { return reply(Err(ApiError::bad_request("requête trop grande"))) };
+    let Ok(bytes) = axum::body::to_bytes(req.into_body(), max).await else { return reply(Err(ApiError::bad_request("requête trop grande"))) };
     let Ok(body) = serde_json::from_slice::<Value>(&bytes) else { return reply(Err(ApiError::bad_request("JSON attendu"))) };
     no_store(reply(st.backend.billet(ip, op, body).await))
 }

@@ -75,6 +75,9 @@ pub mod kind {
     /// Attestation de rencontre (« Se rencontrer ») : QR scanné avec preuve de présence, ou liaison par nomination
     /// (`astro_economy::meet`) ; remplaçable par `d` = clé de la personne rencontrée.
     pub const MEETING: u32 = 30855;
+    /// Étape du carnet de route d'un Ğ1Billet traçant : note, photo, lien de blog et position **arrondie**, publics ; signée par la
+    /// clé de la coopérative, `d` = `<adresse du billet>:<date>`. La position exacte n'y est jamais (elle est chiffrée pour l'émetteur).
+    pub const BILLET_STEP: u32 = 30856;
     /// Paramètres applicatifs utilisateur (un `d` par usage).
     pub const APP_PARAMS: u32 = 31903;
 }

@@ -399,3 +399,66 @@ async fn a_wanted_key_is_crawled_until_it_expires() {
     crawler.run_once(&[]).await.unwrap();
     assert_eq!(count(&db, "SELECT count(*) FROM nostr_events WHERE kind = 3").await, 1, "la liste de contacts d'Alice est rapatriée");
 }
+
+const COOP: [u8; 32] = [0xC0; 32];
+
+/// Les témoins de Ğ1Billets (kind 31903 signé par la clé de la coopérative) doivent atteindre **toutes** les stations de la
+/// constellation : c'est là que se lisent la date de fin, le retour automatique et le lieu exigé d'un billet « à destination ».
+/// Une station qui ne les a pas laisserait encaisser n'importe où un billet ciblé.
+#[tokio::test]
+async fn billet_witnesses_of_the_coop_key_reach_the_other_stations() {
+    let witness = ev(&COOP, 31_903, 500, vec![t(&["d", "billet:g1abc"]), t(&["p", &hex(&ALICE)]), t(&["a", "50"]), t(&["m", "require"])], "{\"n\":\"\",\"g\":\"chiffré\"}");
+    let scan = ev(&COOP, 31_903, 501, vec![t(&["d", "billet-scan:g1abc"]), t(&["p", &hex(&ALICE)])], "chiffré pour l'émetteur");
+    // Une autre clé du cercle qui publie du 31903 privé ne doit pas, elle, être rapatriée par ce chemin (chiffré pour son membre).
+    let private = ev(&BOB, 31_903, 502, vec![t(&["d", "ai"])], "chiffré pour bob");
+    let src_dir = TempDir::new("coop-source");
+    let src = open_db(&src_dir);
+    host(&src, &STATION).await;
+    for e in [&witness, &scan, &private] {
+        ingest(&src, e).await;
+    }
+    let circle = Arc::new(DbCircle::new());
+    circle.refresh(&src).await.unwrap();
+    circle.add_station_key(hex(&COOP)); // comme `serve` : la clé coopérative appartient au cercle du relai
+    let relay = Relay::new(src.clone(), circle, RelayConfig::default());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    tokio::spawn(serve(listener, relay));
+
+    let dir = TempDir::new("coop-dest");
+    let db = open_db(&dir);
+    host(&db, &ALICE).await;
+    let client = WsClient::new(Duration::from_secs(10)).with_signer(Signer::new(STATION));
+    let stats = Crawler::new(db.clone(), client, config(&url)).run_once(&[hex(&COOP)]).await.unwrap();
+    assert!(stats.errors.is_empty(), "{stats:?}");
+    let q = |sql: String| -> &'static str { Box::leak(sql.into_boxed_str()) };
+    assert_eq!(count(&db, q(format!("SELECT count(*) FROM nostr_events WHERE kind = 31903 AND pubkey = '{}'", hex(&COOP)))).await, 2, "témoin et position de scan répliqués : {stats:?}");
+    assert_eq!(count(&db, q(format!("SELECT count(*) FROM nostr_events WHERE pubkey = '{}'", hex(&BOB)))).await, 0, "le 31903 d'un membre n'est pas rapatrié par ce chemin");
+}
+
+/// La récupération à la demande d'un scan : `sync_key` sur la clé de la coopérative ramène ses témoins (kind 31903), ce que ne fait
+/// pas une clé quelconque suivie comme un ami.
+#[tokio::test]
+async fn syncing_the_coop_key_on_demand_brings_its_billet_witnesses() {
+    let witness = ev(&COOP, 31_903, 700, vec![t(&["d", "billet:g1xyz"]), t(&["p", &hex(&ALICE)]), t(&["a", "50"]), t(&["m", "require"])], "{\"n\":\"\",\"g\":\"chiffré\"}");
+    let src_dir = TempDir::new("pull-source");
+    let src = open_db(&src_dir);
+    host(&src, &STATION).await;
+    ingest(&src, &witness).await;
+    let circle = Arc::new(DbCircle::new());
+    circle.refresh(&src).await.unwrap();
+    circle.add_station_key(hex(&COOP));
+    let relay = Relay::new(src.clone(), circle, RelayConfig::default());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    tokio::spawn(serve(listener, relay));
+    let dir = TempDir::new("pull-dest");
+    let db = open_db(&dir);
+    host(&db, &ALICE).await;
+    let client = WsClient::new(Duration::from_secs(10)).with_signer(Signer::new(STATION));
+    let crawler = Crawler::new(db.clone(), client, config(&url)).with_extra_keys(vec![hex(&COOP)]);
+    assert_eq!(count(&db, "SELECT count(*) FROM nostr_events WHERE kind = 31903").await, 0, "rien d'ici avant le scan");
+    let stats = crawler.sync_key(&url, &hex(&COOP)).await.unwrap();
+    assert_eq!(stats.inserted, 1, "{stats:?}");
+    assert_eq!(count(&db, "SELECT count(*) FROM nostr_events WHERE kind = 31903").await, 1);
+}

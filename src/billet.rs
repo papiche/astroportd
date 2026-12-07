@@ -57,6 +57,16 @@ fn scan_suffix(public_base: Option<&str>, scan_plane: Option<&str>) -> String {
     }
 }
 
+/// Va chercher tout de suite, auprès des stations voisines, ce que la clé de la coopérative a publié (témoins de billets, kind 31903).
+pub type PullFn = Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync>;
+
+/// Emplacement rempli par le crawl (qui est monté avant les billets) et lu à la demande par [`Billets`].
+pub type PullSlot = Arc<std::sync::OnceLock<PullFn>>;
+
+/// Un billet déjà demandé n'est pas redemandé avant ce délai ; toutes les stations ensemble, pas plus d'une fois par `PULL_EVERY_SECS`.
+const PULL_BILLET_SECS: u64 = 60;
+const PULL_EVERY_SECS: u64 = 10;
+
 /// Refus d'une demande, rangé par nature pour que l'interface réponde juste.
 #[derive(Debug, thiserror::Error)]
 pub enum BilletError {
@@ -176,6 +186,122 @@ struct Witness {
     expires: Option<u64>,
     ret: bool,
     content: String,
+    /// Mode du lieu (balise publique `m`) : `ask` ou `require`. Les coordonnées, elles, sont chiffrées dans `content`.
+    place_mode: Option<String>,
+    /// Date de création du témoin (secondes).
+    created_at: u64,
+}
+
+/// Lieu d'un billet. `ask` : le scan propose de partager la position, le porteur peut refuser. `require` : le billet ne s'encaisse
+/// qu'à destination, à moins de `radius_m` mètres du point (`lat`, `lon`). Les coordonnées ne sont jamais en clair sur Nostr :
+/// elles sont chiffrées pour la clé de l'UPlanet (toutes ses stations les lisent, pas le relai), et le scan ne les rend jamais.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Place {
+    lat: f64,
+    lon: f64,
+    radius_m: u32,
+}
+
+const MIN_PLACE_RADIUS_M: u32 = 50;
+const MAX_PLACE_RADIUS_M: u32 = 100_000;
+
+/// Le témoin porte le secret du retour automatique (chiffré pour le NODE) et, pour un billet « à destination », son lieu : le contenu
+/// est alors `{"n": …, "g": …}`. Un contenu qui ne commence pas par `{` est l'ancien format (le secret seul).
+fn split_content(content: &str) -> (String, Option<String>) {
+    if content.starts_with('{')
+        && let Ok(v) = serde_json::from_str::<Value>(content)
+    {
+        return (v["n"].as_str().unwrap_or_default().to_owned(), v["g"].as_str().map(str::to_owned));
+    }
+    (content.to_owned(), None)
+}
+
+/// Le porteur est-il à destination ? Sans lieu exigé, toujours ; sinon la position doit être donnée et tomber dans le rayon.
+/// Le refus dit à peu près à quelle distance on est, jamais où est la destination.
+fn place_check(mode: Option<&str>, place: Option<Place>, at: Option<(f64, f64)>) -> Result<(), BilletError> {
+    if mode != Some("require") {
+        return Ok(());
+    }
+    let Some(place) = place else {
+        // Lieu exigé mais illisible : on ne laisse pas passer un billet ciblé.
+        return Err(BilletError::Unavailable("billet_place_unreadable", "le lieu de ce billet est illisible sur cette station : réessayez plus tard".into()));
+    };
+    let Some(at) = at else {
+        return Err(BilletError::Refused("billet_place_needed", "ce billet ne s'encaisse qu'à destination : partagez votre position".into()));
+    };
+    let km = astro_p2p::routing::haversine_km((place.lat, place.lon), at);
+    if km * 1000.0 <= f64::from(place.radius_m) {
+        return Ok(());
+    }
+    let far = if km < 1.0 { "moins d'1 km".to_owned() } else if km < 10.0 { format!("{km:.0} km") } else { format!("{} km", (km / 10.0).round() * 10.0) };
+    Err(BilletError::Refused("billet_wrong_place", format!("ce billet ne s'encaisse qu'à destination : vous en êtes à environ {far}")))
+}
+
+/// Position publique d'une étape : deux décimales (≈ 1 km). La position exacte n'est jamais publiée.
+fn blur(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+/// Octets d'une photo d'étape au plus (un JPEG réduit : le carnet est un événement Nostr, pas un album).
+const MAX_PHOTO_BYTES: usize = 60_000;
+/// Étapes au plus par billet, note au plus (caractères), photos rendues par `carnet`.
+const MAX_STEPS: usize = 60;
+const MAX_NOTE_CHARS: usize = 280;
+const CARNET_PHOTOS: usize = 8;
+
+/// Ne garde d'un JPEG que de quoi l'afficher : les segments APPn (EXIF, GPS, vignette, profil) et les commentaires sont retirés, et
+/// tout ce qui suit la fin de l'image aussi. `None` : ce n'est pas un JPEG lisible.
+fn strip_jpeg(src: &[u8]) -> Option<Vec<u8>> {
+    if src.len() < 4 || src[0] != 0xFF || src[1] != 0xD8 {
+        return None;
+    }
+    let mut out = vec![0xFF, 0xD8];
+    let mut i = 2;
+    loop {
+        if i + 4 > src.len() || src[i] != 0xFF {
+            return None;
+        }
+        let m = src[i + 1];
+        if m == 0xFF {
+            i += 1;
+            continue;
+        }
+        let len = (usize::from(src[i + 2]) << 8) | usize::from(src[i + 3]);
+        if len < 2 || i + 2 + len > src.len() {
+            return None;
+        }
+        if m == 0xDA {
+            // Début des données : elles vont jusqu'à la fin d'image (`FF D9`, qui ne peut apparaître au milieu : `FF` y est suivi de `00`).
+            let data = &src[i..];
+            let end = data.windows(2).position(|w| w == [0xFF, 0xD9])?;
+            out.extend_from_slice(&data[..end + 2]);
+            return Some(out);
+        }
+        if !(0xE0..=0xEF).contains(&m) && m != 0xFE {
+            out.extend_from_slice(&src[i..i + 2 + len]);
+        }
+        i += 2 + len;
+    }
+}
+
+/// Photo reçue (`data:image/jpeg;base64,…`) → JPEG nettoyé, relu comme une image (dimensions bornées), re-encodé en `data:`.
+fn clean_photo(data_uri: &str) -> Result<String, BilletError> {
+    let bad = |why: &str| BilletError::Invalid("billet_bad_photo", why.to_owned());
+    let b64 = data_uri.strip_prefix("data:image/jpeg;base64,").ok_or_else(|| bad("photo : un JPEG est attendu"))?;
+    if b64.len() > MAX_PHOTO_BYTES * 4 / 3 + 8 {
+        return Err(bad("photo trop lourde : réduisez-la"));
+    }
+    let raw = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|_| bad("photo illisible"))?;
+    let clean = strip_jpeg(&raw).filter(|c| c.len() <= MAX_PHOTO_BYTES).ok_or_else(|| bad("photo illisible ou trop lourde"))?;
+    let img = image::load_from_memory_with_format(&clean, image::ImageFormat::Jpeg).map_err(|_| bad("photo illisible"))?;
+    if img.width() > 2000 || img.height() > 2000 {
+        return Err(bad("photo trop grande : 2000 px au plus"));
+    }
+    Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&clean)))
+}
+
+fn valid_coords(lat: f64, lon: f64) -> bool {
+    lat.is_finite() && lon.is_finite() && (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)
 }
 
 /// Un billet reconnu : sa clé (jamais rendue) et sa description.
@@ -200,6 +326,12 @@ pub struct Billets<C: Chain, P: PrimalSource> {
     issuing: Option<Issuing>,
     images: Option<Arc<crate::profile_image::PublicImages>>,
     retry_delay: Duration,
+    /// Âge minimal d'un billet traçant (ou à destination) pour être encaissé : le temps que son témoin atteigne les autres stations.
+    settle: Duration,
+    /// Récupération à la demande des témoins de la coopérative auprès des stations voisines (rempli par le crawl).
+    pull: Option<PullSlot>,
+    /// Dernière récupération, par billet puis pour toutes les stations : une rafale de scans ne devient pas une rafale de requêtes.
+    pulled: Mutex<(u64, HashMap<[u8; 32], u64>)>,
 }
 
 /// Ce qu'il faut pour **créer** des billets : les comptes des émetteurs (leur portefeuille finance le billet), la clé du NODE (qui
@@ -218,7 +350,7 @@ pub struct Issuing {
 impl<C: Chain, P: PrimalSource> Billets<C, P> {
     /// Service pour la constellation `uplanet_name` ; `primal` : indexeur qui lit le premier émetteur d'un portefeuille.
     pub fn new(db: Arc<Db>, chain: Arc<C>, wallets: Arc<Wallets>, primal: Option<Arc<P>>, uplanet_name: String, activity: ActivityBus) -> Self {
-        Self { db, chain, wallets, primal, uplanet_name, plane_name: None, activity, recent: Mutex::new(HashMap::new()), inflight: Mutex::new(HashSet::new()), issuing: None, images: None, retry_delay: Duration::from_secs(15) }
+        Self { db, chain, wallets, primal, uplanet_name, plane_name: None, activity, recent: Mutex::new(HashMap::new()), inflight: Mutex::new(HashSet::new()), issuing: None, images: None, retry_delay: Duration::from_secs(15), settle: Duration::ZERO, pull: None, pulled: Mutex::new((0, HashMap::new())) }
     }
 
     /// Nom du plan servi, imprimé sur les billets d'une UPlanet autre qu'ORIGIN.
@@ -251,6 +383,28 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
     pub fn with_public_images(mut self, images: Arc<crate::profile_image::PublicImages>) -> Self {
         self.images = Some(images);
         self
+    }
+
+    /// Branche la récupération à la demande des témoins (voir [`PullSlot`]).
+    #[must_use]
+    pub fn with_witness_pull(mut self, slot: PullSlot) -> Self {
+        self.pull = Some(slot);
+        self
+    }
+
+    /// Âge minimal, depuis la création de son témoin, d'un billet qui porte un lieu pour être encaissé (voir [`Billets::settle_secs`]).
+    #[must_use]
+    pub fn with_settle(mut self, d: Duration) -> Self {
+        self.settle = d;
+        self
+    }
+
+    /// Délai de propagation d'un témoin, en secondes, pour la période de synchronisation `crawl_every` : deux passages (une station
+    /// distante peut le manquer d'un cheveu) et une minute de marge. Un billet qui porte un lieu ne s'encaisse jamais avant : scanné
+    /// trop tôt, il pourrait l'être sur une station qui ne connaît pas encore ses règles.
+    #[must_use]
+    pub fn settle_secs(crawl_every: u64) -> u64 {
+        crawl_every.saturating_mul(2).saturating_add(60)
     }
 
     /// Attente entre deux essais d'un virement refusé pour cause de nonce (« Invalid Transaction (1010) »).
@@ -314,10 +468,11 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
                     (SELECT value FROM nostr_tags WHERE event_id = e.seq AND name = 'a' LIMIT 1),
                     (SELECT value FROM nostr_tags WHERE event_id = e.seq AND name = 'u' LIMIT 1),
                     (SELECT value FROM nostr_tags WHERE event_id = e.seq AND name = 'r' LIMIT 1),
-                    e.content FROM nostr_events e JOIN nostr_tags t ON t.event_id = e.seq AND t.name = 'd' AND t.value = ?2
+                    e.content,
+                    (SELECT value FROM nostr_tags WHERE event_id = e.seq AND name = 'm' LIMIT 1), e.created_at FROM nostr_events e JOIN nostr_tags t ON t.event_id = e.seq AND t.name = 'd' AND t.value = ?2
                     WHERE e.kind = 31903 AND e.pubkey = ?1 ORDER BY e.created_at DESC LIMIT 1";
                 Ok(c.query_row(sql, rusqlite::params![coop_hex, d], |r| {
-                    Ok(Witness { issuer: r.get::<_, Option<String>>(0)?.unwrap_or_default(), amount_zen: r.get::<_, Option<String>>(1)?.and_then(|v| v.parse().ok()).unwrap_or(0), expires: r.get::<_, Option<String>>(2)?.and_then(|v| v.parse().ok()), ret: r.get::<_, Option<String>>(3)?.as_deref() == Some("1"), content: r.get(4)? })
+                    Ok(Witness { issuer: r.get::<_, Option<String>>(0)?.unwrap_or_default(), amount_zen: r.get::<_, Option<String>>(1)?.and_then(|v| v.parse().ok()).unwrap_or(0), expires: r.get::<_, Option<String>>(2)?.and_then(|v| v.parse().ok()), ret: r.get::<_, Option<String>>(3)?.as_deref() == Some("1"), content: r.get(4)?, place_mode: r.get(5)?, created_at: r.get::<_, i64>(6)?.try_into().unwrap_or(0) })
                 })
                 .optional()?)
             })
@@ -326,8 +481,153 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
             .flatten()
     }
 
-    async fn expiry(&self, account: &Account) -> Option<u64> {
-        self.witness(account).await.and_then(|w| w.expires)
+    /// Le témoin d'un billet **authentique** ; absent d'ici, la station le demande aussitôt à ses voisines (une fois par minute et par
+    /// billet) avant de répondre : une station qui n'a pas encore reçu les règles d'un billet traçant ne les ignore pas. Un billet
+    /// sans témoin nulle part (ancien format) reste ce qu'il était : sans règle.
+    async fn witness_synced(&self, account: &Account) -> Option<Witness> {
+        if let Some(w) = self.witness(account).await {
+            return Some(w);
+        }
+        let pull = self.pull.as_ref()?.get()?.clone();
+        {
+            let at = now();
+            let mut g = self.pulled.lock().unwrap_or_else(|e| e.into_inner());
+            if at.saturating_sub(g.0) < PULL_EVERY_SECS || g.1.get(&account.0).is_some_and(|t| at.saturating_sub(*t) < PULL_BILLET_SECS) {
+                return None;
+            }
+            g.0 = at;
+            if g.1.len() > 2048 {
+                g.1.retain(|_, t| at.saturating_sub(*t) < PULL_BILLET_SECS);
+            }
+            g.1.insert(account.0, at);
+        }
+        pull().await;
+        self.witness(account).await
+    }
+
+    /// Ajoute une étape au carnet de route d'un billet **traçant** : le porteur prouve qu'il a le billet en main (deux parts), laisse
+    /// une note, un lien de blog, une photo et, s'il le veut, sa position. Rien n'est encaissé. Public : note, photo, lien et position
+    /// **arrondie** ; la position exacte n'est lisible que de l'émetteur (événement chiffré pour lui).
+    async fn step(&self, a: &[u8; 32], b: &[u8; 32], body: &Value) -> Result<Value, BilletError> {
+        let iss = self.issuing()?;
+        let found = self.identify(a, b, None).await?;
+        let account = found.signer.account();
+        if found.view["status"] != "ready" || found.view["authentic"] != json!(true) {
+            return Err(BilletError::Refused("billet_no_carnet", "ce billet n'accepte plus d'étape (encaissé, expiré ou d'une autre UPlanet)".into()));
+        }
+        let w = self.witness_synced(&account).await.filter(|w| w.place_mode.is_some()).ok_or_else(|| BilletError::Refused("billet_no_carnet", "ce billet n'est pas un billet traçant : pas de carnet de route".into()))?;
+        let text = |k: &str| body.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+        let note = text("note");
+        if note.is_some_and(|n| n.chars().count() > MAX_NOTE_CHARS || n.chars().any(|c| c.is_control() && c != '\n')) {
+            return Err(BilletError::Invalid("billet_bad_note", format!("note : {MAX_NOTE_CHARS} caractères au plus, sans caractère de contrôle")));
+        }
+        let blog = text("blog");
+        if blog.is_some_and(|u| !u.starts_with("https://") || u.len() > 300 || u.chars().any(|c| c.is_whitespace() || c.is_control())) {
+            return Err(BilletError::Invalid("billet_bad_blog", "lien du blog : une adresse https:// de 300 caractères au plus".into()));
+        }
+        let photo = text("photo").map(clean_photo).transpose()?;
+        let geo = body.get("geo").and_then(|g| g["lat"].as_f64().zip(g["lon"].as_f64())).filter(|(la, lo)| valid_coords(*la, *lo));
+        if note.is_none() && blog.is_none() && photo.is_none() && geo.is_none() {
+            return Err(BilletError::Invalid("billet_empty_step", "une étape porte au moins une note, une photo, un lien ou une position".into()));
+        }
+        let (secret, coop_hex) = crate::coop_config::coop_keys(&self.uplanet_name).map_err(|e| BilletError::Unavailable("billet_unavailable", e))?;
+        if self.step_ids(&account).await.len() >= MAX_STEPS {
+            return Err(BilletError::Refused("billet_carnet_full", format!("le carnet de ce billet est plein ({MAX_STEPS} étapes)")));
+        }
+        let (id, g1) = (now(), account.ss58());
+        let mut tags = vec![vec!["d".into(), format!("{g1}:{id}")], vec!["billet".into(), g1.clone()], vec!["t".into(), "g1billet".into()]];
+        if let Some((la, lo)) = geo {
+            tags.push(vec!["geo".into(), format!("{:.2},{:.2}", blur(la), blur(lo))]);
+        }
+        // La position arrondie est aussi dans le contenu : les balises à plusieurs lettres ne sont pas indexées par le relai, la carte lit le contenu.
+        let content = json!({ "note": note, "blog": blog, "photo": photo, "lat": geo.map(|g| blur(g.0)), "lon": geo.map(|g| blur(g.1)) }).to_string();
+        let event = UnsignedEvent { created_at: id, kind: astro_nostr_proto::kind::BILLET_STEP, tags, content }.sign(&secret).map_err(|e| BilletError::Failed("billet_internal", e.to_string()))?;
+        (iss.publish)(event).await.map_err(|e| BilletError::Failed("billet_internal", format!("étape non publiée : {e}")))?;
+        // Position exacte : un événement chiffré pour l'émetteur, jamais en clair.
+        if let Some((la, lo)) = geo {
+            let sealed = astro_crypto::nip44::conversation_key(&secret, &w.issuer).and_then(|ck| astro_crypto::nip44::encrypt(&ck, &json!({ "lat": la, "lon": lo, "at": id }).to_string()));
+            if let Ok(content) = sealed
+                && let Ok(ev) = (UnsignedEvent { created_at: id, kind: astro_nostr_proto::kind::APP_PARAMS, tags: vec![vec!["d".into(), format!("billet-step-scan:{g1}:{id}")], vec!["p".into(), w.issuer.clone()]], content }).sign(&secret)
+                && let Err(e) = (iss.publish)(ev).await
+            {
+                self.audit(json!({ "billet": g1, "step": "step_scan_not_recorded", "why": e.to_string() })).await;
+            }
+        }
+        let _ = coop_hex;
+        self.audit(json!({ "billet": g1, "step": "carnet", "id": id, "geo": geo.is_some(), "photo": photo.is_some() })).await;
+        Ok(json!({ "ok": true, "id": id, "public_geo": geo.map(|(la, lo)| json!({ "lat": blur(la), "lon": blur(lo) })) }))
+    }
+
+    /// Dates des étapes publiées d'un billet (clé de la coopérative), de la plus ancienne à la plus récente.
+    async fn step_ids(&self, account: &Account) -> Vec<u64> {
+        let Ok((_, coop_hex)) = crate::coop_config::coop_keys(&self.uplanet_name) else { return Vec::new() };
+        let like = format!("{}:%", account.ss58());
+        self.db
+            .readers()
+            .read(move |c| {
+                let mut st = c.prepare("SELECT substr(d.value, instr(d.value, ':') + 1) FROM nostr_events e JOIN nostr_tags d ON d.event_id = e.seq AND d.name = 'd' AND d.value LIKE ?3 WHERE e.kind = ?2 AND e.pubkey = ?1 ORDER BY e.created_at LIMIT 200")?;
+                let rows = st.query_map(rusqlite::params![coop_hex, astro_nostr_proto::kind::BILLET_STEP, like], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|v| v.parse().ok())
+            .collect()
+    }
+
+    /// Le carnet public d'un billet : ses étapes (note, lien, position **arrondie**, photo des plus récentes). Vide pour un billet qui n'est pas traçant.
+    async fn carnet(&self, account: &Account) -> Value {
+        let Ok((_, coop_hex)) = crate::coop_config::coop_keys(&self.uplanet_name) else { return json!({ "steps": [] }) };
+        let Some(w) = self.witness_synced(account).await.filter(|w| w.place_mode.is_some()) else { return json!({ "place": null, "steps": [] }) };
+        let like = format!("{}:%", account.ss58());
+        let rows: Vec<(String, i64, String)> = self
+            .db
+            .readers()
+            .read(move |c| {
+                let mut st = c.prepare("SELECT d.value, e.created_at, e.content FROM nostr_events e JOIN nostr_tags d ON d.event_id = e.seq AND d.name = 'd' AND d.value LIKE ?3 WHERE e.kind = ?2 AND e.pubkey = ?1 ORDER BY e.created_at LIMIT 200")?;
+                let rows = st.query_map(rusqlite::params![coop_hex, astro_nostr_proto::kind::BILLET_STEP, like], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })
+            .await
+            .unwrap_or_default();
+        let total = rows.len();
+        let steps: Vec<Value> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(i, (d, at, content))| {
+                let c: Value = serde_json::from_str(&content).unwrap_or(Value::Null);
+                let (lat, lon) = (c["lat"].as_f64(), c["lon"].as_f64());
+                let photo = (i + CARNET_PHOTOS >= total).then(|| c["photo"].clone()).filter(|p| !p.is_null());
+                json!({ "id": d.split_once(':').map(|x| x.1), "at": at, "lat": lat, "lon": lon, "note": c["note"], "blog": c["blog"], "photo": photo, "has_photo": !c["photo"].is_null() })
+            })
+            .collect();
+        json!({ "place": w.place_mode, "steps": steps })
+    }
+
+    /// L'émetteur (ou le Capitaine) retire une étape de son billet : un kind 5 signé par la coopérative, comme pour un billet supprimé.
+    pub async fn hide_step(&self, issuer_hex: &str, captain: bool, g1pub: &str, id: u64) -> Result<Value, BilletError> {
+        let iss = self.issuing()?;
+        let account = Self::account_of(g1pub)?;
+        self.witness(&account).await.filter(|w| captain || w.issuer == issuer_hex).ok_or_else(|| BilletError::Refused("billet_not_yours", "ce billet n'a pas été créé par vous".into()))?;
+        if !self.step_ids(&account).await.contains(&id) {
+            return Err(BilletError::Refused("billet_unknown", "étape inconnue".into()));
+        }
+        let (secret, coop_hex) = crate::coop_config::coop_keys(&self.uplanet_name).map_err(|e| BilletError::Unavailable("billet_unavailable", e))?;
+        let address = format!("{}:{coop_hex}:{}:{id}", astro_nostr_proto::kind::BILLET_STEP, account.ss58());
+        let event = UnsignedEvent { created_at: now(), kind: astro_nostr_proto::kind::DELETION, tags: vec![vec!["a".into(), address]], content: "étape retirée par l'émetteur".into() }.sign(&secret).map_err(|e| BilletError::Failed("billet_internal", e.to_string()))?;
+        (iss.publish)(event).await.map_err(|e| BilletError::Failed("billet_internal", format!("retrait non publié : {e}")))?;
+        self.audit(json!({ "billet": account.ss58(), "step": "carnet_hidden", "id": id, "by": issuer_hex })).await;
+        Ok(json!({ "ok": true }))
+    }
+
+    /// Le lieu exigé d'un billet, déchiffré avec la clé de l'UPlanet.
+    fn place_of(&self, w: &Witness) -> Option<Place> {
+        let (secret, coop_hex) = crate::coop_config::coop_keys(&self.uplanet_name).ok()?;
+        let g = split_content(&w.content).1?;
+        let plain = astro_crypto::nip44::decrypt_from_self(&secret, &coop_hex, &g).ok()?;
+        let v: Value = serde_json::from_str(&plain).ok()?;
+        Some(Place { lat: v["lat"].as_f64()?, lon: v["lon"].as_f64()?, radius_m: u32::try_from(v["r"].as_u64()?).ok()? })
     }
 
     /// Virement avec nouvelle tentative : deux virements d'un même compte à la suite sont parfois refusés (« Invalid Transaction (1010) »,
@@ -351,7 +651,10 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
         let master = self.master().await?.account();
         let balance = self.chain.balance(account).await.map_err(|e| BilletError::Failed("billet_chain_error", format!("solde illisible : {e}")))?;
         let (total, value) = (balance.total.0, balance.spendable(Amount(RESERVE_G1_CENTS)).0);
-        let (authentic, expires, state) = (self.of_this_uplanet(account, &master).await, self.expiry(account).await, self.state(account).await);
+        let authentic = self.of_this_uplanet(account, &master).await;
+        let witness = if authentic == Some(true) { self.witness_synced(account).await } else { self.witness(account).await };
+        let (expires, state) = (witness.as_ref().and_then(|w| w.expires), self.state(account).await);
+        let place = witness.and_then(|w| w.place_mode.clone().map(|m| json!({ "mode": m, "radius_m": self.place_of(&w).map(|p| p.radius_m), "ready_at": Some(w.created_at + self.settle.as_secs()).filter(|t| *t > now()) })));
         let expired = expires.is_some_and(|t| t <= now());
         let status = match state.as_deref().and_then(|s| s.split('|').next()) {
             Some("done") => "redeemed",
@@ -362,7 +665,7 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
             _ if expired => "expired",
             _ => "ready",
         };
-        Ok((json!({ "g1pub": account.ss58(), "g1_cents": total, "value_g1_cents": value, "zen_cents": zen_of_g1(total), "authentic": authentic, "expires_at": expires, "expired": expired, "status": status }), total))
+        Ok((json!({ "g1pub": account.ss58(), "g1_cents": total, "value_g1_cents": value, "zen_cents": zen_of_g1(total), "authentic": authentic, "expires_at": expires, "expired": expired, "status": status, "place": place }), total))
     }
 
     /// Billet reconnu à partir de deux parts.
@@ -423,6 +726,15 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
                 let (a, b) = parts()?;
                 Ok(self.identify(&a, &b, None).await?.view)
             }
+            "carnet" => {
+                self.throttle(ip, false)?;
+                Ok(self.carnet(&Self::account_of(field("g1pub"))?).await)
+            }
+            "step" => {
+                self.throttle(ip, true)?;
+                let (a, b) = parts()?;
+                self.step(&a, &b, body).await
+            }
             "destination" => {
                 self.throttle(ip, false)?;
                 let dest = Self::account_of(field("g1pub"))?;
@@ -431,11 +743,12 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
             "redeem" => {
                 self.throttle(ip, true)?;
                 let (a, b) = parts()?;
-                self.redeem(&a, &b, &Self::account_of(field("dest"))?).await
+                let at = body.get("geo").and_then(|g| g["lat"].as_f64().zip(g["lon"].as_f64())).filter(|(la, lo)| valid_coords(*la, *lo));
+                self.redeem(&a, &b, &Self::account_of(field("dest"))?, at).await
             }
             // Opérations d'un compte authentifié : `_who` est posé par l'interface après authentification, jamais par le client
             // (les routes publiques n'atteignent que les opérations ci-dessus).
-            "is_issuer" | "set_issuer" | "issue" | "fund" | "delete" | "issued" | "styles" => {
+            "is_issuer" | "set_issuer" | "issue" | "fund" | "delete" | "hide_step" | "issued" | "styles" => {
                 let who = body.get("_who").ok_or_else(|| BilletError::Refused("billet_not_issuer", "compte inconnu".into()))?;
                 let (hex, email, captain) = (who["hex"].as_str().unwrap_or(""), who["email"].as_str().unwrap_or(""), who["captain"].as_bool().unwrap_or(false));
                 match op {
@@ -451,6 +764,7 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
                     "issue" => self.issue(hex, email, captain, body).await,
                     "fund" => self.fund(hex, email, captain, field("g1pub")).await,
                     "delete" => self.delete(hex, captain, field("g1pub")).await,
+                    "hide_step" => self.hide_step(hex, captain, field("g1pub"), body.get("id").and_then(Value::as_u64).unwrap_or(0)).await,
                     "styles" => self.styles(hex, captain).await,
                     _ => self.issued(hex).await,
                 }
@@ -460,7 +774,7 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
         }
     }
 
-    async fn redeem(&self, a: &[u8; 32], b: &[u8; 32], dest: &Account) -> Result<Value, BilletError> {
+    async fn redeem(&self, a: &[u8; 32], b: &[u8; 32], dest: &Account, at: Option<(f64, f64)>) -> Result<Value, BilletError> {
         let master = self.master().await?;
         let found = self.identify(a, b, None).await?;
         let account = found.signer.account();
@@ -487,7 +801,72 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
         if forward == 0 {
             return Err(BilletError::Refused("billet_empty", "ce billet ne vaut rien : son solde ne couvre que le dépôt d'activation".into()));
         }
-        self.settle(&found, &master, dest, forward).await
+        // Billet « à destination » : refusé tant qu'il n'y est pas, **avant** de toucher aux fonds.
+        let witness = self.witness_synced(&account).await;
+        if let Some(w) = &witness {
+            if w.place_mode.is_some() && now() < w.created_at + self.settle.as_secs() {
+                let min = (w.created_at + self.settle.as_secs() - now()).div_ceil(60);
+                return Err(BilletError::Refused("billet_too_fresh", format!("ce billet vient d'être créé : réessayez dans {min} min, le temps que ses règles atteignent toutes les stations")));
+            }
+            place_check(w.place_mode.as_deref(), self.place_of(w), at)?;
+        }
+        let out = self.settle(&found, &master, dest, forward).await?;
+        // Position donnée au scan : rangée pour l'émetteur seul, après coup (un échec ici ne défait jamais un encaissement).
+        if let (Some(w), Some(at)) = (&witness, at)
+            && w.place_mode.is_some()
+        {
+            self.record_scan(&account, &w.issuer, at).await;
+        }
+        Ok(out)
+    }
+
+    /// Range la position du scan : un événement chiffré pour l'émetteur (clé de l'UPlanet ↔ sa clé), que le relai ne lit pas et que
+    /// seule la liste « Mes billets » de l'émetteur déchiffre. Remplaçable : le dernier scan compte.
+    async fn record_scan(&self, account: &Account, issuer_hex: &str, at: (f64, f64)) {
+        let Some(iss) = &self.issuing else { return };
+        let Ok((secret, _)) = crate::coop_config::coop_keys(&self.uplanet_name) else { return };
+        let sealed = astro_crypto::nip44::conversation_key(&secret, issuer_hex).and_then(|ck| astro_crypto::nip44::encrypt(&ck, &json!({ "lat": at.0, "lon": at.1, "at": now() }).to_string()));
+        let Ok(content) = sealed else { return };
+        let tags = vec![vec!["d".into(), format!("billet-scan:{}", account.ss58())], vec!["p".into(), issuer_hex.to_owned()]];
+        match (UnsignedEvent { created_at: now(), kind: astro_nostr_proto::kind::APP_PARAMS, tags, content }.sign(&secret)) {
+            Ok(event) => {
+                if let Err(e) = (iss.publish)(event).await {
+                    self.audit(json!({ "billet": account.ss58(), "step": "scan_not_recorded", "why": e.to_string() })).await;
+                }
+            }
+            Err(e) => self.audit(json!({ "billet": account.ss58(), "step": "scan_not_recorded", "why": e.to_string() })).await,
+        }
+    }
+
+    /// Dernière position de scan d'un billet, lisible par son émetteur seul (appelée depuis `issued`).
+    async fn scan_of(&self, account: &Account, issuer_hex: &str) -> Option<Value> {
+        self.sealed_of(format!("billet-scan:{}", account.ss58()), issuer_hex).await
+    }
+
+    /// Événement scellé de la coopérative pour `issuer_hex` (`d` donné) : déchiffré avec la clé de l'UPlanet et celle, publique, de l'émetteur.
+    async fn sealed_of(&self, d: String, issuer_hex: &str) -> Option<Value> {
+        let (secret, coop_hex) = crate::coop_config::coop_keys(&self.uplanet_name).ok()?;
+        let content: String = self
+            .db
+            .readers()
+            .read(move |c| Ok(c.query_row("SELECT e.content FROM nostr_events e JOIN nostr_tags t ON t.event_id = e.seq AND t.name = 'd' AND t.value = ?2 WHERE e.kind = 31903 AND e.pubkey = ?1 ORDER BY e.created_at DESC LIMIT 1", rusqlite::params![coop_hex, d], |r| r.get(0)).optional()?))
+            .await
+            .ok()
+            .flatten()?;
+        let ck = astro_crypto::nip44::conversation_key(&secret, issuer_hex).ok()?;
+        serde_json::from_str(&astro_crypto::nip44::decrypt(&ck, &content).ok()?).ok()
+    }
+
+    /// Le carnet d'un billet vu par son émetteur : les étapes publiques, chacune avec sa position **exacte** quand le porteur l'a donnée.
+    async fn carnet_for_issuer(&self, account: &Account, issuer_hex: &str) -> Vec<Value> {
+        let mut steps = self.carnet(account).await["steps"].as_array().cloned().unwrap_or_default();
+        for st in &mut steps {
+            if let Some(id) = st["id"].as_str() {
+                st["exact"] = self.sealed_of(format!("billet-step-scan:{}:{id}", account.ss58()), issuer_hex).await.map_or(Value::Null, |v| json!({ "lat": v["lat"], "lon": v["lon"] }));
+            }
+            st["photo"] = Value::Null; // la liste de l'émetteur n'a pas besoin des images : le carnet public les rend
+        }
+        steps
     }
 
     /// Règle un billet : le vide vers le maître, puis le maître envoie `forward` à `dest`. Un seul règlement à la fois par billet.
@@ -590,6 +969,25 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
         if ret && valid_days.is_none() {
             return Err(BilletError::Invalid("billet_return_needs_days", "le retour automatique demande une durée de validité".into()));
         }
+        // Lieu (facultatif) : `{ mode: "ask" | "require", lat, lon, radius_m }` ; « require » demande un point et un rayon.
+        let place_req: Option<(String, Option<Place>)> = match body.get("place").filter(|v| !v.is_null()) {
+            None => None,
+            Some(v) => {
+                let mode = v["mode"].as_str().unwrap_or_default();
+                match mode {
+                    "ask" => Some((mode.to_owned(), None)),
+                    "require" => {
+                        let (lat, lon) = (v["lat"].as_f64().unwrap_or(f64::NAN), v["lon"].as_f64().unwrap_or(f64::NAN));
+                        let radius_m = v["radius_m"].as_u64().and_then(|r| u32::try_from(r).ok()).filter(|r| (MIN_PLACE_RADIUS_M..=MAX_PLACE_RADIUS_M).contains(r));
+                        match (valid_coords(lat, lon), radius_m) {
+                            (true, Some(radius_m)) => Some((mode.to_owned(), Some(Place { lat, lon, radius_m }))),
+                            _ => return Err(BilletError::Invalid("billet_bad_place", format!("lieu exigé : un point (latitude, longitude) et un rayon de {MIN_PLACE_RADIUS_M} m à {} km", MAX_PLACE_RADIUS_M / 1000))),
+                        }
+                    }
+                    _ => return Err(BilletError::Invalid("billet_bad_place", "lieu : « ask » ou « require » attendu".into())),
+                }
+            }
+        };
         let via = scan_suffix(iss.public_base.as_deref(), body.get("scan_plane").and_then(Value::as_str));
         let origin = iss.public_base.clone().or_else(|| body.get("origin").and_then(Value::as_str).filter(|o| (o.starts_with("https://") || o.starts_with("http://")) && !o[o.find("//").unwrap_or(0) + 2..].contains(['/', ' ', '?', '#'])).map(str::to_owned));
         let issuer_wallet = self.wallet_of(issuer_email)?.account();
@@ -605,11 +1003,20 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
             let parts = Zeroizing::new(shamir::split(&seed, || it.next().unwrap_or(0)));
             let account = Ed25519Signer::from_seed(*seed).account();
             // Avec le retour automatique, la station garde P2 et P3 (chiffrées pour le NODE) et l'adresse où renvoyer la valeur.
-            let content = if ret {
+            let node_part = if ret {
                 let plain = json!({ "p2": hex::encode(parts[1]), "p3": hex::encode(parts[2]), "to": issuer_wallet.ss58() }).to_string();
                 astro_crypto::nip44::encrypt_to_self(&iss.node_secret, &node_hex, &plain).map_err(|e| BilletError::Failed("billet_internal", e.to_string()))?
             } else {
                 String::new()
+            };
+            // Le lieu exigé se chiffre pour la clé de l'UPlanet : lisible par ses stations (elles refusent l'encaissement hors lieu), pas du relai.
+            let content = match place_req.as_ref().and_then(|(_, p)| *p) {
+                Some(p) => {
+                    let coop_hex = astro_nostr_proto::pubkey_of(&coop_secret).map_err(|e| BilletError::Failed("billet_internal", e.to_string()))?;
+                    let g = astro_crypto::nip44::encrypt_to_self(&coop_secret, &coop_hex, &json!({ "lat": p.lat, "lon": p.lon, "r": p.radius_m }).to_string()).map_err(|e| BilletError::Failed("billet_internal", e.to_string()))?;
+                    json!({ "n": node_part, "g": g }).to_string()
+                }
+                None => node_part,
             };
             let mut tags = vec![vec!["d".into(), format!("billet:{}", account.ss58())], vec!["p".into(), issuer_hex.to_owned()], vec!["a".into(), amount_zen.to_string()]];
             if let Some(e) = expires {
@@ -618,12 +1025,15 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
             if ret {
                 tags.push(vec!["r".into(), "1".into()]);
             }
+            if let Some((mode, _)) = &place_req {
+                tags.push(vec!["m".into(), mode.clone()]);
+            }
             let event = UnsignedEvent { created_at: now(), kind: astro_nostr_proto::kind::APP_PARAMS, tags, content }.sign(&coop_secret).map_err(|e| BilletError::Failed("billet_internal", e.to_string()))?;
             (iss.publish)(event).await.map_err(|e| BilletError::Failed("billet_internal", format!("témoin non publié : {e}")))?;
             let (p1, p2) = (hex::encode(parts[0]), hex::encode(parts[1]));
             let link = origin.as_ref().map(|o| format!("{o}/scan?g1pub={}{via}", account.ss58()));
             let qr = |t: &str| astro_ui::qr::svg(t);
-            out.push(json!({ "g1pub": account.ss58(), "p1": p1, "p2": p2, "qr_p1": qr(&p1), "qr_p2": qr(&p2), "verify_url": link, "qr_verify": link.as_deref().and_then(qr), "amount_zen": amount_zen, "expires_at": expires, "return_to_issuer": ret }));
+            out.push(json!({ "g1pub": account.ss58(), "p1": p1, "p2": p2, "qr_p1": qr(&p1), "qr_p2": qr(&p2), "verify_url": link, "qr_verify": link.as_deref().and_then(qr), "amount_zen": amount_zen, "expires_at": expires, "return_to_issuer": ret, "place": place_req.as_ref().map(|(m, p)| json!({ "mode": m, "radius_m": p.map(|p| p.radius_m) })) }));
             self.audit(json!({ "billet": account.ss58(), "step": "issued", "issuer": issuer_hex, "amount_zen": amount_zen, "expires_at": expires, "return": ret })).await;
         }
         Ok(json!({ "billets": out, "issuer_wallet": issuer_wallet.ss58(), "plane": self.plane_label(), "look": crate::coop_config::look(&self.db, &self.uplanet_name).await, "style": self.issuer_style(issuer_hex, body.get("style").and_then(Value::as_str).unwrap_or("profile")).await }))
@@ -840,7 +1250,9 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
             let Some(account) = d.strip_prefix("billet:").and_then(|a| a.parse::<Account>().ok()) else { continue };
             let (view, _) = self.describe(&account).await?;
             let w = self.witness(&account).await;
-            list.push(json!({ "g1pub": account.ss58(), "created_at": created, "amount_zen": w.as_ref().map(|w| w.amount_zen), "return_to_issuer": w.as_ref().is_some_and(|w| w.ret), "expires_at": view["expires_at"], "status": view["status"], "zen_cents": view["zen_cents"] }));
+            let scan = if matches!(view["status"].as_str(), Some("redeemed" | "pending")) { self.scan_of(&account, issuer_hex).await } else { None };
+            let steps = if view["place"].is_null() { Vec::new() } else { self.carnet_for_issuer(&account, issuer_hex).await };
+            list.push(json!({ "g1pub": account.ss58(), "created_at": created, "place": view["place"], "scan": scan, "steps": steps, "amount_zen": w.as_ref().map(|w| w.amount_zen), "return_to_issuer": w.as_ref().is_some_and(|w| w.ret), "expires_at": view["expires_at"], "status": view["status"], "zen_cents": view["zen_cents"] }));
         }
         Ok(json!({ "billets": list, "look": crate::coop_config::look(&self.db, &self.uplanet_name).await }))
     }
@@ -870,7 +1282,7 @@ impl<C: Chain, P: PrimalSource> Billets<C, P> {
                 continue; // déjà encaissé, vidé ou en cours
             }
             let Some(w) = self.witness(&account).await.filter(|w| w.ret) else { continue };
-            let plain = match astro_crypto::nip44::decrypt_from_self(&iss.node_secret, &node_hex, &w.content) {
+            let plain = match astro_crypto::nip44::decrypt_from_self(&iss.node_secret, &node_hex, &split_content(&w.content).0) {
                 Ok(p) => p,
                 Err(e) => {
                     self.alert(format!("Billet {} : parts gardées illisibles ({e}), retour automatique impossible", account.ss58()));
@@ -1242,6 +1654,247 @@ mod tests {
         let _ = std::fs::remove_dir_all(r.dir);
     }
 
+    #[test]
+    fn a_targeted_billet_is_refused_until_it_is_at_its_destination() {
+        let paris = Place { lat: 48.8566, lon: 2.3522, radius_m: 200 };
+        assert!(place_check(None, None, None).is_ok(), "sans lieu : rien à vérifier");
+        assert!(place_check(Some("ask"), None, None).is_ok(), "« ask » ne bloque jamais : le porteur peut refuser");
+        assert!(matches!(place_check(Some("require"), Some(paris), None), Err(BilletError::Refused("billet_place_needed", _))), "position non donnée");
+        assert!(place_check(Some("require"), Some(paris), Some((48.8570, 2.3525))).is_ok(), "à une cinquantaine de mètres");
+        let far = place_check(Some("require"), Some(paris), Some((45.76, 4.84))).unwrap_err().to_string();
+        assert!(far.contains("environ") && far.contains("km") && !far.contains("48.8"), "dit la distance, jamais où est la destination : {far}");
+        assert!(matches!(place_check(Some("require"), Some(paris), Some((48.8700, 2.3522))), Err(BilletError::Refused("billet_wrong_place", _))), "1,5 km : hors du rayon de 200 m");
+        assert!(matches!(place_check(Some("require"), None, Some((48.0, 2.0))), Err(BilletError::Unavailable("billet_place_unreadable", _))), "lieu illisible : jamais de passe-droit");
+        assert!(split_content("abc") == ("abc".to_owned(), None) && split_content(r#"{"n":"x","g":"y"}"#) == ("x".to_owned(), Some("y".to_owned())), "ancien et nouveau format du témoin");
+    }
+
+    #[tokio::test]
+    async fn a_billet_with_a_required_place_is_cashed_only_there_and_the_scan_is_for_the_issuer_alone() {
+        let (r, svc, _, sent) = issuing_rig("place").await;
+        svc.set_issuer(ISSUER_HEX, true).await.unwrap();
+        // Un lieu mal formé est refusé à la création.
+        for bad in [json!({ "mode": "require" }), json!({ "mode": "require", "lat": 91.0, "lon": 2.0, "radius_m": 200 }), json!({ "mode": "require", "lat": 48.8, "lon": 2.3, "radius_m": 5 }), json!({ "mode": "nope" })] {
+            assert!(matches!(svc.issue(ISSUER_HEX, ISSUER_EMAIL, false, &json!({ "count": 1, "amount_zen": 50, "place": bad })).await, Err(BilletError::Invalid("billet_bad_place", _))), "{bad}");
+        }
+        let out = svc.issue(ISSUER_HEX, ISSUER_EMAIL, false, &json!({ "count": 1, "amount_zen": 50, "place": { "mode": "require", "lat": 48.8566, "lon": 2.3522, "radius_m": 200 } })).await.unwrap();
+        let b = &out["billets"][0];
+        let (p1, p2, g1pub): (String, String, Account) = (sheet_part(b, "p1"), sheet_part(b, "p2"), b["g1pub"].as_str().unwrap().parse().unwrap());
+        // Rien du lieu en clair sur Nostr : ni les coordonnées, ni le rayon.
+        let wire = serde_json::to_string(&*sent.lock().unwrap()).unwrap();
+        assert!(!wire.contains("48.8566") && !wire.contains("2.3522") && wire.contains("\"m\""), "seul le mode est public : {wire}");
+        svc.fund(ISSUER_HEX, ISSUER_EMAIL, false, &g1pub.ss58()).await.unwrap();
+        r.primals.0.lock().unwrap().insert(g1pub.ss58(), Some(r.master.ss58()));
+        let seen = svc.handle(None, "check", &json!({ "g1pub": g1pub.ss58() })).await.unwrap();
+        assert_eq!((seen["place"]["mode"].as_str(), seen["place"]["radius_m"].as_u64()), (Some("require"), Some(200)));
+        assert!(!seen.to_string().contains("48.85"), "le scan ne rend jamais les coordonnées");
+        // Sans position, ou ailleurs : refusé, et les fonds ne bougent pas.
+        let cash = |geo: Value| json!({ "parts": [p1, p2], "dest": r.dest.ss58(), "geo": geo });
+        assert!(matches!(svc.handle(None, "redeem", &json!({ "parts": [p1, p2], "dest": r.dest.ss58() })).await, Err(BilletError::Refused("billet_place_needed", _))));
+        assert!(matches!(svc.handle(None, "redeem", &cash(json!({ "lat": 45.76, "lon": 4.84 }))).await, Err(BilletError::Refused("billet_wrong_place", _))));
+        assert!(matches!(svc.handle(None, "redeem", &cash(json!({ "lat": 999.0, "lon": 4.84 }))).await, Err(BilletError::Refused("billet_place_needed", _))), "position absurde = pas de position");
+        assert_eq!(svc.handle(None, "check", &json!({ "g1pub": g1pub.ss58() })).await.unwrap()["status"], "ready", "billet intact");
+        // À destination : encaissé, et la position est rangée pour l'émetteur.
+        let done = svc.handle(None, "redeem", &cash(json!({ "lat": 48.8570, "lon": 2.3525 }))).await.unwrap();
+        assert_eq!(done["status"], "done", "{done}");
+        let list = svc.issued(ISSUER_HEX).await.unwrap();
+        let row = &list["billets"][0];
+        assert!((row["scan"]["lat"].as_f64().unwrap() - 48.857).abs() < 1e-6, "{row}");
+        assert_eq!(row["place"]["mode"], "require");
+        // Un autre émetteur ne lit pas cette position (elle est scellée pour la clé de l'émetteur).
+        assert!(svc.scan_of(&g1pub, &"cc".repeat(32)).await.is_none());
+        let _ = std::fs::remove_dir_all(r.dir);
+    }
+
+    #[tokio::test]
+    async fn a_billet_with_a_place_is_not_cashed_before_its_witness_has_had_time_to_travel() {
+        assert_eq!(Billets::<Ledger, Primals>::settle_secs(900), 1860, "deux passages de 15 min et une minute de marge");
+        let (r, svc, _, _) = issuing_rig("settle").await;
+        let svc = svc.with_settle(Duration::from_secs(2));
+        svc.set_issuer(ISSUER_HEX, true).await.unwrap();
+        let out = svc.issue(ISSUER_HEX, ISSUER_EMAIL, false, &json!({ "count": 2, "amount_zen": 50, "place": { "mode": "ask" } })).await.unwrap();
+        let mut sheet = Vec::new();
+        for b in out["billets"].as_array().unwrap() {
+            let g1pub: Account = b["g1pub"].as_str().unwrap().parse().unwrap();
+            svc.fund(ISSUER_HEX, ISSUER_EMAIL, false, &g1pub.ss58()).await.unwrap(); // le financement n'attend pas : seul l'encaissement est retardé
+            r.primals.0.lock().unwrap().insert(g1pub.ss58(), Some(r.master.ss58()));
+            sheet.push((g1pub, sheet_part(b, "p1"), sheet_part(b, "p2")));
+        }
+        let seen = svc.handle(None, "check", &json!({ "g1pub": sheet[0].0.ss58() })).await.unwrap();
+        assert!(seen["place"]["ready_at"].as_u64().is_some(), "le scan sait quand le billet s'ouvre : {seen}");
+        let early = svc.handle(None, "redeem", &json!({ "parts": [sheet[0].1, sheet[0].2], "dest": r.dest.ss58() })).await.unwrap_err();
+        assert!(matches!(early, BilletError::Refused("billet_too_fresh", _)) && early.to_string().contains("réessayez"), "{early}");
+        assert_eq!(svc.handle(None, "check", &json!({ "g1pub": sheet[0].0.ss58() })).await.unwrap()["status"], "ready", "billet intact");
+        tokio::time::sleep(Duration::from_millis(3200)).await;
+        assert_eq!(svc.handle(None, "redeem", &json!({ "parts": [sheet[0].1, sheet[0].2], "dest": r.dest.ss58() })).await.unwrap()["status"], "done");
+        assert!(svc.handle(None, "check", &json!({ "g1pub": sheet[1].0.ss58() })).await.unwrap()["place"]["ready_at"].is_null(), "plus d'attente une fois l'âge atteint");
+        // Un billet sans lieu ne subit jamais ce délai.
+        let svc2 = svc.with_settle(Duration::from_secs(3600));
+        let plain = svc2.issue(ISSUER_HEX, ISSUER_EMAIL, false, &json!({ "count": 1, "amount_zen": 50 })).await.unwrap();
+        let g: Account = plain["billets"][0]["g1pub"].as_str().unwrap().parse().unwrap();
+        svc2.fund(ISSUER_HEX, ISSUER_EMAIL, false, &g.ss58()).await.unwrap();
+        r.primals.0.lock().unwrap().insert(g.ss58(), Some(r.master.ss58()));
+        assert_eq!(svc2.handle(None, "redeem", &json!({ "parts": [sheet_part(&plain["billets"][0], "p1"), sheet_part(&plain["billets"][0], "p2")], "dest": r.dest.ss58() })).await.unwrap()["status"], "done");
+        let _ = std::fs::remove_dir_all(r.dir);
+    }
+
+    #[tokio::test]
+    async fn a_station_without_the_witness_asks_its_neighbours_before_answering_a_scan() {
+        let (r, svc, _, sent) = issuing_rig("pull").await;
+        svc.set_issuer(ISSUER_HEX, true).await.unwrap();
+        let out = svc.issue(ISSUER_HEX, ISSUER_EMAIL, false, &json!({ "count": 1, "amount_zen": 50, "place": { "mode": "require", "lat": 48.8566, "lon": 2.3522, "radius_m": 200 } })).await.unwrap();
+        let b = &out["billets"][0];
+        let (g1pub, p1, p2): (Account, String, String) = (b["g1pub"].as_str().unwrap().parse().unwrap(), sheet_part(b, "p1"), sheet_part(b, "p2"));
+        svc.fund(ISSUER_HEX, ISSUER_EMAIL, false, &g1pub.ss58()).await.unwrap();
+        r.primals.0.lock().unwrap().insert(g1pub.ss58(), Some(r.master.ss58()));
+        // Cette station n'a pas (encore) reçu le témoin : il n'est que sur la station émettrice.
+        let witness = sent.lock().unwrap()[0].clone();
+        r.db.writer().execute("DELETE FROM nostr_events WHERE kind = 31903", vec![]).await.unwrap();
+        let asked = Arc::new(Mutex::new(0u32));
+        let slot: PullSlot = Arc::default();
+        let (db, asked2) = (r.db.clone(), asked.clone());
+        let _ = slot.set(Arc::new(move || {
+            let (db, w, asked) = (db.clone(), witness.clone(), asked2.clone());
+            Box::pin(async move {
+                *asked.lock().unwrap() += 1;
+                let _ = db.writer().transaction(move |tx| astro_db::events::insert_event(tx, &w).map(|_| ())).await;
+            })
+        }));
+        let svc = svc.with_witness_pull(slot);
+        // Sans la demande, ce billet serait encaissé n'importe où (aucune règle connue) ; avec elle, la règle est apprise puis appliquée.
+        let seen = svc.handle(None, "check", &json!({ "g1pub": g1pub.ss58() })).await.unwrap();
+        assert_eq!(seen["place"]["mode"], "require", "le scan a fait venir le témoin : {seen}");
+        assert_eq!(*asked.lock().unwrap(), 1);
+        let cash = svc.handle(None, "redeem", &json!({ "parts": [p1, p2], "dest": r.dest.ss58() })).await.unwrap_err();
+        assert!(matches!(cash, BilletError::Refused("billet_place_needed", _)), "{cash}");
+        assert_eq!(*asked.lock().unwrap(), 1, "témoin connu : plus de demande");
+        // Une rafale de scans de billets inconnus ne devient pas une rafale de demandes : la dernière date de moins de 10 s.
+        let ghost = Account([0x77; 32]);
+        r.primals.0.lock().unwrap().insert(ghost.ss58(), Some(r.master.ss58()));
+        r.chain.balances.lock().unwrap().insert(ghost, 600);
+        for _ in 0..5 {
+            let _ = svc.handle(None, "check", &json!({ "g1pub": ghost.ss58() })).await;
+        }
+        assert_eq!(*asked.lock().unwrap(), 1, "aucune demande de plus : la limite globale joue");
+        // Un billet d'une autre UPlanet ne déclenche aucune demande.
+        let foreign = Account([0x88; 32]);
+        r.primals.0.lock().unwrap().insert(foreign.ss58(), Some(Account([0x55; 32]).ss58()));
+        r.chain.balances.lock().unwrap().insert(foreign, 600);
+        let _ = svc.handle(None, "check", &json!({ "g1pub": foreign.ss58() })).await;
+        assert_eq!(*asked.lock().unwrap(), 1, "billet étranger : aucune demande");
+        let _ = std::fs::remove_dir_all(r.dir);
+    }
+
+    fn jpeg_with_exif(secret: &str) -> Vec<u8> {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(16, 16).write_to(&mut buf, image::ImageFormat::Jpeg).unwrap();
+        let plain = buf.into_inner();
+        // Un segment APP1 (EXIF) glissé juste après le début d'image, plus des octets parasites après la fin.
+        let mut payload = b"Exif\0\0".to_vec();
+        payload.extend_from_slice(secret.as_bytes());
+        let len = u16::try_from(payload.len() + 2).unwrap().to_be_bytes();
+        let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1, len[0], len[1]];
+        out.extend_from_slice(&payload);
+        out.extend_from_slice(&plain[2..]);
+        out.extend_from_slice(b"TRAILING-GPS-DATA");
+        out
+    }
+
+    #[test]
+    fn a_photo_loses_its_metadata_and_anything_after_the_image() {
+        let dirty = jpeg_with_exif("GPS-48.8566-2.3522");
+        assert!(String::from_utf8_lossy(&dirty).contains("GPS-48.8566"));
+        let uri = format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&dirty));
+        let clean = clean_photo(&uri).unwrap();
+        let raw = base64::engine::general_purpose::STANDARD.decode(clean.strip_prefix("data:image/jpeg;base64,").unwrap()).unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(!text.contains("GPS-48.8566") && !text.contains("Exif") && !text.contains("TRAILING"), "EXIF et octets parasites retirés");
+        assert!(image::load_from_memory_with_format(&raw, image::ImageFormat::Jpeg).is_ok(), "l'image reste lisible");
+        for bad in ["data:image/png;base64,AAAA", "data:image/jpeg;base64,!!!", &format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(b"pas un jpeg"))] {
+            assert!(matches!(clean_photo(bad), Err(BilletError::Invalid("billet_bad_photo", _))), "{bad}");
+        }
+        let big = format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(vec![0u8; MAX_PHOTO_BYTES + 10]));
+        assert!(matches!(clean_photo(&big), Err(BilletError::Invalid("billet_bad_photo", _))), "trop lourde");
+    }
+
+    #[tokio::test]
+    async fn the_carnet_is_public_and_rounded_while_the_exact_position_is_for_the_issuer_alone() {
+        let (r, svc, _, sent) = issuing_rig("carnet").await;
+        svc.set_issuer(ISSUER_HEX, true).await.unwrap();
+        let out = svc.issue(ISSUER_HEX, ISSUER_EMAIL, false, &json!({ "count": 2, "amount_zen": 50, "place": { "mode": "ask" } })).await.unwrap();
+        let plain = svc.issue(ISSUER_HEX, ISSUER_EMAIL, false, &json!({ "count": 1, "amount_zen": 50 })).await.unwrap();
+        let mut sheet = Vec::new();
+        for b in out["billets"].as_array().unwrap().iter().chain(plain["billets"].as_array().unwrap()) {
+            let g: Account = b["g1pub"].as_str().unwrap().parse().unwrap();
+            svc.fund(ISSUER_HEX, ISSUER_EMAIL, false, &g.ss58()).await.unwrap();
+            r.primals.0.lock().unwrap().insert(g.ss58(), Some(r.master.ss58()));
+            sheet.push((g, sheet_part(b, "p1"), sheet_part(b, "p2")));
+        }
+        let photo = format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpeg_with_exif("GPS-SECRET")));
+        let step = |i: usize, extra: Value| {
+            let mut b = json!({ "parts": [sheet[i].1, sheet[i].2] });
+            b.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            b
+        };
+        // Une étape : note, lien, photo et position (donnée par le porteur).
+        let done = svc.handle(None, "step", &step(0, json!({ "note": "Passé par le marché de Rennes", "blog": "https://exemple.org/mon-voyage", "photo": photo, "geo": { "lat": 48.11983, "lon": -1.67734 } }))).await.unwrap();
+        assert_eq!((done["ok"].as_bool(), done["public_geo"]["lat"].as_f64(), done["public_geo"]["lon"].as_f64()), (Some(true), Some(48.12), Some(-1.68)), "{done}");
+        // Rien d'exact sur le fil public : ni la position, ni l'EXIF de la photo.
+        let wire = serde_json::to_string(&sent.lock().unwrap().iter().filter(|e| e.kind == astro_nostr_proto::kind::BILLET_STEP).collect::<Vec<_>>()).unwrap();
+        assert!(wire.contains("48.12,-1.68") && wire.contains("marché de Rennes") && wire.contains("exemple.org"), "{wire}");
+        assert!(!wire.contains("48.11983") && !wire.contains("-1.67734"), "jamais la position exacte en clair");
+        let on_wire = serde_json::to_string(&*sent.lock().unwrap()).unwrap();
+        assert!(!on_wire.contains("48.11983") && !on_wire.contains("1.67734"), "pas même dans l'événement chiffré (il est scellé)");
+        assert!(!String::from_utf8_lossy(&base64::engine::general_purpose::STANDARD.decode(serde_json::from_str::<Value>(&sent.lock().unwrap().iter().find(|e| e.kind == astro_nostr_proto::kind::BILLET_STEP).unwrap().content).unwrap()["photo"].as_str().unwrap().strip_prefix("data:image/jpeg;base64,").unwrap()).unwrap()).contains("GPS-SECRET"));
+        // Le carnet public (sans compte) rend l'étape, position arrondie ; l'émetteur, lui, voit la position exacte.
+        let carnet = svc.handle(None, "carnet", &json!({ "g1pub": sheet[0].0.ss58() })).await.unwrap();
+        let st = &carnet["steps"][0];
+        assert_eq!((st["lat"].as_f64(), st["lon"].as_f64(), st["note"].as_str()), (Some(48.12), Some(-1.68), Some("Passé par le marché de Rennes")), "{carnet}");
+        assert!(st["photo"].as_str().unwrap().starts_with("data:image/jpeg"));
+        assert!(!carnet.to_string().contains("48.11983"));
+        let mine = svc.issued(ISSUER_HEX).await.unwrap();
+        let row = mine["billets"].as_array().unwrap().iter().find(|b| b["g1pub"] == sheet[0].0.ss58()).unwrap();
+        assert!((row["steps"][0]["exact"]["lat"].as_f64().unwrap() - 48.11983).abs() < 1e-9 && row["steps"][0]["photo"].is_null(), "{row}");
+        // Un autre émetteur ne lit pas la position exacte.
+        assert!(svc.sealed_of(format!("billet-step-scan:{}:{}", sheet[0].0.ss58(), st["id"].as_str().unwrap()), &"cc".repeat(32)).await.is_none());
+        // Le billet reste valable : l'étape n'encaisse rien.
+        assert_eq!(svc.handle(None, "check", &json!({ "g1pub": sheet[0].0.ss58() })).await.unwrap()["status"], "ready");
+        // Refus : étape vide, note trop longue, lien non https, billet sans carnet.
+        for bad in [json!({}), json!({ "note": "x".repeat(281) }), json!({ "note": "ok", "blog": "http://non-https.example" }), json!({ "note": "ok", "blog": "https://a b.example" })] {
+            assert!(matches!(svc.handle(None, "step", &step(1, bad.clone())).await, Err(BilletError::Invalid(..))), "{bad}");
+        }
+        assert!(matches!(svc.handle(None, "step", &step(2, json!({ "note": "salut" }))).await, Err(BilletError::Refused("billet_no_carnet", _))), "billet sans lieu : pas de carnet");
+        assert!(svc.handle(None, "carnet", &json!({ "g1pub": sheet[2].0.ss58() })).await.unwrap()["steps"].as_array().unwrap().is_empty());
+        // Modération : l'émetteur retire l'étape, un autre non.
+        let id: u64 = st["id"].as_str().unwrap().parse().unwrap();
+        svc.set_issuer(&"cc".repeat(32), true).await.unwrap();
+        assert!(matches!(svc.hide_step(&"cc".repeat(32), false, &sheet[0].0.ss58(), id).await, Err(BilletError::Refused("billet_not_yours", _))));
+        svc.hide_step(ISSUER_HEX, false, &sheet[0].0.ss58(), id).await.unwrap();
+        assert!(svc.handle(None, "carnet", &json!({ "g1pub": sheet[0].0.ss58() })).await.unwrap()["steps"].as_array().unwrap().is_empty(), "étape retirée du carnet public");
+        // Un billet encaissé n'accepte plus d'étape.
+        let _ = std::fs::remove_dir_all(r.dir);
+    }
+
+    #[tokio::test]
+    async fn an_ask_billet_never_blocks_and_keeps_the_position_only_if_given() {
+        let (r, svc, _, _) = issuing_rig("ask").await;
+        svc.set_issuer(ISSUER_HEX, true).await.unwrap();
+        let out = svc.issue(ISSUER_HEX, ISSUER_EMAIL, false, &json!({ "count": 2, "amount_zen": 50, "place": { "mode": "ask" } })).await.unwrap();
+        let mut cashed = Vec::new();
+        for b in out["billets"].as_array().unwrap() {
+            let g1pub: Account = b["g1pub"].as_str().unwrap().parse().unwrap();
+            svc.fund(ISSUER_HEX, ISSUER_EMAIL, false, &g1pub.ss58()).await.unwrap();
+            r.primals.0.lock().unwrap().insert(g1pub.ss58(), Some(r.master.ss58()));
+            cashed.push((g1pub, sheet_part(b, "p1"), sheet_part(b, "p2")));
+        }
+        // Le premier porteur refuse de se localiser, le second accepte : les deux encaissent.
+        let (a, b) = (&cashed[0], &cashed[1]);
+        assert_eq!(svc.handle(None, "redeem", &json!({ "parts": [a.1, a.2], "dest": r.dest.ss58() })).await.unwrap()["status"], "done");
+        assert_eq!(svc.handle(None, "redeem", &json!({ "parts": [b.1, b.2], "dest": r.dest.ss58(), "geo": { "lat": 43.3, "lon": 5.4 } })).await.unwrap()["status"], "done");
+        assert!(svc.scan_of(&a.0, ISSUER_HEX).await.is_none(), "refus du porteur : aucune position");
+        assert!((svc.scan_of(&b.0, ISSUER_HEX).await.unwrap()["lat"].as_f64().unwrap() - 43.3).abs() < 1e-6);
+        let _ = std::fs::remove_dir_all(r.dir);
+    }
+
     #[tokio::test]
     async fn an_unfunded_billet_is_deleted_from_nostr_but_never_a_funded_one() {
         let (r, svc, _, sent) = issuing_rig("delete").await;
@@ -1423,7 +2076,7 @@ mod tests {
         for part in body.split("\"billet_").skip(1) {
             let name = part.split('"').next().unwrap();
             // Les codes de la création de billets s'affichent dans l'application des membres (qui traduit le message), pas sur /scan.
-            const ISSUER_SIDE: [&str; 13] = ["funded", "no_wallet", "not_issuer", "bad_count", "bad_amount", "bad_days", "return_needs_days", "not_yours", "blank", "issuer_poor", "fund_failed", "unknown", "not_empty"];
+            const ISSUER_SIDE: [&str; 14] = ["bad_place", "funded", "no_wallet", "not_issuer", "bad_count", "bad_amount", "bad_days", "return_needs_days", "not_yours", "blank", "issuer_poor", "fund_failed", "unknown", "not_empty"];
             if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c == '_') || ISSUER_SIDE.contains(&name) {
                 continue;
             }

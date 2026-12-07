@@ -15,6 +15,7 @@ GET /api/v1/agents anon=401 member=200
 GET /api/v1/agents/requests anon=401 member=200
 GET /api/v1/agents/screen anon=401 member=400
 GET /api/v1/backup anon=401 member=501
+GET /api/v1/billet/carnet anon=400 member=400
 GET /api/v1/billet/check anon=400 member=400
 GET /api/v1/billet/destination anon=400 member=400
 GET /api/v1/billet/issued anon=401 member=501
@@ -162,6 +163,8 @@ POST /api/v1/billet/fund anon=401 member=501
 POST /api/v1/billet/identify anon=501 member=501
 POST /api/v1/billet/issue anon=401 member=501
 POST /api/v1/billet/redeem anon=501 member=501
+POST /api/v1/billet/step anon=501 member=501
+POST /api/v1/billet/step/hide anon=401 member=501
 POST /api/v1/book/card anon=401 member=422
 POST /api/v1/book/delete anon=401 member=422
 POST /api/v1/book/delete-many anon=401 member=422

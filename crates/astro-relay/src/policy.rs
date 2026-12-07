@@ -202,6 +202,7 @@ impl Default for Policy {
                 kind::LONG_FORM,
                 kind::DID,
                 kind::ECONOMIC_HEALTH,
+                kind::BILLET_STEP, // carnet de route d'un billet traçant : public, la carte le lit sans compte
                 kind::VISIO_PRESENCE,
                 kind::VISIO_RING,
             ]

@@ -34,6 +34,8 @@ pub(super) struct Parts<'a> {
     pub vent_island: astroportd::ventilation::IslandSlot,
     /// Dépenses de la coopérative : rempli quand le service est construit, lu par l'interface.
     pub expenses: astroportd::expenses::ExpensesSlot,
+    /// Récupération à la demande des témoins de billets : rempli par le crawl, lu par les billets.
+    pub witness_pull: astroportd::billet::PullSlot,
 }
 
 type Background = Vec<tokio::task::JoinHandle<()>>;
@@ -193,6 +195,17 @@ pub(super) fn crawl(p: &Parts<'_>, relay_client: &Arc<astroportd::p2p_relay::P2p
         let config = astro_sync::CrawlConfig { relays: a.relays.clone(), ..astro_sync::CrawlConfig::default() };
         let coop_keys: Vec<String> = astroportd::coop_config::coop_keys(uplanet_name).map(|(_, hex)| vec![hex]).unwrap_or_default();
         let crawler = Arc::new(astro_sync::Crawler::new(db.clone(), client.clone(), config).with_relay_source(source).with_keys_source(captains_on_mesh).with_hook(hook).with_extra_keys(coop_keys).with_nudge(crawl_nudge.clone()));
+        // Un scan de billet dont la station n'a pas le témoin : elle le demande aussitôt aux relais voisins (clé de la coopérative), de front, 8 s au plus.
+        if let Ok((_, coop_hex)) = astroportd::coop_config::coop_keys(uplanet_name) {
+            let c = crawler.clone();
+            let _ = p.witness_pull.set(Arc::new(move || {
+                let (c, hex) = (c.clone(), coop_hex.clone());
+                Box::pin(async move {
+                    let relays: Vec<String> = c.current_relays().into_iter().take(4).collect();
+                    futures_util::future::join_all(relays.iter().map(|relay| tokio::time::timeout(Duration::from_secs(8), c.sync_key(relay, &hex)))).await;
+                })
+            }));
+        }
         // Réplication à la demande du site public : la station d'accueil du membre d'abord, puis les relais du crawl ; 20 s au plus.
         if let Some(mut rx) = p.site_wants.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let (crawler, mut stop) = (crawler.clone(), p.stop_watch.clone());

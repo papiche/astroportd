@@ -20,7 +20,7 @@
 @media (max-width: 40rem) { .bs-form { grid-template-columns: 1fr; } .bs-sheet { grid-template-columns: minmax(0, 1fr); } .bs-bill { grid-template-columns: 20mm minmax(0, 1fr); } .bs-qrs, .bs-head { flex-wrap: wrap; } }
 @media print {
   @page { size: A4 landscape; margin: 8mm; }
-  body > header, body > nav, #toasts, .skip, .bs-warn, .bs-form, h2, section.card:not(.bs-keep) { display: none !important; }
+  body > header, body > nav, #toasts, .skip, .bs-warn, .bs-form, h2, .bs-steps, .bs-head2 a, section.card:not(.bs-keep) { display: none !important; }
   /* Rien de l'interface sur le papier : ni la barre de retour (« ← Mes Ẑen · Billets »), ni le bouton flottant de l'assistant. */
   .strip, .fab, .tools { display: none !important; }
   /* Le dégradé du thème (fond de page) ne s'imprime pas : seul le fond du billet, avec son voile, compte. */
@@ -39,3 +39,32 @@
 /* Plié sur le pointillé, le bandeau « SOUS LE PLI » (26 mm) recouvre le début du billet : tout ce qui doit rester lisible
    (logo, montant, QR « À scanner » et « Vérifier », adresse) commence au-delà, pour encaisser sans décoller les deux parties. */
 .bs-main { padding-left: 29mm; }
+
+/* Vue d'ensemble (m-billets-stats.js) : un seul encart, une barre d'états, des pastilles de même couleur. */
+.bs-head2 { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; justify-content: space-between; }
+.bs-head2 h2 { margin: 0; }
+.bs-planes { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0; }
+.bs-chip { border-radius: 2rem; padding: .25rem .8rem; }
+.bs-chip[aria-selected="true"] { background: var(--accent); color: var(--on-accent, #fff); border-color: var(--accent); }
+.bs-sum .big { margin: 0 0 .2rem; }
+.bs-bar { display: flex; height: .9rem; border-radius: .45rem; overflow: hidden; margin: .8rem 0; background: var(--panel2); }
+.bs-bar span { min-width: 3px; }
+.bs-legend { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: .3rem 1.4rem; }
+.bs-legend li { display: flex; align-items: center; gap: .35rem; }
+.bs-legend i { width: .75rem; height: .75rem; border-radius: 50%; display: inline-block; }
+.bs-s-live { background: var(--accent); } .bs-s-done { background: var(--ok); } .bs-s-wait { background: var(--warn); }
+.bs-s-back { background: var(--muted); } .bs-s-lost { background: var(--bad); } .bs-s-todo { background: var(--panel2); box-shadow: inset 0 0 0 1px var(--muted); }
+
+/* Parcours d'un billet : quatre étapes, la courante en valeur, les faites estompées. */
+.bs-steps { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; list-style: none; padding: 0; margin: .6rem 0 1rem; }
+.bs-steps li { display: flex; align-items: center; gap: .35rem; color: var(--muted); }
+.bs-steps b { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; border: 1px solid var(--muted); font-weight: 600; }
+.bs-steps li.cur { color: inherit; font-weight: 600; } .bs-steps li.cur b { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+.bs-steps li.done b { background: var(--ok); border-color: var(--ok); color: #fff; }
+.bs-state { display: inline-flex; align-items: center; gap: .4rem; }
+.bs-state i { width: .7rem; height: .7rem; border-radius: 50%; display: inline-block; }
+.bs-act { white-space: nowrap; }
+
+.bs-place { margin: .4rem 0; padding: .6rem .8rem; border-left: 4px solid var(--warn); background: var(--panel2); border-radius: .4rem; }
+
+.bs-steps-d { margin-top: .3rem; } .bs-steps-d ol { padding-left: 1.2rem; } .bs-note { margin: .1rem 0; white-space: pre-wrap; }

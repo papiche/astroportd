@@ -80,16 +80,64 @@ function card() {
   if (ver.ok) {
     lines.push(el('div', { class: 'big' }, `${amount(v.zen_cents)} Ẑen`), el('p', {}, t('g1', amount(v.value_g1_cents))));
     lines.push(el('p', {}, v.authentic === true ? t('authentic') : t('unverified')));
+    if (v.place?.ready_at) lines.push(el('p', { class: 'sc-place' }, t('placeFresh', Math.max(1, Math.ceil((v.place.ready_at * 1000 - Date.now()) / 60000)))));
+    if (v.place) lines.push(el('p', { class: 'sc-place' }, v.place.mode === 'require' ? t('placeRequire', v.place.radius_m) : t('placeAsk')));
     if (v.expires_at) lines.push(el('p', {}, t('until', new Date(v.expires_at * 1000).toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' }))));
   } else lines.push(el('p', {}, el('strong', {}, t(ver.key))));
   c.className = 'sc-card' + (ver.ok ? '' : ' bad'); c.replaceChildren(...lines); c.hidden = false;
 }
 function refresh() {
-  chips(); card();
+  chips(); card(); loadCarnet();
   const ready = st.verified && st.billet?.status === 'ready';
   $('#s1-next').hidden = !ready;
   if (ready) hint(t('hintReady'));
 }
+// ── Carnet de route d'un billet traçant : lu par tous, enrichi par celui qui tient le billet (deux parts lues) ───────────────────
+const stepNode = s => {
+  const li = el('li', {}, el('strong', {}, new Date(s.at * 1000).toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' })));
+  if (s.lat != null && s.lon != null) { const a = el('a', { href: `https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lon}#map=11/${s.lat}/${s.lon}`, rel: 'noopener noreferrer', target: '_blank' }, `📍 ${s.lat}, ${s.lon}`); li.append(' · ', a); }
+  if (s.note) li.append(el('p', {}, s.note));
+  if (typeof s.blog === 'string' && s.blog.startsWith('https://')) li.append(el('p', {}, el('a', { href: s.blog, rel: 'noopener noreferrer nofollow', target: '_blank' }, '🔗 ', s.blog.replace(/^https:\/\//, '').slice(0, 60))));
+  if (typeof s.photo === 'string' && s.photo.startsWith('data:image/jpeg;base64,')) { const im = el('img', { src: s.photo, alt: '', class: 'sc-step-img' }); li.append(im); }
+  return li;
+};
+async function loadCarnet() {
+  const v = st.billet, box = $('#carnet');
+  if (!v?.place || v.status !== 'ready') { box.hidden = true; return; }
+  let r; try { r = await call('carnet?g1pub=' + encodeURIComponent(v.g1pub)); } catch { r = { steps: [] }; }
+  const steps = r.steps || [];
+  $('#carnet-list').replaceChildren(...(steps.length ? steps.map(stepNode) : [el('li', { class: 'muted' }, t('carnetEmpty'))]));
+  $('#carnet-add').hidden = !st.verified; box.hidden = false;
+}
+// Photo : réduite et ré-encodée ici (le navigateur n'emporte ni EXIF ni position) ; la station nettoie encore, par sécurité.
+async function shrink(file) {
+  const bmp = await createImageBitmap(file);
+  for (const [side, q] of [[640, .7], [640, .5], [480, .5], [400, .4], [320, .35]]) {
+    const k = Math.min(1, side / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', q));
+    if (blob && blob.size <= 45000) return await new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = rej; f.readAsDataURL(blob); });
+  }
+  throw new Error('photo');
+}
+$('#c-photo').onchange = async ev => {
+  const f = ev.target.files[0], im = $('#c-prev'); st.photo = null; im.hidden = true; $('#c-err').textContent = '';
+  if (!f) return;
+  try { st.photo = await shrink(f); im.src = st.photo; im.hidden = false; } catch { $('#c-err').textContent = t('cPhotoFail'); }
+};
+$('#c-go').onclick = async () => {
+  const b = $('#c-go'), err = $('#c-err'); err.textContent = ''; b.disabled = true;
+  try {
+    const body = { parts: st.parts, note: $('#c-note').value.trim(), blog: $('#c-blog').value.trim(), photo: st.photo || '' };
+    if ($('#c-geo').checked) { err.textContent = t('placeAsking'); const g = await position(); err.textContent = ''; if (g) body.geo = g; }
+    await call('step', body);
+    for (const id of ['#c-note', '#c-blog', '#c-photo']) $(id).value = '';
+    st.photo = null; $('#c-prev').hidden = true; $('#c-geo').checked = false; hint(t('cDone'));
+    await loadCarnet();
+  } catch (e) { err.textContent = e.message; } finally { b.disabled = false; }
+};
+
 function resetParts(why) { st.parts = []; st.verified = false; chips(); hint(why); refresh(); }
 
 async function checkBillet(addr) {
@@ -177,13 +225,23 @@ $('#s2-back').onclick = () => { stopCamera(); st.mode = 'billet'; $('#chips').be
 $('#s2-next').onclick = () => {
   stopCamera(); const v = st.billet;
   $('#recap').replaceChildren(el('div', { class: 'big' }, `${amount(v.zen_cents)} Ẑen`), el('p', {}, t('sentTo', amount(v.value_g1_cents))), el('p', {}, el('strong', {}, shortAddr(st.dest))));
+  const pl = v.place; $('#place').hidden = !pl; $('#place').textContent = pl ? (pl.mode === 'require' ? t('placeRequire', pl.radius_m) : t('placeAsk')) : '';
+  $('#share-row').hidden = pl?.mode !== 'ask'; $('#share').checked = false;
   $('#err').textContent = ''; show('s3');
 };
 $('#s3-back').onclick = () => show('s2');
+// Position du téléphone, demandée au geste du porteur (jamais avant) ; `null` s'il refuse ou si elle n'est pas disponible.
+const position = () => new Promise(res => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lon: p.coords.longitude }), () => res(null), { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 }) : res(null));
 $('#go').onclick = async () => {
   const b = $('#go'); b.disabled = true; $('#err').textContent = '';
   try {
-    const r = await call('redeem', { parts: st.parts, dest: st.dest });
+    // Lieu : « à destination » exige la position (refus = pas d'encaissement) ; « traceur » ne la prend que si le porteur a coché la case.
+    const pl = st.billet?.place; let geo = null;
+    if (pl && (pl.mode === 'require' || $('#share').checked)) {
+      $('#err').textContent = t('placeAsking'); geo = await position(); $('#err').textContent = '';
+      if (!geo && pl.mode === 'require') { $('#err').textContent = t('placeDenied'); return; }
+    }
+    const r = await call('redeem', geo ? { parts: st.parts, dest: st.dest, geo } : { parts: st.parts, dest: st.dest });
     st.parts = []; st.verified = false;
     $('#done-t').textContent = r.status === 'done' ? t('doneT', amount(r.zen_cents)) : t('pendT');
     $('#done-p').textContent = r.status === 'done' ? t('doneP', shortAddr(r.dest)) : t('pendP', shortAddr(r.dest));

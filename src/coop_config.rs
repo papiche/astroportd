@@ -142,6 +142,20 @@ pub const SECTIONS: &[Section] = &[
 /// des stations y trouve toutes les UPlanet. `ORIGIN_RELAY` le change ; `none` n'annonce rien hors de sa constellation.
 pub const DEFAULT_ORIGIN_RELAY: &str = "wss://relay.qo-op.com";
 
+/// Les deux gîtes de l'hôtel ORIGIN (`relay.qo-op.com`) : leurs relais prennent le relais de l'hôtel s'il tombe. ORIGIN y annonce
+/// ses balises, ses carnets de route de billets, et la carte les lit tous : un seul relai informé serait un point de défaillance.
+pub const ORIGIN_GITE_RELAYS: [&str; 2] = ["wss://astroport.guenoel.fr", "wss://sagittarius.astroport.one"];
+
+/// Relais ORIGIN par défaut : l'hôtel, puis ses deux gîtes.
+pub fn default_origin_relays() -> Vec<String> {
+    std::iter::once(DEFAULT_ORIGIN_RELAY).chain(ORIGIN_GITE_RELAYS).map(str::to_owned).collect()
+}
+
+/// `relay` est l'un des relais ORIGIN par défaut (l'hôtel ou un gîte).
+pub fn is_default_origin_relay(relay: &str) -> bool {
+    relay == DEFAULT_ORIGIN_RELAY || ORIGIN_GITE_RELAYS.contains(&relay)
+}
+
 /// Relais ORIGIN, au plus : celui de la coopérative et ceux qu'ajoutent les Capitaines.
 pub const MAX_ORIGIN_RELAYS: usize = 4;
 
@@ -169,16 +183,16 @@ pub fn parse_origin_relays(value: &str) -> Result<Vec<String>, String> {
 }
 
 /// Relais ORIGIN où annoncer la balise d'une station de `uplanet_name` : vide si la coopérative a choisi `none` ;
-/// [`DEFAULT_ORIGIN_RELAY`] si rien n'est publié (ou si la valeur est illisible). Une station **ORIGIN** annonce toujours sur
-/// [`DEFAULT_ORIGIN_RELAY`] et lui seul : c'est là que la carte des UPlanet les trouve, et la configuration d'ORIGIN est signée
+/// [`default_origin_relays`] si rien n'est publié (ou si la valeur est illisible). Une station **ORIGIN** annonce toujours sur
+/// [`default_origin_relays`] et eux seuls : c'est là que la carte des UPlanet les trouve, et la configuration d'ORIGIN est signée
 /// par une clé que tout le monde peut calculer, donc on ne la suit pas pour ce choix.
 pub async fn origin_relays(db: &Db, uplanet_name: &str) -> Vec<String> {
     if uplanet_name == crate::init::ORIGIN_UPLANETNAME {
-        return vec![DEFAULT_ORIGIN_RELAY.to_owned()];
+        return default_origin_relays();
     }
     match setting(db, uplanet_name, "ORIGIN_RELAY").await.map(|v| parse_origin_relays(&v)) {
         Some(Ok(list)) => list,
-        _ => vec![DEFAULT_ORIGIN_RELAY.to_owned()],
+        _ => default_origin_relays(),
     }
 }
 
@@ -752,6 +766,15 @@ mod tests {
         // Les pourcentages par défaut de cooperative_config.sh (33/33/33 + 1) donnent exactement la ventilation codée.
         let legacy: BTreeMap<String, String> = [("TREASURY_PERCENT", "33"), ("RND_PERCENT", "33"), ("ASSETS_PERCENT", "33"), ("CAPTAIN_BONUS_PERCENT", "1"), ("IS_RATE_REDUCED", "15.0"), ("IS_RATE_NORMAL", "25.0"), ("IS_THRESHOLD", "42500")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
         assert_eq!(split_of(&legacy, base.clone()), base);
+    }
+
+    #[test]
+    fn the_default_origin_relays_are_the_hotel_and_its_two_gites() {
+        let d = default_origin_relays();
+        assert_eq!(d, ["wss://relay.qo-op.com", "wss://astroport.guenoel.fr", "wss://sagittarius.astroport.one"]);
+        assert!(d.len() <= MAX_ORIGIN_RELAYS && d.iter().all(|r| is_default_origin_relay(r)));
+        assert!(parse_origin_relays(&d.join(" ")).is_ok(), "la liste par défaut est elle-même une valeur valide");
+        assert!(!is_default_origin_relay("wss://relai.chez-moi.org"));
     }
 
     #[test]

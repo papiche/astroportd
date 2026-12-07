@@ -27,3 +27,12 @@
 .sc-manual { margin: .6rem 0; }
 .sc-manual input { width: 100%; margin: .4rem 0; }
 @media (prefers-reduced-motion: no-preference) { .sc-cam.hit .sc-frame { transition: border-color .15s; } }
+
+.sc-place { margin: .6rem 0; padding: .6rem .8rem; border-radius: var(--r); background: var(--panel2); border-left: 4px solid var(--warn); }
+
+.sc-carnet { margin: 1rem 0; }
+.sc-steps-list { padding-left: 1.2rem; }
+.sc-steps-list li { margin: .6rem 0; }
+.sc-step-img { display: block; max-width: min(100%, 22rem); border-radius: .5rem; margin-top: .4rem; }
+#c-prev { display: block; max-width: 10rem; border-radius: .4rem; margin-top: .4rem; }
+#carnet textarea, #carnet input[type=url] { width: 100%; max-width: 32rem; }

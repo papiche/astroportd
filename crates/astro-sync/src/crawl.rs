@@ -69,7 +69,7 @@ impl Default for CrawlConfig {
     fn default() -> Self {
         Self {
             relays: Vec::new(),
-            kinds: vec![0, 1, 3, 5, 1063, 10_002, 30_023, 30_800, 30_850, 30_851, 30_852],
+            kinds: vec![0, 1, 3, 5, 1063, 10_002, 30_023, 30_800, 30_850, 30_851, 30_852, 30_856],
             n2_kinds: vec![0, 3, 5, 10_002, 30_800, 30_852],
             hosted_kinds: vec![31_903],
             mesh_kinds: vec![0, 3, 10_002, 30_800],
@@ -295,8 +295,8 @@ impl<C: RelayClient> Crawler<C> {
         let mut keys = self.circles().await?;
         for k in extra {
             match keys.iter_mut().find(|(x, _)| x == k) {
-                Some(slot) => slot.1 = slot.1.min(Circle::Near),
-                None if is_hex64(k) => keys.push((k.clone(), Circle::Near)),
+                Some(slot) => slot.1 = slot.1.min(Circle::Hosted),
+                None if is_hex64(k) => keys.push((k.clone(), Circle::Hosted)),
                 None => {}
             }
         }
@@ -428,7 +428,9 @@ impl<C: RelayClient> Crawler<C> {
     /// Synchronise une clé sur un relai, de façon incrémentale (une session, un lot d'une clé).
     pub async fn sync_key(&self, relay: &str, key: &str) -> Result<CrawlStats, SyncError> {
         let cursors = self.cursors(relay).await?;
-        let lot = self.lots(&[(key.to_owned(), Circle::Near)], &cursors).pop().unwrap_or(Lot { keys: vec![key.to_owned()], since: None, kinds: self.config.kinds.clone(), cursor: true });
+        // La clé de la coopérative (clé d'amorçage) porte les témoins de Ğ1Billets : son lot est celui d'un membre hébergé (kind 31903).
+        let circle = if self.extra_keys.iter().any(|k| k == key) { Circle::Hosted } else { Circle::Near };
+        let lot = self.lots(&[(key.to_owned(), circle)], &cursors).pop().unwrap_or(Lot { keys: vec![key.to_owned()], since: None, kinds: self.kinds_for(circle), cursor: true });
         let mut session = match tokio::time::timeout(self.config.fetch_timeout, self.client.session(relay)).await {
             Ok(Ok(s)) => s,
             Ok(Err(e)) => return Err(relay_error(e.to_string())),
@@ -672,9 +674,10 @@ struct Lot {
 /// Cercle d'une clé suivie : il décide des kinds demandés pour elle (voir [`CrawlConfig`]). Ordonné du plus proche au plus loin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Circle {
-    /// Membre hébergé ici.
+    /// Membre hébergé ici, ou clé d'amorçage (la clé de la coopérative : ses témoins de Ğ1Billets, kind 31903, doivent atteindre
+    /// toutes les stations de la constellation, sans quoi un billet « à destination » s'encaisserait n'importe où).
     Hosted,
-    /// N1, clé demandée ou clé d'amorçage.
+    /// N1 ou clé demandée.
     Near,
     /// N2 seulement.
     Far,

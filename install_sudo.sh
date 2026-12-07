@@ -36,7 +36,7 @@ ORIGIN_BOOTSTRAP=(
   /ip4/149.102.158.67/tcp/4001/p2p/12D3KooWMbbWfSd8vq4eUKkhpnLh3ZMzgTghnH1fJ7bxfqmyNCkv
   /ip4/149.102.158.67/udp/4001/quic-v1/p2p/12D3KooWMbbWfSd8vq4eUKkhpnLh3ZMzgTghnH1fJ7bxfqmyNCkv
   /dns4/sagittarius.astroport.one/tcp/4001/p2p/12D3KooWHmnfMLF1YPjKsNnRgrGiwPGijnxxvNJucQZM19838Rg5
-  /dnsaddr/astroport.guenoel.fr/p2p/12D3KooWLi29E5ZmQs4Rqu3p1ajKnhtn1nScQyM25xnRs6WSqSMS
+  /dnsaddr/astroport.guenoel.fr/p2p/12D3KooWGik41V7C8jXEMRLadXaQ9RM7c2shoqStsGUmAqBh4SfM
 )
 
 TARGET="${SUDO_USER:-}"

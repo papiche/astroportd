@@ -389,6 +389,9 @@ pub(crate) struct EventPublisher {
     relay: Arc<Relay>,
     client: WsClient,
     relays: Vec<String>,
+    /// Base et nom de l'UPlanet : les événements publics destinés à la carte (carnets de route des billets) sont aussi
+    /// diffusés sur **chaque** relai ORIGIN configuré, pas seulement sur le premier.
+    origins: Option<(Arc<Db>, String)>,
 }
 
 impl astro_bro::publisher::Publisher for EventPublisher {
@@ -404,6 +407,19 @@ impl astro_bro::publisher::Publisher for EventPublisher {
                 Ok((true, _)) => accepted = true,
                 Ok((false, why)) => notes.push(format!("{url} : {why}")),
                 Err(e) => notes.push(format!("{url} : {e}")),
+            }
+        }
+        // Carnet de route d'un billet : lu anonymement par la carte sur les relais ORIGIN. Un seul relai informé serait un point
+        // de défaillance : on le diffuse sur tous (échec d'un relai toléré, signalé), en plus des relais `--relay` déjà servis.
+        if event.kind == astro_nostr_proto::kind::BILLET_STEP
+            && let Some((db, uplanet)) = &self.origins
+        {
+            for url in astroportd::coop_config::origin_relays(db, uplanet).await.iter().filter(|u| !self.relays.contains(u)) {
+                match self.client.publish(url, &event).await {
+                    Ok((true, _)) => accepted = true,
+                    Ok((false, why)) => notes.push(format!("{url} : {why}")),
+                    Err(e) => notes.push(format!("{url} : {e}")),
+                }
             }
         }
         if accepted { Ok(()) } else { Err(notes.join(" ; ")) }
@@ -1012,7 +1028,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         if let Some(s) = signer.clone() {
             client = client.with_signer(s);
         }
-        Arc::new(EventPublisher { relay: relay.clone(), client, relays: a.relays.clone() })
+        Arc::new(EventPublisher { relay: relay.clone(), client, relays: a.relays.clone(), origins: Some((db.clone(), uplanet_name.clone())) })
     };
     let node_publisher = station.node_secret.as_ref().map(|_| event_publisher.clone());
     // ORIGIN : un secret resté dans sa configuration publique (lisible par tous) est rapatrié sur la station puis retiré.
@@ -1118,6 +1134,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         node_secret: station.node_secret.as_ref().map(|s| **s),
         node_publisher: node_publisher.clone(),
         crawl_nudge: crawl_nudge.clone(),
+        witness_pull: Arc::default(),
         beacon_nudge: beacon_nudge.clone(),
         vent_island: vent_island.clone(),
         expenses: expenses_slot.clone(),
@@ -1160,7 +1177,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     // Ğ1Billets : vérifier la valeur d'un billet papier et la transférer vers un compte de l'UPlanet (page publique /scan).
     let billets = billet_chain.map(|chain| {
         let primal = (!squid_urls.is_empty()).then(|| Arc::new(astroportd::funds::SquidPrimal::new(squid_urls.clone())));
-        let svc = astroportd::billet::Billets::new(db.clone(), chain, ui_wallets.clone(), primal, uplanet_name.to_string(), activity.clone()).with_public_images(public_images.clone()).with_plane_name(station_planes(&a.db).0);
+        let svc = astroportd::billet::Billets::new(db.clone(), chain, ui_wallets.clone(), primal, uplanet_name.to_string(), activity.clone()).with_public_images(public_images.clone()).with_plane_name(station_planes(&a.db).0).with_witness_pull(parts.witness_pull.clone()).with_settle(std::time::Duration::from_secs(astroportd::billet::Billets::<astro_duniter::RpcPool<astro_duniter::SubxtConnector>, astroportd::funds::SquidPrimal>::settle_secs(a.crawl_every)));
         // Créer des billets exige les comptes (le portefeuille de l'émetteur finance), la clé du NODE (elle chiffre les parts gardées
         // pour le retour automatique) et de quoi publier le témoin.
         Arc::new(match (&station.nostr_dir, &station.node_secret) {
