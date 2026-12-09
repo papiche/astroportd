@@ -1,3 +1,12 @@
+## 3.6.1 — les films de la médiathèque ne s'écrasent plus depuis Dossiers
+
+- **« Publier en commun » refuse un fichier déjà rangé par la médiathèque** (fiche `<nom>.media.json` à côté, dépôt `media-add`) :
+  la fiche commune écrasait la fiche d'origine (métadonnées, copie privée) et déclarait CC-BY-SA un film qui ne l'est pas.
+- **Dossiers** : un film, sa fiche, son affiche, ses images et ses sous-titres sont verrouillés (🔒 « Géré par la médiathèque ») :
+  ni renommer, ni déplacer, ni supprimer, ni publier en commun depuis cette vue.
+- Plugin `media` : `media-add --repair` refait la fiche d'un média déjà déposé, `media-share` partage après coup, et un compte
+  d'une autre station n'a plus besoin de clé locale (la station signe l'événement).
+
 ## 3.1.1 — concepteur visuel de Ğ1Billets
 
 - **`#/billets` : « Composer mon billet »**. Aperçu à l'échelle réelle (138 × 60 mm) où l'on glisse (ou déplace aux flèches) le logo,

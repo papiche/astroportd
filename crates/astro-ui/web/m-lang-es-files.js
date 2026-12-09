@@ -27,6 +27,7 @@ export default {
 "Supprimé": "Eliminado",
 "Nouveau nom": "Nuevo nombre",
 "Géré par la station": "Gestionado por la estación",
+"Géré par la médiathèque": "Gestionado por la mediateca",
 "Actions pour {0}": "Acciones para {0}",
 "Renommer": "Renombrar",
 "Dossier protégé": "Carpeta protegida",

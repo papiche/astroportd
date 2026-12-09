@@ -27,6 +27,7 @@ export default {
 "Supprimé": "Deleted",
 "Nouveau nom": "New name",
 "Géré par la station": "Managed by the station",
+"Géré par la médiathèque": "Managed by the media library",
 "Actions pour {0}": "Actions for {0}",
 "Renommer": "Rename",
 "Dossier protégé": "Protected folder",

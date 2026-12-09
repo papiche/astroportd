@@ -732,6 +732,15 @@ pub async fn publish_commons_or_remix<B: BlobStore>(
         let dir = req.dest_dir.as_deref().unwrap_or(default_dir.as_str()).trim_end_matches('/');
         let base_name = req.dest_name.as_deref().map(slug_name).unwrap_or_else(|| stem.to_owned());
         let fpath = format!("{dir}/{base_name}.media.json");
+        // Une œuvre déjà rangée par la médiathèque (fiche à côté : dépôt `media-add`, copie privée, métadonnées TMDB…) ne se publie
+        // pas « en commun » depuis les Dossiers : la fiche commune écraserait la sienne et déclarerait libre un fichier qui ne l'est pas.
+        for candidate in [format!("{}/{stem}.media.json", default_dir.trim_end_matches('/')), fpath.clone()] {
+            if let Some(raw) = astro_dav::carddav::read_file(dav, owner, &candidate).await {
+                if serde_json::from_slice::<Value>(&raw).map_or(true, |f| f.get("commons").is_none()) {
+                    return Err("ce fichier est géré par la médiathèque (il a déjà sa fiche) : il ne se publie pas en commun depuis les Dossiers".into());
+                }
+            }
+        }
         let remix = (!sources.is_empty()).then_some(RemixKind::Rendered);
         (Some(name), sha, mime, Some(size), fpath, remix)
     } else if req.kind == "article" && sources.is_empty() {

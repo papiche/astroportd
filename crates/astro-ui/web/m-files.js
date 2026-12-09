@@ -153,6 +153,12 @@ export default function files(root, toolbox, ctx) {
   const bar = root.children[1], rows = () => [...root.querySelectorAll('li[data-path]')];
   const fail = e => toast(e.message);
   const open = !locked(path);
+  // Fichiers rangés par la médiathèque (dépôt `media-add`) : une fiche `<nom>.media.json` voisine désigne le film (ou morceau), son
+  // affiche, ses images et ses sous-titres par leur NOM. Les renommer, déplacer, supprimer ou « publier en commun » d'ici casserait
+  // la fiche (ou la remplacerait par une fiche libre) : ils se gèrent dans la médiathèque, comme ce qui est géré par la station.
+  const stems = rows().map(li => lastName(li.dataset.path)).filter(n => n.endsWith('.media.json')).map(n => n.slice(0, -11));
+  const managed = p => { const n = lastName(p); return stems.some(st => n.startsWith(st + '.') && (n.slice(st.length + 1) === 'media.json' || /^(poster|backdrop|still|cover|logo)\.jpg$/.test(n.slice(st.length + 1)) || /\.vtt$/.test(n) || !n.slice(st.length + 1).includes('.'))); };
+  const fixed = p => locked(p) || managed(p);
 
   // Barre d'outils : ＋ Ajouter (menu), puis les actions groupées sur la sélection.
   const pick = (attrs, then) => { const i = h('input', { type: 'file', hidden: true, ...attrs, onchange: () => { then([...i.files]); i.value = ''; } }); return i; };
@@ -176,7 +182,7 @@ export default function files(root, toolbox, ctx) {
   const delSel = K.sure(t('Supprimer'), async () => { await delAll(sel()); }, t('Définitif : la suppression ne peut pas être annulée.'));
   const delBtn = delSel.querySelector('button'); delBtn.disabled = true;
   // Changer la sélection désarme « Supprimer » : on ne supprime que ce qui était coché au moment de confirmer.
-  const sync = () => { const s = sel(), ok = s.length && !s.some(locked); mvSel.disabled = delBtn.disabled = !ok; if (delBtn.dataset.armed) delBtn._disarm(); };
+  const sync = () => { const s = sel(), ok = s.length && !s.some(fixed); mvSel.disabled = delBtn.disabled = !ok; if (delBtn.dataset.armed) delBtn._disarm(); };
   root.addEventListener('change', sync);
   if (open) {
     const add = h('button', { 'aria-expanded': 'false', onclick: () => { menu.hidden = !menu.hidden; add.setAttribute('aria-expanded', String(!menu.hidden)); } }, '＋ ' + t('Ajouter'));
@@ -205,7 +211,7 @@ export default function files(root, toolbox, ctx) {
   };
   for (const li of rows()) {
     const p = li.dataset.path;
-    if (locked(p)) { li.append(h('span', { class: 'muted', title: t('Géré par la station'), 'aria-label': t('Géré par la station') }, '🔒')); continue; }
+    if (fixed(p)) { const why = locked(p) ? t('Géré par la station') : t('Géré par la médiathèque'); li.append(h('span', { class: 'muted', title: why, 'aria-label': why }, '🔒')); continue; }
     const more = h('button', { class: 'ghost fm-more', 'aria-label': t('Actions pour {0}', lastName(p)), 'aria-expanded': 'false', onclick: () => {
       const box = li.querySelector('.fm-act');
       if (box) { box.remove(); more.setAttribute('aria-expanded', 'false'); return; }
