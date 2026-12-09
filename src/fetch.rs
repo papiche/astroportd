@@ -144,20 +144,41 @@ fn tls_config(extra: &[CertificateDer<'static>]) -> Result<Arc<rustls::ClientCon
     Ok(Arc::new(config))
 }
 
-async fn resolve(host: &str, port: u16, allow_private: bool, loopback_only: bool) -> Result<SocketAddr, FetchError> {
+async fn resolve(host: &str, port: u16, allow_private: bool, loopback_only: bool) -> Result<Vec<SocketAddr>, FetchError> {
     if loopback_only {
         // Ni DNS ni nom quelconque : seuls « localhost » et une adresse de boucle locale écrite en clair.
         let ip: IpAddr = if host.eq_ignore_ascii_case("localhost") { IpAddr::V4(Ipv4Addr::LOCALHOST) } else { host.trim_matches(['[', ']']).parse().map_err(|_| FetchError::Blocked(format!("{host} : boucle locale seulement")))? };
-        return if ip.is_loopback() { Ok(SocketAddr::new(ip, port)) } else { Err(FetchError::Blocked(format!("{ip} : boucle locale seulement"))) };
+        return if ip.is_loopback() { Ok(vec![SocketAddr::new(ip, port)]) } else { Err(FetchError::Blocked(format!("{ip} : boucle locale seulement"))) };
     }
     if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
-        return if allow_private || is_public(ip) { Ok(SocketAddr::new(ip, port)) } else { Err(FetchError::Blocked(ip.to_string())) };
+        return if allow_private || is_public(ip) { Ok(vec![SocketAddr::new(ip, port)]) } else { Err(FetchError::Blocked(ip.to_string())) };
     }
     let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host, port)).await.map_err(|e| FetchError::Dns(e.to_string()))?.collect();
     if addrs.is_empty() {
         return Err(FetchError::Dns(format!("{host} : aucune adresse")));
     }
-    addrs.iter().copied().find(|a| allow_private || is_public(a.ip())).ok_or_else(|| FetchError::Blocked(format!("{host} → {}", addrs[0].ip())))
+    // Toutes les adresses permises, dans l'ordre : le client essaie la suivante si une famille (IPv6 souvent) ne répond pas.
+    let allowed: Vec<SocketAddr> = addrs.iter().copied().filter(|a| allow_private || is_public(a.ip())).collect();
+    if allowed.is_empty() {
+        return Err(FetchError::Blocked(format!("{host} → {}", addrs[0].ip())));
+    }
+    Ok(allowed)
+}
+
+/// Délai de connexion TCP par adresse : une adresse muette ne doit pas épuiser le délai de toute la requête.
+const CONNECT_PER_ADDR: Duration = Duration::from_secs(5);
+
+/// Se connecte à la première adresse qui répond (les adresses ont déjà passé le filtre de `resolve`).
+async fn connect_any(addrs: &[SocketAddr]) -> Result<TcpStream, FetchError> {
+    let mut last = FetchError::Connect("aucune adresse".into());
+    for addr in addrs {
+        match tokio::time::timeout(CONNECT_PER_ADDR, TcpStream::connect(addr)).await {
+            Ok(Ok(tcp)) => return Ok(tcp),
+            Ok(Err(e)) => last = FetchError::Connect(format!("{addr} : {e}")),
+            Err(_) => last = FetchError::Connect(format!("{addr} : délai dépassé")),
+        }
+    }
+    Err(last)
 }
 
 /// Télécharge `url`. Le corps est rendu en flux : rien n'est lu en mémoire ni écrit sur disque ici.
@@ -212,10 +233,10 @@ async fn fetch_inner(url: &str, limits: &FetchLimits, post: Option<Bytes>, extra
         }
         let host = current.host_str().ok_or_else(|| FetchError::BadUrl("hôte manquant".into()))?.to_owned();
         let port = current.port_or_known_default().ok_or_else(|| FetchError::BadUrl("port inconnu".into()))?;
-        let addr = resolve(&host, port, limits.allow_private, limits.loopback_only).await?;
+        let addrs = resolve(&host, port, limits.allow_private, limits.loopback_only).await?;
 
         let connect = async {
-            let tcp = TcpStream::connect(addr).await.map_err(|e| FetchError::Connect(e.to_string()))?;
+            let tcp = connect_any(&addrs).await?;
             let (mut sender, conn) = if https {
                 let name = ServerName::try_from(host.clone()).map_err(|e| FetchError::Tls(e.to_string()))?;
                 let stream = tokio_rustls::TlsConnector::from(tls.clone()).connect(name, tcp).await.map_err(|e| FetchError::Tls(e.to_string()))?;
