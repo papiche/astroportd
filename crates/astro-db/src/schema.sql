@@ -1008,6 +1008,25 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_text USING fts5(
   tokenize='unicode61 remove_diacritics 2'
 );
 
+-- Index unifié (PROJECTION, rejouable : `unified_search::sync` le reconstruit depuis media_index, chat_messages, contact_cards et
+-- ucloud_entries). Un document par fiche de la Médiathèque, message, fiche du carnet ou nom de fichier du coffre ; les colonnes
+-- indexées sont les « champs » que la recherche sait cibler (`acteur:`, `langue:`…). Toute requête filtre sur owner_hex.
+-- Les colonnes non indexées sont placées après les champs : `bm25()` ne pèse que les champs.
+CREATE VIRTUAL TABLE IF NOT EXISTS search_docs USING fts5(
+  title, people, body, place, audio, meta,
+  owner_hex UNINDEXED, scope UNINDEXED, kind UNINDEXED, ref UNINDEXED, ts UNINDEXED,
+  tokenize='unicode61 remove_diacritics 2'
+);
+-- Correspondance (propriétaire, étendue, référence) → ligne de search_docs, avec la version vue : un changement de version réindexe.
+CREATE TABLE IF NOT EXISTS search_docs_ref (
+  owner_hex TEXT NOT NULL,
+  scope     TEXT NOT NULL,
+  ref       TEXT NOT NULL,
+  ver       TEXT NOT NULL,
+  doc       INTEGER NOT NULL,
+  PRIMARY KEY (owner_hex, scope, ref)
+) STRICT, WITHOUT ROWID;
+
 -- Fiches plantes (CACHE LOCAL, rejouable, `src/plant_fiche.rs`) : la vérité est le fichier chiffré `/_/Plantes/<empreinte>.json`
 -- de l'uCloud du membre (emporté par sa sauvegarde) ; cette table en garde le contenu, relu quand le fichier change (`seen` = son
 -- CID, nommé hors de la règle `*_cid` : une ligne ici ne retient aucun blob). `sha` = empreinte de la photo décrite, `photo` =

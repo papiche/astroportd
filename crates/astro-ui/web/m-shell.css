@@ -47,6 +47,6 @@ nav a .ic { font-size: 1.05rem; line-height: 1; }
 /* Nom de l'UPlanet où l'on se trouve (ORIGIN ou le nom choisi par la coopérative), posé par look.js. */
 h1 .brand .up { color: var(--muted); font-size: .65em; font-weight: 600; padding: .1em .5em; border-radius: 1em; border: 1px solid currentColor; opacity: .85; white-space: nowrap; max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
 h1 .brand .up img { height: 1.1em; vertical-align: -.2em; margin-right: .3em; border-radius: .2em; }
-.mz-wallets { list-style: none; padding: 0; margin: 0; } .mz-wallets li + li { margin-top: .8em; }
+.mz-wallets { list-style: none; padding: 0; margin: 0; } .mz-w { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.4rem; padding: .8rem 0; } .mz-w + .mz-w { border-top: 1px solid var(--line); } .mz-w-main { flex: 1 1 14rem; min-width: 0; } .mz-w p { margin: .2rem 0; } .mz-sec { margin: 1.4rem 0 .6rem; font-size: 1.05rem; }
 .cf-logo { max-height: 48px; max-width: 96px; margin-right: .6em; vertical-align: middle; } .pl-logo { height: 1.2em; vertical-align: -.25em; margin-right: .3em; }
 @media (max-width: 520px) { h1 .brand .up { display: none; } }

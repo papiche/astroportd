@@ -75,6 +75,11 @@ pub trait AccountApi: Auth {
     fn find(&self, _who: &Principal, _q: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Ok(json!({ "messages": [], "notes": [], "contacts": [] })) }
     }
+    /// Recherche unifiée : fiches de la Médiathèque, messages, carnet, noms du coffre, notes des cercles N¹ et N². `q` accepte des champs
+    /// (`acteur:miyazaki`), `scopes` restreint les étendues (vide : toutes). Rend `{ items, counts, terms }`.
+    fn search_all(&self, _who: &Principal, _q: String, _scopes: Vec<String>, _limit: usize) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Ok(json!({ "items": [], "counts": {}, "terms": [] })) }
+    }
     /// Signe un événement avec la clé du compte (signataire distant : la clé ne quitte jamais la station).
     fn account_sign(&self, _who: &Principal, _event: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("signature non disponible sur cette station")) }
@@ -206,6 +211,7 @@ pub(super) fn routes<B: AccountApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/me/blog", get(blog_list::<B>))
         .route("/api/v1/me/blog/friends", get(blog_friends::<B>))
         .route("/api/v1/me/find", get(find::<B>))
+        .route("/api/v1/me/search", get(search_all::<B>))
         .route("/api/v1/me/blog/publish", post(blog_op::<B, 0>))
         .route("/api/v1/me/blog/preview", post(blog_op::<B, 1>))
         .route("/api/v1/me/blog/image", post(blog_op::<B, 2>).layer(axum::extract::DefaultBodyLimit::max(24 * 1024 * 1024)))
@@ -437,6 +443,23 @@ async fn find<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authe
         return reply(Err(ApiError::bad_request("recherche : 200 caractères au plus")));
     }
     reply(st.backend.find(&p, f.q).await)
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    q: String,
+    /// Étendues séparées par des virgules (`media,messages,contacts,coffre,n1,n2`) ; absent : toutes.
+    scope: Option<String>,
+    limit: Option<usize>,
+}
+
+/// `GET /api/v1/me/search?q=&scope=&limit=` : 200 caractères au plus, 100 résultats au plus.
+async fn search_all<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Query(f): Query<SearchQuery>) -> Response {
+    if f.q.len() > 200 {
+        return reply(Err(ApiError::bad_request("recherche : 200 caractères au plus")));
+    }
+    let scopes = f.scope.unwrap_or_default().split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).take(8).collect();
+    reply(st.backend.search_all(&p, f.q, scopes, f.limit.unwrap_or(30)).await)
 }
 
 async fn blog_friends<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {

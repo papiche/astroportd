@@ -149,13 +149,13 @@ with sync_playwright() as pw:
         # Règle des libellés (m-fmt.js) : le même solde s'écrit pareil partout, nombre + sigle, jamais le nom seul à côté du nombre.
         page.goto(f'http://127.0.0.1:{port}/#/money'); page.wait_for_selector('main .mz-wallets'); page.wait_for_timeout(300)
         head = page.inner_text('a.zen-in')
-        card_big = page.locator('main section', has_text='Solde').first.locator('.big').first.inner_text()
+        card_big = page.locator('main .mz-wallets li').first.locator('.big').first.inner_text()
         check(head.split(' +')[0] == card_big.replace('\n', ' ').strip().replace('  ', ' ') and head.startswith('1200 Ẑ') and 'Ẑen' not in card_big, f'{tag} : le même solde, écrit pareil dans l’en-tête et la carte, avec le sigle ({head!r} / {card_big!r})')
         check('+1' in head and 'Ẑ' in page.get_attribute('a.zen-in', 'title') and 'Â' in page.get_attribute('a.zen-in', 'title'), f'{tag} : l’en-tête dit qu’il y a une autre monnaie, et laquelle')
 
         # 4 bis bis. Mes monnaies : sur un compte de cette station, les mêmes gestes qu'ORIGIN (Payer, Recevoir, Historique).
         page.goto(f'http://127.0.0.1:{port}/#/money'); page.wait_for_selector('main .mz-wallets .ck-btn'); page.wait_for_timeout(200)
-        row = page.locator('main .mz-wallets li').first
+        row = page.locator('main .mz-wallets li').nth(1)
         check(row.locator('.ck-btn').count() == 3, f'{tag} : le compte d’une autre UPlanet a Payer, Recevoir et Historique')
         row.locator('button', has_text='Historique').click(); page.wait_for_selector('#historique .zh-list li')
         h_ = page.inner_text('#historique')

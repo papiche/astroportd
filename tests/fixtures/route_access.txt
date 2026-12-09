@@ -60,6 +60,7 @@ GET /api/v1/me/blog anon=401 member=200
 GET /api/v1/me/blog/friends anon=401 member=200
 GET /api/v1/me/circles anon=401 member=200
 GET /api/v1/me/find anon=401 member=400
+GET /api/v1/me/search anon=401 member=400
 GET /api/v1/me/footprint anon=401 member=200
 GET /api/v1/me/links anon=401 member=200
 GET /api/v1/me/meet anon=401 member=200

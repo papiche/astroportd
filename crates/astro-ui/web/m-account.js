@@ -69,8 +69,8 @@ export default async function account(root, K) {
     lang.disabled = true;
     try { await api('/profile', { lang: lang.value }); K.setLang(lang.value); } catch (e) { K.toast(e.message); lang.value = K.lang; lang.disabled = false; }
   } }, a.langs.map(l => h('option', { value: l, selected: l === K.lang }, LANG[l] || l)));
-  const top = document.getElementById('style');
-  const style = top && h('select', { id: 'ac-style', onchange: () => { top.value = style.value; top.dispatchEvent(new Event('change')); } }, [...top.options].map(o => h('option', { value: o.value, selected: o.value === top.value }, o.textContent)));
+  const S = window.astroStyle, NAMES = { aurore: 'Aurore', sobre: 'Sobre', kraft: 'Kraft' };
+  const style = S && h('select', { id: 'ac-style', onchange: () => S.set(style.value) }, S.list.map(o => h('option', { value: o, selected: o === S.get() }, NAMES[o] || o)));
   const prefs = h('section', { class: 'card' }, head(t('Préférences'), t('Appliquées tout de suite, sur tous vos appareils pour la langue, sur celui-ci pour le style.')),
     h('label', { for: 'ac-lang' }, 'Langue de l\'interface'), lang, style ? [h('label', { for: 'ac-style' }, t('Style de l\'interface')), style] : null);
   // ── Visio : être joignable (mes amis réciproques voient si je suis là ou en appel) et notifications d'appel sur cet appareil ──

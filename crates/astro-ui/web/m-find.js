@@ -15,16 +15,34 @@ const clock = ms => { const s = Math.round(ms / 1000); return Math.floor(s / 60)
 export default async function find(root, K, qs) {
   const { h, t } = K, A = '/api/v1/ucloud/search?';
   const q = (qs.get('q') || '').trim(), kind = qs.get('kind') || '', from = qs.get('from') || '', to = qs.get('to') || '';
+  // « Où ? » : les étendues cherchées (vide : toutes) ; « Dans quoi ? » : le champ visé (vide : tous). Sans champ, les fichiers se cherchent
+  // par leur propre moteur (nom, texte lu, ce que montrent les photos, personnes, lieux, dates : le plus riche) ; avec un champ, par l'index
+  // unifié (nom, texte lu, personnes, dossier, année et mois : pas ce que la photo montre).
+  const SCOPES = [['files', 'Fichiers'], ['media', 'Médiathèque'], ['messages', 'Conversations'], ['contacts', 'Carnet'], ['coffre', 'Coffre (noms)'], ['n1', 'Mes amis'], ['n2', 'Amis d’amis']];
+  const FIELDS = [['', 'Partout'], ['title', 'Titre'], ['people', 'Personnes'], ['body', 'Texte'], ['place', 'Pays et lieux'], ['audio', 'Langue audio'], ['meta', 'Genres et mots-clés']];
+  const want = new Set((qs.get('scope') || '').split(',').filter(x => SCOPES.some(([k]) => k === x))), field = FIELDS.some(([k]) => k === qs.get('field')) ? qs.get('field') || '' : '';
+  const inScope = k => !want.size || want.has(k);
+  // Le champ choisi s'applique à chaque mot ou expression qui n'en porte pas déjà un (« acteur:… » tapé à la main reste maître).
+  const targeted = (text, f) => (f ? (text.match(/(?:[^\s":]+:)?"[^"]*"?|\S+/g) || []).map(w => (/^[^\s":]+:/.test(w) ? w : f + ':' + w)).join(' ') : text);
+  const withField = targeted(q, field), filesOn = inScope('files') && !field;
+  const server = SCOPES.map(([k]) => k).filter(k => inScope(k) && (k !== 'files' || field));
   const css = h('link', { rel: 'stylesheet', href: '/ui/m-find.css' }); document.head.append(css); K.cleanup(() => css.remove());
-  const go = p => { const n = new URLSearchParams({ q, kind, from, to, ...p }); [...n.keys()].forEach(k => !n.get(k) && n.delete(k)); location.hash = '#/find?' + n; };
+  const go = p => { const n = new URLSearchParams({ q, kind, from, to, scope: [...want].join(','), field, ...p }); [...n.keys()].forEach(k => !n.get(k) && n.delete(k)); location.hash = '#/find?' + n; };
 
   // ── Affiner : type et période, repliés tant qu'on ne s'en sert pas ──
   const kSel = h('select', { 'aria-label': t('Type') }, [['', 'Tout'], ['image', 'Photos'], ['video', 'Vidéos'], ['other', 'Autres fichiers']].map(([v, l]) => h('option', { value: v, selected: v === kind }, t(l))));
   const fIn = h('input', { type: 'date', 'aria-label': t('Du'), value: from }), tIn = h('input', { type: 'date', 'aria-label': t('Au'), value: to });
-  const refine = h('details', { class: 'fd-refine', open: !!(kind || from || to) }, h('summary', {}, t('Affiner')),
+  const chosen = new Set(want), fSel = h('select', { 'aria-label': t('Dans quoi ?') }, FIELDS.map(([v, l]) => h('option', { value: v, selected: v === field }, t(l))));
+  const chips = h('div', { class: 'fd-scopes', role: 'group', 'aria-label': t('Où ?') }, SCOPES.map(([k, l]) => {
+    const b = h('button', { class: 'ghost', 'aria-pressed': String(chosen.has(k)), onclick: () => { chosen.has(k) ? chosen.delete(k) : chosen.add(k); b.setAttribute('aria-pressed', String(chosen.has(k))); } }, t(l));
+    return b;
+  }));
+  const refine = h('details', { class: 'fd-refine', open: !!(kind || from || to || want.size || field) }, h('summary', {}, t('Affiner')),
+    h('p', {}, h('b', {}, t('Où ?')), ' ', h('small', { class: 'muted' }, t('Rien de choisi : partout.')), chips),
+    h('p', {}, h('label', {}, h('b', {}, t('Dans quoi ?')), ' ', fSel), field ? h('small', { class: 'muted' }, ' ' + t('Avec un champ, les fichiers sont cherchés par leur nom, leur texte lu, les personnes et leur dossier (pas par ce que montre la photo).')) : null),
     h('div', { class: 'bar' }, kSel, h('label', {}, t('Du'), ' ', fIn), h('label', {}, t('Au'), ' ', tIn),
-      h('button', { onclick: () => go({ kind: kSel.value, from: fIn.value, to: tIn.value }) }, t('Appliquer')),
-      kind || from || to ? h('button', { class: 'ghost', onclick: () => go({ kind: '', from: '', to: '' }) }, t('Tout effacer')) : null));
+      h('button', { onclick: () => go({ kind: kSel.value, from: fIn.value, to: tIn.value, scope: [...chosen].join(','), field: fSel.value }) }, t('Appliquer')),
+      kind || from || to || want.size || field ? h('button', { class: 'ghost', onclick: () => go({ kind: '', from: '', to: '', scope: '', field: '' }) }, t('Tout effacer')) : null));
 
   // Ce que la station sait chercher (le serveur le dit) : l'aide ne promet que ce qui marche, et invite au bon moment.
   const hint = h('div', {});
@@ -32,7 +50,7 @@ export default async function find(root, K, qs) {
   can.then(c => { if (c.off) hint.replaceChildren(h('p', { class: 'muted' }, t('Le texte de vos documents n’est pas encore cherchable.'), ' ', h('a', { href: '#/devices?card=reading' }, t('Documents et photos cherchables')))); });
 
   if (!q && !kind && !from && !to) {
-    const c = await can, ex = [c.text && 'facture', c.image && 'vélo rouge', 'Lyon', 'mars 2024'].filter(Boolean);
+    const c = await can, ex = [c.text && 'facture', c.image && 'vélo rouge', 'Lyon', 'mars 2024', 'acteur:miyazaki', 'langue:anglais'].filter(Boolean);
     root.replaceChildren(h('h2', {}, t('Recherche')), h('section', { class: 'card wide' },
       h('p', {}, t('Tapez ce dont vous vous souvenez : un nom de fichier, un mot lu dans un document, ce que montre une photo, le prénom d’une personne reconnue, une ville, un mois ou une année — ou un mot d’un message, d’une note d’ami ou d’une fiche du carnet.')),
       h('p', { class: 'fd-chips' }, t('Par exemple :'), ex.map(x => h('button', { class: 'ghost', onclick: () => go({ q: x }) }, x))), hint));
@@ -74,19 +92,31 @@ export default async function find(root, K, qs) {
   const when = s => new Date(s * 1000).toLocaleDateString(K.lang, { day: 'numeric', month: 'short', year: 'numeric' });
   const line = (icon, title, sub, href, extra) => h('li', {}, h('span', { 'aria-hidden': 'true' }, icon),
     h('span', { class: 'fd-what' }, h('a', { href }, title), sub ? h('small', {}, sub) : null, extra || null));
-  const note = n => line(n.draft ? '✏️' : n.article ? '📰' : '📝', (n.title || (n.mine ? t('Ma note') : t('Note de {0}', n.name))) + (n.draft ? ' · ' + t('Brouillon') : ''), [n.article && !n.mine ? n.name + ' · ' : '', when(n.at), ' — ', n.excerpt].join(''),
-    n.article ? (n.mine ? '#/write?tab=article&edit=' + encodeURIComponent(n.d) : `#/write?tab=friends&open=${n.author}:${encodeURIComponent(n.d)}`) : n.mine ? '#/write?tab=list' : `#/write?reply=${n.id}&to=${n.author}`,
-    !n.article && !n.mine ? h('small', {}, t('Répondre')) : null);
-  const elsewhere = q ? K.api('/api/v1/me/find?q=' + encodeURIComponent(q)).catch(() => null) : Promise.resolve(null);
+  const note = n => line(n.draft ? '✏️' : n.kind === 'article' ? '📰' : '📝', (n.title || (n.mine ? t('Ma note') : t('Note de {0}', n.name))) + (n.draft ? ' · ' + t('Brouillon') : ''), [n.kind === 'article' && !n.mine ? n.name + ' · ' : '', when(n.ts), ' — ', n.snippet].join(''),
+    n.kind === 'article' ? (n.mine ? '#/write?tab=article&edit=' + encodeURIComponent(n.d) : `#/write?tab=friends&open=${n.author}:${encodeURIComponent(n.d)}`) : n.mine ? '#/write?tab=list' : `#/write?reply=${n.ref}&to=${n.author}`,
+    n.kind === 'note' && !n.mine ? h('small', {}, t('Répondre')) : null);
+  const ICON = { film: '🎬', episode: '📺', video: '🎬', music: '🎵', plant: '🌿' };
+  // Un résultat de l'index unifié, par étendue ; « Médiathèque » ouvre la Médiathèque sur ce titre.
+  const SECTIONS = [
+    ['files', 'Fichiers', f => line(f.kind === 'image' ? '🖼' : f.kind === 'video' ? '🎬' : f.kind === 'audio' ? '🎵' : '📄', name(f.ref), [dir(f.ref), f.snippet && f.snippet !== f.title ? ' — ' + f.snippet : ''].join(''), '#/cloud?p=' + encodeURIComponent(dir(f.ref)))],
+    ['media', 'Médiathèque', m => line(ICON[m.kind] || '🎬', m.title, m.snippet && m.snippet !== m.title ? m.snippet : '', '#/media?q=' + encodeURIComponent(m.title))],
+    ['messages', 'Conversations', m => line('💬', m.group ? m.name || t('Groupe') : m.name, (m.mine ? t('Moi') + ' · ' : '') + when(m.ts) + ' — ' + m.snippet, '#/chat?peer=' + m.peer)],
+    ['contacts', 'Carnet', c => line('👤', c.title || c.ref, c.snippet || '', '#/people?c=' + encodeURIComponent(c.ref))],
+    ['coffre', 'Coffre (noms de fichiers)', c => line('🔐', c.title, t('Le contenu du coffre n’est jamais cherché.'), '#/cloud?p=' + encodeURIComponent(dir(c.ref)))],
+    ['n1', 'Notes et articles', note],
+    ['n2', 'Notes publiques des amis d’amis', note],
+  ];
+  const elsewhere = q && server.length ? K.api('/api/v1/me/search?' + new URLSearchParams({ q: withField, scope: server.join(','), limit: 40 })).catch(() => null) : Promise.resolve(null);
   const others = h('div', { class: 'grid' });
   elsewhere.then(o => {
     if (!o) return;
-    const sec = (title, items, f) => (items.length ? h('section', { class: 'card wide' }, h('h3', {}, t(title), ' ', h('small', {}, '· ' + items.length)), h('ul', { class: 'files fd' }, items.map(f))) : null);
-    others.replaceChildren(...[
-      sec('Conversations', o.messages, m => line('💬', m.group ? m.name || t('Groupe') : m.name, (m.mine ? t('Moi') + ' · ' : '') + when(m.at) + ' — ' + m.excerpt, '#/chat?peer=' + m.peer)),
-      sec('Notes et articles', o.notes, note),
-      sec('Carnet', o.contacts, c => line('👤', c.name || c.path, c.org || '', '#/people?c=' + encodeURIComponent(c.path))),
-    ].filter(Boolean));
+    const counts = o.counts || {};
+    const sec = ([k, title, f]) => {
+      const items = o.items.filter(i => i.scope === k);
+      return items.length ? h('section', { class: 'card wide' }, h('h3', {}, t(title), ' ', h('small', {}, '· ' + (counts[k] || items.length)),
+        want.size === 1 ? null : h('button', { class: 'ghost fd-only', onclick: () => go({ scope: k }) }, t('Seulement ici'))), h('ul', { class: 'files fd' }, items.map(f))) : null;
+    };
+    others.replaceChildren(...SECTIONS.map(sec).filter(Boolean));
   });
 
   // ── Groupes : remplis page après page ──
@@ -104,6 +134,7 @@ export default async function find(root, K, qs) {
     if (utc(to) != null) p.set('to', utc(to) + day);
     if (cursor) { p.set('after_t', cursor.t); p.set('after_p', cursor.path); }
     more.disabled = true;
+    if (!filesOn) { more.hidden = true; more.disabled = false; elsewhere.then(o => { if (!o?.items.length) says.replaceChildren(h('p', {}, t('Rien de sûr pour « {0} ».', q)), h('p', { class: 'muted' }, t('Essayez un autre mot, moins de mots, ou retirez un filtre.'))); }); return; }
     try {
       const r = await K.api(A + p);
       if (!cursor) first(r);
@@ -122,7 +153,7 @@ export default async function find(root, K, qs) {
     if (u.length) top.append(h('p', { class: 'fd-chips muted' }, t('Compris :'), u));
     if (r.best?.length) top.append(h('section', { class: 'card wide fd-best' }, h('h3', {}, t('Les plus proches')), mixed(r.best)));
     if (!r.items.length) elsewhere.then(o => {
-      const found = o && (o.messages.length || o.notes.length || o.contacts.length);
+      const found = o && o.items.length;
       says.replaceChildren(h('p', {}, found ? t('Aucun fichier pour « {0} », mais dans vos échanges :', q) : q ? t('Rien de sûr pour « {0} ».', q) : t('Aucun fichier dans cette période.')),
         ...(r.maybe?.length ? [h('section', { class: 'card wide' }, h('h3', {}, t('Peut-être :')), mixed(r.maybe))] : []),
         ...(found ? [] : [h('p', { class: 'muted' }, t('Essayez un autre mot, moins de mots, ou retirez un filtre.')), hint]));

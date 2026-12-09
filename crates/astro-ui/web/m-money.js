@@ -1,5 +1,5 @@
 'use strict';
-// Moi › Mes Ẑen : solde (un geste dessus ouvre l'historique des virements, m-history.js), durée couverte, espace, loyer, parts de matériel. Reprend l'ancien écran « Mes chiffres » (#/chiffres), en mots simples.
+// Moi › Mes Ẑen : tous les portefeuilles en une liste (une ligne par monnaie, mêmes gestes ; un geste sur le solde ouvre l'historique, m-history.js), durée couverte, espace, loyer, parts de matériel. Reprend l'ancien écran « Mes chiffres » (#/chiffres), en mots simples.
 
 export default async function money(root, K, q) {
   const { h, t, api, bytes } = K;
@@ -54,41 +54,37 @@ export default async function money(root, K, q) {
     const pct = k.quota_bytes ? k.used_bytes / k.quota_bytes : 0;
     const card = (title, ...kids) => h('section', { class: 'card' }, h('h2', {}, t(title)), ...kids);
     const big = (v, unit) => h('p', { class: 'big' }, v, h('small', { class: 'muted' }, ' ' + unit));
+    // ORIGIN (ou la monnaie de cette UPlanet) : le portefeuille d'ici, en tête.
+    const originRow = () => h('li', { class: 'mz-w' },
+      h('div', { class: 'mz-w-main' }, h('p', { class: 'muted' }, h('strong', {}, K.coin(K.look()))),
+        b.error ? h('p', { class: 'degraded', role: 'status' }, b.error) : [h('button', { type: 'button', class: 'zh-open', title: t('Voir l’historique des virements'), 'aria-label': t('{0} Ẑen : voir l’historique des virements', zen(b.zen_cents)), onclick: () => showHistory() }, big(zen(b.zen_cents), 'Ẑ')), h('p', { class: 'muted' }, `${zen(b.g1_cents)} Ğ1`), b.stale ? h('p', { class: 'muted' }, t('Dernier solde connu : le réseau est lent.')) : null]),
+      h('div', {}, h('p', { class: 'ck-acts' }, h('a', { class: 'ck-btn', href: '#/payer' }, '📷 ' + t('Payer')), h('a', { class: 'ck-btn', href: '#/recevoir' }, '📲 ' + t('Recevoir')), h('button', { type: 'button', class: 'ck-btn', onclick: () => showHistory() }, '🧾 ' + t('Historique'))),
+        h('p', { class: 'ck-acts' }, h('button', { type: 'button', class: 'ghost', onclick: async () => (await K.mod('m-credit.js')).default(K, me.captain ? { to: me.hex } : { mode: 'member' }) }, me.captain ? t('Verser des Ẑen') : t('Envoyer des Ẑen')),
+          h('a', { class: 'ghost', href: '#/circule', id: 'money-circule' }, '⭕ ' + t('Mon Ẑ circule')))));
+    // Le compte d'une autre UPlanet : celui qui paie l'hébergement d'abord, puis les autres ; solde lu sur la chaîne.
+    const others = [...(wl?.wallets || [])].sort((x, y) => !!y.pays_hosting - !!x.pays_hosting);
+    const otherRow = x => h('li', { class: 'mz-w' },
+      h('div', { class: 'mz-w-main' }, h('p', { class: 'muted' }, h('strong', {}, K.coin(x)), x.label ? h('small', {}, ` — ${x.label}`) : ''),
+        x.zen_cents == null ? h('p', { class: 'degraded', role: 'status' }, t('Solde indisponible pour l’instant : le réseau est lent.')) : h('button', { type: 'button', class: 'zh-open', title: t('Voir l’historique des virements'), 'aria-label': t('{0} : voir l’historique des virements', K.amount(x.zen_cents, x)), onclick: () => showHistory(x) }, h('p', { class: 'big' }, K.amount(x.zen_cents, x))),
+        x.here ? h('p', { class: 'muted' }, t('Votre compte dans l’UPlanet {0}, ouvert ici', x.name || x.plane), x.pays_hosting ? [' · ', h('strong', {}, t('paie votre hébergement'))] : null, me.captain ? [' · ', h('a', { href: '#/constellation?plane=' + encodeURIComponent(x.plane) }, t('Voir sa caisse'))] : null)
+          : h('p', { class: 'muted' }, t('Ouvert sur {0}', `${x.name || x.plane} · ${x.host}`), ' ', h('button', { type: 'button', class: 'ghost', onclick: async ev => {
+            ev.target.disabled = true;
+            try { await api('/api/v1/me/wallets/forget', { method: 'POST', body: { g1pub: x.g1pub } }); K.toast(t('Retiré de votre liste : le portefeuille reste sur {0}.', x.host), 1); await draw(); } catch (e) { K.toast(e.message); ev.target.disabled = false; }
+          } }, t('Retirer de ma liste')))),
+      x.g1pub ? h('p', { class: 'ck-acts' },
+        h('button', { type: 'button', class: 'ck-btn', onclick: async () => (await K.mod('m-credit.js')).default(K, x.here ? { mode: 'member', plane: x.plane, planeLabel: x.name || x.plane, cur: x.currency, sym: x.symbol } : { mode: 'member', remote: x.g1pub, plane: x.plane, planeLabel: `${x.name || x.plane} · ${x.host}`, cur: x.currency, sym: x.symbol }) }, '💸 ' + t('Payer')),
+        x.here ? h('a', { class: 'ck-btn', href: '#/recevoir?plane=' + encodeURIComponent(x.plane) }, '📲 ' + t('Recevoir')) : null,
+        h('button', { type: 'button', class: 'ck-btn', onclick: () => showHistory(x) }, '🧾 ' + t('Historique'))) : null);
     root.replaceChildren(
       ...(isle?.open || pending ? [h('section', { class: 'card' },
         h('p', { class: isle.open ? 'degraded' : 'muted', role: 'status' }, '🏝️ ', isle.open ? t('Réseau Ğ1 coupé : vos envois deviennent des promesses, réglées en Ğ1 dès son retour.') : t('{0} promesse(s) en attente de règlement en Ğ1.', pending)),
         isle.open && isle.credit ? h('p', {}, t('Vous pouvez encore promettre {0} Ẑen.', isle.available_zen)) : null,
         h('p', {}, h('a', { class: 'ck-btn', href: '#/island' }, t('Voir mes promesses'))))] : []),
+      // Un seul endroit pour tous les portefeuilles : une ligne par monnaie, les mêmes gestes dans le même ordre (Payer, Recevoir, Historique).
+      h('section', { class: 'card wide', id: 'mz-wallets-card' }, K.head(t('Mes portefeuilles'), t('Chaque monnaie a son portefeuille, avec les mêmes gestes : payer, recevoir, historique.')),
+        h('ul', { class: 'mz-wallets' }, [originRow(), ...others.map(otherRow)])),
+      h('h2', { class: 'mz-sec' }, t('Mon hébergement')),
       h('div', { class: 'grid' },
-        card('Solde', h('p', { class: 'muted' }, 'UPlanet ' + (K.look().name || 'ORIGIN')),
-          b.error ? h('p', { class: 'degraded', role: 'status' }, b.error) : [h('button', { type: 'button', class: 'zh-open', title: t('Voir l’historique des virements'), 'aria-label': t('{0} Ẑen : voir l’historique des virements', zen(b.zen_cents)), onclick: showHistory }, big(zen(b.zen_cents), 'Ẑ')), h('p', { class: 'muted' }, `${zen(b.g1_cents)} Ğ1`), b.stale ? h('p', { class: 'muted' }, t('Dernier solde connu : le réseau est lent.')) : null,
-            h('p', { class: 'ck-acts' }, h('a', { class: 'ck-btn', href: '#/payer' }, '📷 ' + t('Payer')), h('a', { class: 'ck-btn', href: '#/recevoir' }, '📲 ' + t('Recevoir')), h('button', { type: 'button', class: 'ck-btn', onclick: showHistory }, '🧾 ' + t('Historique'))),
-            h('p', {}, h('button', { type: 'button', class: 'ghost', onclick: async () => (await K.mod('m-credit.js')).default(K, me.captain ? { to: me.hex } : { mode: 'member' }) }, me.captain ? t('Verser des Ẑen') : t('Envoyer des Ẑen'))),
-        // Faire circuler ses Ẑ : à portée de pouce, sous le solde, avec une phrase qui dit à quoi ça sert.
-        h('p', { class: 'muted' }, h('a', { href: '#/circule', id: 'money-circule' }, '⭕ ' + t('Mon Ẑ circule')), ' · ', t('une part de ce que je reçois part toute seule vers mes proches'))]),
-        // Mes comptes dans les autres UPlanet : celles de cette station (même adresse) et les portefeuilles offerts ailleurs
-        // (bons d'un commerçant, monnaie d'une association) ; solde lu sur la chaîne.
-        ...(wl?.wallets?.length ? [card('Mes autres monnaies', h('ul', { class: 'mz-wallets' }, wl.wallets.map(x => h('li', {},
-          // Montant et sigle d'abord ; le nom de la monnaie seulement s'il apporte quelque chose.
-          h('p', {}, h('strong', {}, x.zen_cents == null ? '—' : K.amount(x.zen_cents, x)), x.currency && x.currency !== x.symbol ? ` ${x.currency}` : '', x.label ? h('small', { class: 'muted' }, ` — ${x.label}`) : ''),
-          x.zen_cents == null ? h('p', { class: 'degraded', role: 'status' }, t('Solde indisponible pour l’instant : le réseau est lent.')) : null,
-          // Les mêmes gestes qu'ORIGIN sur un compte de cette station : payer, se faire payer, voir les virements.
-          x.here && x.g1pub ? h('p', { class: 'ck-acts' },
-            h('button', { type: 'button', class: 'ck-btn', onclick: async () => (await K.mod('m-credit.js')).default(K, { mode: 'member', plane: x.plane, planeLabel: x.name || x.plane, cur: x.currency, sym: x.symbol }) }, '💸 ' + t('Payer')),
-            h('a', { class: 'ck-btn', href: '#/recevoir?plane=' + encodeURIComponent(x.plane) }, '📲 ' + t('Recevoir')),
-            h('button', { type: 'button', class: 'ck-btn', onclick: () => showHistory(x) }, '🧾 ' + t('Historique'))) : null,
-          // Sur cette station (même adresse, autre UPlanet) : toujours là, rien à retirer ; il peut payer votre hébergement.
-          x.here ? h('p', { class: 'muted' }, t('Votre compte dans l’UPlanet {0}, ouvert ici', x.name || x.plane), x.pays_hosting ? [' · ', h('strong', {}, t('paie votre hébergement'))] : null,
-            me.captain ? [' · ', h('a', { href: '#/constellation?plane=' + encodeURIComponent(x.plane) }, t('Voir sa caisse'))] : null) :
-          // Tenu par une autre station : sa station signe vos demandes et celle qui tient le portefeuille les exécute.
-          [x.g1pub ? h('p', { class: 'ck-acts' },
-            h('button', { type: 'button', class: 'ck-btn', onclick: async () => (await K.mod('m-credit.js')).default(K, { mode: 'member', remote: x.g1pub, plane: x.plane, planeLabel: `${x.name || x.plane} · ${x.host}`, cur: x.currency, sym: x.symbol }) }, '💸 ' + t('Payer')),
-            h('button', { type: 'button', class: 'ck-btn', onclick: () => showHistory(x) }, '🧾 ' + t('Historique'))) : null,
-          h('p', { class: 'muted' }, t('Ouvert sur {0}', `${x.name || x.plane} · ${x.host}`), ' ',
-            h('button', { type: 'button', class: 'ghost', onclick: async ev => {
-              ev.target.disabled = true;
-              try { await api('/api/v1/me/wallets/forget', { method: 'POST', body: { g1pub: x.g1pub } }); K.toast(t('Retiré de votre liste : le portefeuille reste sur {0}.', x.host), 1); await draw(); } catch (e) { K.toast(e.message); ev.target.disabled = false; }
-            } }, t('Retirer de ma liste')))]))))] : []),
         card('Durée couverte', ...(() => {
           // Hébergement payé par un autre compte (Â…) : la jauge se calcule sur SON solde, pas sur celui d'ORIGIN (sinon « 0 semaine »).
           const px = (wl?.wallets || []).find(x => x.pays_hosting), rent = e.weekly_rent_cents;

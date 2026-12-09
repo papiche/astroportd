@@ -65,10 +65,11 @@ with sync_playwright() as pw:
         page.select_option('#bs-plane', 'zen1'); page.wait_for_timeout(200)
         page.select_option('#bs-count', '2'); page.fill('#bs-amount', '20')
         # Adresse affichée : son texte se règle (texte seul), l'aperçu le montre ; le sigle et le nom de la monnaie sont deux zones.
+        page.evaluate("document.querySelector('.bs-opts').open = true")  # l'aspect est dans « Options »
         page.fill('#bd-host', 'billets.exemple.org'); page.wait_for_timeout(100)
         check(page.locator('.bd-stage .bd-host').inner_text() == 'billets.exemple.org', f'{tag} : l’adresse affichée se règle dans l’aperçu')
         check(page.locator('.bd-stage [data-z="cur"]').count() == 1 and page.locator('.bd-stage [data-z="amt"]').count() == 1, f'{tag} : le sigle (montant) et le nom de la monnaie se placent séparément')
-        page.locator('main button', has_text='Créer la planche').click(); page.wait_for_selector('.bs-sheet .bd-card')
+        page.locator('main button', has_text='Créer et activer').click(); page.wait_for_selector('.bs-sheet .bd-card')
         check(posts('/api/v1/billet/issue')[-1].get('plane') == 'zen1', f'{tag} : la planche est demandée dans zen1')
         amts, names = page.locator('.bs-sheet .bd-amt').all_inner_texts(), page.locator('.bs-sheet .bd-cur').all_inner_texts()
         check(amts == ['20 Â', '20 Â'] and names == ['Âstro', 'Âstro'], f'{tag} : chaque billet affiche le montant et le sigle, et le nom de la monnaie à part ({amts} {names})')

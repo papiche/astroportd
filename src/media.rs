@@ -209,6 +209,14 @@ pub fn summarize(fiche: &Value, fiche_path: &str) -> Option<Value> {
         "genres": fiche["genres"].as_array().into_iter().flatten().filter_map(|g| clip(g, 40)).take(8).collect::<Vec<_>>(),
         "keywords": fiche["keywords"].as_array().into_iter().flatten().filter_map(|g| clip(g, 60)).take(30).collect::<Vec<_>>(),
         "cast": names(&fiche["people"]["cast"], 12), "directors": directors,
+        "roles": fiche["people"]["cast"].as_array().into_iter().flatten().take(20).filter_map(|c| Some(json!({ "name": clip(&c["name"], 80)?, "character": clip(&c["character"], 80), "tmdb": c["ids"]["tmdb"].as_i64() }))).collect::<Vec<_>>(),
+        "crew": fiche["people"]["crew"].as_array().into_iter().flatten().take(30).filter_map(|c| Some(json!({ "name": clip(&c["name"], 80)?, "job": clip(&c["job"], 40)?, "tmdb": c["ids"]["tmdb"].as_i64() }))).collect::<Vec<_>>(),
+        "tagline": clip(&fiche["tagline"], 300), "release_date": clip(&fiche["release_date"], 10), "runtime_min": fiche["runtime_min"].as_i64().filter(|m| (1..=2000).contains(m)),
+        "certification": clip(&fiche["certification"]["value"], 12), "original_language": clip(&fiche["original_language"], 8),
+        "countries": fiche["countries"].as_array().into_iter().flatten().filter_map(|g| clip(g, 4)).take(6).collect::<Vec<_>>(),
+        "companies": fiche["companies"].as_array().into_iter().flatten().filter_map(|g| clip(g, 80)).take(6).collect::<Vec<_>>(),
+        "collection": clip(&fiche["collection"]["name"], 120),
+        "rating": fiche["rating"]["value"].as_f64().filter(|v| (0.0..=10.0).contains(v)).map(|v| json!({ "value": (v * 10.0).round() / 10.0, "votes": fiche["rating"]["votes"].as_i64() })),
         "art": art, "subtitles": subtitles,
         "duration_s": t["duration_s"].as_f64().map(|d| d.round() as i64), "mime": clip(&t["mime"], 60),
         "level": clip(&fiche["sharing"]["level"], 16).unwrap_or_else(|| "private".into()),
@@ -216,6 +224,20 @@ pub fn summarize(fiche: &Value, fiche_path: &str) -> Option<Value> {
     });
     if is_recipe {
         out["recipe"] = json!(true);
+    }
+    // Pistes audio, dans l'ordre du fichier (la première est celle qui joue) : la langue se voit et se cherche.
+    let audio: Vec<Value> = t["audio"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(12)
+        .filter_map(|a| {
+            let lang = clip(&a["lang"], 8)?;
+            Some(json!({ "lang": lang, "codec": clip(&a["codec"], 16), "channels": a["channels"].as_i64() }))
+        })
+        .collect();
+    if !audio.is_empty() {
+        out["audio"] = Value::Array(audio);
     }
     if t["video"].is_object() {
         out["video"] = json!({ "width": t["video"]["width"].as_i64(), "height": t["video"]["height"].as_i64() });
@@ -260,7 +282,25 @@ pub fn summarize(fiche: &Value, fiche_path: &str) -> Option<Value> {
     Some(out)
 }
 
-/// Texte cherchable d'une fiche résumée : titres, résumé, année, genres, mots-clés, personnes, série, musique, plante.
+/// Mots par lesquels on cherche une langue audio : « anglais », « english », « vo »…
+pub(crate) fn lang_words(code: &str) -> &'static str {
+    match code {
+        "fr" => "audio fr français francais french vf vff",
+        "en" => "audio en anglais english vo",
+        "es" => "audio es espagnol español spanish",
+        "de" => "audio de allemand deutsch german",
+        "it" => "audio it italien italiano italian",
+        "pt" => "audio pt portugais português portuguese",
+        "ja" => "audio ja japonais japanese 日本語",
+        "nl" => "audio nl néerlandais nederlands dutch",
+        "ru" => "audio ru russe russian",
+        "zh" => "audio zh chinois chinese 中文",
+        "ar" => "audio ar arabe arabic",
+        _ => "audio",
+    }
+}
+
+/// Texte cherchable d'une fiche résumée : titres, résumé, année, genres, mots-clés, personnes, série, musique, plante, langues audio.
 pub fn search_body(item: &Value) -> String {
     let mut parts: Vec<String> = ["title", "original_title", "overview"].iter().filter_map(|k| item[*k].as_str().map(str::to_owned)).collect();
     parts.extend(item["year"].as_i64().map(|y| y.to_string()));
@@ -280,6 +320,25 @@ pub fn search_body(item: &Value) -> String {
     ] {
         parts.extend(item[o][k].as_str().filter(|s| !s.is_empty()).map(str::to_owned));
     }
+    for a in item["audio"].as_array().into_iter().flatten() {
+        if let Some(l) = a["lang"].as_str() {
+            parts.push(format!("{l} {}", lang_words(l)));
+        }
+    }
+    // Toute la distribution (20 rôles) et l'équipe (scénario, musique…), pas seulement les 12 premiers noms ; les personnages aussi.
+    for r in item["roles"].as_array().into_iter().flatten() {
+        parts.extend(["name", "character"].iter().filter_map(|k| r[*k].as_str().map(str::to_owned)));
+    }
+    for c in item["crew"].as_array().into_iter().flatten() {
+        parts.extend(["name", "job"].iter().filter_map(|k| c[*k].as_str().map(str::to_owned)));
+    }
+    if let Some(l) = item["original_language"].as_str() {
+        parts.push(format!("{l} {}", lang_words(l).replace("audio ", "")));
+    }
+    parts.extend(item["countries"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)));
+    parts.extend(item["collection"].as_str().map(str::to_owned));
+    parts.extend(item["tagline"].as_str().map(str::to_owned));
+    parts.extend(item["companies"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)));
     parts.extend(item["plant"]["common"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)));
     parts.join(" · ")
 }
@@ -728,6 +787,25 @@ mod tests {
         assert!(summarize(&json!({ "schema": "media/v1", "type": "music", "file": "x/y.mp3", "title": "t" }), "/a.media.json").is_none());
         assert!(summarize(&json!({ "schema": "autre", "type": "film", "file": "f.mp4", "title": "t" }), "/a.media.json").is_none());
         assert_eq!(summarize(&json!({ "schema": "media/v1", "type": "film", "file": "f.mp4", "title": "t" }), "/f.media.json").unwrap()["path"], "/f.mp4", "à la racine");
+    }
+
+    #[test]
+    fn the_audio_languages_are_kept_in_order_and_searchable_by_name() {
+        let mut f = json!({ "schema": "media/v1", "type": "film", "file": "f.mp4", "title": "Ready Player One",
+            "technical": { "audio": [{ "codec": "aac", "lang": "en", "channels": 6 }, { "codec": "aac", "lang": "fr", "channels": 2 }, { "codec": "aac", "channels": 2 }] } });
+        let s = summarize(&f, "/f.media.json").unwrap();
+        assert_eq!(s["audio"], json!([{ "lang": "en", "codec": "aac", "channels": 6 }, { "lang": "fr", "codec": "aac", "channels": 2 }]), "ordre gardé, piste sans langue ignorée");
+        let body = search_body(&s);
+        assert!(body.contains("anglais") && body.contains("français") && body.contains("vo"), "{body}");
+        let g = summarize(&json!({ "schema": "media/v1", "type": "film", "file": "f.mp4", "title": "t", "tagline": "Prêt ?", "runtime_min": 140, "certification": { "country": "FR", "value": "TP" },
+            "rating": { "source": "tmdb", "value": 7.449, "max": 10, "votes": 12 }, "collection": { "name": "Saga" }, "countries": ["US"],
+            "people": { "cast": [{ "name": "A B", "character": "Wade", "order": 0, "ids": { "tmdb": 42 } }], "crew": [{ "name": "S S", "job": "Director", "ids": { "tmdb": 7 } }] } }), "/f.media.json").unwrap();
+        assert_eq!((g["roles"][0]["tmdb"].as_i64(), g["crew"][0]["job"].as_str(), g["crew"][0]["tmdb"].as_i64()), (Some(42), Some("Director"), Some(7)), "personnes gardées avec leur identifiant TMDB");
+        assert_eq!((g["runtime_min"].as_i64(), g["certification"].as_str(), g["rating"]["value"].as_f64(), g["roles"][0]["character"].as_str()), (Some(140), Some("TP"), Some(7.4), Some("Wade")));
+        let b = search_body(&g);
+        assert!(b.contains("Saga") && b.contains("Prêt") && b.contains("Wade") && b.contains("S S") && b.contains("Director") && b.contains("US"), "{b}");
+        f["technical"] = json!({});
+        assert!(summarize(&f, "/f.media.json").unwrap().get("audio").is_none());
     }
 
     fn film() -> Value {

@@ -211,7 +211,7 @@ h1 .brand:hover span, h1 .brand:focus-visible span { text-decoration: underline;
   #out::before { content: "⏻"; font-size: .95rem; }
 }
 /* Téléphone : l'en-tête tient sur une ligne ; le style (Aurore, Sobre, Kraft) se choisit dans Moi, à côté de la langue. */
-@media (max-width: 40rem) { header { flex-wrap: nowrap; } .tools { flex-wrap: nowrap; min-width: 0; } #style { display: none; } .tools #plane { max-width: 6rem; } }
+@media (max-width: 40rem) { header { flex-wrap: nowrap; } .tools { flex-wrap: nowrap; min-width: 0; } .tools #plane { max-width: 6rem; } }
 .grid + .card { margin-top: 1rem; }
 main > .card, main > div:not(.grid):not(.bar) > .card { margin-top: 1rem; }
 .tools #plane{max-width:8rem;text-overflow:ellipsis}

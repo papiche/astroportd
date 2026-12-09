@@ -4,6 +4,7 @@
 // et enrichies ici (titre, genres, mots-clés, distribution, album…), recherche sur tout ce qu'elles disent.
 
 import { makeCascadeUi } from './m-media-cascade.js';
+import { richUi, peopleIndex } from './m-media-tmdb.js';
 
 const A = '/api/v1/ucloud/media';
 const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -73,15 +74,17 @@ async function watch(K, root, it) {
 export default async function media(root, K, q) {
   const { h, t, api, toast } = K;
   const css = h('link', { rel: 'stylesheet', href: '/ui/m-media.css' }); document.head.append(css); K.cleanup(() => css.remove());
-  const KINDS = [['', 'Tout'], ['film', 'Films'], ['episode', 'Séries'], ['video', 'Vidéos'], ['music', 'Musique'], ['plant', 'Plantes'], ['friends', 'Chez mes amis'], ['earnings', 'Mes retombées']];
+  const KINDS = [['', 'Tout'], ['film', 'Films'], ['episode', 'Séries'], ['video', 'Vidéos'], ['music', 'Musique'], ['people', 'Personnes'], ['plant', 'Plantes'], ['friends', 'Chez mes amis'], ['earnings', 'Mes retombées']];
   let items = [], kind = q.get('k') || '', open = null, friends = null, polling = false, safety = {};
+  const filt = { genre: '', audio: '', sort: '' };
   const LICENCES = [['', 'Aucune licence'], ['CC-BY-4.0', 'CC BY'], ['CC-BY-SA-4.0', 'CC BY-SA'], ['CC-BY-NC-4.0', 'CC BY-NC'], ['CC-BY-NC-SA-4.0', 'CC BY-NC-SA'], ['CC0-1.0', 'CC0 (domaine public)']];
   const art = it => it.art?.poster || it.art?.cover || it.art?.still || it.art?.backdrop || (it.type === 'photo' ? it.path : null);
   const cascade = makeCascadeUi(root, K, { licences: LICENCES, art, load: () => load(), detail: it => detail(it) });
   const find = h('input', { type: 'search', placeholder: t('Titre, artiste, genre, acteur, mot-clé…'), 'aria-label': t('Rechercher dans la médiathèque'), maxlength: 120, oninput: () => draw() });
+  find.value = q.get('q') || '';
   const kinds = h('div', { class: 'bar mm-kinds', role: 'group', 'aria-label': t('Type') }, KINDS.map(([k, l]) => h('button', { class: 'ghost', 'data-k': k, onclick: () => { kind = k; open = null; draw(); } }, t(l))));
-  const body = h('div', { class: 'mm-body' }), note = h('p', { class: 'muted', role: 'status' });
-  root.replaceChildren(h('div', { class: 'bar' }, find, cascade.slateBtn), kinds, note, body);
+  const fbar = h('div'), body = h('div', { class: 'mm-body' }), note = h('p', { class: 'muted', role: 'status' });
+  root.replaceChildren(h('div', { class: 'bar' }, find, cascade.slateBtn), kinds, fbar, note, body);
 
   const thumb = (path, emoji) => {
     const img = h('img', { alt: '', loading: 'lazy' });
@@ -103,8 +106,13 @@ export default async function media(root, K, q) {
   };
   const card = (title, sub, path, emoji, go) => h('button', { class: 'mm-card', onclick: go }, thumb(path, emoji), h('b', {}, title), h('small', { class: 'muted' }, sub || ''));
   const back = () => h('button', { class: 'ghost', onclick: () => { open = null; draw(); } }, '← ' + t('Médiathèque'));
-  const hay = it => norm([it.title, it.original_title, it.year, it.overview, it.genres, it.keywords, it.cast, it.directors, it.series?.name, it.music?.artist, it.music?.album, it.music?.album_artist, it.music?.composer, it.plant?.scientific, it.plant?.common, it.plant?.family, it.commons?.spdx].flat().join(' '));
+  const hay = it => norm([it.title, it.original_title, it.year, it.overview, it.genres, it.keywords, it.cast, it.directors, it.series?.name, it.music?.artist, it.music?.album, it.music?.album_artist, it.music?.composer, it.plant?.scientific, it.plant?.common, it.plant?.family, it.commons?.spdx, it.collection, it.tagline, it.companies, it.roles?.map(r => r.character), it.audio?.map(a => [a.lang, rich.lang(a.lang)])].flat(2).join(' '));
   const emojiOf = t0 => ({ music: '🎵', plant: '🌿', photo: '🖼', document: '📄', article: '✍' }[t0] || '🎬');
+  // Un mot cliqué (genre, acteur, mot-clé…) devient la recherche ; un genre cliqué, le filtre.
+  const go = fn => { open = null; fn(); draw(); window.scrollTo?.({ top: 0 }); };
+  const rich = richUi(K, { thumb, art, emoji: emojiOf, detail: it => detail(it), play: it => play(it),
+    person: key => person(key),
+    search: w => go(() => { find.value = w; kind = ''; filt.genre = filt.audio = ''; }), filter: (k, v) => go(() => { filt[k] = v; find.value = ''; kind = ''; }) });
 
   async function load() {
     try {
@@ -117,14 +125,18 @@ export default async function media(root, K, q) {
   }
 
   // Liste filtrée : type choisi, puis chaque mot de la recherche retrouvé quelque part dans la fiche.
-  const shown = () => { const words = norm(find.value).split(/\s+/).filter(Boolean); return items.filter(it => (!kind || it.type === kind) && words.every(w => hay(it).includes(w))); };
+  const shown = () => { const words = norm(find.value).split(/\s+/).filter(Boolean); return items.filter(it => (!kind || it.type === kind) && (!filt.genre || it.genres?.includes(filt.genre)) && (!filt.audio || it.audio?.some(a => a.lang === filt.audio)) && words.every(w => hay(it).includes(w))).sort(rich.order(filt.sort)); };
 
   function draw() {
     kinds.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === kind)));
+    fbar.hidden = !!open;
     if (open) return open();
+    if (kind === 'people') return body.replaceChildren(rich.peopleList(peopleIndex(items), norm(find.value).split(/\s+/).filter(Boolean)));
     if (kind === 'friends') return drawFriends();
     if (kind === 'earnings') return cascade.drawEarnings(body);
     const list = shown();
+    const home = !kind && !find.value.trim() && !filt.genre && !filt.audio && !filt.sort;
+    fbar.replaceChildren(items.length && kind !== 'music' && kind !== 'people' ? rich.filters(items, filt, draw) : '');
     if (!items.length) return body.replaceChildren(h('div', { class: 'card' }, h('h2', {}, t('Votre médiathèque est vide')),
       h('p', {}, t('Les films, séries, vidéos et morceaux ajoutés avec leur fiche (outil « media » de la station, ou « Ouvrir avec » depuis Firefox) apparaissent ici, prêts à être lus.'))));
     if (!list.length) return body.replaceChildren(h('p', { class: 'muted' }, t('Rien ne correspond à cette recherche.')));
@@ -132,11 +144,24 @@ export default async function media(root, K, q) {
     const series = [...new Set(eps.map(i => i.series?.name || i.title))].sort();
     const albums = [...new Set(songs.map(albumKey))].sort();
     const grid = (title, cards) => cards.length ? h('section', {}, h('h2', {}, title, ' ', h('small', { class: 'muted' }, String(cards.length))), h('div', { class: 'mm-grid' }, cards)) : '';
+    if (home) return body.replaceChildren(...homeShelves(list, films, series, eps, albums, songs));
     body.replaceChildren(
       grid(t('Films et vidéos'), films.map(it => card(it.title, dot(it) + [it.year, dur(it.duration_s)].filter(Boolean).join(' · '), art(it), '🎬', () => detail(it)))),
       grid(t('Séries'), series.map(n => { const e = eps.filter(i => (i.series?.name || i.title) === n); return card(n, t('{0} épisode(s)', e.length), e.map(art).find(Boolean), '📺', () => show(n, e)); })),
       grid(t('Musique'), albums.map(k => { const s = songs.filter(i => albumKey(i) === k), [who, alb] = k.split('\n'); return card(alb || t('Morceaux'), who, s.map(art).find(Boolean), '🎵', () => album(k, s)); })),
       grid(t('Plantes et communs'), commons.map(it => card(it.title, [it.plant?.scientific, it.commons?.spdx].filter(Boolean).join(' · '), art(it), emojiOf(it.type), () => detail(it)))));
+  }
+
+  // Accueil : bandeau du soir, puis étagères (récents, mieux notés, un genre à la fois, séries, musique).
+  function homeShelves(list, films, series, eps, albums, songs) {
+    const seen = it => rich.poster(it, [it.year, dur(it.duration_s)].filter(Boolean).join(' · '), () => detail(it));
+    const recent = [...films].sort((a, b) => (b.added || 0) - (a.added || 0)).slice(0, 20), rated = films.filter(f => f.rating).sort((a, b) => b.rating.value - a.rating.value).slice(0, 20);
+    const genres = Object.entries(films.flatMap(f => f.genres || []).reduce((m, g) => ({ ...m, [g]: (m[g] || 0) + 1 }), {})).filter(([, n]) => n >= 3).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const sh = (title, cards, n) => rich.shelf(title, cards, n);
+    return [rich.banner(films), sh(t('Ajoutés récemment'), recent.map(seen)), rated.length > 2 ? sh(t('Les mieux notés'), rated.map(seen)) : '',
+      ...genres.map(([g, n]) => sh(g, films.filter(f => f.genres.includes(g)).map(seen), String(n))),
+      sh(t('Séries'), series.map(n => { const e = eps.filter(i => (i.series?.name || i.title) === n); return card(n, t('{0} épisode(s)', e.length), e.map(art).find(Boolean), '📺', () => show(n, e)); })),
+      sh(t('Musique'), albums.map(k => { const s = songs.filter(i => albumKey(i) === k), [who, alb] = k.split('\n'); return card(alb || t('Morceaux'), who, s.map(art).find(Boolean), '🎵', () => album(k, s)); }))].filter(Boolean);
   }
 
   const meta = it => [it.year, dur(it.duration_s), ...(it.genres || []), it.plant?.scientific, it.commons?.spdx].filter(Boolean).join(' · ');
@@ -185,21 +210,38 @@ export default async function media(root, K, q) {
     const openDoc = it.type === 'document' && it.path ? h('button', { onclick: async () => { try { window.open(await K.blob(it.path, false), '_blank'); } catch (e) { toast(e.message, 0); } } }, '📄 ' + t('Ouvrir le document')) : '';
     open = () => {
       const visual = thumb(art(it), emojiOf(it.type));
-      body.replaceChildren(back(), h('article', { class: 'card mm-detail' }, visual,
-        h('div', {}, h('h2', {}, it.title, ' ', shared(it)), h('p', { class: 'muted' }, meta(it)), it.original_title && it.original_title !== it.title ? h('p', { class: 'muted' }, it.original_title) : '',
-          h('p', {}, canPlay ? h('button', { onclick: () => play(it) }, '▶ ' + t('Lire')) : openDoc, (canPlay || openDoc) ? ' ' : '', edit(it)), it.bare ? h('p', { class: 'muted' }, t('Créez la fiche de cette vidéo pour la corriger et la partager avec vos amis.')) : [shareBox([it]), cascade.commonsBox(it, visual)], safeLine(it),
-          it.overview ? h('p', {}, it.overview) : '', line('Réalisation', it.directors), line('Avec', it.cast), line('Mots-clés', it.keywords),
-          it.plant ? [line('Famille', it.plant.family), line('Comestible', it.plant.edible), line('Dangers', it.plant.dangers)] : '')));
+      const plain = ['plant', 'photo', 'document', 'article'].includes(it.type) || it.recipe;
+      const actions = [h('p', {}, canPlay ? h('button', { onclick: () => play(it) }, '▶ ' + t('Lire')) : openDoc, (canPlay || openDoc) ? ' ' : '', edit(it), ' ', shared(it)),
+        it.bare ? h('p', { class: 'muted' }, t('Créez la fiche de cette vidéo pour la corriger et la partager avec vos amis.')) : [shareBox([it]), cascade.commonsBox(it, visual)], safeLine(it),
+        it.plant ? [line('Famille', it.plant.family), line('Comestible', it.plant.edible), line('Dangers', it.plant.dangers)] : ''];
+      body.replaceChildren(back(), plain ? h('article', { class: 'card mm-detail' }, visual, h('div', {}, h('h2', {}, it.title), h('p', { class: 'muted' }, meta(it)), ...actions.flat(Infinity), it.overview ? h('p', {}, it.overview) : '', line('Mots-clés', it.keywords)))
+        : rich.page(it, visual, actions, items));
     };
     draw();
   }
 
+  // Page d'une personne du catalogue (index calculé depuis les fiches).
+  function person(key) {
+    const p = peopleIndex(items).get(key);
+    if (!p) return;
+    open = () => body.replaceChildren(back(), rich.personPage(p));
+    draw(); window.scrollTo?.({ top: 0 });
+  }
+
   function show(name, eps) {
     eps.sort((a, b) => (a.series?.season ?? 0) - (b.series?.season ?? 0) || (a.series?.episode ?? 0) - (b.series?.episode ?? 0));
-    open = () => body.replaceChildren(back(), h('section', { class: 'card' }, h('h2', {}, name), shareBox(eps, { kind: 'series', title: name }), h('ol', { class: 'mm-tracks' }, eps.map(e =>
-      h('li', {}, h('button', { class: 'ghost', 'aria-label': t('Lire') + ' ' + e.title, onclick: () => watch(K, root, e) }, '▶'),
-        h('span', {}, `S${String(e.series?.season ?? 0).padStart(2, '0')}E${String(e.series?.episode ?? 0).padStart(2, '0')} · ${e.title}`), h('small', { class: 'muted' }, dur(e.duration_s)),
-        h('button', { class: 'ghost', 'aria-label': t('Corriger la fiche') + ' ' + e.title, onclick: () => form(e) }, '✎'))))));
+    const seasons = [...new Set(eps.map(e => e.series?.season ?? 0))];
+    const row = e => h('li', { class: 'mm-ep' }, h('button', { class: 'mm-still', 'aria-label': t('Lire') + ' ' + e.title, onclick: () => watch(K, root, e) }, thumb(e.art?.still || e.art?.poster, '🎬'), h('span', { 'aria-hidden': 'true' }, '▶')),
+      h('div', {}, h('b', {}, `${e.series?.episode ?? '?'}. ${e.title}`, ' ', h('small', { class: 'muted' }, [dur(e.duration_s), e.series?.air_date || e.release_date].filter(Boolean).join(' · '))), h('p', { class: 'muted mm-clamp' }, e.overview || '')),
+      h('button', { class: 'ghost', 'aria-label': t('Corriger la fiche') + ' ' + e.title, onclick: () => form(e) }, '✎'));
+    open = () => {
+      const hero = h('header', { class: 'mm-hero mm-detail-hero' }, h('div', { class: 'mm-poster' }, thumb(eps.map(art).find(Boolean), '📺')), h('div', { class: 'mm-title' },
+        h('h2', {}, name), h('p', { class: 'mm-facts' }, [t('{0} épisode(s)', eps.length), (eps[0].genres || []).slice(0, 4).join(' · ')].filter(Boolean).join(' · ')), eps.find(e => e.overview) ? h('p', {}, eps.find(e => e.overview).overview) : ''));
+      const bd = eps.find(e => e.art?.backdrop || e.art?.still);
+      if (bd) K.blob(bd.art.backdrop || bd.art.still, false).then(u => { hero.style.setProperty('--bd', `url("${u}")`); hero.classList.add('has-bd'); }, () => {});
+      body.replaceChildren(back(), hero, h('div', { class: 'card' }, shareBox(eps, { kind: 'series', title: name })),
+        ...seasons.map(n => h('section', {}, h('h2', {}, n ? t('Saison {0}', n) : t('Épisodes')), h('ol', { class: 'mm-eps' }, eps.filter(e => (e.series?.season ?? 0) === n).map(row)))));
+    };
     draw();
   }
 

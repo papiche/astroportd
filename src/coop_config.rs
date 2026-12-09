@@ -101,9 +101,8 @@ pub const CASHBOX_MAX_FILE: u64 = 2 * 1024 * 1024;
 pub const CASHBOX_QUOTA: u64 = 64 * 1024 * 1024;
 
 
-/// Styles qu'une UPlanet privée peut choisir (`UI_STYLE`). **Kraft est réservé à ORIGIN** : on voit d'un coup d'œil qu'on est
-/// dans le bac à sable public.
-pub const STYLES: &[&str] = &["aurore", "sobre"];
+/// Styles qu'une UPlanet peut proposer par défaut (`UI_STYLE`) ; chaque membre garde le choix du sien. ORIGIN propose Kraft.
+pub const STYLES: &[&str] = &["aurore", "sobre", "kraft"];
 
 /// Clés qu'une **station** peut surdéfinir pour elle seule (le Capitaine y met sa propre clé quand celle de la coopérative
 /// atteint ses limites). La valeur locale est de l'état local (`kv`, portée [`LOCAL_SCOPE`]) : jamais publiée, elle passe
@@ -341,7 +340,7 @@ pub fn validate(key: &str, value: &str) -> Result<(), String> {
         }
     }
     if key == "UI_STYLE" && !STYLES.contains(&value) {
-        return Err(format!("{key} : {} (le style Kraft est réservé à ORIGIN)", STYLES.join(" ou ")));
+        return Err(format!("{key} : {}", STYLES.join(" ou ")));
     }
     if key == "CHARTER_VERSION" && !value.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
         return Err(format!("{key} : un numéro de version est attendu (ex. 1.0)"));
@@ -951,13 +950,13 @@ mod tests {
     }
 
     #[test]
-    fn origin_keeps_kraft_and_zen_a_private_uplanet_names_its_money() {
+    fn origin_defaults_to_kraft_and_zen_a_private_uplanet_names_its_money() {
         let mine: BTreeMap<String, String> = [("UPLANET_NAME", "Pays Basque"), ("CURRENCY_NAME", "Sol"), ("CURRENCY_SYMBOL", "☉"), ("UI_STYLE", "sobre")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
         assert_eq!(look_of(false, false, Some(&mine)), json!({ "origin": false, "astro": false, "storage": false, "name": "Pays Basque", "currency": "Sol", "symbol": "☉", "style": "sobre", "logo": null, "site": null }));
         // ORIGIN : sa configuration est signable par tous, elle ne change ni la monnaie ni le style.
         assert_eq!(look_of(true, false, Some(&mine)), json!({ "origin": true, "astro": false, "storage": true, "name": "ORIGIN", "currency": "Ẑen", "symbol": "Ẑ", "style": "kraft", "logo": null, "site": null }));
-        // Rien de publié, ou une valeur invalide (Kraft demandé par une UPlanet privée) : les défauts.
-        let bad: BTreeMap<String, String> = [("UI_STYLE", "kraft"), ("CURRENCY_SYMBOL", "EURO")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+        // Rien de publié, ou une valeur invalide : les défauts.
+        let bad: BTreeMap<String, String> = [("UI_STYLE", "neon"), ("CURRENCY_SYMBOL", "EURO")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
         assert_eq!(look_of(false, false, Some(&bad)), json!({ "origin": false, "astro": false, "storage": false, "name": null, "currency": "Ẑen", "symbol": "Ẑ", "style": null, "logo": null, "site": null }));
         // Le sigle Â n'appartient qu'à l'UPlanet Â ; elle s'appelle Âstro par défaut et héberge les fichiers.
         let fake: BTreeMap<String, String> = [("CURRENCY_SYMBOL", "Â"), ("UPLANET_SITE", "https://monnaie-libre.fr"), ("UPLANET_LOGO", "data:image/png;base64,iVBORw0KGgo=")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
@@ -974,7 +973,7 @@ mod tests {
         assert!(validate("UPLANET_SITE", "https://monnaie-libre.fr/charte").is_ok());
         let a = look_of(false, true, None);
         assert_eq!((a["symbol"].as_str(), a["currency"].as_str(), a["name"].as_str(), a["storage"].as_bool()), (Some("Â"), Some("Âstro"), Some("Âstro"), Some(true)));
-        assert!(validate("UI_STYLE", "kraft").unwrap_err().contains("réservé à ORIGIN"));
+        assert!(validate("UI_STYLE", "kraft").is_ok() && validate("UI_STYLE", "neon").is_err());
         assert!(validate("CURRENCY_NAME", "Ẑen").is_ok() && validate("CURRENCY_NAME", "Zen2").is_err());
     }
 }

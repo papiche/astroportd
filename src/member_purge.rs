@@ -157,6 +157,8 @@ pub async fn purge(db: &Db, hex: &str) -> Result<Vec<String>, String> {
                 }
             }
             tx.execute("DELETE FROM search_text WHERE rowid IN (SELECT rowid FROM search_text WHERE owner_hex = ?1)", [&h])?;
+            tx.execute("DELETE FROM search_docs WHERE rowid IN (SELECT doc FROM search_docs_ref WHERE owner_hex = ?1)", [&h])?;
+            tx.execute("DELETE FROM search_docs_ref WHERE owner_hex = ?1", [&h])?;
             // Descriptions calculées des fichiers qu'il était seul à avoir.
             tx.execute(
                 "DELETE FROM ucloud_embeddings WHERE cid IN (SELECT cid FROM ucloud_entries WHERE owner_hex = ?1 AND cid IS NOT NULL) \

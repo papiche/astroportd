@@ -10,3 +10,7 @@ ul.files.fd .fd-where { flex: none; color: var(--muted); font-size: .8rem; }
 .fd-at { align-self: flex-start; min-height: 2.4rem; }
 .fd-best .photos { margin-bottom: .6rem; }
 .card h3 small { font-weight: 400; color: var(--muted); }
+.fd-refine p { margin-block: .5rem; }
+.fd-scopes { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .4rem; }
+.fd-scopes button[aria-pressed=true] { background: var(--grad); color: var(--on-accent); border-color: transparent; }
+.fd-only { margin-left: .6rem; min-height: 2rem; font-weight: 400; }

@@ -57,6 +57,7 @@ pub mod member_ai;
 pub mod models;
 pub mod search_index;
 pub mod find_more;
+pub mod unified_search;
 pub mod search_pack;
 pub mod search_query;
 pub mod self_update;

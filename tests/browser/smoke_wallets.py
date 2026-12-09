@@ -64,12 +64,12 @@ with sync_playwright() as pw:
         page.locator('#open').click(); page.wait_for_timeout(300)
         check(page.url.endswith('/#/money'), f'{tag} : « Ouvrir Mes Ẑen » mène à Mes Ẑen')
         page.goto(f'http://127.0.0.1:{port}/#/money'); page.wait_for_selector('.mz-wallets li')
-        card = page.locator('.mz-wallets li').first.inner_text()
+        card = page.locator('.mz-wallets li').nth(1).inner_text()  # la ligne 1 est le portefeuille d'ici
         check('12,50 Â' in card and 'Âstro' in card and 'marche.example.org' in card, f'{tag} : Mes portefeuilles : solde, monnaie, station')
         page.screenshot(path=str(OUT / f'wallet-money-{tag}.png'), full_page=True)
         noscroll('Mes Ẑen')
         # Un portefeuille tenu par une autre station : Payer et Historique, sans Recevoir ; la station signe et relaie.
-        row = page.locator('.mz-wallets li').first
+        row = page.locator('.mz-wallets li').nth(1)
         check(row.locator('.ck-btn').count() == 2 and row.locator('a', has_text='Recevoir').count() == 0, f'{tag} : sur un portefeuille d’une autre station : Payer et Historique')
         row.locator('button', has_text='Historique').click(); page.wait_for_selector('#historique .zh-list li')
         check('Marc' in page.inner_text('#historique') and 'marche.example.org' in page.inner_text('#historique h2'), f'{tag} : l’historique est celui du portefeuille, tenu là-bas')
@@ -80,7 +80,7 @@ with sync_playwright() as pw:
         check({x.get('op') for x in sent} >= {'history', 'recipients', 'preview'} and all(x.get('g1pub') == WALLETS['mine'][0]['g1pub'] for x in sent), f'{tag} : chaque appel désigne ce portefeuille (history, recipients, preview)')
         page.keyboard.press('Escape')
         page.locator('.mz-wallets button', has_text='Retirer de ma liste').click(); page.wait_for_timeout(400)
-        check(posts('/api/v1/me/wallets/forget')[-1]['g1pub'].startswith('5') and page.locator('.mz-wallets').count() == 0, f'{tag} : retiré de la liste')
+        check(posts('/api/v1/me/wallets/forget')[-1]['g1pub'].startswith('5') and page.locator('.mz-wallets li').count() == 1, f'{tag} : retiré de la liste')
 
         # 4. Lien de portefeuille reçu dans la discussion : un bouton qui l'ouvre depuis cette station.
         STATE['chat'].append(dict(id='w1', mine=False, at=1790000900, text=f'Je vous offre un portefeuille Âstro. https://marche.example.org/wallet/{WTOKEN}', state='ok', seen=True, reply=None, quote=None, files=[]))

@@ -195,14 +195,17 @@ def _m(path, typ, title, **kw):
     base = dict(path=path, fiche=path.rsplit('.', 1)[0] + '.media.json', type=typ, title=title, genres=[], keywords=[], cast=[], directors=[], art={}, subtitles=[], level='private', duration_s=245, mime='audio/mpeg' if typ == 'music' else 'video/mp4')
     return {**base, **kw}
 MEDIA = [
-    _m('/Vidéos/Films/Le Voyage de Chihiro (2001).mp4', 'film', 'Le Voyage de Chihiro', year=2001, duration_s=7500, genres=['Animation', 'Fantastique'], directors=['Hayao Miyazaki'], cast=['Rumi Hiiragi', 'Miyu Irino'], keywords=['esprits'], overview="Chihiro, dix ans, découvre un monde peuplé d'esprits.", **{'art_': 1}),
+    _m('/Vidéos/Films/Le Voyage de Chihiro (2001).mp4', 'film', 'Le Voyage de Chihiro', year=2001, duration_s=7500, genres=['Animation', 'Fantastique'], directors=['Hayao Miyazaki'], cast=['Rumi Hiiragi', 'Miyu Irino'], keywords=['esprits'], overview="Chihiro, dix ans, découvre un monde peuplé d'esprits.", **{'art_': 1},
+       tagline='Un voyage au pays des esprits', rating=dict(value=8.5, votes=16000), runtime_min=125, certification='TP', countries=['JP'], original_language='ja', release_date='2001-07-20', companies=['Studio Ghibli'],
+       roles=[dict(name='Rumi Hiiragi', character='Chihiro', tmdb=1), dict(name='Miyu Irino', character='Haku', tmdb=2)], crew=[dict(name='Hayao Miyazaki', job='Director', tmdb=608)], audio=[dict(lang='ja', codec='aac', channels=2), dict(lang='fr', codec='aac', channels=2)], video=dict(width=1920, height=1080)),
+    _m('/Vidéos/Films/Princesse Mononoké (1997).mp4', 'film', 'Princesse Mononoké', year=1997, duration_s=8000, genres=['Animation', 'Fantastique'], directors=['Hayao Miyazaki'], crew=[dict(name='Hayao Miyazaki', job='Director', tmdb=608)], roles=[dict(name='Yōji Matsuda', character='Ashitaka', tmdb=3)], rating=dict(value=8.3, votes=9000), audio=[dict(lang='fr', codec='aac', channels=6)]),
     _m('/Vidéos/Autres/Atelier vélo (2024).mp4', 'video', 'Atelier vélo', year=2024, duration_s=600, level='circle'),
     _m('/Vidéos/Séries/Kaamelott/Saison 01/Kaamelott S01E01.mp4', 'episode', 'Heat', series=dict(name='Kaamelott', season=1, episode=1), duration_s=210),
     _m('/Vidéos/Séries/Kaamelott/Saison 01/Kaamelott S01E02.mp4', 'episode', 'Les Tartes aux myrtilles', series=dict(name='Kaamelott', season=1, episode=2), duration_s=212),
 ] + [_m(f'/Musique/DJ Test/Mon Mix/0{i} - {a} - {t}.mp3', 'music', t, music=dict(artist=a, album='Mon Mix', album_artist='DJ Test', track=i, mix_start_s=(i - 1) * 200), level='circle' if i == 1 else 'private')
      for i, (a, t) in enumerate([('Artiste A', 'Titre Un'), ('Artiste B', 'Titre Deux'), ('Artiste C', 'Titre Trois')], 1)]
 for it in MEDIA:
-    if it.pop('art_', None): it['art'] = dict(poster=it['path'].rsplit('.', 1)[0] + '.poster.jpg')
+    if it.pop('art_', None): it['art'] = dict(poster=it['path'].rsplit('.', 1)[0] + '.poster.jpg', backdrop=it['path'].rsplit('.', 1)[0] + '.backdrop.jpg')
     if it['type'] == 'music': it['art'] = dict(cover=it['path'].rsplit('.', 1)[0] + '.cover.jpg')
 
 # Chez mes amis : Léa et Paul ont le même film (deux sources), Léa partage aussi un morceau ; Paul a une station hors ligne.
@@ -578,6 +581,26 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, dict(messages=[dict(peer='bb' * 32, id='m1', at=1790000000, mine=False, group=False, name='Léa Martin', excerpt='La facture d’électricité est arrivée'), dict(peer='dd' * 32, id='m2', at=1789000000, mine=True, group=True, name='', excerpt='je paie la facture demain')],
                 notes=[dict(id='ee' * 32, author='bb' * 32, mine=False, name='Léa Martin', article=True, d='energie', title='Baisser sa facture', at=1788000000, excerpt='…notre facture a baissé de moitié…'), dict(id='ff' * 32, author='bb' * 32, mine=False, name='Léa Martin', article=False, d=None, title=None, at=1787000000, excerpt='Qui connaît un électricien ?')],
                 contacts=[dict(path='/Contacts/enercoop.vcf', name='Enercoop', org='SCIC')]))
+        if p == '/api/v1/me/search':  # index unifié : mêmes données que /me/find, plus la Médiathèque, le coffre et N2 (smoke_search.py, smoke_find_scopes.py)
+            import urllib.parse as _up
+            qs = _up.parse_qs(self.path.split('?', 1)[1]); text = qs.get('q', [''])[0]; scopes = [x for x in qs.get('scope', [''])[0].split(',') if x]
+            STATE.setdefault('unified', []).append(dict(q=text, scope=scopes))
+            if 'zanzibar' in text or 'rien' in text: return self.send(200, dict(items=[], counts={}, terms=[]))
+            if 'escale' in text: items = [dict(scope='messages', kind='message', ref='m1', ts=1790000000, title='', snippet='On fait escale à Zanzibar en mars ?', peer='bb' * 32, mine=False, group=False, name='Léa Martin')]
+            else: items = [
+                dict(scope='messages', kind='message', ref='m1', ts=1790000000, title='', snippet='La facture d’électricité est arrivée', peer='bb' * 32, mine=False, group=False, name='Léa Martin'),
+                dict(scope='messages', kind='message', ref='m2', ts=1789000000, title='', snippet='je paie la facture demain', peer='dd' * 32, mine=True, group=True, name=''),
+                dict(scope='n1', kind='article', ref='ee' * 32, ts=1788000000, title='Baisser sa facture', snippet='…notre facture a baissé de moitié…', author='bb' * 32, mine=False, name='Léa Martin', d='energie', draft=False),
+                dict(scope='n1', kind='note', ref='ff' * 32, ts=1787000000, title='', snippet='Qui connaît un électricien ?', author='bb' * 32, mine=False, name='Léa Martin', d=None, draft=False),
+                dict(scope='contacts', kind='contact', ref='/Contacts/enercoop.vcf', ts=0, title='Enercoop', snippet='SCIC'),
+                dict(scope='media', kind='film', ref='/Vidéos/Films/Le Voyage de Chihiro (2001).media.json', ts=1, title='Le Voyage de Chihiro', snippet='Hayao Miyazaki', path='/Vidéos/Films/Le Voyage de Chihiro (2001).mp4'),
+                dict(scope='coffre', kind='coffre', ref='/_/Coffre/perso.kdbx', ts=1, title='perso.kdbx', snippet=''),
+                dict(scope='files', kind='image', ref='/Scans/scan001.jpg', ts=1, title='scan001.jpg', snippet='FACTURE Électricité du hameau', path='/Scans/scan001.jpg'),
+                dict(scope='n2', kind='note', ref='99' * 32, ts=1786000000, title='', snippet='la facture des voisins', author='ab' * 32, mine=False, name='Marc', d=None, draft=False)]
+            if scopes: items = [i for i in items if i['scope'] in scopes]
+            counts = {}
+            for i in items: counts[i['scope']] = counts.get(i['scope'], 0) + 1
+            return self.send(200, dict(items=items, counts=counts, terms=[]))
         if p == '/api/v1/ucloud/plants': return self.send(200, dict(available=True, items=[dict(photo='/Photos/ail.jpg', name='Ail des ours', scientific='Allium ursinum', edible=True, medicinal=True, toxic=False, updated_at=1), dict(photo='/Photos/muguet.jpg', name='Muguet', scientific='Convallaria majalis', edible=False, medicinal=False, toxic=True, updated_at=2)]))
         if p == '/api/v1/ucloud/plant': return self.send(200, dict(available=PLANT['available'], exists=PLANT['fiche'] is not None, fiche=plant_fiche(_uq(self.path.split('path=', 1)[1]))))
         if p == '/api/v1/ucloud/text': return self.send(200, dict(text='FACTURE N° 2026-117\nÉlectricité du hameau des Écluses' if 'scan001' in self.path else None))

@@ -395,6 +395,13 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
         let (owner, now) = (who.hex.clone(), crate::private_backup::now());
         self.services.db.readers().read(move |c| Ok(crate::find_more::others(c, &owner, &q, now)?)).await.map_err(db_err)
     }
+    async fn search_all(&self, who: &Principal, q: String, scopes: Vec<String>, limit: usize) -> Result<Value, ApiError> {
+        let (owner, now) = (who.hex.clone(), crate::private_backup::now());
+        // L'index se met à jour (incrémental) puis se lit : une seule écriture, qui ne touche que ce qui a changé.
+        let o = owner.clone();
+        self.services.db.writer().transaction(move |tx| Ok(crate::unified_search::sync(tx, &o)?)).await.map_err(db_err)?;
+        self.services.db.readers().read(move |c| Ok(crate::unified_search::search(c, &owner, &q, &scopes, now, limit)?)).await.map_err(db_err)
+    }
     async fn blog(&self, who: &Principal, op: &'static str, body: Value) -> Result<Value, ApiError> {
         let site = self.site.as_ref().ok_or_else(|| ApiError::unavailable("site public non activé sur cette station"))?;
         match op {

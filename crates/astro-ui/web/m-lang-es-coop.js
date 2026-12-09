@@ -98,6 +98,6 @@ export default {
 "{0} (cette station)": "{0} (esta estación)",
 "Vous allez modifier pour cette station seulement : {0}.": "Va a modificar solo para esta estación: {0}.",
 "Sur ORIGIN, la monnaie reste « Ẑen » et le style Kraft : ces réglages ne valent que pour une UPlanet privée.": "En ORIGIN, la moneda sigue siendo «Ẑen» y el estilo Kraft: estos ajustes solo valen para una UPlanet privada.",
-"Le style Kraft est réservé à ORIGIN : on voit tout de suite qu'on est sur le réseau public d'essai.": "El estilo Kraft está reservado a ORIGIN: se ve enseguida que se está en la red pública de pruebas.",
+"Chaque membre garde le choix du style sur son appareil.": "Cada miembro conserva la elección del estilo en su dispositivo.",
 "Identifiant et clé d'API renseignés.": "Identificador y clave de API indicados.",
 };

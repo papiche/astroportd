@@ -127,11 +127,11 @@ details.tech[open] summary{color:var(--acc)}
 </tr>
 <tr>
 <td><code>UI_STYLE</code></td>
-<td>Le style proposé par défaut aux membres : Aurore (vide) ou <code>sobre</code>. Chacun garde le choix de son appareil.</td>
+<td>Le style proposé par défaut aux membres : Aurore (vide), <code>sobre</code> ou <code>kraft</code>. Chacun garde le choix de son appareil.</td>
 </tr>
 </tbody>
 </table></div>
-<p>Le style <strong>Kraft est réservé à ORIGIN</strong>, le réseau public d'essai : ses membres le voient tout de suite. Sur ORIGIN, ces trois réglages sont <strong>ignorés</strong>, et la monnaie reste « Ẑen ». La configuration d'ORIGIN est signée par une clé que tout le monde peut calculer, donc n'importe qui pourrait la renommer. Seul l'affichage change : les montants, le taux <strong>1 Ẑ = 0,1 Ğ1</strong> (le même dans toutes les UPlanet) et la comptabilité restent les mêmes.</p>
+<p>Les trois styles sont au choix de chacun. Sur ORIGIN, le style par défaut est <strong>Kraft</strong> : on voit tout de suite qu'on est sur le réseau public d'essai. Sur ORIGIN, ces trois réglages sont <strong>ignorés</strong>, et la monnaie reste « Ẑen ». La configuration d'ORIGIN est signée par une clé que tout le monde peut calculer, donc n'importe qui pourrait la renommer. Seul l'affichage change : les montants, le taux <strong>1 Ẑ = 0,1 Ğ1</strong> (le même dans toutes les UPlanet) et la comptabilité restent les mêmes.</p>
 <p><strong>Â et les caisses.</strong> L'UPlanet <strong>Â</strong> (« Âstro », la coopérative) se reconnaît à l'empreinte de sa <code>swarm.key</code> : le SHA-256 de son secret (<code>UPLANETNAME</code>) vaut <code>b70bc59f…941636</code> (<code>coop_config::ASTRO_FINGERPRINT</code>). Elle s'appelle « Âstro », de sigle « Â », tant que sa configuration ne dit pas autre chose. Avec ORIGIN, c'est la seule UPlanet qui <strong>héberge les fichiers de ses membres</strong> (uCloud, stockage). Toute autre UPlanet Ẑen est une <strong>caisse</strong> (collectif, association, commerçant) : elle tient des comptes et peut avoir son <strong>domaine d'accès</strong> (Constellations › domaine), mais son uCloud est plafonné à 2 Mio par fichier et 64 Mio par compte, de quoi garder le carnet, l'agenda et les petits fichiers des services. Les fichiers des membres vivent sur ORIGIN.</p>
 <p>Sans domaine, ses liens publics (portefeuilles offerts, Ğ1Billets) passent par l'adresse d'ORIGIN (<code>/scan?plane=…</code>).</p>
 <h2 id="ovh">Domaine de la coopérative (OVH)</h2>

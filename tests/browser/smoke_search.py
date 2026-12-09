@@ -67,7 +67,7 @@ with sync_playwright() as pw:
         page.click('#view-x')
 
         # Affiner : type et période, puis la recherche repart avec.
-        page.locator('details.fd-refine summary').click(); page.select_option('details.fd-refine select', 'image')
+        page.locator('details.fd-refine summary').click(); page.select_option('details.fd-refine select[aria-label="Type"]', 'image')
         page.locator('details.fd-refine button', has_text='Appliquer').click(); page.wait_for_selector('.fd-best'); page.wait_for_timeout(200)
         check('kind=image' in page.url and STATE['searches'][-1].get('kind') == ['image'] and page.locator('details.fd-refine').get_attribute('open') is not None, f'{tag} : Affiner envoie le type et reste ouvert')
 
@@ -79,6 +79,31 @@ with sync_playwright() as pw:
         check(page.locator('a[href="#/write?reply=' + 'ff' * 32 + '&to=' + 'bb' * 32 + '"]').count() == 1, f'{tag} : on répond à la note d’une amie')
         check(page.locator('a[href="#/people?c=%2FContacts%2Fenercoop.vcf"]').count() == 1, f'{tag} : une fiche du carnet s’ouvre')
         noscroll('échanges'); page.screenshot(path=str(OUT / f'search-elsewhere-{tag}.png'), full_page=True)
+        # « Où ? » et « Dans quoi ? » : étendues et champ, dans l'adresse et dans l'appel à l'index unifié.
+        page.goto(f'http://127.0.0.1:{port}/#/find?q=facture'); page.wait_for_selector('.fd-best'); page.wait_for_timeout(300)
+        txt = page.inner_text('main')
+        check('Médiathèque' in txt and 'Coffre (noms de fichiers)' in txt and 'perso.kdbx' in txt and 'Notes publiques des amis d’amis' in txt and 'la facture des voisins' in txt, f'{tag} : toutes les étendues répondent, coffre par ses noms, N2 à part')
+        page.evaluate("document.querySelector('details.fd-refine').open = true")
+        page.locator('details.fd-refine .fd-scopes button', has_text='Mes amis').click(); page.locator('details.fd-refine .fd-scopes button', has_text='Carnet').click()
+        page.locator('details.fd-refine button', has_text='Appliquer').click(); page.wait_for_timeout(500)
+        check('scope=n1%2Ccontacts' in page.url or 'scope=contacts%2Cn1' in page.url, f'{tag} : les étendues choisies sont dans l’adresse ({page.url})')
+        last = STATE['unified'][-1]
+        check(sorted(last['scope']) == ['contacts', 'n1'] and 'perso.kdbx' not in page.inner_text('main') and 'Enercoop' in page.inner_text('main'), f'{tag} : seules les étendues choisies sont cherchées et montrées')
+        check(page.locator('.fd-best').count() == 1, f'{tag} : les fichiers restent cherchés (étendue « Fichiers » non exclue ? non : seuls n1 et contacts)') if False else None
+        page.goto(f'http://127.0.0.1:{port}/#/find?q=miyazaki+Chihiro&field=people'); page.wait_for_selector('main')
+        page.wait_for_timeout(500)
+        last = STATE['unified'][-1]
+        check(last['q'] == 'people:miyazaki people:Chihiro', f'{tag} : le champ choisi est posé sur chaque mot ({last["q"]})')
+        check('Avec un champ, les fichiers sont cherchés' in page.inner_text('main') and page.locator('.fd-best').count() == 0 and 'scope' in STATE['unified'][-1] and 'files' in STATE['unified'][-1]['scope'] and 'scan001.jpg' in page.inner_text('main'), f'{tag} : avec un champ, les fichiers viennent de l’index unifié (nom, texte lu), et le dit')
+        page.goto(f'http://127.0.0.1:{port}/#/find?q=facture'); page.wait_for_selector('.fd-best'); page.wait_for_timeout(300)
+        check('files' not in STATE['unified'][-1]['scope'], f'{tag} : sans champ, les fichiers restent au moteur riche (pas de doublon)')
+        page.goto(f'http://127.0.0.1:{port}/#/find?q=acteur:miyazaki+%22le+voyage%22&field=title'); page.wait_for_timeout(500)
+        check(STATE['unified'][-1]['q'] == 'acteur:miyazaki title:"le voyage"', f'{tag} : un champ tapé à la main reste maître ({STATE["unified"][-1]["q"]})')
+        page.locator('details.fd-refine button', has_text='Tout effacer').click(); page.wait_for_timeout(300)
+        check('scope=' not in page.url and 'field=' not in page.url, f'{tag} : Tout effacer retire étendues et champ')
+        page.goto(f'http://127.0.0.1:{port}/#/find?q=facture&kind=image'); page.wait_for_selector('.fd-best'); page.wait_for_timeout(300)
+        noscroll('étendues et champs')
+        page.screenshot(path=str(OUT / f'search-scopes-{tag}.png'), full_page=True)
         # Aucun fichier, mais un message : pas de « rien de sûr ».
         box.fill('escale'); box.press('Enter'); page.wait_for_selector('text=On fait escale')
         txt = page.inner_text('main')

@@ -1,7 +1,7 @@
 """Test de fumée navigateur : sur quelle UPlanet suis-je, monnaie renommée, champs que le navigateur ne doit pas remplir.
 
-- ORIGIN : style Kraft imposé (le choix du style disparaît), « ORIGIN » à côté du logo.
-- UPlanet privée renommée (`/api/v1/look`) : son nom dans l'en-tête, « Ẑen » et « Ẑ » remplacés partout, Kraft absent du choix.
+- ORIGIN : style Kraft par défaut (le choix du style reste ouvert à chacun), « ORIGIN » à côté du logo.
+- UPlanet privée renommée (`/api/v1/look`) : son nom dans l'en-tête, « Ẑen » et « Ẑ » remplacés partout, les trois styles au choix.
 - Aucun champ hors du formulaire de connexion n'est un `type=password` ni un identifiant pour le navigateur (Chrome y
   proposait le compte de la station : dossier d'un appareil, clé d'API).
 - Configuration coopérative : clé Pl@ntNet propre à la station ; Constellations : domaine public par plan et certificats HTTPS.
@@ -30,10 +30,10 @@ with sync_playwright() as pw:
         ctx = br.new_context(viewport=dict(width=width, height=820), service_workers='block'); page = ctx.new_page()
         page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None); page.on('pageerror', lambda e: errors.append(str(e)))
         ctx.add_init_script("localStorage.setItem('basic', btoa('alice@example.org:jeton'))")
-        # ORIGIN : Kraft imposé, nom affiché (masqué sur téléphone, où la place manque).
+        # ORIGIN : Kraft par défaut, nom affiché (masqué sur téléphone, où la place manque).
         page.goto(f'http://127.0.0.1:{port}/#/'); page.wait_for_selector('main h2, main .card', state='attached'); page.wait_for_timeout(500)
         check(page.evaluate('document.documentElement.dataset.style') == 'kraft', f'[{tag}] ORIGIN est en Kraft')
-        check(page.locator('#style').is_hidden(), f'[{tag}] ORIGIN : pas de choix de style')
+        check(page.evaluate("astroStyle.list.join()") == 'aurore,sobre,kraft' and page.locator('#style').count() == 0, f'[{tag}] ORIGIN : trois styles au choix, rien dans l\'en-tête')
         check(page.locator('.brand .up').inner_text() == 'ORIGIN', f'[{tag}] « ORIGIN » à côté du logo')
         check(page.locator('.brand .up').is_visible() == (width > 520), f'[{tag}] le nom se cache seulement sur petit écran')
         page.screenshot(path=str(OUT / f'look-origin-{tag}.png'))
@@ -41,7 +41,7 @@ with sync_playwright() as pw:
         STATE['look'] = ZEN
         page.reload(); page.wait_for_timeout(800)
         check(page.evaluate('document.documentElement.dataset.style') == 'sobre', f'[{tag}] style par défaut de la coopérative (Sobre)')
-        check(page.evaluate("[...document.querySelectorAll('#style option')].filter(o => !o.hidden).map(o => o.value).join()") == 'aurore,sobre', f'[{tag}] Kraft absent du choix hors ORIGIN')
+        check(page.evaluate("astroStyle.list.join()") == 'aurore,sobre,kraft', f'[{tag}] les trois styles au choix hors ORIGIN')
         check(page.locator('.brand .up').inner_text() == 'Pays Basque', f'[{tag}] nom de l\'UPlanet dans l\'en-tête')
         page.goto(f'http://127.0.0.1:{port}/#/money'); page.wait_for_timeout(900)
         txt = page.inner_text('main')

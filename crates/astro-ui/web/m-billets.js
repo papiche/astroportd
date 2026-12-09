@@ -32,7 +32,7 @@ export default async function billets(box, K, q) {
   // Le Capitaine émet aussi dans les autres UPlanet de la station dont il tient la barre (même adresse) : chaque billet porte leur devise.
   let plane = '', own = null, looks = {};
   const cur = l => l?.currency || 'Ẑen';
-  const where = h('select', { id: 'bs-plane' }), whereRow = h('p', { hidden: true }, h('label', { for: 'bs-plane' }, t('UPlanet'), ' ', where));
+  const where = h('select', { id: 'bs-plane' }), whereRow = h('p', { hidden: true, class: 'bs-where' }, h('label', { for: 'bs-plane' }, t('UPlanet'), ' ', where));
   where.onchange = () => { plane = where.value; sheet.replaceChildren(); sync(); loadList(); };
   const num = (id, v, min, max) => h('input', { id, type: 'number', min, max, value: v, inputmode: 'numeric' });
   const count = h('select', { id: 'bs-count' }, [6, 5, 4, 3, 2, 1].map(n => h('option', { value: n }, String(n))));
@@ -61,9 +61,9 @@ export default async function billets(box, K, q) {
   const D = await K.mod('m-billets-design.js'), dlink = h('link', { rel: 'stylesheet', href: '/ui/m-billets-design.css' }); document.head.append(dlink); K.cleanup(() => dlink.remove());
   const sty = await K.api('/api/v1/billet/styles').catch(() => ({ styles: {} }));
   const design = D.designer(K, { styles: sty.styles || {}, plane: sty.plane || '', host: location.host, symbol: sty.look?.symbol || 'Ẑ', currency: sty.look?.currency || 'Ẑen' });
-  const sync = () => { design.setAmount(`${Number(amount.value) || 0} ${sym()}`); design.setCurrency(cur(plane ? looks[plane] : own)); const v = Number(days.value) > 0, s = sym(); back.disabled = !v; if (!v) back.checked = false; amountLabel.textContent = t('Valeur de chaque billet ({0})', s); total.textContent = t('Total engagé : {0} {3} ({1} billet(s) de {2} {4}). Un dépôt d’activation de 1 Ğ1 par billet est avancé par la coopérative et lui revient à l’encaissement.', Number(count.value) * (Number(amount.value) || 0), count.value, Number(amount.value) || 0, s, s); };
+  const sync = () => { design.setAmount(`${Number(amount.value) || 0} ${sym()}`); design.setCurrency(cur(plane ? looks[plane] : own)); const v = Number(days.value) > 0, s = sym(); back.disabled = !v; if (!v) back.checked = false; amountLabel.textContent = t('Valeur de chaque billet ({0})', s); const sum = Number(count.value) * (Number(amount.value) || 0); total.textContent = t('La coopérative avance 1 Ğ1 de dépôt par billet ; il lui revient à l’encaissement.'); go.textContent = t('Créer et activer ({0} {1})', sum, s); };
   [count, amount, days].forEach(e => e.addEventListener('input', sync));
-  const go = h('button', { type: 'button', class: 'primary' }, t('Créer la planche'));
+  const go = h('button', { type: 'button', class: 'primary' });
   go.onclick = async () => {
     err.textContent = '';
     let place;
@@ -75,19 +75,30 @@ export default async function billets(box, K, q) {
     go.disabled = true;
     try {
       const r = await K.api('/api/v1/billet/issue', { method: 'POST', body: { plane, count: Number(count.value), amount_zen: Number(amount.value) || 0, valid_days: Number(days.value) || null, return_to_issuer: back.checked, place, style: design.style(), origin: location.origin } });
-      await show(r); setStep(1); loadList();
+      await show(r); setStep(1); for (const b of r.billets) await b.fund(); setStep(2); loadList();
     } catch (e) { err.textContent = t(e.message); } finally { go.disabled = false; }
   };
-  const form = h('section', { class: 'card wide' }, h('h2', {}, t('Nouvelle planche')),
-    h('p', { class: 'muted' }, t('Chaque billet est une clé Ğ1 jetable. Le porteur l’encaisse avec la caméra sur la page /scan, sans compte.')),
-    whereRow, h('div', { class: 'bs-form' },
-      h('label', { for: 'bs-count' }, t('Nombre de billets')), count,
-      amountLabel, amount,
-      h('label', { for: 'bs-days' }, t('Durée de validité')), days),
-    h('p', {}, h('label', { for: 'bs-place' }, t('Suivi et destination'), ' ', placeSel)), placeBox, placeNote,
+  // Créer une planche est occasionnel : le formulaire est plié dès qu'on a des billets ; la gestion (alerte, liste) passe d'abord.
+  // Trois modèles : un geste règle durée, retour et suivi ; la phrase dit l'avantage. Tout reste modifiable dans « Options ».
+  const TPL = [['gift', 'Cadeau', 'Un billet à offrir : sans limite de durée, il se dépense avec un simple téléphone.', 0, false, ''],
+    ['event', 'Événement', 'Pour un temps limité : 30 jours, et ce qui n’est pas utilisé vous revient.', 30, true, ''],
+    ['trip', 'Voyageur', 'Un billet qui voyage : vous voyez où il est utilisé.', 0, false, 'ask']];
+  const tplNote = h('p', { class: 'muted', role: 'status' });
+  const tplBtns = TPL.map(([k, name, note, d, r, pl]) => h('button', { type: 'button', class: 'bs-chip', 'aria-pressed': 'false', onclick: () => {
+    days.value = String(d); days.dispatchEvent(new Event('input')); back.checked = r && !back.disabled; placeSel.value = pl; placeSel.dispatchEvent(new Event('input'));
+    tplBtns.forEach(x => x.setAttribute('aria-pressed', String(x === tplBtns[TPL.findIndex(v => v[0] === k)]))); tplNote.textContent = t(note); sync();
+  } }, t(name)));
+  const opts = h('details', { class: 'bs-opts' }, h('summary', {}, t('Options : durée, retour, suivi, aspect')),
+    h('div', { class: 'bs-form' }, h('label', { for: 'bs-days' }, t('Durée de validité')), days),
     h('p', {}, h('label', {}, back, ' ', t('Si le billet n’est pas encaissé à la date de fin, sa valeur revient sur mon portefeuille'))),
-    h('p', { class: 'muted' }, t('Avec le retour automatique, la station garde deux des trois parts (chiffrées, pour elle seule) : elle peut renvoyer la valeur à la date de fin, mais elle garde le billet en dépôt jusque-là.')),
-    total, err, h('p', {}, go));
+    h('p', {}, h('label', { for: 'bs-place' }, t('Suivi et destination'), ' ', placeSel)), placeBox, placeNote, design.el);
+  const form = h('details', { class: 'card wide bs-new', id: 'bs-new' }, h('summary', {}, h('strong', {}, '➕ ', t('Nouvelle planche'))),
+    K.tip(t('Chaque billet est une clé Ğ1 jetable. Le porteur l’encaisse avec la caméra sur la page /scan, sans compte.'),
+      t('Avec le retour automatique, la station garde deux des trois parts (chiffrées, pour elle seule) : elle peut renvoyer la valeur à la date de fin, mais elle garde le billet en dépôt jusque-là.')),
+    h('div', { class: 'bs-planes', role: 'group', 'aria-label': t('Modèle') }, tplBtns), tplNote,
+    h('div', { class: 'bs-form' }, h('label', { for: 'bs-count' }, t('Nombre de billets')), count, amountLabel, amount),
+    opts, total, err, h('p', {}, go));
+  tplBtns[0].click();
 
   async function show(r) {
     const pl = plane, rows = r.billets.map((b, i) => {
@@ -119,7 +130,7 @@ export default async function billets(box, K, q) {
       icon: st.icon, wide: st.logo_wide, background: st.background, flat, fold: t('SOUS LE PLI'), scan: t('À scanner'), verify: t('Vérifier') }));
     sheet.replaceChildren(
       h('section', { class: 'card wide bs-warn' }, h('h2', {}, t('Planche créée')),
-        h('p', { class: 'degraded', role: 'status' }, t('Les QR ne s’affichent qu’une seule fois : imprimez maintenant, puis financez chaque billet. Un billet non financé ne vaut rien.')),
+        h('p', { class: 'degraded', role: 'status' }, t('Imprimez maintenant : les QR ne s’affichent qu’une seule fois.')),
         h('p', {}, print, ' ', all), ...rows),
       h('div', { class: 'bs-sheet', 'aria-label': t('Planche de billets à imprimer') }, ...cards));
     sheet.scrollIntoView?.({ behavior: 'smooth' });
@@ -127,7 +138,7 @@ export default async function billets(box, K, q) {
 
 
   // La liste « Mes billets » : un résumé en une phrase, des filtres, et pour chaque billet l'action qui convient à son état.
-  let issued = [], coinLook = null, filter = 'all';
+  let issued = [], coinLook = null, filter = 'all', firstLoad = true;
   const fundOne = async (b, btn) => {
     btn.disabled = true;
     try { await K.api('/api/v1/billet/fund', { method: 'POST', body: { plane, g1pub: b.g1pub } }); K.toast(t('✅ Financé')); return true; }
@@ -153,13 +164,12 @@ export default async function billets(box, K, q) {
     // Des billets créés mais pas financés ne valent rien : on le dit tout de suite, avec le geste qui règle ça.
     const alert = todo.length ? h('p', { class: 'degraded', role: 'status' }, t('{0} billet(s) créé(s) mais pas encore financé(s) : ils ne valent rien tant qu’ils ne le sont pas.', todo.length), ' ',
       (() => { const bt = h('button', { type: 'button', class: 'primary' }, t('Financer ces {0} billet(s)', todo.length)); bt.onclick = async () => { bt.disabled = true; for (const b of todo) await fundOne(b, bt); loadList(); }; return bt; })()) : null;
-    listBox.replaceChildren(h('section', { class: 'card wide' }, h('h2', {}, t('Mes billets créés')),
+    listBox.replaceChildren(h('section', { class: 'card wide' }, K.head(t('Mes billets créés'), t('↩ : la valeur revient sur votre portefeuille à la date de fin si le billet n’est pas encaissé. 📍 : traceur. 🎯 : à destination.')),
       h('p', { class: 'muted' }, t('{0} billet(s) créé(s) · {1} {2} en circulation.', issued.length, circ, sym)), alert, chips,
       rows.length ? h('div', { class: 'tw' }, h('table', { class: 'bs-list' }, h('thead', {}, h('tr', {}, ['Billet', 'Valeur', 'État', 'Fin', ''].map(x => h('th', {}, x ? t(x) : '')))),
         h('tbody', {}, rows.map(b => h('tr', {}, h('td', {}, h('code', { title: b.g1pub }, short(b.g1pub))), h('td', {}, `${b.amount_zen ?? '—'} ${cur(coinLook)}${b.return_to_issuer ? ' ↩' : ''}${b.place ? (b.place.mode === 'require' ? ' 🎯' : ' 📍') : ''}`),
           h('td', {}, h('div', { class: 'bs-statecell' }, h('span', { class: 'bs-state' }, h('i', { class: DOT[b.status] || 'bs-s-todo' }), t(STATUS[b.status] || b.status), b.scan ? [' · ', h('a', { href: `https://www.openstreetmap.org/?mlat=${b.scan.lat}&mlon=${b.scan.lon}#map=15/${b.scan.lat}/${b.scan.lon}`, target: '_blank', rel: 'noopener noreferrer' }, '📍 ', t('encaissé ici'))] : null), b.steps?.length ? stepsNode(b) : null)), h('td', {}, b.expires_at ? new Date(b.expires_at * 1000).toLocaleDateString() : '—'),
-          h('td', { class: 'bs-act' }, b.status === 'empty' ? [(() => { const bt = h('button', { type: 'button', class: 'primary' }, t('Financer')); bt.onclick = async () => { if (await fundOne(b, bt)) loadList(); }; return bt; })(), ' ', drop(b)] : null)))))) : h('p', { class: 'muted' }, t('Aucun billet dans cette catégorie.')),
-      h('p', { class: 'muted' }, t('↩ : la valeur revient sur votre portefeuille à la date de fin si le billet n’est pas encaissé. 📍 : traceur. 🎯 : à destination.'))));
+          h('td', { class: 'bs-act' }, b.status === 'empty' ? [(() => { const bt = h('button', { type: 'button', class: 'primary' }, t('Financer')); bt.onclick = async () => { if (await fundOne(b, bt)) loadList(); }; return bt; })(), ' ', drop(b)] : null)))))) : h('p', { class: 'muted' }, t('Aucun billet dans cette catégorie.'))));
   }
 
   async function loadList() {
@@ -175,12 +185,12 @@ export default async function billets(box, K, q) {
         const want = q?.get('plane'); q = null;
         if (want && r.planes.some(p => p.plane === want && p.captain)) { where.value = plane = want; sync(); return loadList(); }
       }
-      issued = r.billets; coinLook = r.look; drawList();
+      issued = r.billets; coinLook = r.look; if (firstLoad) { form.open = !issued.length; firstLoad = false; } drawList();
     } catch (e) { listBox.replaceChildren(h('p', { class: 'err', role: 'alert' }, t(e.message))); }
   }
   sync();
   // Le Capitaine passe d'ici à la vue d'ensemble de l'UPlanet (et inversement) sans repasser par les menus.
   const overview = me.captain ? h('a', { class: 'ck-btn', href: '#/billets-stats' }, t('Vue d’ensemble de l’UPlanet'), ' →') : null;
-  box.replaceChildren(h('div', { class: 'bs-head2' }, h('h2', {}, t('Mes Ğ1Billets')), overview), steps, design.el, form, sheet, listBox);
+  box.replaceChildren(h('div', { class: 'bs-head2' }, h('h2', {}, t('Mes Ğ1Billets')), overview), whereRow, sheet, listBox, form);
   await loadList();
 }

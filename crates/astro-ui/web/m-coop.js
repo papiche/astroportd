@@ -73,10 +73,10 @@ export default async function coop(box, K, q) {
       const input = f.key === 'CHARTER_TEXT' ? h('textarea', { id, rows: 14, maxlength: 6000, placeholder: t('Laisser vide : la charte type est proposée aux membres') }, val)
         : f.key === 'P2P_RELAYS' ? h('textarea', { id, rows: 3, maxlength: 1024, placeholder: '/dns4/relais.exemple.org/tcp/4101/p2p/12D3Koo…\n/ip4/203.0.113.7/tcp/4101/p2p/12D3Koo…' }, val)
         : f.key === 'ORIGIN_RELAY' ? h('textarea', { id, rows: 2, maxlength: 1024, placeholder: t('vide : wss://relay.qo-op.com · none : rien') }, val)
-        : f.key === 'UI_STYLE' ? h('select', { id }, [['', t('Aurore (par défaut)')], ['sobre', t('Sobre')]].map(([o, l]) => h('option', { value: o, selected: (val === 'sobre' ? 'sobre' : '') === o }, l)))
+        : f.key === 'UI_STYLE' ? h('select', { id }, [['', t('Aurore (par défaut)')], ['sobre', t('Sobre')], ['kraft', 'Kraft']].map(([o, l]) => h('option', { value: o, selected: (val === 'sobre' || val === 'kraft' ? val : '') === o }, l)))
         : f.key === 'OC_AUTO_CREDIT' ? h('select', { id }, [['', t('Je confirme chaque crédit (par défaut)')], ['1', t('La station crédite seule')]].map(([o, l]) => h('option', { value: o, selected: (val === '1' ? '1' : '') === o }, l)))
         : h('input', { id, value: val, autocomplete: 'off', placeholder: HINT[f.key] || '', oninput: check });
-      const orig = (f.key === 'OC_AUTO_CREDIT' && val !== '1') || (f.key === 'UI_STYLE' && val !== 'sobre') ? '' : val;
+      const orig = (f.key === 'OC_AUTO_CREDIT' && val !== '1') || (f.key === 'UI_STYLE' && val !== 'sobre' && val !== 'kraft') ? '' : val;
       inputs.set(f.key, { input, orig, get value() { return input.value; } });
       return h('div', {}, label, input);
     };
@@ -146,7 +146,7 @@ export default async function coop(box, K, q) {
       return p;
     };
     // ORIGIN : sa clé coopérative se calcule par tous, sa monnaie et son style ne changent pas.
-    const lookState = () => state((plane ? v.look?.origin : K.look().origin) ? h('span', { class: 'degraded' }, t('Sur ORIGIN, la monnaie reste « Ẑen » et le style Kraft : ces réglages ne valent que pour une UPlanet privée.')) : h('span', {}, t('Le style Kraft est réservé à ORIGIN : on voit tout de suite qu\'on est sur le réseau public d\'essai.')));
+    const lookState = () => state((plane ? v.look?.origin : K.look().origin) ? h('span', { class: 'degraded' }, t('Sur ORIGIN, la monnaie reste « Ẑen » et le style Kraft : ces réglages ne valent que pour une UPlanet privée.')) : h('span', {}, t('Chaque membre garde le choix du style sur son appareil.')));
     const STATE = { uplanet: charter, look: lookState, mesh, oc, shares: () => state(h('span', {}, t('Valeur proposée ; chaque station fixe la sienne :'), ' ', h('a', { href: '#/constellation' }, t('Économie')))) };
     const help = s => h('a', { href: DOC + s.id, target: '_blank', rel: 'noopener', title: t('Où trouver ces valeurs'), 'aria-label': t('Où trouver ces valeurs') }, '?');
     const groups = GROUPS.map(([lv, title, why, open]) => {

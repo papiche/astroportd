@@ -123,7 +123,7 @@ export default async function constellation(box, K, q) {
   const fx = { w: h('select', { 'aria-label': t('Portefeuille') }, HEALTH.map(([n, l]) => h('option', { value: n }, t(l)))), a: h('input', { inputMode: 'decimal', size: 8, 'aria-label': t('Montant (Ẑ)') }), m: h('input', { maxLength: 300, 'aria-label': t('Pourquoi cette dépense ?') }), l: h('input', { type: 'url', placeholder: 'https://…', 'aria-label': t('Lien vers la facture ou le ticket de caisse') }) };
   const ask = ev => { ev.preventDefault(); const cents = toCents(fx.a.value); if (!Number.isInteger(cents) || cents % 10) return K.toast(t('Montant invalide')); K.api('/api/v1/expenses' + qs, { method: 'POST', body: { wallet: fx.w.value, zen_cents: cents, motive: fx.m.value, link: fx.l.value } }).then(() => { K.toast(t('Demande publiée : les Capitaines vont la lire.'), 1); constellation(box, K, q); }, e => K.toast(e.message)); };
   const spend = ex && HEALTH.length ? h('details', { class: 'cs-spend' }, h('summary', {}, h('strong', {}, t('Dépenses de la coopérative')), ' · ', Object.values(ex.pending).reduce((n, v) => n + v, 0) ? t('{0} à approuver', Object.values(ex.pending).reduce((n, v) => n + v, 0)) : t('rien en attente')),
-    h('p', { class: 'muted' }, t('Payer avec l\'argent commun renvoie les Ẑen à la coopérative. Chaque dépense a une pièce lue des seuls Capitaines et leur accord : trois au moins, la majorité au-delà.')),
+    K.tip(t('Payer avec l\'argent commun renvoie les Ẑen à la coopérative. Chaque dépense a une pièce lue des seuls Capitaines et leur accord : trois au moins, la majorité au-delà.'), t('La demande (montant et justification) est publique ; la pièce n\'est lue que par les Capitaines.')),
     ex.missing_captains ? h('p', { class: 'degraded', role: 'status' }, ex.captains ? t('Cette UPlanet n\'a que {0} Capitaine(s) : une approbation suffit. Il en manque {1} pour la règle complète (trois approbations au moins).', ex.captains, ex.missing_captains) : t('Aucun Capitaine connu : personne ne peut approuver une dépense.')) : null,
     ex.i_am_captain ? h('details', { class: 'cs-how' }, h('summary', {}, t('Comment voter ? (Capitaines)')), h('ol', {}, [
       t('Lisez la demande et sa pièce (le lien « pièce »), puis Approuvez ou Refusez. Une voix par Capitaine ; vous pouvez changer d\'avis : votre dernier vote compte.'),
@@ -133,19 +133,16 @@ export default async function constellation(box, K, q) {
       t('Une fois approuvée, la station de tour renvoie les Ẑen à la coopérative (lundi, mardi ou mercredi) et publie la preuve. Rien n\'est brûlé avant.')].map(x => h('li', {}, x)))) : null,
     ex.expenses.length ? h('ul', { class: 'cs-exp' }, ex.expenses.slice(0, 20).map(e => h('li', {}, `${ST[e.status][0]} `, h('strong', {}, `${g1(e.zen_cents)} Ẑ`), ` · ${t((HEALTH.find(x => x[0] === e.wallet) || [])[1] || e.wallet)} — ${e.motive} · `, h('em', {}, t(ST[e.status][1])), e.status === 'paid' ? null : ' · ' + t('{0} approbation(s) sur {1}', e.approvals.length, e.quorum), ' · ', e.link ? h('a', { href: e.link, rel: 'noopener', target: '_blank' }, t('pièce')) : t('pièce réservée aux Capitaines'),
       ex.i_am_captain && e.status === 'pending' ? [' ', h('button', { type: 'button', class: 'ck-btn', onclick: vote(e.id, true) }, t('Approuver')), ' ', h('button', { type: 'button', class: 'ghost', onclick: vote(e.id, false) }, t('Refuser'))] : null))) : h('p', { class: 'muted' }, t('Aucune dépense pour l\'instant.')),
-    h('form', { class: 'row', onsubmit: ask }, h('p', {}, h('strong', {}, t('Demander une dépense'))), fx.w, ' ', fx.a, ' Ẑ ', fx.m, ' ', fx.l, ' ', h('button', { type: 'submit', class: 'ck-btn' }, t('Publier la demande'))),
-    h('p', { class: 'muted' }, t('La demande (montant et justification) est publique ; la pièce n\'est lue que par les Capitaines.'))) : null;
-  const wallets = h('section', { class: 'card wide' }, h('h2', {}, t('Portefeuilles de la coopérative')),
-    h('p', { class: 'muted' }, t('Visibles par tous les membres : l\'argent commun n\'a rien de caché. Soldes lus sur la chaîne Ğ1.')),
+    h('form', { class: 'row', onsubmit: ask }, h('p', {}, h('strong', {}, t('Demander une dépense'))), fx.w, ' ', fx.a, ' Ẑ ', fx.m, ' ', fx.l, ' ', h('button', { type: 'submit', class: 'ck-btn' }, t('Publier la demande')))) : null;
+  const wallets = h('section', { class: 'card wide' }, K.head(t('Portefeuilles de la coopérative'), t('Visibles par tous les membres : l\'argent commun n\'a rien de caché. Soldes lus sur la chaîne Ğ1.'), t('Alimentés chaque semaine par la clôture 3×1/3.')),
     ov.chain ? null : h('p', { class: 'degraded', role: 'status' }, t('Cette station n\'est pas reliée à la chaîne Ğ1 : les soldes ne sont pas disponibles.')),
-    HEALTH.length ? [h('h3', {}, t('Santé de la coopérative')), h('p', { class: 'muted' }, t('Alimentés chaque semaine par la clôture 3×1/3.')), h('div', { class: 'cs-health', role: 'group', 'aria-label': t('Santé de la coopérative') }, HEALTH.map(tile)), spend, h('h3', {}, t('Autres portefeuilles'))] : null,
+    HEALTH.length ? [h('h3', {}, t('Santé de la coopérative')), h('div', { class: 'cs-health', role: 'group', 'aria-label': t('Santé de la coopérative') }, HEALTH.map(tile)), spend, h('h3', {}, t('Autres portefeuilles'))] : null,
     h('div', { class: 'tw' }, h('table', { class: 'cs-wallets' }, h('thead', {}, h('tr', {}, h('th', {}, t('Portefeuille')), h('th', {}, t('Adresse')), h('th', { class: 'n' }, 'Ğ1'), h('th', { class: 'n' }, 'Ẑen'), h('th', {}, t('Transaction primale')))), h('tbody', {}, rows))),
     h('p', {}, h('strong', {}, t('Total : {0} Ẑen', g1(total)))));
 
   // Alimenter la coopérative (Capitaine) : n'importe quel portefeuille Ğ1 (Cesium, Gecko…) peut verser sur le Ğ1 maître.
   const dp = ov.deposit, qr = svg(dp?.qr, 'cs-qr');
-  const deposit = dp ? h('section', { class: 'card wide cs-dep' }, h('h2', {}, t('Alimenter la coopérative')),
-    h('p', { class: 'muted' }, t('Depuis n\'importe quel portefeuille Ğ1 (Cesium, Gecko…), virez des Ğ1 sur l\'adresse du Ğ1 maître : il finance les Ẑen et sa première transaction marque tous les portefeuilles de l\'UPlanet.')),
+  const deposit = dp ? h('section', { class: 'card wide cs-dep' }, K.head(t('Alimenter la coopérative'), t('Depuis n\'importe quel portefeuille Ğ1 (Cesium, Gecko…), virez des Ğ1 sur l\'adresse du Ğ1 maître : il finance les Ẑen et sa première transaction marque tous les portefeuilles de l\'UPlanet.')),
     h('div', { class: 'cs-dep-row' }, qr, h('div', {}, h('p', {}, h('strong', {}, t('Adresse du Ğ1 maître'))),
       h('p', { class: 'cs-addr' }, h('code', {}, dp.address), ' ', h('button', { type: 'button', class: 'ghost', 'aria-label': t('Copier l\'adresse'), onclick: () => navigator.clipboard.writeText(dp.address).then(() => K.toast(t('Adresse copiée'), 1), e => K.toast(e.message)) }, '📋 ', t('Copier'))),
       h('p', {}, t('Solde du Ğ1 maître : {0} Ğ1', g1(dp.g1_cents))),
@@ -163,10 +160,9 @@ export default async function constellation(box, K, q) {
     h('p', { class: 'muted' }, oc.auto ? t('Crédit automatique activé (OC_AUTO_CREDIT) : la station verse seule.') : t('Crédit automatique désactivé : la station liste, vous confirmez (réglage OC_AUTO_CREDIT).'))) : null;
   // Ğ1Billets de l'UPlanet : suivi agrégé, visible de tous (aucun détail personnel).
   const bl = ov.billets, cell = (n, label) => h('div', {}, h('b', {}, String(n)), h('span', { class: 'muted' }, t(label)));
-  const billets = bl && bl.issued ? h('section', { class: 'card wide' }, h('h2', {}, t('Ğ1Billets en circulation')),
+  const billets = bl && bl.issued ? h('section', { class: 'card wide' }, K.head(t('Ğ1Billets en circulation'), t('Un billet financé mais pas encore encaissé est une valeur qui circule hors de tout compte : elle revient à la coopérative quand on l’encaisse. Sur la carte, ils forment le point « billets ».')),
     h('div', { class: 'cs-bil' }, cell(bl.issued, 'créés'), cell(bl.circulating, 'en circulation'), cell(bl.redeemed, 'encaissés'), cell(bl.returned, 'renvoyés à l’émetteur'), cell(bl.expired, 'expirés non renvoyés')),
-    h('p', {}, h('strong', {}, t('Valeur en circulation : {0} Ẑen', bl.circulating_zen)), bl.pending ? ' · ' + t('{0} encaissement(s) à terminer', bl.pending) : ''),
-    h('p', { class: 'muted' }, t('Un billet financé mais pas encore encaissé est une valeur qui circule hors de tout compte : elle revient à la coopérative quand on l’encaisse. Sur la carte, ils forment le point « billets ».'))) : null;
+    h('p', {}, h('strong', {}, t('Valeur en circulation : {0} Ẑen', bl.circulating_zen)), bl.pending ? ' · ' + t('{0} encaissement(s) à terminer', bl.pending) : '')) : null;
   // ── Capitaine : intrus = émetteurs extérieurs (primale ≠ maître) dont les Ğ1 ont été renvoyés vers INTRUSION ──
   const vg = ov.vigilance, rowOf = new Map();
   const copy = a => h('button', { type: 'button', class: 'ghost', 'aria-label': t('Copier l\'adresse'), onclick: () => navigator.clipboard.writeText(a).then(() => K.toast(t('Adresse copiée'), 1), e => K.toast(e.message)) }, '📋');
@@ -179,15 +175,14 @@ export default async function constellation(box, K, q) {
     h('p', { class: 'muted' }, t('{0} Ğ1 renvoyés vers INTRUSION ({1} virement(s)) · dernier le {2} · reçus par', g1(x.cents), x.count, K.when(x.last_at)), ' ', ...x.via.flatMap(w => [who(w), ' '])),
     h('p', { class: 'cs-chain' }, h('span', { class: 'muted' }, t('Primales :')), ...x.chain.slice(1).flatMap((c, i) => [i ? '→' : '', c.master ? h('strong', { class: 'ok' }, t('Ğ1 maître de cette UPlanet')) : c.address ? h('span', {}, h('code', { title: c.address }, short(c.address)), ' ', copy(c.address)) : h('span', { class: 'muted' }, t('suite à lire chez l\'indexeur'))]),
       x.chain.length < 2 ? h('span', { class: 'muted' }, t('inconnue')) : null)); rowOf.set(x.address, li); return li; })) : null;
-  const vigil = vg && h('section', { class: 'card wide' + (vg.alert ? ' cs-alert' : ''), id: 'cs-vigil' }, h('h2', {}, vg.alert ? '🚨 ' : '🛡️ ', t('Vigilance des portefeuilles')),
+  const vigil = vg && h('section', { class: 'card wide' + (vg.alert ? ' cs-alert' : ''), id: 'cs-vigil' }, K.head((vg.alert ? '🚨 ' : '🛡️ ') + t('Vigilance des portefeuilles'), t('Règle : tout virement reçu doit venir d\'un portefeuille dont la primale remonte au Ğ1 maître.')),
     vg.error ? h('p', { class: 'degraded' }, vg.error) : null,
     vg.officials?.bad?.length ? h('div', { role: 'alert' }, h('p', { class: 'down' }, h('strong', {}, t('Portefeuilles officiels non conformes :'))), h('ul', {}, vg.officials.bad.map(o => h('li', {}, h('strong', {}, o.name), ' ', ...addr(o.address), ' ← ', o.primal ? who(o.primal) : t('aucune'))))) : vg.officials ? h('p', { class: 'ok' }, t('Portefeuilles officiels conformes sur la chaîne : {0}/{1}', vg.officials.checked - vg.officials.unverified, vg.officials.checked)) : null,
     vg.intrusion?.above_reserve_cents > 0 ? h('p', { class: 'down', role: 'alert' }, t('INTRUSION détient {0} Ğ1 au-delà de sa réserve de 1 Ğ1 : ils repartent vers le Ğ1 maître, chaque semaine, par la station de tour.', g1(vg.intrusion.above_reserve_cents))) : null,
     intruders || h('p', { class: 'ok' }, t('Aucune intrusion.')),
     wrong,
     vg.unknown_source_cents ? h('p', { class: 'muted' }, t('{0} Ğ1 renvoyés sans émetteur retrouvé (vidage complet).', g1(vg.unknown_source_cents))) : null,
-    vg.pending ? h('p', { class: 'muted' }, t('{0} renvoi(s) encore à analyser.', vg.pending)) : null,
-    h('p', { class: 'muted' }, t('Règle : tout virement reçu doit venir d\'un portefeuille dont la primale remonte au Ğ1 maître.')));
+    vg.pending ? h('p', { class: 'muted' }, t('{0} renvoi(s) encore à analyser.', vg.pending)) : null);
   const view = h('div', {}), bar = h('div', { class: 'fl-bar' });
   const banner = hist.partial ? h('p', { class: 'degraded', role: 'status' }, hist.error ? t('Historique partiel : la dernière lecture de l\'indexeur a échoué ({0}).', hist.error) : hist.indexer ? t('Historique partiel : l\'indexeur n\'a pas encore été lu.') : t('Historique partiel : cette station n\'a pas d\'indexeur Ğ1 (--squid-url) ; seuls les soldes d\'aujourd\'hui sont connus.')) : null;
   const legend = h('div', { class: 'fl-legend' }, Object.entries(KIND).filter(([k]) => k !== 'intrus' || led?.nodes?.some(n => n.kind === 'intrus')).map(([k, label]) => h('span', {}, h('i', { class: 'fl-lg-' + k }), t(label))));
@@ -208,8 +203,7 @@ export default async function constellation(box, K, q) {
   } else {
     view.append(h('p', { class: 'muted' }, t('Aucun virement à rejouer pour l\'instant.')));
   }
-  const map = h('section', { class: 'card wide' }, h('h2', {}, t('L\'économie en mouvement')),
-    h('p', { class: 'muted' }, t('Chaque virement est une impulsion dans un tuyau ; la taille d\'un portefeuille suit son solde. Les membres sont regroupés : aucune adresse personnelle n\'apparaît.')),
+  const map = h('section', { class: 'card wide' }, K.head(t('L\'économie en mouvement'), t('Chaque virement est une impulsion dans un tuyau ; la taille d\'un portefeuille suit son solde. Les membres sont regroupés : aucune adresse personnelle n\'apparaît.')),
     banner, view, bar, legend,
     led?.truncated ? h('p', { class: 'muted' }, t('Historique tronqué aux {0} virements les plus anciens.', led.events.length)) : null, vigil);
 
@@ -225,7 +219,7 @@ export default async function constellation(box, K, q) {
       x.current ? t('a signé la version {0}', sg.version) : x.version ? t('a signé la version {0}, ancienne', x.version) : t('n\'a pas encore signé'), x.at ? ' · ' + K.when(x.at) : '')))
       : h('p', { class: 'muted' }, t('Aucun Capitaine connu de cette station.')),
     me.captain && mine && !mine.current ? h('p', {}, sign) : null,
-    h('p', { class: 'muted' }, t('Un Capitaine signe d\'un événement Nostr public ; une nouvelle version de la charte demande une nouvelle signature.')));
+    K.tip(t('Un Capitaine signe d\'un événement Nostr public ; une nouvelle version de la charte demande une nouvelle signature.')));
   const charter = h('section', { class: 'card wide cs-charter' }, h('h2', {}, t('Charte'), h('small', { class: 'muted' }, ` · v${c.version || '1.0'}${c.custom ? '' : ' · ' + t('charte type')}`)),
     ...charterNodes(c.text || '', h),
     h('p', { class: 'muted' }, c.custom && c.signed_by ? t('Signée par la clé de la coopérative {0}… ; empreinte {1}…', c.signed_by.slice(0, 12), (c.sha256 || '').slice(0, 12)) : t('Texte proposé par défaut : le Capitaine peut le remplacer et le publier, signé par la coopérative.')),

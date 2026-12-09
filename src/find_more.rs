@@ -23,7 +23,7 @@ fn words(q: &str) -> Vec<String> {
 }
 
 /// Requête FTS5 : chaque mot doit commencer un mot du texte (comme NIP-50 sur le relai).
-fn fts(words: &[String]) -> String {
+pub(crate) fn fts(words: &[String]) -> String {
     words.iter().map(|w| format!("\"{}\"*", w.replace('"', "\"\""))).collect::<Vec<_>>().join(" ")
 }
 

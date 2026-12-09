@@ -552,22 +552,22 @@ with sync_playwright() as pw:
     signed = pe.evaluate('window.__signed || []'); nonces = [t[1] for ev in signed for t in ev['tags'] if t[0] == 'nonce']
     check(len(signed) >= 2 and len(nonces) == len(signed) and len(set(nonces)) == len(nonces) and all(len(n) >= 16 for n in nonces), f"chaque événement signé par l'extension porte un nonce unique ({len(signed)} événements)")
     ext.close()
-    # Style (Aurore par défaut, Sobre, Kraft) et mode clair/sombre : choisis dans l'en-tête, retenus par l'appareil.
+    # Style (Aurore par défaut, Sobre, Kraft) et mode clair/sombre : style choisi dans Moi › Compte, mode dans l'en-tête, retenus par l'appareil.
     # Les styles Aurore et Sobre n'existent que hors ORIGIN (Kraft y est imposé) : la station simulée se dit « UPlanet ».
     STATE['look'] = dict(origin=False, name='UPlanet', currency='Ẑen', symbol='Ẑ', style='aurore'); page.evaluate("localStorage.removeItem('look'); localStorage.removeItem('style')")
-    page.emulate_media(color_scheme='light'); page.goto(f'http://127.0.0.1:{port}/#/account'); page.reload(); page.wait_for_selector('#ac-name'); page.wait_for_selector('#style')
+    page.emulate_media(color_scheme='light'); page.goto(f'http://127.0.0.1:{port}/#/account'); page.reload(); page.wait_for_selector('#ac-name'); page.wait_for_selector('#ac-style')
     check(page.evaluate("document.documentElement.dataset.style") == 'aurore', 'le style par défaut est Aurore')
-    page.select_option('#style', 'sobre')
+    page.select_option('#ac-style', 'sobre')
     check(page.evaluate("[document.documentElement.dataset.style, localStorage.getItem('style')]") == ['sobre', 'sobre'], 'le style choisi est appliqué et retenu')
-    page.reload(); page.wait_for_selector('#style'); page.wait_for_timeout(200)
-    check(page.evaluate("document.documentElement.dataset.style") == 'sobre' and page.input_value('#style') == 'sobre', 'le style survit au rechargement')
+    page.reload(); page.wait_for_selector('#ac-style'); page.wait_for_timeout(200)
+    check(page.evaluate("document.documentElement.dataset.style") == 'sobre' and page.input_value('#ac-style') == 'sobre', 'le style survit au rechargement')
     page.click('#mode')
     check(page.evaluate("document.documentElement.dataset.mode") == 'light', 'le bouton de mode passe de automatique à clair')
     page.click('#mode')
     check(page.evaluate("[document.documentElement.dataset.mode, getComputedStyle(document.body).colorScheme]") == ['dark', 'dark'], 'puis à sombre : la page suit')
     page.set_viewport_size(dict(width=1280, height=800)); page.wait_for_timeout(200)
     check(page.evaluate("(() => { const n = [...document.querySelectorAll('header nav a')].filter(a => !a.hidden).map(a => a.getBoundingClientRect().top); return Math.max(...n) - Math.min(...n) < 8; })()"), 'les écrans tiennent sur une seule ligne à 1280 px')
-    page.select_option('#style', 'sobre'); page.click('#mode')
+    page.select_option('#ac-style', 'sobre'); page.click('#mode')
     check(page.evaluate("[document.documentElement.dataset.style, document.documentElement.dataset.mode]") == ['sobre', None], 'Sobre et retour au mode automatique')
     page.evaluate("localStorage.removeItem('style'); localStorage.removeItem('mode')")
     # Mobile.

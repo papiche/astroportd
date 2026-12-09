@@ -20,7 +20,7 @@
 @media (max-width: 40rem) { .bs-form { grid-template-columns: 1fr; } .bs-sheet { grid-template-columns: minmax(0, 1fr); } .bs-bill { grid-template-columns: 20mm minmax(0, 1fr); } .bs-qrs, .bs-head { flex-wrap: wrap; } }
 @media print {
   @page { size: A4 landscape; margin: 8mm; }
-  body > header, body > nav, #toasts, .skip, .bs-warn, .bs-form, h2, .bs-steps, .bs-head2 a, section.card:not(.bs-keep) { display: none !important; }
+  body > header, body > nav, #toasts, .skip, .bs-warn, .bs-form, .bs-new, h2, .bs-steps, .bs-head2 a, section.card:not(.bs-keep) { display: none !important; }
   /* Rien de l'interface sur le papier : ni la barre de retour (« ← Mes Ẑen · Billets »), ni le bouton flottant de l'assistant. */
   .strip, .fab, .tools { display: none !important; }
   /* Le dégradé du thème (fond de page) ne s'imprime pas : seul le fond du billet, avec son voile, compte. */
@@ -45,7 +45,7 @@
 .bs-head2 h2 { margin: 0; }
 .bs-planes { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0; }
 .bs-chip { border-radius: 2rem; padding: .25rem .8rem; }
-.bs-chip[aria-selected="true"] { background: var(--accent); color: var(--on-accent, #fff); border-color: var(--accent); }
+.bs-chip[aria-selected="true"], .bs-chip[aria-pressed="true"] { background: var(--accent); color: var(--on-accent, #fff); border-color: var(--accent); }
 .bs-sum .big { margin: 0 0 .2rem; }
 .bs-bar { display: flex; height: .9rem; border-radius: .45rem; overflow: hidden; margin: .8rem 0; background: var(--panel2); }
 .bs-bar span { min-width: 3px; }
@@ -69,3 +69,6 @@
 
 .bs-statecell { min-width: 0; flex: 1; text-align: right; } .bs-statecell .bs-steps-d { text-align: left; }
 .bs-steps-d { margin-top: .3rem; } .bs-steps-d ol { padding-left: 1.2rem; } .bs-note { margin: .1rem 0; white-space: pre-wrap; }
+
+.bs-new > summary { cursor: pointer; min-height: 48px; display: flex; align-items: center; }
+.bs-where { margin: .4rem 0; }
