@@ -206,6 +206,7 @@ fn vfs_error(e: &VfsError) -> Response {
         VfsError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         VfsError::QuotaExceeded => StatusCode::INSUFFICIENT_STORAGE,
         VfsError::BadMove => StatusCode::FORBIDDEN,
+        VfsError::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
         VfsError::Db(_) | VfsError::Sqlite(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     reply(code, &match e {
@@ -521,10 +522,19 @@ pub async fn get_owner<B: BlobStore>(st: &DavState<B>, owner: &str, path: &str, 
     }
     let (Some(cid), Some(key_hex)) = (entry.cid.clone(), key) else { return reply(StatusCode::INTERNAL_SERVER_ERROR, "clé du fichier absente") };
     let etag = format!("\"{cid}\"");
+    // `If-Match` (comparaison forte) : la version demandée n'est plus celle-ci → 412, rien n'est servi.
+    if let Some(wanted) = headers.get(header::IF_MATCH).and_then(|v| v.to_str().ok()) {
+        if !vfs::Tags::parse(wanted, false).matches_cid(&cid) {
+            return (StatusCode::PRECONDITION_FAILED, [(header::ETAG, etag)]).into_response();
+        }
+    }
     if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).is_some_and(|v| v.split(',').any(|t| t.trim() == etag || t.trim() == "*")) {
         return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response();
     }
-    let range = match headers.get(header::RANGE).and_then(|v| v.to_str().ok()).map(|v| parse_range(v, entry.size)) {
+    // `If-Range` : une reprise ne vaut que pour la même version (ETag fort identique) ; sinon le fichier entier est
+    // renvoyé (200), jamais un morceau de la nouvelle version recollé à l'ancienne. Une date ne suffit pas : refusée aussi.
+    let same_version = headers.get(header::IF_RANGE).and_then(|v| v.to_str().ok()).is_none_or(|v| v.trim() == etag);
+    let range = match headers.get(header::RANGE).and_then(|v| v.to_str().ok()).filter(|_| same_version).map(|v| parse_range(v, entry.size)) {
         Some(Err(())) => {
             return (StatusCode::RANGE_NOT_SATISFIABLE, [(header::CONTENT_RANGE, format!("bytes */{}", entry.size))]).into_response();
         }
@@ -630,6 +640,8 @@ impl<W: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for TrackedWriter<'
 async fn propfind<B: BlobStore>(st: &DavState<B>, auth: &Auth, path: &str, headers: &HeaderMap) -> Response {
     let depth = headers.get("depth").and_then(|v| v.to_str().ok()).map_or("1", str::trim).to_ascii_lowercase();
     let (owner, p, cap) = (auth.account.owner.clone(), path.to_owned(), st.config.propfind_infinity_cap);
+    // Le plafond ne vaut que pour la profondeur infinie : un dossier de 50 000 photos reste listable en profondeur 1.
+    let infinite = depth == "infinity";
     let active = locks::active(&st.db, &owner, now_secs()).await.unwrap_or_default();
     let listed = st
         .db
@@ -648,7 +660,7 @@ async fn propfind<B: BlobStore>(st: &DavState<B>, auth: &Auth, path: &str, heade
         })
         .await;
     match listed {
-        Ok(Some(entries)) if entries.len() > st.config.propfind_infinity_cap + 1 => (
+        Ok(Some(entries)) if infinite && entries.len() > st.config.propfind_infinity_cap + 1 => (
             StatusCode::FORBIDDEN,
             [(header::CONTENT_TYPE, "application/xml; charset=utf-8")],
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:error xmlns:D=\"DAV:\"><D:propfind-finite-depth/></D:error>\n".to_owned(),
@@ -705,6 +717,12 @@ pub(crate) async fn put<B: BlobStore>(st: &DavState<B>, auth: &Auth, path: &str,
     if !crate::blob::disk_has_room(st.blobs.as_ref(), declared.unwrap_or(0)) {
         return reply(StatusCode::INSUFFICIENT_STORAGE, "espace disque de la station presque plein : dépôt refusé");
     }
+    // Conditions `If-Match` / `If-None-Match` : vérifiées une première fois ici (refus sans lire le corps), puis de
+    // nouveau dans la transaction qui écrit (deux écritures concurrentes sur le même ETag : une seule passe).
+    let precondition = {
+        let h = req.headers();
+        vfs::Precondition::from_headers(h.get(header::IF_MATCH).and_then(|v| v.to_str().ok()), h.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()))
+    };
     // Contrôles préalables, avant de lire le corps : parent, collection, quota annoncé.
     let (o, p) = (owner.clone(), path.to_owned());
     let pre = st
@@ -714,11 +732,10 @@ pub(crate) async fn put<B: BlobStore>(st: &DavState<B>, auth: &Auth, path: &str,
             let parent = vfs::get_entry(c, &o, &vfs::parent_of(&p)).map_err(|_| astro_db::DbError::Aborted)?;
             let existing = vfs::get_entry(c, &o, &p).map_err(|_| astro_db::DbError::Aborted)?;
             let used = vfs::used_bytes(c, &o).map_err(|_| astro_db::DbError::Aborted)?;
-            let old_thumb: Option<String> = rusqlite::OptionalExtension::optional(c.query_row("SELECT json_extract(data, '$.thumb.cid') FROM ucloud_entries WHERE owner_hex = ?1 AND path = ?2", rusqlite::params![o, p], |r| r.get(0)))?.flatten();
-            Ok((parent, existing, used, old_thumb))
+            Ok((parent, existing, used))
         })
         .await;
-    let Ok((parent, existing, used, old_thumb)) = pre else { return reply(StatusCode::INTERNAL_SERVER_ERROR, "erreur interne") };
+    let Ok((parent, existing, used)) = pre else { return reply(StatusCode::INTERNAL_SERVER_ERROR, "erreur interne") };
     match parent {
         None => return reply(StatusCode::CONFLICT, "dossier parent absent"),
         Some(e) if e.kind == EntryKind::File => return reply(StatusCode::CONFLICT, "le parent n'est pas un dossier"),
@@ -727,10 +744,17 @@ pub(crate) async fn put<B: BlobStore>(st: &DavState<B>, auth: &Auth, path: &str,
     if existing.as_ref().is_some_and(|e| e.kind == EntryKind::Dir) {
         return reply(StatusCode::METHOD_NOT_ALLOWED, "c'est une collection");
     }
+    if !precondition.holds(existing.as_ref()) {
+        return vfs_error(&VfsError::PreconditionFailed);
+    }
     let old_size = existing.as_ref().map_or(0, |e| e.size);
-    if declared.is_some_and(|n| used.saturating_sub(old_size).saturating_add(n) > limits.quota_total) {
+    // Place restante (l'ancien fichier, remplacé, libère la sienne) : sans `Content-Length`, le flux est coupé dès
+    // qu'il la dépasse au lieu d'être chiffré jusqu'au plafond par fichier puis refusé.
+    let room = limits.quota_total.saturating_sub(used.saturating_sub(old_size));
+    if declared.is_some_and(|n| n > room) {
         return reply(StatusCode::INSUFFICIENT_STORAGE, "quota dépassé");
     }
+    let max = limits.max_file.min(room);
     // Un type générique (`octet-stream`, formulaire) ne dit rien du fichier : l'extension fait foi (l'album et les
     // aperçus reposent sur le type MIME).
     let declared_mime = req.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(|m| m.split(';').next().unwrap_or("").trim().to_ascii_lowercase()).filter(|m| !m.is_empty() && !matches!(m.as_str(), "application/octet-stream" | "binary/octet-stream" | "application/x-www-form-urlencoded"));
@@ -740,10 +764,13 @@ pub(crate) async fn put<B: BlobStore>(st: &DavState<B>, auth: &Auth, path: &str,
     let Ok(key) = UencKey::generate() else { return reply(StatusCode::INTERNAL_SERVER_ERROR, "aléa indisponible") };
     let Ok(mut blob) = st.blobs.begin().await else { return reply(StatusCode::INTERNAL_SERVER_ERROR, "stockage indisponible") };
     let body = req.into_body().into_data_stream().map(|r| r.map_err(io::Error::other));
-    let mut measured = Measure { inner: StreamReader::new(body), hasher: Sha256::new(), count: 0, max: limits.max_file };
+    let mut measured = Measure { inner: StreamReader::new(body), hasher: Sha256::new(), count: 0, max };
     let written = uenc::encrypt_stream(&key, Cipher::detect(), &mut measured, &mut blob).await;
     if measured.count > limits.max_file {
         return reply(StatusCode::PAYLOAD_TOO_LARGE, "fichier trop volumineux");
+    }
+    if measured.count > max {
+        return reply(StatusCode::INSUFFICIENT_STORAGE, "quota dépassé");
     }
     if written.is_err() {
         return reply(StatusCode::BAD_REQUEST, "corps de requête interrompu"); // le blob non validé est supprimé à sa destruction
@@ -755,17 +782,20 @@ pub(crate) async fn put<B: BlobStore>(st: &DavState<B>, auth: &Auth, path: &str,
     let Ok(meta) = blob.commit().await else { return reply(StatusCode::INTERNAL_SERVER_ERROR, "stockage indisponible") };
     let file = NewFile { cid: meta.cid.clone(), size_cid: meta.size, size_plain, sha_plain, mime: mime.clone(), key_hex: key.to_hex(), now: now_secs() };
     let (o, p) = (owner.clone(), path.to_owned());
-    match vfs_tx(&st.db, move |tx| vfs::commit_file_dedup_tx(tx, &o, &p, &file, limits)).await {
-        Ok((old, redundant)) => {
-            if let Some(dup) = redundant {
-                let _ = st.blobs.remove(&dup).await;
+    match vfs_tx(&st.db, move |tx| vfs::commit_file_dedup_tx(tx, &o, &p, &file, limits, &precondition)).await {
+        Ok(committed) => {
+            if let Some(dup) = &committed.redundant {
+                let _ = st.blobs.remove(dup).await;
             }
             if let Some(hook) = &st.on_upload {
                 hook(&owner, path, &mime);
             }
-            let released: Vec<String> = old.as_ref().and_then(|e| e.cid.clone()).into_iter().chain(old_thumb).collect();
-            release_blobs(st, released).await;
-            if old.is_some() { StatusCode::NO_CONTENT.into_response() } else { StatusCode::CREATED.into_response() }
+            release_blobs(st, committed.released()).await;
+            let mut r = if committed.old.is_some() { StatusCode::NO_CONTENT.into_response() } else { StatusCode::CREATED.into_response() };
+            if let Ok(v) = HeaderValue::from_str(&format!("\"{}\"", committed.cid)) {
+                r.headers_mut().insert(header::ETAG, v);
+            }
+            r
         }
         Err(e) => {
             let _ = st.blobs.remove(&meta.cid).await;

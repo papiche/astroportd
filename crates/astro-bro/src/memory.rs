@@ -2,8 +2,9 @@
 //! écrits **dans la même transaction** (jamais un souvenir sans vecteur, ni l'inverse).
 //!
 //! Identifiant stable : `sha256(propriétaire ‖ empreinte du contenu)` — écrire deux fois la même chose ne crée
-//! qu'un souvenir. Une suppression laisse une pierre tombale (`status = deleted`, texte effacé, vecteur conservé)
-//! qui bloque la réapparition du même contenu.
+//! qu'un souvenir. Une suppression laisse une pierre tombale (`status = deleted`, texte effacé) qui bloque la
+//! réapparition du même contenu par son identifiant ; son vecteur est retiré, pour qu'un souvenir oublié n'occupe plus les
+//! voisins cherchés par le rappel.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -339,11 +340,22 @@ impl<E: Embedder, S: Summarizer> MemoryStore<E, S> {
         Ok(out)
     }
 
-    /// Oublie un souvenir : le texte est effacé, une pierre tombale (vecteur conservé) bloque son retour.
+    /// Oublie un souvenir : le texte et le vecteur sont effacés ; la pierre tombale (même `point_id`) bloque son retour.
+    /// Sans vecteur, un souvenir oublié n'occupe plus la fenêtre des voisins de [`Self::recall`].
     pub async fn forget(&self, owner: &str, mem_id: i64) -> Result<bool, BroError> {
         let owner = owner.to_owned();
-        let n = self.db.writer().execute("UPDATE memory SET content = '', status = 'deleted' WHERE mem_id = ?1 AND owner_hex = ?2 AND status = 'active'", vec![Value::Integer(mem_id), Value::Text(owner)]).await?;
-        Ok(n.changes > 0)
+        let gone = self
+            .db
+            .writer()
+            .transaction(move |tx| {
+                let n = tx.execute("UPDATE memory SET content = '', status = 'deleted' WHERE mem_id = ?1 AND owner_hex = ?2 AND status = 'active'", params![mem_id, owner])?;
+                if n > 0 {
+                    tx.execute("DELETE FROM memory_vectors WHERE mem_id = ?1", params![mem_id])?;
+                }
+                Ok(n > 0)
+            })
+            .await?;
+        Ok(gone)
     }
 }
 
@@ -399,6 +411,28 @@ mod tests {
         assert!(m.list(ALICE, None, 10).await.unwrap().is_empty());
         let back = m.remember(ALICE, Slot::Journal, "Rendez-vous chez Léa mardi", Meta::default()).await.unwrap();
         assert_eq!(back.mem_id, None, "la pierre tombale bloque le retour du même texte");
+        drop(m);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn forgotten_memories_leave_no_vector_and_do_not_crowd_out_recall() {
+        let (db, dir) = temp_db("forget-recall");
+        let m = MemoryStore::new(db, Arc::new(HashingEmbedder), Arc::new(Echo), None);
+        // Huit souvenirs presque identiques à la requête, oubliés, et un seul gardé, un peu moins proche.
+        let mut ids = Vec::new();
+        for n in 0..8 {
+            ids.push(m.insert(ALICE, Some(Slot::Journal), &format!("pain au levain du dimanche {n}"), &Meta::default()).await.unwrap().unwrap());
+        }
+        m.insert(ALICE, Some(Slot::Journal), "pain au levain du dimanche matin chez le boulanger", &Meta::default()).await.unwrap();
+        for id in &ids {
+            assert!(m.forget(ALICE, *id).await.unwrap());
+        }
+        let vectors: i64 = m.db.readers().read(|c| Ok(c.query_row("SELECT count(*) FROM memory_vectors", [], |r| r.get(0))?)).await.unwrap();
+        assert_eq!(vectors, 1, "un souvenir oublié n'a plus de vecteur");
+        let hits = m.recall(ALICE, "pain au levain du dimanche", 1, None).await.unwrap();
+        assert_eq!(hits.first().map(|h| h.memory.content.as_str()), Some("pain au levain du dimanche matin chez le boulanger"), "le souvenir gardé n'est pas caché par les oubliés");
+        assert_eq!(m.insert(ALICE, Some(Slot::Journal), "pain au levain du dimanche 3", &Meta::default()).await.unwrap(), None, "la pierre tombale bloque toujours le retour");
         drop(m);
         let _ = std::fs::remove_dir_all(dir);
     }

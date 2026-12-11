@@ -27,6 +27,10 @@ struct Mock {
     /// Kubo n'a pas le droit de relire les fichiers du disque.
     unreadable: bool,
     adds: Vec<String>,
+    /// Blocs effacés par `block/rm`.
+    block_removed: Vec<String>,
+    /// Base dont un fichier redevient privé au moment où le miroir interroge la configuration (course).
+    race: Option<(Arc<Db>, String)>,
 }
 
 type Shared = Arc<Mutex<Mock>>;
@@ -44,7 +48,27 @@ async fn kubo(State(m): State<Shared>, req: Request) -> Response {
     let boundary = req.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).and_then(|v| v.split("boundary=").nth(1)).map(str::to_owned);
     match path.as_str() {
         "/api/v0/id" => "{\"ID\":\"12D3KooWMock\"}".into_response(),
-        "/api/v0/config" => format!("{{\"Key\":\"Experimental.FilestoreEnabled\",\"Value\":{}}}", m.lock().unwrap().filestore).into_response(),
+        "/api/v0/config" => {
+            let race = m.lock().unwrap().race.take();
+            if let Some((db, path)) = race {
+                db.writer().execute("UPDATE ucloud_entries SET path = '/Documents/prive' WHERE path = ?1", vec![path.into()]).await.unwrap();
+            }
+            format!("{{\"Key\":\"Experimental.FilestoreEnabled\",\"Value\":{}}}", m.lock().unwrap().filestore).into_response()
+        }
+        "/api/v0/refs" => String::new().into_response(), // blobs d'un seul bloc : aucun bloc lié
+        "/api/v0/block/rm" => {
+            let mut g = m.lock().unwrap();
+            let mut out = String::new();
+            for cid in q.split('&').filter_map(|kv| kv.strip_prefix("arg=")) {
+                if g.pinned.contains(cid) {
+                    out.push_str(&format!("{{\"Hash\":\"{cid}\",\"Error\":\"pinned: direct\"}}\n"));
+                } else if [g.blobs.remove(cid).is_some(), g.referenced.remove(cid).is_some()].contains(&true) {
+                    g.block_removed.push(cid.to_owned());
+                    out.push_str(&format!("{{\"Hash\":\"{cid}\"}}\n"));
+                }
+            }
+            out.into_response()
+        }
         "/api/v0/add" => {
             let body = axum::body::to_bytes(req.into_body(), 64 << 20).await.unwrap();
             let b = boundary.unwrap();
@@ -99,7 +123,6 @@ async fn kubo(State(m): State<Shared>, req: Request) -> Response {
             let cid = param(&q, "arg").unwrap();
             let mut g = m.lock().unwrap();
             if g.pinned.remove(&cid) {
-                g.referenced.remove(&cid);
                 "{\"Pins\":[]}".into_response()
             } else {
                 err("not pinned or pinned indirectly")
@@ -337,4 +360,47 @@ async fn only_public_and_shared_files_reach_kubo_and_private_ones_leave_it() {
     let p = mirror.pass(100).await.unwrap();
     assert_eq!(p.withdrawn, 1, "{p:?}");
     assert!(!mirrored(&st.db).await.contains_key(&private));
+}
+
+/// Un fichier redevenu privé quitte Kubo pour de bon : désépinglé ET ses blocs effacés (copie comme référence au disque),
+/// le fichier du disque restant en place ; et un fichier qui redevient privé entre la lecture de l'ensemble publié et la
+/// publication n'est jamais envoyé à Kubo.
+#[tokio::test]
+async fn a_file_made_private_leaves_kubo_blocks_included_and_a_late_change_is_never_published() {
+    let st = station("withdraw");
+    let (url, mock) = mock_kubo().await;
+    let mirror = Mirror::new(st.db.clone(), st.fs.clone(), KuboBlobStore::new(&url));
+    // L'une publiée par copie (Kubo sans filestore), l'autre par référence au fichier (filestore ensuite activé).
+    let copied = on_disk(&st.fs, b"page publiee par copie").await;
+    reference(&st.db, "/Public/copie", &copied).await;
+    assert_eq!(mirror.pass(100).await.unwrap().copied, 1);
+    mock.lock().unwrap().filestore = true;
+    let by_ref = on_disk(&st.fs, b"page publiee par reference").await;
+    reference(&st.db, "/Public/ref", &by_ref).await;
+    assert_eq!(mirror.pass(100).await.unwrap().by_reference, 1);
+    {
+        let g = mock.lock().unwrap();
+        assert!(g.blobs.contains_key(&copied) && g.referenced.contains_key(&by_ref));
+    }
+    // Les deux redeviennent privés : épingle ET blocs partent de Kubo, les fichiers restent sur le disque.
+    st.db.writer().execute("UPDATE ucloud_entries SET path = '/Documents/' || substr(path, 9) WHERE path LIKE '/Public/%'", vec![]).await.unwrap();
+    let p = mirror.pass(100).await.unwrap();
+    assert_eq!(p.withdrawn, 2, "{p:?}");
+    {
+        let g = mock.lock().unwrap();
+        assert!(!g.pinned.contains(&copied) && !g.blobs.contains_key(&copied), "plus aucun bloc de la copie dans Kubo");
+        assert!(!g.pinned.contains(&by_ref) && !g.referenced.contains_key(&by_ref), "plus de référence au fichier dans Kubo");
+        assert_eq!(g.block_removed.len(), 2);
+    }
+    assert!(st.fs.open(&copied).await.is_ok() && st.fs.open(&by_ref).await.is_ok(), "le disque garde les deux");
+
+    // Course : le fichier redevient privé pendant le passage (au moment où le miroir lit la configuration de Kubo).
+    let late = on_disk(&st.fs, b"partage puis repris aussitot").await;
+    reference(&st.db, "/Public/tard", &late).await;
+    mock.lock().unwrap().race = Some((st.db.clone(), "/Public/tard".to_owned()));
+    let adds = mock.lock().unwrap().adds.len();
+    let p = mirror.pass(100).await.unwrap();
+    assert_eq!((p.by_reference, p.copied), (0, 0), "{p:?}");
+    assert_eq!(mock.lock().unwrap().adds.len(), adds, "rien n'est envoyé à Kubo");
+    assert!(!mirrored(&st.db).await.contains_key(&late));
 }

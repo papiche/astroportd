@@ -93,6 +93,26 @@ impl std::fmt::Debug for CidGate {
     }
 }
 
+/// Écluse **par lot** : même décision que [`CidGate`], pour toute une sonde `HASN` en un seul appel (une seule lecture de la
+/// base au lieu de 4 096). Rend un booléen par CID, dans l'ordre ; une réponse de mauvaise longueur ferme tout (rien ne sort).
+#[derive(Clone)]
+pub struct CidGateMany(pub Arc<dyn Fn(Vec<String>) -> futures_util::future::BoxFuture<'static, Vec<bool>> + Send + Sync>);
+
+impl std::fmt::Debug for CidGateMany {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CidGateMany")
+    }
+}
+
+/// Temps accordé à un pair pour envoyer sa requête (ligne et empreintes d'un `HASN`) : un flux muet est refermé.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Temps accordé à l'envoi d'un morceau de 64 Kio : un pair qui ne lit plus ne retient pas sa place.
+const WRITE_STALL: Duration = Duration::from_secs(30);
+/// Flux servis en même temps au plus, tous pairs confondus.
+pub const SERVE_MAX_STREAMS: usize = 128;
+/// Flux servis en même temps au plus pour un même pair (un rapatriement en demande au plus `PER_PEER` plus quelques sondes).
+pub const SERVE_PER_PEER: usize = 16;
+
 /// Réglages du serveur de blobs.
 #[derive(Debug, Clone)]
 pub struct ServeOpts {
@@ -102,11 +122,19 @@ pub struct ServeOpts {
     pub max_blob_bytes: u64,
     /// CID autorisés à sortir ; `None` = tout ce que contient le magasin (dossier propre au plan).
     pub gate: Option<CidGate>,
+    /// Même écluse par lot, pour `HASN` ; sans elle, `gate` est consultée CID par CID.
+    pub gate_many: Option<CidGateMany>,
+    /// Flux servis en même temps au plus ([`SERVE_MAX_STREAMS`]) ; au-delà, un nouveau flux est refermé aussitôt.
+    pub max_streams: usize,
+    /// Flux servis en même temps au plus pour un même pair ([`SERVE_PER_PEER`]).
+    pub per_peer: usize,
+    /// Délai de la requête ([`REQUEST_TIMEOUT`]).
+    pub request_timeout: Duration,
 }
 
 impl Default for ServeOpts {
     fn default() -> Self {
-        Self { allow: None, max_blob_bytes: MAX_BLOB_BYTES, gate: None }
+        Self { allow: None, max_blob_bytes: MAX_BLOB_BYTES, gate: None, gate_many: None, max_streams: SERVE_MAX_STREAMS, per_peer: SERVE_PER_PEER, request_timeout: REQUEST_TIMEOUT }
     }
 }
 
@@ -121,21 +149,52 @@ impl Drop for BlobServer {
     }
 }
 
-/// Sert les blobs de `store` aux pairs du maillage.
+/// Sert les blobs de `store` aux pairs du maillage. Les flux simultanés sont bornés (au total et par pair) et chaque requête
+/// doit arriver dans le délai : un pair ne peut ni épuiser les tâches de la station, ni retenir des places sans rien demander.
 pub fn serve_blobs<B: BlobStore>(handle: &P2pHandle, store: Arc<B>, opts: ServeOpts) -> Result<BlobServer, P2pError> {
     let mut incoming = handle.control().accept(StreamProtocol::new(PROTOCOL)).map_err(|e| P2pError::Stream(e.to_string()))?;
+    let limit = Arc::new(tokio::sync::Semaphore::new(opts.max_streams.max(1)));
+    let per_peer: Arc<std::sync::Mutex<std::collections::HashMap<PeerId, usize>>> = Arc::default();
+    let cap = opts.per_peer.max(1);
     let task = tokio::spawn(async move {
         while let Some((peer, stream)) = incoming.next().await {
             if opts.allow.as_ref().is_some_and(|a| !a.contains(&peer)) {
                 continue;
             }
-            let (store, max, gate) = (store.clone(), opts.max_blob_bytes, opts.gate.clone());
+            // Places prises avant la tâche : au-delà, le flux est refermé sans réponse (le demandeur s'adresse ailleurs).
+            let Some(slot) = crate::tunnel::PeerSlot::take(&per_peer, peer, cap) else { continue };
+            let Ok(permit) = limit.clone().try_acquire_owned() else { continue };
+            let (store, max, gates, wait) = (store.clone(), opts.max_blob_bytes, Gates { one: opts.gate.clone(), many: opts.gate_many.clone() }, opts.request_timeout);
             tokio::spawn(async move {
-                let _ = serve_one(stream, store.as_ref(), max, gate).await;
+                let _held = (slot, permit);
+                let _ = serve_one(stream, store.as_ref(), max, gates, wait).await;
             });
         }
     });
     Ok(BlobServer { task })
+}
+
+/// Écluses d'un serveur : CID par CID et par lot.
+struct Gates {
+    one: Option<CidGate>,
+    many: Option<CidGateMany>,
+}
+
+impl Gates {
+    /// Lesquels de `cids` peuvent sortir ? Sans écluse : tous.
+    async fn allowed(&self, cids: Vec<String>) -> Vec<bool> {
+        if let Some(CidGateMany(f)) = &self.many {
+            let n = cids.len();
+            let out = f(cids).await;
+            return if out.len() == n { out } else { vec![false; n] };
+        }
+        let Some(CidGate(f)) = &self.one else { return vec![true; cids.len()] };
+        let mut out = Vec::with_capacity(cids.len());
+        for cid in cids {
+            out.push(f(cid).await);
+        }
+        out
+    }
 }
 
 /// Empreintes au plus dans une sonde groupée `HASN`.
@@ -178,21 +237,25 @@ async fn answer(stream: &mut libp2p::Stream, status: u8) -> std::io::Result<()> 
     stream.close().await
 }
 
-async fn serve_one<B: BlobStore>(mut stream: libp2p::Stream, store: &B, max: u64, gate: Option<CidGate>) -> std::io::Result<()> {
-    let (cid, range) = match read_request(&mut stream).await? {
+fn timed_out() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::TimedOut, "pair trop lent")
+}
+
+async fn serve_one<B: BlobStore>(mut stream: libp2p::Stream, store: &B, max: u64, gates: Gates, wait: Duration) -> std::io::Result<()> {
+    // Requête muette ou égrenée : le flux est refermé au bout du délai.
+    let request = tokio::time::timeout(wait, read_request(&mut stream)).await.map_err(|_| timed_out())??;
+    let (cid, range) = match request {
         Some(Request::Get { cid, offset, len }) => (cid, Some((offset, len))),
         Some(Request::Has(cid)) => (cid, None),
-        Some(Request::HasMany(n)) => return serve_many(stream, store, max, gate, n).await,
+        Some(Request::HasMany(n)) => return serve_many(stream, store, max, &gates, n, wait).await,
         None => return answer(&mut stream, BAD_REQUEST).await,
     };
     if !exchangeable(&cid) {
         return answer(&mut stream, BAD_REQUEST).await;
     }
     // Hors écluse : « absent », comme un blob inconnu (rien ne révèle qu'un plan voisin le détient).
-    if let Some(CidGate(allowed)) = &gate {
-        if !allowed(cid.clone()).await {
-            return answer(&mut stream, NOT_FOUND).await;
-        }
+    if !gates.allowed(vec![cid.clone()]).await.first().copied().unwrap_or(false) {
+        return answer(&mut stream, NOT_FOUND).await;
     }
     let Ok((mut reader, total)) = store.open(&cid).await else {
         return answer(&mut stream, NOT_FOUND).await;
@@ -220,7 +283,7 @@ async fn serve_one<B: BlobStore>(mut stream: libp2p::Stream, store: &B, max: u64
         if n == 0 {
             break; // blob tronqué sur le disque : le demandeur verra une plage incomplète
         }
-        stream.write_all(&buf[..n]).await?;
+        tokio::time::timeout(WRITE_STALL, stream.write_all(&buf[..n])).await.map_err(|_| timed_out())??;
         remaining -= n as u64;
     }
     stream.close().await
@@ -228,20 +291,25 @@ async fn serve_one<B: BlobStore>(mut stream: libp2p::Stream, store: &B, max: u64
 
 /// `HASN` : `n` empreintes lues, un bit par blob présent ici **et** autorisé à sortir (même écluse que `HAS` : un blob hors
 /// écluse est « absent »).
-async fn serve_many<B: BlobStore>(mut stream: libp2p::Stream, store: &B, max: u64, gate: Option<CidGate>, n: usize) -> std::io::Result<()> {
+async fn serve_many<B: BlobStore>(mut stream: libp2p::Stream, store: &B, max: u64, gates: &Gates, n: usize, wait: Duration) -> std::io::Result<()> {
     let mut digests = vec![0u8; n * 32];
-    stream.read_exact(&mut digests).await?;
+    tokio::time::timeout(wait, stream.read_exact(&mut digests)).await.map_err(|_| timed_out())??;
+    let cids: Vec<String> = digests
+        .chunks_exact(32)
+        .map(|d| {
+            let mut digest = [0u8; 32];
+            digest.copy_from_slice(d);
+            cid_raw_sha256(&digest)
+        })
+        .collect();
+    // Une seule consultation de l'écluse pour tout le lot (quand elle sait répondre par lot).
+    let allowed = gates.allowed(cids.clone()).await;
     let mut bits = vec![0u8; n.div_ceil(8)];
-    for (i, d) in digests.chunks_exact(32).enumerate() {
-        let mut digest = [0u8; 32];
-        digest.copy_from_slice(d);
-        let cid = cid_raw_sha256(&digest);
-        if let Some(CidGate(allowed)) = &gate {
-            if !allowed(cid.clone()).await {
-                continue;
-            }
+    for (i, cid) in cids.iter().enumerate() {
+        if !allowed.get(i).copied().unwrap_or(false) {
+            continue;
         }
-        if store.open(&cid).await.is_ok_and(|(_, len)| len <= max) {
+        if store.open(cid).await.is_ok_and(|(_, len)| len <= max) {
             bits[i / 8] |= 1 << (i % 8);
         }
     }

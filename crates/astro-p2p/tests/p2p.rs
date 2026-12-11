@@ -766,3 +766,131 @@ async fn one_grouped_probe_says_which_files_a_peer_holds_and_the_gate_still_hide
     let asked = vec![mine, absent, neighbour, multi, other];
     assert_eq!(has_many(&b.handle, a.handle.peer_id(), &asked, FETCH).await.unwrap(), [true, false, false, false, true], "présent, absent, voisin caché, non échangeable, présent");
 }
+
+/// Lit jusqu'à la fermeture du flux : `true` si la liaison est coupée avant `within`.
+async fn closed_within(s: &mut TcpStream, within: Duration) -> bool {
+    let mut sink = Vec::new();
+    tokio::time::timeout(within, s.read_to_end(&mut sink)).await.is_ok()
+}
+
+async fn echo_once(s: &mut TcpStream, msg: &[u8]) {
+    s.write_all(msg).await.unwrap();
+    let mut back = vec![0u8; msg.len()];
+    tokio::time::timeout(Duration::from_secs(5), s.read_exact(&mut back)).await.unwrap().unwrap();
+    assert_eq!(back, msg);
+}
+
+#[tokio::test]
+async fn a_mute_link_to_an_exposed_service_is_cut_after_its_idle_delay_a_talking_one_is_not() {
+    let (a, a_addr) = node(111, None, false).await;
+    let (b, _) = node(112, None, false).await;
+    b.handle.dial(a_addr).await.unwrap();
+    let echo = echo_server().await;
+    let _exposed = expose(&a.handle, "relai-test", echo.to_string(), ExposeOpts { idle_timeout: Some(Duration::from_millis(600)), ..Default::default() }).unwrap();
+    let fwd = forward(&b.handle, "127.0.0.1:0".parse().unwrap(), a.handle.peer_id(), "relai-test").await.unwrap();
+    // Une liaison qui parle (toutes les 200 ms) reste ouverte bien au-delà du délai…
+    let mut talking = TcpStream::connect(fwd.local_addr).await.unwrap();
+    let talk = tokio::spawn(async move {
+        for i in 0..12u8 {
+            echo_once(&mut talking, &[i; 8]).await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    });
+    // … tandis qu'une liaison muette (le pair se tait après la première requête) est coupée : hostile.
+    let mut mute = TcpStream::connect(fwd.local_addr).await.unwrap();
+    echo_once(&mut mute, b"bonjour").await;
+    assert!(closed_within(&mut mute, Duration::from_secs(5)).await, "liaison muette coupée au bout du délai d'inactivité");
+    talk.await.unwrap();
+}
+
+#[tokio::test]
+async fn closing_a_local_access_or_withdrawing_a_service_cuts_the_connections_already_open() {
+    let (a, a_addr) = node(113, None, false).await;
+    let (b, _) = node(114, None, false).await;
+    b.handle.dial(a_addr).await.unwrap();
+    let echo = echo_server().await;
+    let exposed = expose(&a.handle, "bureau", echo.to_string(), ExposeOpts::default()).unwrap();
+    // Fermer l'accès local (ou son échéance) : la connexion déjà ouverte ne passe plus rien.
+    let fwd = forward(&b.handle, "127.0.0.1:0".parse().unwrap(), a.handle.peer_id(), "bureau").await.unwrap();
+    let mut open = TcpStream::connect(fwd.local_addr).await.unwrap();
+    echo_once(&mut open, b"avant").await;
+    drop(fwd);
+    assert!(closed_within(&mut open, Duration::from_secs(5)).await, "accès fermé : connexion coupée");
+    // Retirer le service chez l'hôte : ses sessions ouvertes tombent aussi.
+    let fwd = forward(&b.handle, "127.0.0.1:0".parse().unwrap(), a.handle.peer_id(), "bureau").await.unwrap();
+    let mut open = TcpStream::connect(fwd.local_addr).await.unwrap();
+    echo_once(&mut open, b"avant").await;
+    drop(exposed);
+    assert!(closed_within(&mut open, Duration::from_secs(5)).await, "service retiré : session coupée");
+}
+
+#[tokio::test]
+async fn a_mute_blob_request_is_closed_and_one_peer_cannot_take_every_slot() {
+    use astro_p2p::blob::{PROTOCOL, has_blob};
+    use futures_util::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let (a, a_addr) = node(115, None, false).await;
+    let (b, _) = node(116, None, false).await;
+    b.handle.dial(a_addr).await.unwrap();
+    let dir = TempDir::new("blob-slots");
+    let store = Arc::new(FsBlobStore::open(dir.0.join("s")).unwrap());
+    let cid = put_blob(&store, &sample(1000, 3)).await;
+    let opts = ServeOpts { per_peer: 2, request_timeout: Duration::from_millis(800), ..ServeOpts::default() };
+    let _server = serve_blobs(&a.handle, store, opts).unwrap();
+    let proto = libp2p::StreamProtocol::new(PROTOCOL);
+    let mut control = b.handle.control();
+    // Deux flux qui commencent une requête sans jamais la finir prennent les deux places de B.
+    let mut mute = Vec::new();
+    for _ in 0..2 {
+        let mut s = control.open_stream(a.handle.peer_id(), proto.clone()).await.unwrap();
+        s.write_all(b"HAS ").await.unwrap();
+        s.flush().await.unwrap();
+        mute.push(s);
+    }
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    // Un troisième flux de B est refermé sans réponse tant que les deux autres tiennent leur place.
+    let mut third = control.open_stream(a.handle.peer_id(), proto.clone()).await.unwrap();
+    let _ = third.write_all(format!("HAS {cid}\n").as_bytes()).await;
+    let mut got = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), third.read_to_end(&mut got)).await;
+    assert!(got.is_empty(), "au-delà de sa part, un pair n'obtient rien : {got:?}");
+    // Les flux muets sont refermés au bout du délai de requête, sans un octet de réponse.
+    for s in &mut mute {
+        let mut got = Vec::new();
+        let r = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut got)).await;
+        assert!(r.is_ok() && got.is_empty(), "flux muet refermé : {r:?} {got:?}");
+    }
+    // Places rendues : une vraie sonde passe.
+    assert_eq!(has_blob(&b.handle, a.handle.peer_id(), &cid, FETCH).await, Ok(Some(1000)));
+}
+
+#[tokio::test]
+async fn a_grouped_probe_asks_the_batch_gate_once_not_once_per_file() {
+    use astro_p2p::blob::{CidGate, CidGateMany, has_many};
+    let (a, a_addr) = node(117, None, false).await;
+    let (b, _) = node(118, None, false).await;
+    b.handle.dial(a_addr).await.unwrap();
+    let dir = TempDir::new("hasn-batch");
+    let pool = Arc::new(FsBlobStore::open(dir.0.join("pool")).unwrap());
+    let (mine, neighbour) = (put_blob(&pool, &sample(5_000, 11)).await, put_blob(&pool, &sample(5_000, 13)).await);
+    let (one_calls, many_calls) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+    let allowed: Arc<HashSet<String>> = Arc::new([mine.clone()].into());
+    let (c1, c2, al) = (one_calls.clone(), many_calls.clone(), allowed.clone());
+    let gate = CidGate(Arc::new(move |cid: String| {
+        c1.fetch_add(1, Ordering::Relaxed);
+        let allowed = allowed.clone();
+        Box::pin(async move { allowed.contains(&cid) })
+    }));
+    let gate_many = CidGateMany(Arc::new(move |cids: Vec<String>| {
+        c2.fetch_add(1, Ordering::Relaxed);
+        let al = al.clone();
+        Box::pin(async move { cids.iter().map(|c| al.contains(c)).collect() })
+    }));
+    let _server = serve_blobs(&a.handle, pool, ServeOpts { gate: Some(gate), gate_many: Some(gate_many), ..ServeOpts::default() }).unwrap();
+    let mut asked: Vec<String> = (0..500u32).map(|i| cid_raw_sha256(&Sha256::digest(i.to_be_bytes()).into())).collect();
+    asked.push(mine);
+    asked.push(neighbour);
+    let got = has_many(&b.handle, a.handle.peer_id(), &asked, FETCH).await.unwrap();
+    assert_eq!(got.iter().filter(|x| **x).count(), 1, "seul le blob référencé est dit présent");
+    assert!(got[500] && !got[501], "le voisin reste caché");
+    assert_eq!((one_calls.load(Ordering::Relaxed), many_calls.load(Ordering::Relaxed)), (0, 1), "une seule consultation de l'écluse pour tout le lot");
+}

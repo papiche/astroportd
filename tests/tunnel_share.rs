@@ -94,7 +94,14 @@ async fn a_captain_shares_a_desktop_port_live_a_named_friend_reaches_it_and_unsh
     assert!(ping(fwd_b.local_addr).await.is_empty(), "service retiré");
     assert!(policy.shared_targets().is_empty());
 
-    // Re-partagé (même nom) : l'écoute précédente est libérée, le service revient.
+    // Re-partagé (même nom) : l'écoute précédente est libérée, le service revient. « Tout le réseau » = les stations Â
+    // du maillage (balise 30850 qui sert Â, signée dans le cercle) : C en est une, un PeerID quelconque non.
+    let astro: String = astroportd::coop_config::ASTRO_FINGERPRINT.chars().take(16).collect();
+    let tags = vec![vec!["d".into(), "economic-health".into()], vec!["station".into(), c.handle.peer_id().to_string()], vec![astroportd::uplanet_mesh::SERVES_TAG.into(), astro]];
+    let e = astro_nostr_proto::UnsignedEvent { created_at: now as u64, kind: 30850, tags, content: String::new() }.sign(&[7; 32]).unwrap();
+    db.writer().transaction(move |tx| astro_db::events::insert_event(tx, &e).map(|_| ())).await.unwrap();
+    let author = astro_nostr_proto::pubkey_of(&[7; 32]).unwrap();
+    db.writer().execute("INSERT INTO social_graph(owner_hex, pubkey, level, updated_at) VALUES ('capitaine', ?1, 2, 0)", vec![author.into()]).await.unwrap();
     policy.set(&json!({ "share": { "name": "bureau-vnc", "target": target, "mode": "swarm" } }), &fixed, now).await.unwrap();
     assert_eq!(ping(fwd_c.local_addr).await, b"ping", "tout le réseau : C passe");
     let _ = std::fs::remove_dir_all(dir);

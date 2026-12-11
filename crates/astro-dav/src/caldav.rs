@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use axum::body::Body;
 use axum::extract::Request;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use percent_encoding::percent_decode_str;
 
@@ -195,7 +195,7 @@ pub(crate) async fn handle<B: BlobStore>(st: &DavState<B>, auth: &Auth, method: 
 
 async fn report<B: BlobStore>(st: &DavState<B>, owner: &str, login: &str, req: Request) -> Response {
     let Ok(body) = axum::body::to_bytes(req.into_body(), crate::parse::MAX_XML).await else { return reply(StatusCode::PAYLOAD_TOO_LARGE, "corps trop volumineux") };
-    let Ok((kind, hrefs, token)) = carddav::parse_report(&body) else { return reply(StatusCode::BAD_REQUEST, "XML mal formé") };
+    let Ok(carddav::Report { kind, hrefs, token, wants_data }) = carddav::parse_report(&body) else { return reply(StatusCode::BAD_REQUEST, "XML mal formé") };
     if kind == "sync-collection" {
         return sync_collection(st, owner, login, &token).await;
     }
@@ -207,7 +207,7 @@ async fn report<B: BlobStore>(st: &DavState<B>, owner: &str, login: &str, req: R
         // Le filtre (`comp-filter`, `time-range`) n'est pas appliqué : le client trie et développe les récurrences.
         "calendar-query" => {
             for e in &all {
-                let data = carddav::read_file(st, owner, &e.path).await.and_then(|b| String::from_utf8(b).ok());
+                let data = if wants_data { carddav::read_file(st, owner, &e.path).await.and_then(|b| String::from_utf8(b).ok()) } else { None };
                 parts.push(response(&href(&mount, login, Some(vfs::name_of(&e.path))), &object_props(e, data.as_deref())));
             }
         }
@@ -216,7 +216,7 @@ async fn report<B: BlobStore>(st: &DavState<B>, owner: &str, login: &str, req: R
                 let decoded = percent_decode_str(h.rsplit('/').next().unwrap_or("")).decode_utf8_lossy().into_owned();
                 match by_name.get(decoded.as_str()) {
                     Some(e) => {
-                        let data = carddav::read_file(st, owner, &e.path).await.and_then(|b| String::from_utf8(b).ok());
+                        let data = if wants_data { carddav::read_file(st, owner, &e.path).await.and_then(|b| String::from_utf8(b).ok()) } else { None };
                         parts.push(response(&href(&mount, login, Some(&decoded)), &object_props(e, data.as_deref())));
                     }
                     None => parts.push(not_found(h)),
@@ -272,32 +272,25 @@ async fn put_object<B: BlobStore>(st: &DavState<B>, auth: &Auth, file: &str, req
         let body = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:error xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\"><C:valid-calendar-data/><D:responsedescription>{}</D:responsedescription></D:error>\n", escape(&e.to_string()));
         return (StatusCode::FORBIDDEN, XML, body).into_response();
     }
-    let existing = find(st, &owner, &decoded).await;
-    let cond = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::trim).map(str::to_owned);
-    if cond("if-none-match").as_deref() == Some("*") && existing.is_some() {
-        return reply(StatusCode::PRECONDITION_FAILED, "l'objet existe déjà");
-    }
-    if let Some(wanted) = cond("if-match") {
-        if wanted != "*" && existing.as_ref().is_none_or(|e| etag(e) != wanted) {
-            return reply(StatusCode::PRECONDITION_FAILED, "l'objet a changé depuis votre lecture");
-        }
-    }
     let o = owner.clone();
     if let Err(e) = vfs::vfs_tx(&st.db, move |tx| vfs::mkdir_p_tx(tx, &o, CALENDAR_DIR, now_secs()))
     .await
     {
         return reply(StatusCode::INTERNAL_SERVER_ERROR, &format!("dossier de l'agenda : {e}"));
     }
-    let Ok(request) = Request::builder().method("PUT").uri("/").header(header::CONTENT_TYPE, "text/calendar; charset=utf-8").header(header::CONTENT_LENGTH, bytes.len()).body(Body::from(bytes)) else {
+    // `If-Match` / `If-None-Match` passent au PUT, qui les vérifie dans la transaction d'écriture : vérifiés ici, une
+    // autre écriture pourrait se glisser entre la vérification et le dépôt.
+    let mut builder = Request::builder().method("PUT").uri("/").header(header::CONTENT_TYPE, "text/calendar; charset=utf-8").header(header::CONTENT_LENGTH, bytes.len());
+    for name in [header::IF_MATCH, header::IF_NONE_MATCH] {
+        if let Some(v) = headers.get(&name) {
+            builder = builder.header(name, v);
+        }
+    }
+    let Ok(request) = builder.body(Body::from(bytes)) else {
         return reply(StatusCode::INTERNAL_SERVER_ERROR, "requête interne invalide");
     };
-    let mut response = crate::server::put(st, auth, &format!("{CALENDAR_DIR}/{decoded}"), request).await;
+    let response = crate::server::put(st, auth, &format!("{CALENDAR_DIR}/{decoded}"), request).await;
     if response.status().is_success() {
-        if let Some(e) = find(st, &owner, &decoded).await {
-            if let Ok(v) = HeaderValue::from_str(&etag(&e)) {
-                response.headers_mut().insert(header::ETAG, v);
-            }
-        }
         if let Some(p) = &st.publisher {
             p.notify(&owner);
         }

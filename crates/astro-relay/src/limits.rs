@@ -1,7 +1,9 @@
 //! Limitation de débit par source (seau à jetons).
 //!
 //! Une source est une adresse IPv4, ou un préfixe IPv6 /64 : un fournisseur d'accès donne un /64 entier à chaque abonné,
-//! compter chaque adresse IPv6 à part donnerait à un seul attaquant des milliards de seaux pleins.
+//! compter chaque adresse IPv6 à part donnerait à un seul attaquant des milliards de seaux pleins. Une connexion arrivée par
+//! le maillage P2P (toutes en `127.0.0.1`, par le tunnel) a pour source **le PeerID** de la station qui l'a ouverte
+//! ([`Source::Peer`]) : une station bavarde n'épuise pas le seau des autres.
 //! La table est **bornée** : quand elle est pleine, les seaux revenus pleins (équivalents à une source jamais vue) sont
 //! oubliés, au plus une fois par seconde ; si elle reste pleine, les nouvelles sources partagent un seau commun de
 //! débordement. Une inondation d'adresses ne fait donc ni grossir la mémoire ni parcourir la table à chaque requête.
@@ -19,8 +21,26 @@ const SWEEP_EVERY: Duration = Duration::from_secs(1);
 /// Seau : jetons restants et dernier passage.
 type Bucket = (f64, Instant);
 
+/// Source d'une requête, clé d'un seau.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Source {
+    /// Adresse du client (ramenée à [`source`] : IPv4, ou /64 d'une IPv6).
+    Ip(IpAddr),
+    /// PeerID de la station qui a ouvert la connexion par le maillage (carnet des pairs du tunnel, jamais un en-tête).
+    Peer(String),
+}
+
+impl Source {
+    fn key(&self) -> Self {
+        match self {
+            Self::Ip(ip) => Self::Ip(source(*ip)),
+            Self::Peer(p) => Self::Peer(p.clone()),
+        }
+    }
+}
+
 struct State {
-    buckets: HashMap<IpAddr, Bucket>,
+    buckets: HashMap<Source, Bucket>,
     /// Seau commun des sources nouvelles quand la table est pleine.
     overflow: Bucket,
     swept: Option<Instant>,
@@ -64,7 +84,17 @@ impl RateLimiter {
 
     /// Variante à horloge injectée.
     pub fn check_at(&self, ip: IpAddr, now: Instant) -> bool {
-        let key = source(ip);
+        self.check_source_at(&Source::Ip(ip), now)
+    }
+
+    /// Consomme un jeton pour la source `src` (adresse ou PeerID) ; `false` si la limite est atteinte.
+    pub fn check_source(&self, src: &Source) -> bool {
+        self.check_source_at(src, Instant::now())
+    }
+
+    /// Variante à horloge injectée.
+    pub fn check_source_at(&self, src: &Source, now: Instant) -> bool {
+        let key = src.key();
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let st = &mut *guard;
         if st.buckets.len() >= MAX_TRACKED && !st.buckets.contains_key(&key) && st.swept.is_none_or(|t| now.saturating_duration_since(t) >= SWEEP_EVERY) {
@@ -143,6 +173,17 @@ mod tests {
         let v4 = IpAddr::from([192, 0, 2, 7]);
         assert!(l.check_at(v4, t0) && l.check_at(v4, t0));
         assert!(!l.check_at(IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0xc000, 0x0207)), t0));
+    }
+
+    #[test]
+    fn stations_of_the_mesh_have_their_own_bucket_even_all_from_loopback() {
+        let l = RateLimiter::new(2, 1);
+        let t0 = Instant::now();
+        let peer = |p: &str| Source::Peer(p.to_owned());
+        assert!(l.check_source_at(&peer("12D3KooWBavarde"), t0) && l.check_source_at(&peer("12D3KooWBavarde"), t0));
+        assert!(!l.check_source_at(&peer("12D3KooWBavarde"), t0), "la station bavarde a épuisé son seau");
+        assert!(l.check_source_at(&peer("12D3KooWSage"), t0), "une autre station du maillage passe encore");
+        assert!(l.check_at(IpAddr::from([127, 0, 0, 1]), t0), "le seau de la boucle locale n'est pas celui des stations");
     }
 
     #[test]

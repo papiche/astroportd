@@ -11,6 +11,6 @@ pub mod policy;
 mod server;
 
 pub use circle::{CircleProvider, DbCircle, StaticCircle};
-pub use limits::RateLimiter;
+pub use limits::{RateLimiter, Source};
 pub use policy::{AuthState, KindRule, Policy, ReadAccess, ReadRule, WriteDecision, WriteRule};
-pub use server::{PlanFn, Relay, RelayConfig, serve};
+pub use server::{PeerOf, PlanFn, Relay, RelayConfig, serve, serve_mesh};

@@ -76,7 +76,8 @@ pub fn debiased(query: &[f32], neutral: &[Vec<f32>]) -> Option<Vec<f32>> {
 }
 
 /// Indices des scores qui sortent du lot (au moins [`MIN_Z`] écarts-types au-dessus de la moyenne), du meilleur au moins bon.
-/// Rien sous [`MIN_PHOTOS`] scores, ni si tous se valent.
+/// Rien sous [`MIN_PHOTOS`] scores, ni si tous se valent. **Un score par photo ou par vidéo** (celui de sa meilleure image
+/// clé) : passer les images clés une à une fausserait la moyenne, l'écart-type et le compte de [`MIN_PHOTOS`].
 pub fn stand_out(scores: &[f32]) -> Vec<usize> {
     if scores.len() < MIN_PHOTOS {
         return Vec::new();

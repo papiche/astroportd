@@ -172,28 +172,39 @@ pub struct Seen {
 /// Photos et vidéos du compte qui montrent ce que dit la requête, avec l'instant de l'image la plus proche (0 pour une photo,
 /// l'image clé pour une vidéo) : `query` est le vecteur de la requête (`Task::VisionQuery`, déjà corrigé), comparé à
 /// **toutes** les photos du compte dans la base (calcul fait par sqlite-vec). Aucun réseau.
+///
+/// Seuls comptent les vecteurs du modèle d'ici ([`crate::search_index::Job::photos`]) : pendant une réindexation après un
+/// changement de modèle, les vecteurs de l'ancien ne se comparent pas à une requête du nouveau. Une photo ou une vidéo est
+/// **un** échantillon (son image la plus proche) : une vidéo de 12 images clés ne pèse pas 12 fois dans la moyenne.
 pub fn seen(c: &Connection, owner: &str, query: &[f32]) -> rusqlite::Result<Seen> {
+    let Some(model) = crate::search_index::Job::photos().map(|j| j.model.sha256) else { return Ok(Seen::default()) };
+    seen_with(c, owner, query, &model)
+}
+
+/// [`seen`] pour le modèle d'empreinte `model_sha`.
+pub fn seen_with(c: &Connection, owner: &str, query: &[f32], model_sha: &str) -> rusqlite::Result<Seen> {
     let Ok(blob) = astro_db::VectorTable::SearchVision.encode(query) else { return Ok(Seen::default()) };
     let mut stmt = c.prepare_cached(
-        "SELECT f.sha, f.t_ms, 1.0 - vec_distance_cosine(v.embedding, ?1) FROM search_vision_vectors v JOIN search_frames f ON f.vis_id = v.vis_id WHERE v.owner_hex = ?2",
+        "SELECT f.sha, f.t_ms, 1.0 - vec_distance_cosine(v.embedding, ?1) FROM search_vision_vectors v JOIN search_frames f ON f.vis_id = v.vis_id \
+         WHERE v.owner_hex = ?2 AND EXISTS (SELECT 1 FROM search_index s WHERE s.owner_hex = ?2 AND s.sha = f.sha AND s.task = 'vision' AND s.state = 'done' AND s.model_sha = ?3)",
     )?;
-    let rows: Vec<(String, i64, f64)> = stmt.query_map(params![blob, owner], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
-    let scores: Vec<f32> = rows.iter().map(|(_, _, s)| *s as f32).collect();
-    let distinct = |order: &mut dyn Iterator<Item = usize>, max: usize| {
-        let mut out: Vec<(String, i64)> = Vec::new();
-        for i in order {
-            if !out.iter().any(|(sha, _)| *sha == rows[i].0) {
-                out.push((rows[i].0.clone(), rows[i].1));
-            }
-            if out.len() >= max {
-                break;
-            }
+    let frames: Vec<(String, i64, f64)> = stmt.query_map(params![blob, owner, model_sha], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+    // Un échantillon par contenu : son image la plus proche (à égalité, la plus tôt).
+    let mut best: std::collections::HashMap<String, (i64, f64)> = std::collections::HashMap::new();
+    for (sha, t, s) in frames {
+        let e = best.entry(sha).or_insert((t, s));
+        if s > e.1 || (s == e.1 && t < e.0) {
+            *e = (t, s);
         }
-        out
-    };
-    let mut by_score: Vec<usize> = (0..rows.len()).collect();
-    by_score.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
-    Ok(Seen { strict: distinct(&mut astro_index::siglip::stand_out(&scores).into_iter(), MAX_SEEN), near: distinct(&mut by_score.into_iter(), MAX_NEAR) })
+    }
+    let mut rows: Vec<(String, i64, f64)> = best.into_iter().map(|(sha, (t, s))| (sha, t, s)).collect();
+    rows.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    let scores: Vec<f32> = rows.iter().map(|(_, _, s)| *s as f32).collect();
+    let pick = |i: usize| (rows[i].0.clone(), rows[i].1);
+    Ok(Seen {
+        strict: astro_index::siglip::stand_out(&scores).into_iter().take(MAX_SEEN).map(pick).collect(),
+        near: (0..rows.len().min(MAX_NEAR)).map(pick).collect(),
+    })
 }
 
 
@@ -723,6 +734,59 @@ mod tests {
         assert!(text(&c, "alice", "/Photos/facture-vacances.jpg").unwrap()["text"].is_null());
     }
 
+    fn model_sha() -> String {
+        crate::search_index::Job::photos().unwrap().model.sha256
+    }
+
+    fn vision_done(c: &Connection, owner: &str, sha: &str, model: &str) {
+        c.execute(
+            "INSERT OR REPLACE INTO search_index(owner_hex, sha, task, state, model_id, model_sha, tries, updated_at) VALUES (?1, ?2, 'vision', 'done', 'm', ?3, 1, 1)",
+            params![owner, sha, model],
+        )
+        .unwrap();
+    }
+
+    /// Range une photo (une image) ou une vidéo (plusieurs images clés) regardée avec le modèle `model`.
+    fn frames(c: &Connection, owner: &str, sha: &str, model: &str, vs: &[Vec<f32>]) {
+        put(c, owner, &format!("/Photos/{sha}.jpg"), "image/jpeg", 10, None, sha, None, None);
+        for (t, v) in vs.iter().enumerate() {
+            c.execute("INSERT INTO search_frames(owner_hex, sha, t_ms) VALUES (?1, ?2, ?3)", params![owner, sha, t as i64 * 1000]).unwrap();
+            c.execute("INSERT INTO search_vision_vectors(vis_id, owner_hex, embedding) VALUES (?1, ?2, ?3)", params![c.last_insert_rowid(), owner, astro_db::VectorTable::SearchVision.encode(v).unwrap()]).unwrap();
+        }
+        vision_done(c, owner, sha, model);
+    }
+
+    fn unit(i: usize) -> Vec<f32> {
+        (0..768).map(|j| if j == i { 1.0 } else { 0.0 }).collect()
+    }
+
+    #[test]
+    fn two_videos_of_twelve_key_frames_are_two_samples_not_twenty_four() {
+        let c = db();
+        // Une image de la première vidéo ressemble à la requête, les 23 autres non : compter les images la ferait ressortir.
+        let a: Vec<Vec<f32>> = (0..12).map(|n| unit(if n == 5 { 500 } else { n })).collect();
+        let b: Vec<Vec<f32>> = (12..24).map(unit).collect();
+        frames(&c, "alice", "va", &model_sha(), &a);
+        frames(&c, "alice", "vb", &model_sha(), &b);
+        let found = seen(&c, "alice", &unit(500)).unwrap();
+        assert!(found.strict.is_empty(), "deux vidéos ne sont que deux échantillons, sous MIN_PHOTOS : {:?}", found.strict);
+        assert_eq!(found.near, [("va".to_owned(), 5000), ("vb".to_owned(), 0)], "une ligne par vidéo, à l'instant de sa meilleure image");
+    }
+
+    #[test]
+    fn vectors_of_another_model_are_not_mixed_in_during_a_reindex() {
+        let c = db();
+        for n in 0..20 {
+            frames(&c, "alice", &format!("p{n}"), &model_sha(), &[unit(n)]);
+        }
+        // Une photo encore regardée par l'ancien modèle : même si son vecteur ressemble à la requête, il ne compte pas.
+        frames(&c, "alice", "ancien", "sha-de-l-ancien-modele", &[unit(500)]);
+        frames(&c, "alice", "velo", &model_sha(), &[unit(500)]);
+        let found = seen(&c, "alice", &unit(500)).unwrap();
+        assert_eq!(found.strict, [("velo".to_owned(), 0)]);
+        assert!(found.near.iter().all(|(sha, _)| sha != "ancien"));
+    }
+
     #[test]
     fn a_photo_that_clearly_shows_the_query_is_found_by_the_image_and_only_for_its_owner() {
         let c = db();
@@ -731,6 +795,7 @@ mod tests {
             put(&c, owner, &format!("/Photos/{sha}.jpg"), "image/jpeg", 10, None, sha, None, None);
             c.execute("INSERT INTO search_frames(owner_hex, sha, t_ms) VALUES (?1, ?2, 0)", params![owner, sha]).unwrap();
             c.execute("INSERT INTO search_vision_vectors(vis_id, owner_hex, embedding) VALUES (?1, ?2, ?3)", params![c.last_insert_rowid(), owner, astro_db::VectorTable::SearchVision.encode(v).unwrap()]).unwrap();
+            vision_done(&c, owner, sha, &model_sha());
         };
         for n in 0..20 {
             add("alice", &format!("p{n}"), &unit(n, n));

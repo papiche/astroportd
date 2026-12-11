@@ -44,6 +44,54 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// Journal des règlements, dans le dossier des comptes (hors de `uplanet.db`) : une ligne JSON par changement d'état,
+/// écrite et synchronisée sur le disque **avant** chaque virement. La base n'est qu'un cache : effacée, rejouée ou
+/// restaurée depuis l'instantané de la nuit, elle oublierait qu'une promesse a déjà été réglée, et la station paierait
+/// deux fois en vraie Ğ1. Ce journal, relu au début de chaque règlement, l'en empêche ; l'événement `island-settle:`
+/// publié par le NODE (voir [`astro_sync::projector::ISLAND_SETTLE`]) couvre la perte de la station entière.
+const SETTLE_JOURNAL: &str = ".island-settle.log";
+
+/// États qui interdisent tout nouveau virement pour la promesse : parti, en cours ou d'issue inconnue.
+fn settle_blocks(state: &str) -> bool {
+    matches!(state, "sending" | "paid" | "unknown")
+}
+
+/// Ajoute une ligne au journal et la synchronise sur le disque (le dossier aussi, à la création du fichier).
+fn journal_append(path: &std::path::Path, id: &str, state: &str, at: u64, detail: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let fresh = !path.exists();
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    let mut line = json!({ "id": id, "state": state, "at": at, "detail": detail }).to_string();
+    line.push('\n');
+    f.write_all(line.as_bytes())?;
+    f.sync_data()?;
+    if fresh {
+        if let Some(dir) = path.parent() {
+            std::fs::File::open(dir)?.sync_all()?;
+        }
+    }
+    Ok(())
+}
+
+/// Dernier état de chaque promesse d'après le journal : `(état, date, détail)`. Une ligne illisible (coupure pendant
+/// l'écriture) est sautée ; un état `paid` ou `unknown` ne recule jamais. Fichier absent : journal vide.
+fn journal_states(path: &std::path::Path) -> std::io::Result<std::collections::BTreeMap<String, (String, u64, String)>> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+        Err(e) => return Err(e),
+    };
+    let mut out: std::collections::BTreeMap<String, (String, u64, String)> = Default::default();
+    for v in text.lines().filter_map(|l| serde_json::from_str::<Json>(l).ok()) {
+        let (Some(id), Some(state)) = (v["id"].as_str(), v["state"].as_str()) else { continue };
+        if out.get(id).is_some_and(|(s, _, _)| s == "paid" || s == "unknown") {
+            continue;
+        }
+        out.insert(id.to_owned(), (state.to_owned(), v["at"].as_u64().unwrap_or(0), v["detail"].as_str().unwrap_or_default().to_owned()));
+    }
+    Ok(out)
+}
+
 fn int(v: u64) -> Value {
     Value::Integer(i64::try_from(v).unwrap_or(i64::MAX))
 }
@@ -147,13 +195,16 @@ pub struct Island<C: Chain> {
     auto_after: Option<u64>,
     /// Une promesse à la fois : deux promesses simultanées du même membre liraient le même `prev` et feraient une fourche.
     pay_lock: Mutex<()>,
+    /// Date du dernier événement de règlement publié : strictement croissante, pour que « en cours » puis « réglé » d'une même
+    /// promesse ne tombent jamais à la même seconde (deux remplaçables à égalité se départagent par leur id, au hasard).
+    settle_clock: std::sync::Mutex<u64>,
 }
 
 impl<C: Chain> Island<C> {
     /// Service. `auto_after` : secondes sans chaîne avant l'ouverture automatique (`None` : jamais seule).
     #[allow(clippy::too_many_arguments)]
     pub fn new(db: Arc<Db>, chain: Arc<C>, accounts_dir: PathBuf, keys: Arc<dyn KeySource>, node_hex: String, node_secret: [u8; 32], publish: PublishFn, activity: ActivityBus, auto_after: Option<u64>) -> Self {
-        Self { db, chain, accounts_dir, keys, node_hex, node_secret, publish, activity, auto_after, pay_lock: Mutex::new(()) }
+        Self { db, chain, accounts_dir, keys, node_hex, node_secret, publish, activity, auto_after, pay_lock: Mutex::new(()), settle_clock: std::sync::Mutex::new(0) }
     }
 
     fn alert(&self, text: String) {
@@ -481,6 +532,13 @@ impl<C: Chain> Island<C> {
 
     /// Règle en vraie Ğ1 les promesses acceptées des MULTIPASS hébergés ici, hors île ouverte, dans l'ordre de chaque chaîne.
     pub async fn settle(&self, at: u64) -> Result<Settled, DbError> {
+        let mut report = Settled::default();
+        // D'abord ce que le journal sait : une base effacée ou restaurée ne doit jamais faire payer deux fois.
+        if let Err(e) = self.reconcile_journal().await {
+            self.alert(format!("île : journal des règlements illisible ({e}) : aucun virement tant qu'il n'est pas réparé"));
+            report.retry += 1;
+            return Ok(report);
+        }
         let open = self.current().await.map(|c| c.id).unwrap_or_default();
         let todo: Vec<(String, String, String, String, u64, String, String)> = self
             .db
@@ -497,7 +555,6 @@ impl<C: Chain> Island<C> {
                 Ok(s.query_map([&open], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, u64::try_from(r.get::<_, i64>(4)?).unwrap_or(0), r.get(5)?, r.get(6)?)))?.collect::<Result<Vec<_>, _>>()?)
             })
             .await?;
-        let mut report = Settled::default();
         // Un envoi resté « en cours » (arrêt pendant l'envoi) ou d'issue inconnue bloque son payeur : jamais rejoué, jamais dépassé.
         let mut stuck: std::collections::HashSet<String> = self
             .db
@@ -533,7 +590,13 @@ impl<C: Chain> Island<C> {
                     return Ok(report);
                 }
             }
-            // Noté AVANT l'envoi : un redémarrage pendant l'envoi ne rejoue jamais ce virement.
+            // Noté AVANT l'envoi, d'abord dans le journal hors base (synchronisé sur le disque), puis en base et sur Nostr : ni un
+            // redémarrage pendant l'envoi, ni une base effacée ou restaurée ne rejouent jamais ce virement.
+            if let Err(e) = self.journal(&id, "sending", at, "").await {
+                self.alert(format!("île : journal des règlements impossible à écrire ({e}) : aucun virement tant qu'il n'est pas réparé"));
+                report.retry += 1;
+                return Ok(report);
+            }
             self.mark(&id, "sending", at, "").await?;
             let memo = format!("UPLANET:ISLAND:{}", &id[..16]);
             match self.chain.transfer(&signer, &dest, amount, TransferMode::KeepAlive, Some(&memo)).await {
@@ -543,7 +606,7 @@ impl<C: Chain> Island<C> {
                     report.paid += 1;
                 }
                 Err(ChainError::Connection(_)) => {
-                    self.unmark(&id).await?; // rien n'est parti : rejouable
+                    self.unmark(&id, at).await?; // rien n'est parti : rejouable
                     report.retry += 1;
                     return Ok(report);
                 }
@@ -564,12 +627,88 @@ impl<C: Chain> Island<C> {
         Ok(report)
     }
 
-    async fn mark(&self, id: &str, state: &str, at: u64, detail: &str) -> Result<(), DbError> {
-        self.db.writer().batch(vec![Statement::new("INSERT OR REPLACE INTO island_settle(event_id, state, at, detail) VALUES (?1, ?2, ?3, ?4)", vec![txt(id), txt(state), int(at), txt(detail)])]).await.map(|_| ())
+    fn journal_path(&self) -> PathBuf {
+        self.accounts_dir.join(SETTLE_JOURNAL)
     }
 
-    async fn unmark(&self, id: &str) -> Result<(), DbError> {
-        self.db.writer().batch(vec![Statement::new("DELETE FROM island_settle WHERE event_id = ?1 AND state = 'sending'", vec![txt(id)])]).await.map(|_| ())
+    /// Ajoute `state` au journal des règlements (hors base, synchronisé sur le disque).
+    async fn journal(&self, id: &str, state: &str, at: u64, detail: &str) -> Result<(), String> {
+        let (path, id, state, detail) = (self.journal_path(), id.to_owned(), state.to_owned(), detail.to_owned());
+        tokio::task::spawn_blocking(move || journal_append(&path, &id, &state, at, &detail)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+    }
+
+    /// Recopie en base les règlements que le journal connaît et que la base a oubliés (base effacée, rejouée ou restaurée).
+    /// Un journal présent mais illisible est une erreur : mieux vaut ne rien payer que payer deux fois.
+    async fn reconcile_journal(&self) -> Result<(), String> {
+        let path = self.journal_path();
+        let states = tokio::task::spawn_blocking(move || journal_states(&path)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        let rows: Vec<Statement> = states
+            .into_iter()
+            .filter(|(_, (state, _, _))| settle_blocks(state))
+            .map(|(id, (state, at, detail))| {
+                Statement::new(
+                    "INSERT INTO island_settle(event_id, state, at, detail) VALUES (?1, ?2, ?3, ?4) \
+                     ON CONFLICT(event_id) DO UPDATE SET state = excluded.state, at = excluded.at, detail = excluded.detail \
+                     WHERE island_settle.state NOT IN ('paid', 'unknown') AND island_settle.state <> excluded.state",
+                    vec![txt(&id), txt(&state), int(at), txt(&detail)],
+                )
+            })
+            .collect();
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.db.writer().batch(rows).await.map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// Date strictement croissante pour l'événement de règlement suivant.
+    fn settle_tick(&self, at: u64) -> u64 {
+        let mut last = self.settle_clock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *last = at.max(last.saturating_add(1));
+        *last
+    }
+
+    /// Publie l'état du règlement de `id`, signé par le NODE (`31903 d=island-settle:<id>`), rejouable. Un échec est dit au
+    /// Capitaine : la base et le journal gardent l'état.
+    async fn publish_settle(&self, id: &str, state: &str, created_at: u64, detail: &str) {
+        let tags = vec![
+            vec!["d".to_owned(), format!("{}{id}", astro_sync::projector::ISLAND_SETTLE)],
+            vec!["state".to_owned(), state.to_owned()],
+            vec!["e".to_owned(), id.to_owned()],
+        ];
+        let signed = UnsignedEvent { created_at, kind: kind::APP_PARAMS, tags, content: detail.chars().take(500).collect() }.sign(&self.node_secret);
+        let outcome = match signed {
+            Ok(e) => self.store_and_publish(e).await.map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        if let Err(e) = outcome {
+            self.alert(format!("île : trace du règlement {} non publiée ({e}) ; elle reste dans la base et le journal", &id[..id.len().min(16)]));
+        }
+    }
+
+    /// Note l'état du règlement : journal (sauf `sending`, que l'appelant journalise lui-même avant l'envoi, en refusant
+    /// d'envoyer s'il échoue), base, puis événement Nostr.
+    async fn mark(&self, id: &str, state: &str, at: u64, detail: &str) -> Result<(), DbError> {
+        if state != "sending" {
+            if let Err(e) = self.journal(id, state, at, detail).await {
+                self.alert(format!("île : journal des règlements impossible à écrire ({e})"));
+            }
+        }
+        let at = self.settle_tick(at);
+        self.db.writer().batch(vec![Statement::new("INSERT OR REPLACE INTO island_settle(event_id, state, at, detail) VALUES (?1, ?2, ?3, ?4)", vec![txt(id), txt(state), int(at), txt(detail)])]).await?;
+        self.publish_settle(id, state, at, detail).await;
+        Ok(())
+    }
+
+    /// Rien n'est parti (chaîne injoignable avant l'envoi) : la promesse redevient réglable.
+    async fn unmark(&self, id: &str, at: u64) -> Result<(), DbError> {
+        if let Err(e) = self.journal(id, "retry", at, "").await {
+            // Le journal dit encore « en cours » : la promesse restera bloquée après une base perdue, jamais payée deux fois.
+            self.alert(format!("île : journal des règlements impossible à écrire ({e})"));
+        }
+        let at = self.settle_tick(at);
+        self.db.writer().batch(vec![Statement::new("DELETE FROM island_settle WHERE event_id = ?1 AND state = 'sending'", vec![txt(id)])]).await?;
+        self.publish_settle(id, "retry", at, "").await;
+        Ok(())
     }
 
     /// Un passage : sonde la chaîne ; si elle répond, instantané (toutes les 6 h), fermeture de l'île et règlement ;
@@ -835,6 +974,65 @@ mod tests {
         isl.tick(T0 + DAY + 200).await;
         assert_eq!(w.chain.sent.lock().unwrap().len(), 2);
         let _ = std::fs::remove_dir_all(&w.dir);
+    }
+
+    /// Avant 3.6.3, `island_settle` n'existait que dans la base : une base effacée, rejouée ou restaurée depuis l'instantané de
+    /// la nuit oubliait les règlements, et la station repayait les mêmes promesses en vraie Ğ1.
+    #[tokio::test]
+    async fn a_lost_or_restored_database_never_pays_a_promise_twice() {
+        let w = world("twice").await;
+        let isl = &w.island;
+        isl.snapshot(T0).await.unwrap();
+        let cur = isl.open(T0 + 10).await.unwrap();
+        isl.pay(&w.alice, &w.bob, Some(&w.bob_g1.ss58()), Amount(700), cur.opened_at + 1).await.unwrap();
+        isl.close().await.unwrap();
+        assert_eq!(isl.settle(T0 + 100).await.unwrap().paid, 1);
+        let sent = || w.chain.sent.lock().unwrap().len();
+        assert_eq!(sent(), 1);
+        let forget = || isl.db.writer().execute("DELETE FROM island_settle", vec![]);
+
+        // 1. Base restaurée depuis un instantané d'avant le règlement : le journal hors base s'en souvient.
+        forget().await.unwrap();
+        assert_eq!(isl.settle(T0 + 200).await.unwrap().paid, 0);
+        assert_eq!(sent(), 1, "le journal empêche le second virement");
+
+        // 2. Journal perdu aussi (station réinstallée) : le replay retrouve le règlement publié par le NODE.
+        std::fs::remove_file(isl.journal_path()).unwrap();
+        forget().await.unwrap();
+        astro_sync::replay_local(&isl.db, 100).await.unwrap();
+        let state: String = isl.db.readers().read(|c| Ok(c.query_row("SELECT state FROM island_settle", [], |r| r.get(0))?)).await.unwrap();
+        assert_eq!(state, "paid", "le règlement est rejoué depuis son événement");
+        assert_eq!(isl.settle(T0 + 300).await.unwrap().paid, 0);
+        assert_eq!(sent(), 1);
+
+        // 3. Journal illisible : rien n'est payé plutôt que risquer un doublon.
+        forget().await.unwrap();
+        std::fs::create_dir_all(isl.journal_path()).unwrap();
+        let r = isl.settle(T0 + 400).await.unwrap();
+        assert_eq!((r.paid, r.retry), (0, 1));
+        assert_eq!(sent(), 1);
+        let _ = std::fs::remove_dir_all(&w.dir);
+    }
+
+    #[test]
+    fn the_settle_journal_keeps_the_last_state_and_never_steps_back_from_paid() {
+        let dir = std::env::temp_dir().join(format!("astroportd-island-journal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(SETTLE_JOURNAL);
+        assert!(journal_states(&path).unwrap().is_empty(), "journal absent : vide");
+        journal_append(&path, "a", "sending", 1, "").unwrap();
+        journal_append(&path, "a", "retry", 2, "").unwrap();
+        journal_append(&path, "b", "sending", 3, "").unwrap();
+        journal_append(&path, "b", "paid", 4, "bloc").unwrap();
+        journal_append(&path, "b", "sending", 5, "").unwrap(); // ne peut pas arriver, et ne doit rien défaire
+        std::fs::OpenOptions::new().append(true).open(&path).and_then(|mut f| std::io::Write::write_all(&mut f, b"{\"id\":\"c\",\"sta")).unwrap(); // coupure
+        let s = journal_states(&path).unwrap();
+        assert_eq!(s["a"].0, "retry");
+        assert!(!settle_blocks(&s["a"].0));
+        assert_eq!((s["b"].0.as_str(), s["b"].2.as_str()), ("paid", "bloc"));
+        assert!(!s.contains_key("c"), "une ligne coupée est sautée");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

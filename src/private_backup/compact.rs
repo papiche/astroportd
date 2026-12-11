@@ -15,8 +15,9 @@
 //! 3. **Bascule** quand chaque paquet neuf est acquitté par assez de gardiens (au moins `k`, et `k + 1` s'il en a reçu
 //!    davantage) : en une transaction, les blobs passent aux paquets neufs, les anciens paquets sortent des tables, et
 //!    leurs fragments entrent dans la file de retrait [`DROP_Q`] avec la révision de l'index d'alors.
-//! 4. **Retrait** (`frag-drop`) seulement quand un index plus récent que la bascule a été envoyé à tous les gardiens : un
-//!    gardien ne jette jamais un ancien fragment tant que l'index qu'il tient en a besoin.
+//! 4. **Retrait** (`frag-drop`) seulement quand un index plus récent que la bascule a été **acquitté** par tous les
+//!    gardiens (`kv` [`super::rs::INDEX_ACKED`]) : un gardien ne jette jamais un ancien fragment tant que l'index qu'il
+//!    tient en a besoin.
 //!
 //! **Migration des copies complètes** (`backup_items` chez un gardien `rs`) : une copie est retirée (`drop`) quand son
 //! blob est dans des paquets mis en place depuis au moins [`GRACE_SECS`], qui ont tous de la marge (plus de `k` fragments
@@ -32,7 +33,7 @@ use astro_facecloud::Outbox;
 use rusqlite::OptionalExtension;
 use serde_json::Value;
 
-use super::rs::{Heads, INDEX_SENT, PASS_BYTES, Queue, RESTORE_RS, RS, RS_TARGET_PERMILLE, SPOOL, UNKNOWN_AVAILABILITY, Written, lock, select};
+use super::rs::{Heads, INDEX_ACKED, PASS_BYTES, Queue, RESTORE_RS, RS, RS_TARGET_PERMILLE, SPOOL, UNKNOWN_AVAILABILITY, Written, lock, select};
 use super::{GRACE_SECS, PrivateBackup};
 
 /// kv : compactage en cours de `owner` → identifiants (JSON) des anciens paquets à remplacer.
@@ -240,7 +241,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
     }
 
     /// Retrait des fragments des anciens paquets (étape 4), seulement quand un index plus récent que la bascule a été
-    /// envoyé à chaque gardien. Rend le nombre de messages partis.
+    /// acquitté par chaque gardien. Rend le nombre de messages partis.
     async fn send_queued_drops(&self, owner: &str) -> usize {
         let o = owner.to_owned();
         type Rows = (Vec<(String, String)>, Option<(i64, String)>, Vec<String>);
@@ -265,8 +266,10 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             return 0;
         }
         for h in &hosts {
-            if self.kv_get(INDEX_SENT, &format!("{owner}:{h}")).await.is_none_or(|(v, _)| v != cid) {
-                return 0; // ce gardien n'a pas encore l'index d'après la bascule
+            // L'accusé du gardien, pas le simple envoi : un index perdu en route ou refusé (quota) ne doit jamais laisser
+            // un gardien sans index qui décrive les fragments qu'il garde.
+            if self.kv_get(INDEX_ACKED, &format!("{owner}:{h}")).await.is_none_or(|(v, _)| v != cid) {
+                return 0; // ce gardien n'a pas encore acquitté l'index d'après la bascule
             }
         }
         let mut by_host: BTreeMap<String, Vec<String>> = BTreeMap::new();

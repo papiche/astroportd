@@ -3,13 +3,16 @@
 //!
 //! 1. **Ramassage** des fragments orphelins : écrits dans le magasin mais jamais inscrits (coupure en plein encodage,
 //!    journal `kv` [`super::rs::SPOOL`]), ou acquittés mais encore là (coupure entre l'accusé et l'effacement). Idempotent.
-//! 2. **Présence** : une sonde `HASN` groupée par station gardienne. Oui : `seen_at`. Non, d'une station qui répond : le
-//!    fragment est perdu. Station muette : rien.
+//! 2. **Présence** : une sonde `HASN` groupée par station gardienne. Oui : `seen_at`. Non, d'une station qui répond,
+//!    **deux nuits de suite** (sans « oui » entre les deux) : le fragment est perdu ; un seul constat ne fait rien (un disque
+//!    démonté le temps d'une nuit ne déclenche pas de réparation). Station muette : rien.
 //! 3. **Possession** (échantillon d'environ 1 % des fragments par nuit) : 4 Kio lus à un décalage tiré au hasard, comparés
 //!    au fragment **recalculé ici** depuis les blobs du membre ([`astro_dav::backup_pack::refragment`]). Une plage fausse
 //!    fait un suspect : une autre plage est demandée aussitôt (ou une autre nuit si la station ne répond plus). Deux
 //!    réponses fausses : fragment perdu, disponibilité du gardien remise à zéro sur la fenêtre, `frag-drop`, Capitaine
-//!    prévenu. Une erreur de transport n'est jamais une preuve.
+//!    prévenu. Une erreur de transport n'est jamais une preuve, **sauf** quand la même station vient de dire qu'elle a le
+//!    fragment (`HASN` positif la même nuit) puis coupe chaque lecture : [`DODGE_NIGHTS`] nuits ainsi, et le fragment est
+//!    perdu (sinon un gardien qui répond « oui » à tout sans rien garder ne serait jamais démasqué).
 //! 4. **Absence** : un gardien sans aucun signe de vie (sonde, accusé, présence observée) depuis [`REPAIR_AFTER`] = 14 jours
 //!    (Q6) perd ses fragments ; une absence plus courte ne déclenche **rien** (pas de tempête de réparation après une
 //!    coupure de courant). Accord retiré ou refusé : perdu tout de suite.
@@ -48,6 +51,15 @@ const NEW_FRAGS_PER_NIGHT: usize = 64;
 const ALERTED: &str = "backup_rs_alert";
 /// kv : fragment `<owner>:<host>:<cid>` qui a servi une plage fausse sans être encore condamné (contrôle à finir).
 pub(super) const SUSPECT: &str = "backup_rs_suspect";
+/// kv : fragment `<owner>:<host>:<cid>` dont la station a dit l'avoir (`HASN`) puis n'a pas servi la plage demandée, la
+/// même nuit → nombre de nuits ainsi (`updated_at` = dernière nuit comptée).
+pub(super) const DODGE: &str = "backup_rs_dodge";
+/// Nuits où un gardien dit « oui » à la sonde puis coupe la lecture avant d'être tenu pour ne plus avoir le fragment.
+pub const DODGE_NIGHTS: i64 = 3;
+/// kv : fragment `<owner>:<host>:<cid>` déclaré absent par une station qui répond (`updated_at` = nuit du constat).
+pub(super) const ABSENT: &str = "backup_rs_absent";
+/// Un constat d'absence plus ancien ne compte plus : il faut deux constats rapprochés pour perdre un fragment.
+const ABSENT_FORGET: i64 = 7 * 86_400;
 
 /// Réponse à une lecture de plage.
 enum Range {
@@ -204,19 +216,43 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
                     .transaction(move |tx| {
                         for (h, c) in &y {
                             tx.execute("UPDATE backup_frags SET seen_at = ?4 WHERE owner_hex = ?1 AND host_hex = ?2 AND cid = ?3", rusqlite::params![o, h, c, at])?;
+                            tx.execute("DELETE FROM kv WHERE scope = ?1 AND key = ?2", rusqlite::params![ABSENT, format!("{o}:{h}:{c}")])?;
                         }
-                        // Absent de chez un gardien qui répond : perdu.
+                        // Absent de chez un gardien qui répond : perdu au second constat, une nuit plus tard au moins (un
+                        // « oui » entre les deux efface le premier) ; le premier constat est seulement noté.
+                        let mut lost = 0;
                         for (h, c) in &n {
-                            tx.execute("UPDATE backup_frags SET lost_at = ?4 WHERE owner_hex = ?1 AND host_hex = ?2 AND cid = ?3 AND lost_at IS NULL", rusqlite::params![o, h, c, at])?;
+                            let key = format!("{o}:{h}:{c}");
+                            let before: Option<i64> = tx.query_row("SELECT updated_at FROM kv WHERE scope = ?1 AND key = ?2", rusqlite::params![ABSENT, key], |r| r.get(0)).optional()?;
+                            match before {
+                                Some(t) if t / 86_400 < at / 86_400 && t > at - ABSENT_FORGET => {
+                                    lost += tx.execute("UPDATE backup_frags SET lost_at = ?4 WHERE owner_hex = ?1 AND host_hex = ?2 AND cid = ?3 AND lost_at IS NULL", rusqlite::params![o, h, c, at])?;
+                                    tx.execute("DELETE FROM kv WHERE scope = ?1 AND key = ?2", rusqlite::params![ABSENT, key])?;
+                                }
+                                Some(t) if t / 86_400 >= at / 86_400 => {} // même nuit : déjà noté
+                                _ => {
+                                    tx.execute(
+                                        "INSERT INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, '1', ?3) ON CONFLICT(scope, key) DO UPDATE SET updated_at = excluded.updated_at",
+                                        rusqlite::params![ABSENT, key, at],
+                                    )?;
+                                }
+                            }
                         }
-                        Ok(())
+                        Ok(lost)
                     })
                     .await;
-                if let Err(e) = noted {
-                    self.activity.publish_to(Audience::Captain, "alert", "backup", format!("sauvegarde k-sur-n : présence des fragments non notée ({e})"), None);
-                } else if !no.is_empty() {
-                    stats.lost += no.len();
-                    self.activity.publish_to(Audience::Captain, "alert", "backup", format!("sauvegarde k-sur-n de …{} : {} fragment(s) introuvable(s) chez la station {peer}, refaits ailleurs", short(owner), no.len()), None);
+                match noted {
+                    Err(e) => {
+                        self.activity.publish_to(Audience::Captain, "alert", "backup", format!("sauvegarde k-sur-n : présence des fragments non notée ({e})"), None);
+                    }
+                    Ok(lost) if lost > 0 => {
+                        stats.lost += lost;
+                        self.activity.publish_to(Audience::Captain, "alert", "backup", format!("sauvegarde k-sur-n de …{} : {lost} fragment(s) introuvable(s) deux nuits de suite chez la station {peer}, refaits ailleurs", short(owner)), None);
+                    }
+                    Ok(_) if !no.is_empty() => {
+                        self.activity.publish_to(Audience::Captain, "info", "backup", format!("sauvegarde k-sur-n de …{} : {} fragment(s) absent(s) cette nuit chez la station {peer} ; perdus s'ils manquent encore la nuit prochaine", short(owner), no.len()), None);
+                    }
+                    Ok(_) => {}
                 }
             }
         }
@@ -230,23 +266,24 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
     async fn possession(&self, owner: &str, at: i64, unreachable: &HashSet<String>, stats: &mut RepairStats) {
         let Some(sample) = self.sample.clone() else { return };
         let o = owner.to_owned();
-        let picked: Vec<Frag> = self
+        let picked: Vec<(Frag, bool)> = self
             .db
             .readers()
             .read(move |c| {
                 let total: i64 = c.query_row("SELECT COUNT(*) FROM backup_frags WHERE owner_hex = ?1 AND acked_at IS NOT NULL AND lost_at IS NULL", [&o], |r| r.get(0))?;
                 let n = (total * SAMPLE_PERMILLE + 999) / 1000;
-                // Les suspects d'abord (contrôle à finir), puis l'échantillon du hasard.
+                // Les suspects et les lectures coupées d'abord (contrôle à finir), puis l'échantillon du hasard. `seen_at = ?5` :
+                // la station a dit avoir ce fragment cette nuit même.
                 let mut s = c.prepare(
-                    "SELECT host_hex, packet_id, i, cid FROM backup_frags f WHERE owner_hex = ?1 AND acked_at IS NOT NULL AND lost_at IS NULL \
-                     ORDER BY EXISTS (SELECT 1 FROM kv WHERE kv.scope = ?3 AND kv.key = f.owner_hex || ':' || f.host_hex || ':' || f.cid) DESC, random() \
-                     LIMIT ?2 + (SELECT COUNT(*) FROM kv WHERE kv.scope = ?3 AND kv.key LIKE ?1 || ':%')",
+                    "SELECT host_hex, packet_id, i, cid, COALESCE(seen_at, 0) = ?5 FROM backup_frags f WHERE owner_hex = ?1 AND acked_at IS NOT NULL AND lost_at IS NULL \
+                     ORDER BY EXISTS (SELECT 1 FROM kv WHERE kv.scope IN (?3, ?4) AND kv.key = f.owner_hex || ':' || f.host_hex || ':' || f.cid) DESC, random() \
+                     LIMIT ?2 + (SELECT COUNT(*) FROM kv WHERE kv.scope IN (?3, ?4) AND kv.key LIKE ?1 || ':%')",
                 )?;
-                Ok(s.query_map(rusqlite::params![o, n, SUSPECT], |r| Ok(Frag { host: r.get(0)?, packet: r.get(1)?, i: u8::try_from(r.get::<_, i64>(2)?).unwrap_or(u8::MAX), cid: r.get(3)? }))?.collect::<Result<Vec<_>, _>>()?)
+                Ok(s.query_map(rusqlite::params![o, n, SUSPECT, DODGE, at], |r| Ok((Frag { host: r.get(0)?, packet: r.get(1)?, i: u8::try_from(r.get::<_, i64>(2)?).unwrap_or(u8::MAX), cid: r.get(3)? }, r.get::<_, bool>(4)?)))?.collect::<Result<Vec<_>, _>>()?)
             })
             .await
             .unwrap_or_default();
-        for f in picked {
+        for (f, seen_tonight) in picked {
             let Some(peer) = self.peer_of(&f.host).await else { continue };
             if unreachable.contains(&peer) {
                 continue;
@@ -289,6 +326,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             match verdict {
                 Some(true) => {
                     self.kv_del(SUSPECT, &suspect_key).await;
+                    self.kv_del(DODGE, &suspect_key).await;
                     let (o, h, c) = (owner.to_owned(), f.host.clone(), f.cid.clone());
                     let _ = self.db.writer().execute("UPDATE backup_frags SET seen_at = ?4 WHERE owner_hex = ?1 AND host_hex = ?2 AND cid = ?3", vec![o.into(), h.into(), c.into(), at.into()]).await;
                     continue;
@@ -298,11 +336,17 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
                     if wrong > 0 && !was_suspect {
                         self.kv_put(SUSPECT, &suspect_key, "1", at).await;
                     }
-                    continue;
+                    // « Je l'ai » à la sonde, puis la lecture coupée, la même nuit : une nuit d'esquive de plus ; au bout de
+                    // `DODGE_NIGHTS`, le fragment est tenu pour perdu (une station muette, elle, n'est jamais comptée).
+                    if !seen_tonight || self.dodge(&suspect_key, at).await < DODGE_NIGHTS {
+                        continue;
+                    }
+                    self.activity.publish_to(Audience::Captain, "alert", "backup", format!("sauvegarde k-sur-n de …{} : le gardien …{} dit avoir un fragment mais refuse de le laisser lire depuis {DODGE_NIGHTS} nuits ; fragment refait ailleurs", short(owner), short(&f.host)), None);
                 }
                 Some(false) => {}
             }
             self.kv_del(SUSPECT, &suspect_key).await;
+            self.kv_del(DODGE, &suspect_key).await;
             // Deux réponses fausses : le fragment est perdu, la disponibilité du gardien retombe à zéro sur la fenêtre.
             let (o, h, c, today) = (owner.to_owned(), f.host.clone(), f.cid.clone(), at / 86_400);
             let done = self
@@ -320,9 +364,21 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             }
             stats.liars += 1;
             stats.lost += 1;
-            self.activity.publish_to(Audience::Captain, "alert", "backup", format!("sauvegarde k-sur-n de …{} : le gardien …{} a mal répondu deux fois au contrôle d'un fragment ; fragment refait ailleurs", short(owner), short(&f.host)), None);
+            if verdict == Some(false) {
+                self.activity.publish_to(Audience::Captain, "alert", "backup", format!("sauvegarde k-sur-n de …{} : le gardien …{} a mal répondu deux fois au contrôle d'un fragment ; fragment refait ailleurs", short(owner), short(&f.host)), None);
+            }
             self.drop_at(owner, &f.host, vec![f.cid.clone()]).await;
         }
+    }
+
+    /// Compte une nuit d'esquive (au plus une par nuit) et rend le total.
+    async fn dodge(&self, key: &str, at: i64) -> i64 {
+        let (n, last) = self.kv_get(DODGE, key).await.map_or((0, i64::MIN), |(v, t)| (v.parse::<i64>().unwrap_or(0), t));
+        if last != i64::MIN && last / 86_400 >= at / 86_400 {
+            return n;
+        }
+        self.kv_put(DODGE, key, &(n + 1).to_string(), at).await;
+        n + 1
     }
 
     /// Gardiens muets depuis [`REPAIR_AFTER`] : leurs fragments sont perdus (jamais avant).

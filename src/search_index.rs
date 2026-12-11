@@ -40,6 +40,11 @@ pub const MAX_TRIES: i64 = 3;
 const RETRY_SECS: i64 = 3600;
 /// Fichiers choisis par ronde.
 const BATCH: i64 = 16;
+/// Report d'un compte dont aucune station amie n'est disponible (toutes au repos, injoignables ou occupées) : ses fichiers
+/// sortent de la file pendant ce temps, pour que ceux des autres membres passent (`kv` scope [`DEFER_SCOPE`]).
+const DEFER_SECS: i64 = 300;
+/// Portée `kv` des reports : clé `<compte>:<tâche>`, valeur = date (s) jusqu'à laquelle le compte attend.
+pub const DEFER_SCOPE: &str = "search_defer";
 /// Durée maximale d'une indexation (un long PDF scanné chez un ami lent).
 const TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -115,6 +120,10 @@ macro_rules! allowed_sql {
 
 /// Fichiers à traiter pour `job` : `local` = la station a le moteur (sinon, seulement les comptes qui ont accepté un Capitaine
 /// ami pour cette tâche) ; `owner` : un seul compte. Un contenu présent sous plusieurs chemins n'est rendu qu'une fois.
+///
+/// Un échec n'est retenté qu'après [`RETRY_SECS`], au plus [`MAX_TRIES`] fois **pour un même modèle** : quand le modèle
+/// change, le fichier est de nouveau tenté. Un compte reporté ([`DEFER_SCOPE`], ses prêteurs ne sont pas disponibles) est
+/// laissé de côté jusqu'à la date dite, pour ne pas bloquer la tête de la file.
 pub fn candidates(c: &rusqlite::Connection, job: &Job, local: bool, at: i64, limit: i64, owner: Option<&str>) -> rusqlite::Result<Vec<Candidate>> {
     let sql = concat!(
         "SELECT e.owner_hex, min(e.path), e.sha_plain, CASE WHEN lower(e.path) GLOB '*.pdf' THEN 'application/pdf' ELSE COALESCE(e.mime, '') END, max(COALESCE(e.size, 0)) \
@@ -128,11 +137,12 @@ pub fn candidates(c: &rusqlite::Connection, job: &Job, local: bool, at: i64, lim
         allowed_sql!(),
         " AND (?2 = 1 OR EXISTS (SELECT 1 FROM index_delegation d WHERE d.owner_hex = e.owner_hex AND (',' || d.tasks || ',') LIKE '%,' || ?7 || ',%')) \
          AND NOT EXISTS (SELECT 1 FROM search_index s WHERE s.owner_hex = e.owner_hex AND s.sha = e.sha_plain AND s.task = ?7 \
-           AND ((s.state IN ('done', 'skipped') AND s.model_sha = ?1) OR (s.state = 'failed' AND (s.tries >= ?3 OR s.updated_at > ?4)))) \
+           AND ((s.state IN ('done', 'skipped') AND s.model_sha = ?1) OR (s.state = 'failed' AND s.model_sha = ?1 AND (s.tries >= ?3 OR s.updated_at > ?4)))) \
+         AND NOT EXISTS (SELECT 1 FROM kv d WHERE d.scope = 'search_defer' AND d.key = e.owner_hex || ':' || ?7 AND CAST(d.value AS INTEGER) > ?10) \
          GROUP BY e.owner_hex, e.sha_plain ORDER BY max(e.mtime) DESC LIMIT ?5"
     );
     let mut stmt = c.prepare_cached(sql)?;
-    let rows = stmt.query_map(params![job.model.sha256, i64::from(local), MAX_TRIES, at - RETRY_SECS, limit, owner, job.db, i64::from(job.pdf), i64::from(job.video)], |r| Ok(Candidate { owner: r.get(0)?, path: r.get(1)?, sha: r.get(2)?, mime: r.get(3)?, size: r.get(4)? }))?;
+    let rows = stmt.query_map(params![job.model.sha256, i64::from(local), MAX_TRIES, at - RETRY_SECS, limit, owner, job.db, i64::from(job.pdf), i64::from(job.video), at], |r| Ok(Candidate { owner: r.get(0)?, path: r.get(1)?, sha: r.get(2)?, mime: r.get(3)?, size: r.get(4)? }))?;
     rows.collect()
 }
 
@@ -180,12 +190,25 @@ async fn store(db: &Db, c: &Candidate, job: &Job, outcome: Result<Found, &IndexE
             tx.execute(
                 "INSERT INTO search_index(owner_hex, sha, task, state, model_id, model_sha, via, tries, updated_at) VALUES (?1, ?2, ?8, ?3, ?4, ?5, ?6, 1, ?7) \
                  ON CONFLICT(owner_hex, sha, task) DO UPDATE SET state = excluded.state, model_id = excluded.model_id, model_sha = excluded.model_sha, via = excluded.via, \
-                 tries = CASE WHEN excluded.state = 'failed' THEN search_index.tries + 1 ELSE 1 END, updated_at = excluded.updated_at",
+                 tries = CASE WHEN excluded.state = 'failed' AND search_index.model_sha = excluded.model_sha THEN search_index.tries + 1 ELSE 1 END, \
+                 updated_at = excluded.updated_at",
                 params![owner, sha, state, model.id, model.sha256, via, at, task],
             )?;
             Ok(())
         })
         .await
+}
+
+/// Reporte les fichiers de `owner` pour `job` jusqu'à `until` (s) : ses prêteurs ne sont pas disponibles.
+pub async fn defer(db: &Db, owner: &str, job: &Job, until: i64) -> Result<(), astro_db::DbError> {
+    let key = format!("{owner}:{}", job.db);
+    db.writer()
+        .execute(
+            "INSERT INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            vec![DEFER_SCOPE.to_owned().into(), key.into(), until.to_string().into(), now().into()],
+        )
+        .await
+        .map(|_| ())
 }
 
 /// Retire le texte, les vecteurs et l'état des contenus qu'un compte n'a plus (fichier supprimé, remplacé).
@@ -197,6 +220,7 @@ pub async fn purge(db: &Db) -> Result<usize, astro_db::DbError> {
             tx.execute(&format!("DELETE FROM search_vision_vectors WHERE vis_id IN (SELECT vis_id FROM search_frames x WHERE {gone})"), [])?;
             tx.execute(&format!("DELETE FROM search_frames AS x WHERE {gone}"), [])?;
             tx.execute(&format!("DELETE FROM search_index AS x WHERE {gone}"), [])?;
+            tx.execute("DELETE FROM kv WHERE scope = ?1 AND CAST(value AS INTEGER) <= ?2", params![DEFER_SCOPE, now()])?;
             Ok(n)
         })
         .await
@@ -420,9 +444,18 @@ impl<B: BlobStore + 'static> Worker<B> {
             }
             let j = job.clone();
             let todo = self.dav.db.readers().read(move |c| Ok(candidates(c, &j, local, now(), BATCH, None)?)).await?;
+            let mut waiting: Vec<&str> = Vec::new();
             for c in &todo {
+                if waiting.contains(&c.owner.as_str()) {
+                    continue;
+                }
                 if self.index_one(c, &job, lenders).await? {
                     done += 1;
+                } else if !local {
+                    // Aucun prêteur disponible pour ce membre : ses fichiers attendent, ceux des autres passent devant.
+                    defer(&self.dav.db, &c.owner, &job, now() + DEFER_SECS).await?;
+                    waiting.push(&c.owner);
+                    continue;
                 }
                 tokio::time::sleep(self.pause).await;
             }
@@ -526,6 +559,55 @@ mod tests {
         .unwrap();
         assert!(candidates(&c, &job("m1"), true, 10_000, 50, None).unwrap().is_empty(), "fait ; échec récent ; trois échecs");
         assert_eq!(shas(&candidates(&c, &job("m1"), true, 9000 + RETRY_SECS + 1, 50, None).unwrap()), [("alice", "s2")], "une heure après : retenté");
-        assert_eq!(shas(&candidates(&c, &job("m2"), true, 10_000, 50, None).unwrap()), [("alice", "s1")], "nouveau modèle : relu");
+        let mut again = shas(&candidates(&c, &job("m2"), true, 10_000, 50, None).unwrap()).into_iter().map(|(o, s)| (o.to_owned(), s.to_owned())).collect::<Vec<_>>();
+        again.sort();
+        let want = [("alice", "s1"), ("alice", "s2"), ("bob", "s7")].map(|(o, s)| (o.to_owned(), s.to_owned()));
+        assert_eq!(again, want, "nouveau modèle : relu, et les échecs de l'ancien (même trois fois) sont de nouveau tentés");
+    }
+
+    #[tokio::test]
+    async fn a_failure_count_starts_again_with_a_new_model() {
+        let dir = std::env::temp_dir().join(format!("astroportd-index-tries-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("u.db"), 1).unwrap();
+        let c = Candidate { owner: "alice".into(), path: "/a.png".into(), sha: "s".into(), mime: "image/png".into(), size: 1 };
+        let fail = || Err(IndexError::Backend("panne".into()));
+        for _ in 0..3 {
+            record(&db, &c, &job("m1"), &fail(), None).await.unwrap();
+        }
+        record(&db, &c, &job("m2"), &fail(), None).await.unwrap();
+        let tries: i64 = db.readers().read(|c| Ok(c.query_row("SELECT tries FROM search_index WHERE sha = 's'", [], |r| r.get(0))?)).await.unwrap();
+        assert_eq!(tries, 1, "le nouveau modèle a droit à ses propres essais");
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_member_whose_lenders_rest_is_deferred_and_others_go_first() {
+        let dir = std::env::temp_dir().join(format!("astroportd-index-defer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("u.db"), 1).unwrap();
+        db.writer()
+            .transaction(|tx| {
+                tx.execute_batch(
+                "INSERT INTO identities(hex, role, hosted) VALUES ('alice', 'multipass', 1), ('bob', 'multipass', 1); \
+                 INSERT INTO ucloud_entries(owner_hex, path, parent, type, cid, mime, size, mtime, sha_plain, data) VALUES \
+                 ('alice', '/a1.png', '/', 'file', 'c1', 'image/png', 10, 9, 'a1', '{}'), ('alice', '/a2.png', '/', 'file', 'c2', 'image/png', 10, 8, 'a2', '{}'), \
+                 ('bob', '/b.png', '/', 'file', 'c3', 'image/png', 10, 1, 'b', '{}'); \
+                 INSERT INTO index_delegation(owner_hex, peer, label, tasks, accepted_at) VALUES ('alice', 'marie', 'Marie', 'ocr', 1), ('bob', 'atelier', 'Atelier', 'ocr', 1)",
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let list = |at: i64| db.readers().read(move |c| Ok(candidates(c, &job("m1"), false, at, 1, None)?.into_iter().map(|c| c.sha).collect::<Vec<_>>()));
+        assert_eq!(list(1000).await.unwrap(), ["a1"], "les fichiers récents d'Alice sont en tête");
+        defer(&db, "alice", &job("m1"), 1300).await.unwrap();
+        assert_eq!(list(1000).await.unwrap(), ["b"], "Alice reportée : Bob passe");
+        assert_eq!(list(1300).await.unwrap(), ["a1"], "le report fini, Alice revient");
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

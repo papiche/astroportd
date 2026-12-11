@@ -70,6 +70,12 @@ pub const BIG_BLOB_COPIES: usize = 2;
 pub(super) const RS: &str = "backup_rs";
 /// kv côté propriétaire : dernier index envoyé à chaque gardien (`<owner>:<host>` → CID).
 pub(super) const INDEX_SENT: &str = "backup_index_sent";
+/// kv côté propriétaire : dernier index **acquitté** par chaque gardien (`<owner>:<host>` → CID). Seul cet accusé autorise
+/// le retrait des anciens fragments après un compactage : un index envoyé peut se perdre, ou être refusé par le gardien.
+pub(super) const INDEX_ACKED: &str = "backup_index_acked";
+/// kv côté propriétaire : blob dont le contenu ne correspond plus à son CID (`<owner>:<cid>` → date), mis de côté pour
+/// que la sauvegarde des autres continue ; le Capitaine est prévenu une seule fois.
+pub(super) const CORRUPT: &str = "backup_corrupt";
 /// kv côté propriétaire : empreinte du contenu de l'index courant (révision exclue), pour ne le resceller que s'il change.
 const INDEX_FP: &str = "backup_index_fp";
 /// kv côté gardien : index tenu pour un ami (`<host>:<owner>` → CID), remplacé par le suivant.
@@ -95,6 +101,9 @@ pub struct FileCopies {
     /// Le blob est dans les paquets k-sur-n.
     pub packed: bool,
 }
+
+/// Sondes d'un passage de restauration, par station : `None` injoignable, sinon `(CID présents, CID sondés)`.
+pub(super) type Probes = HashMap<String, Option<(HashSet<String>, HashSet<String>)>>;
 
 /// Sonde groupée de présence (`HASN`) : `(CID, PeerID)` → présence de chacun.
 pub type Probe = Arc<dyn Fn(Vec<String>, String) -> Pin<Box<dyn Future<Output = Result<Vec<bool>, String>> + Send>> + Send + Sync>;
@@ -312,7 +321,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             sent += self.compact_step(&owner, at).await;
             sent += self.send_frags(&owner, at).await;
             if self.seal_index(&owner, at).await.is_some() {
-                sent += self.send_index(&owner).await;
+                sent += self.send_index(&owner, at).await;
             }
         }
         sent
@@ -373,9 +382,10 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
                      WHERE e.owner_hex = ?1 AND e.type = 'file' AND e.cid LIKE 'bafkrei%' \
                        AND e.path NOT LIKE '/Partages/%' AND e.path NOT LIKE '/Sauvegardes/%' \
                        AND NOT EXISTS (SELECT 1 FROM backup_blobs b WHERE b.owner_hex = e.owner_hex AND b.cid = e.cid) \
+                       AND NOT EXISTS (SELECT 1 FROM kv k WHERE k.scope = ?4 AND k.key = e.owner_hex || ':' || e.cid) \
                      GROUP BY e.cid ORDER BY MIN(COALESCE(e.mtime, 0)), e.cid LIMIT ?2",
                 )?;
-                Ok(stmt.query_map(rusqlite::params![o, PASS_FILES as i64, BIG_BLOB], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, bool>(2)?)))?.collect::<Result<Vec<_>, _>>()?)
+                Ok(stmt.query_map(rusqlite::params![o, PASS_FILES as i64, BIG_BLOB, CORRUPT], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, bool>(2)?)))?.collect::<Result<Vec<_>, _>>()?)
             })
             .await
             .unwrap_or_default();
@@ -661,22 +671,68 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             return Ok(0); // aucun gardien n'a la place d'un fragment : rien ne part (le quota est celui de l'ami)
         }
         let n = u8::try_from(keepers.len()).map_err(|_| "trop de gardiens".to_owned())?;
-        let (queue, written, heads): (Queue, Written, Heads) = (Arc::default(), Arc::default(), Arc::default());
-        let index = match self.build(owner, k, n, &chosen, &queue, &written, &heads).await {
-            Ok(index) => index,
-            Err(e) => {
-                let orphans = std::mem::take(&mut *lock(&written));
-                for (cid, _) in orphans {
-                    let _ = self.blobs.remove(&cid).await;
-                    self.kv_del(SPOOL, &cid).await;
+        // Un blob dont le contenu ne correspond plus à son CID empoisonne le flux : il est mis de côté et le passage repart
+        // sans lui, au plus quelques fois (le passage suivant reprendra le reste) ; jamais il ne bloque les autres fichiers.
+        let mut tries = 0;
+        let (index, written, heads) = loop {
+            let (queue, written, heads): (Queue, Written, Heads) = (Arc::default(), Arc::default(), Arc::default());
+            match self.build(owner, k, n, &chosen, &queue, &written, &heads).await {
+                Ok(index) => break (index, written, heads),
+                Err(e) => {
+                    let orphans = std::mem::take(&mut *lock(&written));
+                    for (cid, _) in orphans {
+                        let _ = self.blobs.remove(&cid).await;
+                        self.kv_del(SPOOL, &cid).await;
+                    }
+                    let bad = match &e {
+                        PackError::BadCid(cid) if chosen.contains(cid) => cid.clone(),
+                        _ => return Err(e.to_string()),
+                    };
+                    self.set_corrupt(owner, &bad, at).await;
+                    chosen.retain(|c| c != &bad);
+                    tries += 1;
+                    if chosen.is_empty() || tries >= 8 {
+                        return Ok(0);
+                    }
                 }
-                return Err(e.to_string());
             }
         };
         let hosts: Vec<String> = keepers.iter().map(|g| g.hex.clone()).collect();
         let packets = index.packets.len();
         self.record_build(owner, at, index, &hosts, &written, &heads, None).await?;
         Ok(packets)
+    }
+
+    /// Met de côté un blob corrompu (son contenu ne donne plus son CID) : il sort des paquets à faire, et le Capitaine est
+    /// prévenu une seule fois, avec le chemin du fichier touché. La copie locale n'est pas effacée (elle peut encore servir
+    /// en partie) ; un fichier remplacé ou supprimé change de CID et sort de lui-même de cette liste.
+    pub(super) async fn set_corrupt(&self, owner: &str, cid: &str, at: i64) {
+        let (o, c) = (owner.to_owned(), cid.to_owned());
+        let first = self
+            .db
+            .writer()
+            .execute(
+                "INSERT INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(scope, key) DO NOTHING",
+                vec![CORRUPT.to_owned().into(), format!("{o}:{c}").into(), "1".to_owned().into(), at.into()],
+            )
+            .await;
+        match first {
+            Ok(w) if w.changes > 0 => {
+                let (o, c) = (owner.to_owned(), cid.to_owned());
+                let path: Option<String> = self.db.readers().read(move |db| Ok(db.query_row("SELECT path FROM ucloud_entries WHERE owner_hex = ?1 AND cid = ?2 LIMIT 1", [o, c], |r| r.get(0)).optional()?)).await.ok().flatten();
+                self.activity.publish_to(
+                    Audience::Captain,
+                    "alert",
+                    "backup",
+                    format!("sauvegarde k-sur-n de …{} : le fichier {} est corrompu sur le disque (CID {cid}), mis de côté ; la sauvegarde continue sans lui", &owner[..8.min(owner.len())], path.as_deref().unwrap_or("?")),
+                    None,
+                );
+            }
+            Ok(_) => {}
+            Err(e) => {
+                self.activity.publish_to(Audience::Captain, "alert", "backup", format!("blob corrompu {cid} non noté ({e})"), None);
+            }
+        }
     }
 
     /// Inscrit, en une transaction, les paquets d'un flux construit : paquets (avec l'en-tête UENC gardé pour le recalcul),
@@ -898,8 +954,9 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         Ok(w.commit().await.map_err(|e| e.to_string())?.cid)
     }
 
-    /// Envoie l'index courant à chaque gardien `rs` d'une autre station qui ne l'a pas encore. Rend le nombre d'envois.
-    async fn send_index(&self, owner: &str) -> usize {
+    /// Envoie l'index courant à chaque gardien `rs` d'une autre station qui ne l'a pas encore **acquitté** ; un index parti
+    /// sans accusé est renvoyé au bout de [`RESEND_SECS`] (gardien éteint, message perdu, index refusé). Rend le nombre d'envois.
+    async fn send_index(&self, owner: &str, at: i64) -> usize {
         let o = owner.to_owned();
         let (cid, hosts): (Option<String>, Vec<String>) = self
             .db
@@ -920,8 +977,11 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         let mut sent = 0;
         for host in hosts {
             let key = format!("{owner}:{host}");
-            if self.kv_get(INDEX_SENT, &key).await.is_some_and(|(v, _)| v == cid) {
-                continue;
+            if self.kv_get(INDEX_ACKED, &key).await.is_some_and(|(v, _)| v == cid) {
+                continue; // le gardien tient cet index
+            }
+            if self.kv_get(INDEX_SENT, &key).await.is_some_and(|(v, when)| v == cid && when > at - RESEND_SECS) {
+                continue; // parti il y a moins d'un jour : on attend l'accusé
             }
             let mut tags = vec![vec!["cid".to_owned(), cid.clone()], vec!["size".into(), size.to_string()], vec!["op".into(), "frag".into()], vec!["kind".into(), "index".into()]];
             if let Some(peer) = &self.station_peer {
@@ -931,7 +991,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             tokio::time::sleep(SEND_PACE).await;
             match result {
                 Ok(()) => {
-                    self.kv_put(INDEX_SENT, &key, &cid, super::now()).await;
+                    self.kv_put(INDEX_SENT, &key, &cid, at).await;
                     sent += 1;
                 }
                 Err(e) => {
@@ -958,7 +1018,12 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             return;
         };
         let quota = self.pact_quota(sender, me).await;
-        let used = self.used(sender, me).await;
+        let mut used = self.used(sender, me).await;
+        if is_index {
+            // L'index tenu jusqu'ici est remplacé par celui-ci (ou c'est le même, renvoyé) : sa place ne compte pas, sinon
+            // un gardien près de son quota refuserait en silence tout index neuf et le compactage attendrait sans fin.
+            used = used.saturating_sub(self.held_index_size(me, sender).await);
+        }
         if !astro_dav::blob::is_cid(cid) || size > max || (!is_index && (packet.is_none() || index_no.is_none())) || used.saturating_add(size) > quota {
             self.claim(wrap_id, at).await; // hors accord, volume dépassé ou mal formé : refusé, sans bruit
             stats.ignored += 1;
@@ -1049,6 +1114,19 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         stats.stored += 1;
     }
 
+    /// Côté gardien : taille de l'index tenu pour `owner` (0 s'il n'y en a pas).
+    async fn held_index_size(&self, me: &str, owner: &str) -> u64 {
+        let Some((cid, _)) = self.kv_get(INDEX_HELD, &format!("{me}:{owner}")).await else { return 0 };
+        let (o, m) = (owner.to_owned(), me.to_owned());
+        let size: i64 = self
+            .db
+            .readers()
+            .read(move |c| Ok(c.query_row("SELECT COALESCE(SUM(size), 0) FROM backup_items WHERE owner_hex = ?1 AND host_hex = ?2 AND cid = ?3", rusqlite::params![o, m, cid], |r| r.get(0))?))
+            .await
+            .unwrap_or(0);
+        u64::try_from(size).unwrap_or(0)
+    }
+
     /// Accusé de réception d'un fragment rangé.
     async fn ack(&self, me: &str, owner: &str, cid: &str) {
         if let Err(e) = self.control(me, owner, "frag-ack", vec![vec!["cid".to_owned(), cid.to_owned()]]).await {
@@ -1079,6 +1157,12 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
     /// Côté propriétaire : le gardien a rangé ces fragments ; leur copie locale (recalculable) est effacée.
     pub(super) async fn frag_ack(&self, me: &str, sender: &str, rumor: &Rumor, at: i64) {
         let cids: Vec<String> = rumor.tags.iter().filter(|t| t.first().map(String::as_str) == Some("cid")).filter_map(|t| t.get(1).cloned()).take(100).collect();
+        // L'accusé de l'index courant est noté à part : lui seul autorise le retrait des anciens fragments (compactage).
+        let m = me.to_owned();
+        let current: Option<String> = self.db.readers().read(move |c| Ok(c.query_row("SELECT index_cid FROM backup_index WHERE owner_hex = ?1", [m], |r| r.get(0)).optional()?)).await.ok().flatten();
+        if let Some(index) = current.filter(|i| cids.contains(i)) {
+            self.kv_put(INDEX_ACKED, &format!("{me}:{sender}"), &index, at).await;
+        }
         let (m, s) = (me.to_owned(), sender.to_owned());
         let acked: Vec<String> = self
             .db
@@ -1175,13 +1259,26 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
 
     /// Reconstruit les tables locales depuis l'index (idempotent) : les blobs déjà en paquets ne repartiront pas, les
     /// fragments tenus par les gardiens sont connus (et comptés dans leur quota), le prochain index prend la suite.
-    async fn import_index(&self, owner: &str, cid: &str, index: &PackIndex, at: i64) {
+    pub(super) async fn import_index(&self, owner: &str, cid: &str, index: &PackIndex, at: i64) {
         let (o, c, index) = (owner.to_owned(), cid.to_owned(), index.clone());
         let hosts: Vec<String> = index.packets.iter().flat_map(|p| p.frags.iter().filter_map(|f| f.host.clone())).collect::<HashSet<_>>().into_iter().collect();
         let done = self
             .db
             .writer()
             .transaction(move |tx| {
+                // Une révision plus haute remplace tout ce qu'une révision antérieure avait inscrit (paquets compactés,
+                // fragments retirés) ; une révision plus basse n'ajoute rien : jamais de lignes périmées à côté des neuves.
+                let rev = i64::try_from(index.rev).unwrap_or(i64::MAX);
+                let known: Option<i64> = tx.query_row("SELECT rev FROM backup_index WHERE owner_hex = ?1", [&o], |r| r.get(0)).optional()?;
+                match known {
+                    Some(k) if rev < k => return Ok(()),
+                    Some(k) if rev > k => {
+                        for table in ["backup_blobs", "backup_frags", "backup_packets"] {
+                            tx.execute(&format!("DELETE FROM {table} WHERE owner_hex = ?1"), [&o])?;
+                        }
+                    }
+                    _ => {}
+                }
                 for (j, p) in index.packets.iter().enumerate() {
                     tx.execute(
                         "INSERT OR IGNORE INTO backup_packets(owner_hex, packet_id, seq, key_hex, len, k, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -1311,7 +1408,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             let seen: i64 = self.db.readers().read(move |c| Ok(c.query_row("SELECT COUNT(*) FROM guardian_presence WHERE hex = ?1 AND day > ?2", rusqlite::params![h2, today - crate::guardians::WINDOW_DAYS], |r| r.get(0))?)).await.unwrap_or(0);
             avail.insert(h.clone(), seen);
         }
-        let mut probes: HashMap<String, Option<HashSet<String>>> = HashMap::new();
+        let mut probes: Probes = HashMap::new();
         let (mut restored, mut missing, mut unfinished) = (whole, BTreeMap::new(), 0);
         for run in runs {
             let mut ex = Extractor::new(index);
@@ -1426,7 +1523,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
     /// `k` fragments valides d'un paquet → son clair. Ordre : fragments déjà ici, puis données (sans calcul si les `k`
     /// données sont là), puis gardiens les plus présents. Un fragment absent ou invalide ⇒ on en prend un autre. En cas
     /// d'échec, les fragments non obtenus sont notés dans `missing` (repli : renvoi poussé par le gardien).
-    async fn fetch_packet(&self, index: &PackIndex, entry: &PacketEntry, avail: &HashMap<String, i64>, probes: &mut HashMap<String, Option<HashSet<String>>>, missing: &mut BTreeMap<String, Vec<String>>) -> Option<Vec<u8>> {
+    async fn fetch_packet(&self, index: &PackIndex, entry: &PacketEntry, avail: &HashMap<String, i64>, probes: &mut Probes, missing: &mut BTreeMap<String, Vec<String>>) -> Option<Vec<u8>> {
         let k = usize::from(entry.k);
         let mut order = Vec::new();
         for f in &entry.frags {
@@ -1475,18 +1572,31 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
     }
 
     /// Rapatrie un fragment depuis la station de son gardien (sondée une fois par passage). `true` s'il est arrivé.
-    async fn pull_fragment(&self, index: &PackIndex, f: &FragEntry, probes: &mut HashMap<String, Option<HashSet<String>>>) -> bool {
+    pub(super) async fn pull_fragment(&self, index: &PackIndex, f: &FragEntry, probes: &mut Probes) -> bool {
         let (Some(host), Some(prefetch)) = (&f.host, &self.prefetch) else { return false };
         let Some(peer) = self.peer_of(host).await else { return false };
         if let Some(probe) = &self.probe {
             if !probes.contains_key(&peer) {
-                let cids: Vec<String> = index.packets.iter().flat_map(|p| p.frags.iter()).filter(|g| g.host.as_ref() == Some(host)).map(|g| g.cid.clone()).take(astro_p2p::blob::MAX_HAS_MANY).collect();
-                let seen = probe(cids.clone(), peer.clone()).await.ok().map(|bits| cids.into_iter().zip(bits).filter(|(_, b)| *b).map(|(c, _)| c).collect());
-                probes.insert(peer.clone(), seen);
+                // Tous les fragments de ce gardien, sondés par tranches de `MAX_HAS_MANY` (au-delà, la sonde refuse).
+                let cids: Vec<String> = index.packets.iter().flat_map(|p| p.frags.iter()).filter(|g| g.host.as_ref() == Some(host)).map(|g| g.cid.clone()).collect();
+                let (mut seen, mut asked) = (HashSet::new(), HashSet::new());
+                let mut reached = false;
+                for chunk in cids.chunks(astro_p2p::blob::MAX_HAS_MANY) {
+                    let Ok(bits) = probe(chunk.to_vec(), peer.clone()).await else { break };
+                    reached = true;
+                    for (c, has) in chunk.iter().zip(bits) {
+                        if has {
+                            seen.insert(c.clone());
+                        }
+                        asked.insert(c.clone());
+                    }
+                }
+                probes.insert(peer.clone(), reached.then_some((seen, asked)));
             }
             match probes.get(&peer) {
                 Some(None) => return false, // station injoignable : inutile d'insister pendant ce passage
-                Some(Some(seen)) if !seen.contains(&f.cid) && seen.len() < astro_p2p::blob::MAX_HAS_MANY => return false,
+                // Sondé, et absent : inutile de le demander. Une tranche restée sans réponse : on essaie quand même.
+                Some(Some((seen, asked))) if asked.contains(&f.cid) && !seen.contains(&f.cid) => return false,
                 _ => {}
             }
         }

@@ -71,7 +71,13 @@ La station recalcule l'état (`island_promises.state`) à chaque passage : le te
    - noté `sending` **avant** l'envoi ; `paid` avec le bloc ;
    - solde insuffisant (le membre a dépensé ailleurs) ou refus de la chaîne : `short`, payeur et Capitaine prévenus,
      retenté ; les promesses suivantes du même payeur attendent ;
-   - issue inconnue, ou `sending` resté après un arrêt : **jamais rejoué**, payeur bloqué, le Capitaine vérifie.
+   - issue inconnue, ou `sending` resté après un arrêt : **jamais rejoué**, payeur bloqué, le Capitaine vérifie ;
+   - **jamais deux fois, même sans la base** (3.6.3) : chaque état est d'abord écrit dans le journal
+     `<comptes>/.island-settle.log` (une ligne JSON, synchronisée sur le disque ; `sending` **avant** l'envoi, et pas d'envoi
+     si l'écriture échoue), puis en base, puis publié par le NODE (`31903 d=island-settle:<promesse>`, étiquette `state`).
+     Chaque règlement relit d'abord le journal ; le `replay` projette les événements (seul le NODE qui a ouvert le crédit est
+     cru ; `paid` et `unknown` ne reculent jamais). Base effacée, rejouée ou restaurée depuis l'instantané : rien n'est repayé.
+     Journal présent mais illisible : aucun virement.
 
 ## Tables
 
@@ -80,7 +86,7 @@ La station recalcule l'état (`island_promises.state`) à chaque passage : le te
 | `g1_snapshot` | état local | dernier instantané par MULTIPASS |
 | `island_credits` | projection (30854) | crédits ouverts |
 | `island_promises` | projection (30852 `t=island`) + état recalculé | promesses |
-| `island_settle` | état local | règlements (jamais effacés par un replay) |
+| `island_settle` | état local + projection (31903 `island-settle:`) + journal hors base | règlements (jamais effacés par un replay) |
 | `kv` scope `island` | état local | `current`, `down_since`, `snapshot_at` |
 
 ## API

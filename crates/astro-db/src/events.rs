@@ -74,6 +74,11 @@ pub fn insert_event(tx: &Transaction<'_>, e: &Event) -> Result<InsertOutcome, Db
         .query_row("SELECT 1 FROM nostr_deleted WHERE pubkey = ?1 AND (ref = ?2 OR (ref = ?3 AND until >= ?4))", params![e.pubkey, e.id, address, i64::try_from(e.created_at).unwrap_or(i64::MAX)], |r| r.get(0))
         .optional()?;
     if deleted.is_some() && e.kind != 5 {
+        // Une version supprimée par son identifiant arrivée APRÈS sa suppression emporte aussi les versions plus anciennes de
+        // son adresse, comme si elle était arrivée avant : le résultat ne dépend pas de l'ordre d'arrivée.
+        if class != KindClass::Regular {
+            floor_address(tx, e, &address)?;
+        }
         return Ok(InsertOutcome::Deleted);
     }
 
@@ -117,6 +122,28 @@ pub fn insert_event(tx: &Transaction<'_>, e: &Event) -> Result<InsertOutcome, Db
     Ok(InsertOutcome::Inserted)
 }
 
+/// Adresse NIP-09 d'un remplaçable (`kind:pubkey:` ou `kind:pubkey:d`), telle que [`insert_event`] la cherche dans `nostr_deleted`.
+fn address_of(e: &Event) -> String {
+    match classify(e.kind) {
+        KindClass::Replaceable => format!("{}:{}:", e.kind, e.pubkey),
+        _ => format!("{}:{}:{}", e.kind, e.pubkey, tag_value(e, "d").unwrap_or("")),
+    }
+}
+
+/// Plancher de suppression à l'adresse de `e` : ses versions jusqu'à `e.created_at` disparaissent et ne reviennent pas.
+fn floor_address(tx: &Transaction<'_>, e: &Event, address: &str) -> Result<(), DbError> {
+    let at = i64::try_from(e.created_at).unwrap_or(i64::MAX);
+    match classify(e.kind) {
+        KindClass::Replaceable => tx.execute("DELETE FROM nostr_events WHERE pubkey = ?1 AND kind = ?2 AND created_at <= ?3", params![e.pubkey, e.kind, at])?,
+        KindClass::ParameterizedReplaceable => {
+            tx.execute("DELETE FROM nostr_events WHERE pubkey = ?1 AND kind = ?2 AND d_tag = ?3 AND created_at <= ?4", params![e.pubkey, e.kind, tag_value(e, "d").unwrap_or(""), at])?
+        }
+        _ => return Ok(()),
+    };
+    tx.execute("INSERT INTO nostr_deleted(pubkey, ref, until) VALUES (?1, ?2, ?3) ON CONFLICT(pubkey, ref) DO UPDATE SET until = MAX(until, excluded.until)", params![e.pubkey, address, at])?;
+    Ok(())
+}
+
 /// NIP-09 : un événement kind 5 supprime les événements cités par `e` (identifiant) ou `a` (adresse `kind:pubkey:d`, toutes
 /// les versions jusqu'à la date de la suppression), s'ils ont le même auteur. Une trace reste (`nostr_deleted`) pour qu'ils
 /// ne soient pas réinsérés. Un kind 5 n'en supprime jamais un autre.
@@ -126,6 +153,19 @@ fn apply_deletion(tx: &Transaction<'_>, deletion: &Event) -> Result<(), DbError>
         let (Some(name), Some(value)) = (t.first().map(String::as_str), t.get(1)) else { continue };
         match name {
             "e" => {
+                // Une version d'un remplaçable supprimée par son identifiant : les versions plus anciennes de la même adresse ne
+                // doivent pas revenir (elles auraient été remplacées par elle), quel que soit l'ordre d'arrivée.
+                let target: Option<Event> = {
+                    let mut stmt = tx.prepare_cached("SELECT id, pubkey, kind, created_at, content, sig, tags FROM nostr_events WHERE id = ?1 AND pubkey = ?2 AND kind <> 5")?;
+                    let mut rows = stmt.query(params![value, deletion.pubkey])?;
+                    match rows.next()? {
+                        Some(r) => Some(row_to_event(r)?),
+                        None => None,
+                    }
+                };
+                if let Some(t) = target.filter(|t| classify(t.kind) != KindClass::Regular) {
+                    floor_address(tx, &t, &address_of(&t))?;
+                }
                 tx.execute("DELETE FROM nostr_events WHERE id = ?1 AND pubkey = ?2 AND kind <> 5", params![value, deletion.pubkey])?;
                 tx.execute("INSERT OR IGNORE INTO nostr_deleted(pubkey, ref, until) VALUES (?1, ?2, ?3)", params![deletion.pubkey, value, i64::MAX])?;
             }
@@ -425,6 +465,26 @@ mod tests {
         assert_eq!(put(&db, &del).await, InsertOutcome::Inserted);
         let got = ids(&db, Filter { kinds: Some(vec![1]), ..Filter::default() }).await;
         assert_eq!(got, ["theirs"]);
+    }
+
+    /// Avant 3.6.3 : v1, v2 puis la suppression de v2 vidaient l'adresse ; la suppression d'abord, puis v1 et v2, gardait v1.
+    #[tokio::test]
+    async fn deleting_a_replaceable_by_id_converges_whatever_the_order() {
+        let v1 = make(10, 30_078, 100, vec![vec!["d", "x"]], "v1");
+        let v2 = make(10, 30_078, 200, vec![vec!["d", "x"]], "v2");
+        let v3 = make(10, 30_078, 300, vec![vec!["d", "x"]], "v3");
+        let del = make(10, 5, 250, vec![vec!["e", &v2.id]], "");
+        let orders: [Vec<&Event>; 4] = [vec![&v1, &v2, &del], vec![&del, &v1, &v2], vec![&v1, &del, &v2], vec![&del, &v2, &v1]];
+        for (i, order) in orders.iter().enumerate() {
+            let tmp = TempDir::new(&format!("ev8-{i}"));
+            let db = Db::open(&tmp.path().join("u.db"), 1).unwrap();
+            for e in order {
+                put(&db, e).await;
+            }
+            assert!(ids(&db, Filter { kinds: Some(vec![30_078]), ..Filter::default() }).await.is_empty(), "ordre {i} : l'adresse reste vide");
+            // Une version plus récente que celle supprimée revient normalement.
+            assert_eq!(put(&db, &v3).await, InsertOutcome::Inserted, "ordre {i}");
+        }
     }
 
     #[tokio::test]

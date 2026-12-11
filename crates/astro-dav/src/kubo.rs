@@ -138,6 +138,45 @@ impl KuboBlobStore {
         Ok(())
     }
 
+    /// Retire `root` de Kubo pour de bon : désépingle (`pin/rm`), puis efface ses blocs (`block/rm`, racine et blocs liés
+    /// lus par `refs`). Un bloc encore épinglé par une autre publication est refusé par Kubo et reste : rien de publié
+    /// n'est cassé. Pour un ajout par référence (*filestore*), `block/rm` efface la référence au fichier, jamais le fichier
+    /// du disque. Sans cela, un blob redevenu privé resterait servi par Kubo jusqu'à un ramasse-miettes qui peut ne jamais
+    /// venir. Rend le nombre de blocs effacés.
+    pub async fn withdraw(&self, root: &str) -> Result<usize, BlobError> {
+        if !is_cid(root) {
+            return Err(BlobError::BadCid);
+        }
+        // Les blocs liés d'abord : une fois la racine effacée, Kubo ne saurait plus les retrouver.
+        let mut blocks = match self.post(&format!("/api/v0/refs?arg={root}&recursive=true&unique=true"), empty()).await {
+            Ok(r) => {
+                let body = r.into_body().collect().await.map_err(|e| BlobError::Io(io_err(e)))?.to_bytes();
+                parse_refs(&String::from_utf8_lossy(&body))
+            }
+            Err(BlobError::NotFound) => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        self.remove(root).await?;
+        blocks.insert(0, root.to_owned());
+        let mut removed = 0;
+        for chunk in blocks.chunks(50) {
+            let args: String = chunk.iter().map(|c| format!("&arg={c}")).collect();
+            match self.post(&format!("/api/v0/block/rm?force=true{args}"), empty()).await {
+                Ok(r) => {
+                    let body = r.into_body().collect().await.map_err(|e| BlobError::Io(io_err(e)))?.to_bytes();
+                    removed += String::from_utf8_lossy(&body)
+                        .lines()
+                        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+                        .filter(|v| v["Error"].as_str().is_none_or(str::is_empty) && v["Hash"].as_str().is_some())
+                        .count();
+                }
+                Err(BlobError::NotFound) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(removed)
+    }
+
     /// Ajoute le fichier `path` du disque à Kubo, découpé comme [`BlobStore::begin`] (CID v1, feuilles `raw`, sha2-256), et rend
     /// la racine que Kubo lui donne. Le fichier est lu **en flux**.
     pub async fn add_file(&self, path: &std::path::Path, mode: AddMode) -> Result<String, BlobError> {
@@ -203,6 +242,16 @@ pub fn parse_providers(ndjson: &str) -> Vec<String> {
         }
     }
     found.into_iter().collect()
+}
+
+/// Blocs liés d'un flux NDJSON de `refs` (`{"Ref": "<cid>", "Err": ""}`), CID valides seulement.
+fn parse_refs(ndjson: &str) -> Vec<String> {
+    ndjson
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| v["Err"].as_str().is_none_or(str::is_empty))
+        .filter_map(|v| v["Ref"].as_str().filter(|c| is_cid(c)).map(str::to_owned))
+        .collect()
 }
 
 /// Convertit une réponse Kubo en erreur si le statut n'est pas 2xx (le message JSON de Kubo est conservé).

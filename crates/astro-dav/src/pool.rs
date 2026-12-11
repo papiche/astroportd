@@ -15,7 +15,7 @@ const COLUMNS_SQL: &str = "SELECT m.name, p.name FROM sqlite_master m, pragma_ta
     WHERE m.type = 'table' AND m.sql NOT LIKE 'CREATE VIRTUAL%' AND (p.name = 'cid' OR p.name LIKE '%\\_cid' ESCAPE '\\')";
 
 /// Miniature d'une entrée, écrite **exactement** comme l'index `ue_thumb_cid` du schéma (sinon SQLite ne s'en sert pas).
-const THUMB_CID: &str = "CASE WHEN json_valid(data) THEN json_extract(data, '$.thumb.cid') END";
+pub(crate) const THUMB_CID: &str = "CASE WHEN json_valid(data) THEN json_extract(data, '$.thumb.cid') END";
 
 /// Le blob `cid` est-il référencé dans la base `db` (ouverte en lecture seule) ?
 pub fn referenced_in(db: &Path, cid: &str) -> Result<bool, String> {

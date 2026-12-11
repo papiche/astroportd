@@ -50,6 +50,7 @@ impl Projector {
             kind::ECONOMIC_HEALTH => Ok(economic_health(e)),
             kind::ZEN_ISSUANCE => zen_issuance(e),
             kind::APP_PARAMS => Ok(app_params(e)),
+            kind::DELETION => Ok(deletion(e)),
             _ => Ok(Vec::new()),
         }
     }
@@ -140,6 +141,34 @@ fn opt(s: Option<&str>) -> Value {
 
 fn tags_named<'a>(e: &'a Event, name: &'a str) -> impl Iterator<Item = &'a str> {
     e.tags.iter().filter(move |t| t.first().map(String::as_str) == Some(name)).filter_map(|t| t.get(1)).map(String::as_str)
+}
+
+/// Kind 5 (NIP-09) : retire des projections ce que son auteur supprime, pour que le temps réel rejoigne le replay (qui ne
+/// retrouve plus l'événement supprimé). Seules les projections propres à l'auteur sont touchées : ses rencontres (30855) et
+/// le lien entre ses clés (31903 `plane-link`). Le registre Ğ1-N² et les crédits d'île ne se retirent pas : une écriture
+/// comptable ne s'efface pas, elle se contre-passe. Pas de rejeu : la suppression a déjà eu lieu dans `nostr_events`.
+fn deletion(e: &Event) -> Vec<Statement> {
+    let mut out = Vec::new();
+    for id in tags_named(e, "e").filter(|v| astro_nostr_proto::is_hex64(v)) {
+        out.push(Statement::new("DELETE FROM meetings WHERE src_event = ?1 AND owner_hex = ?2", vec![text(id), text(&e.pubkey)]));
+        out.push(Statement::new("DELETE FROM key_links WHERE src_event = ?1 AND a = ?2", vec![text(id), text(&e.pubkey)]));
+    }
+    for address in tags_named(e, "a") {
+        let mut parts = address.splitn(3, ':');
+        let (Some(k), Some(author), Some(d)) = (parts.next().and_then(|k| k.parse::<u32>().ok()), parts.next(), parts.next()) else { continue };
+        if author != e.pubkey {
+            continue;
+        }
+        match (k, d) {
+            (kind::MEETING, target) => out.push(Statement::new(
+                "DELETE FROM meetings WHERE owner_hex = ?1 AND target_hex = ?2 AND at <= ?3",
+                vec![text(author), text(target), int(e.created_at)],
+            )),
+            (kind::APP_PARAMS, PLANE_LINK) => out.push(Statement::new("DELETE FROM key_links WHERE a = ?1 AND at <= ?2", vec![text(author), int(e.created_at)])),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Kind 3 : réseau social N1/N2 de la station.
@@ -380,7 +409,7 @@ fn island_credit(e: &Event) -> Result<Vec<Statement>, ProjectError> {
     Ok(vec![Statement::new(
         "INSERT OR REPLACE INTO island_credits(island, member_hex, node_hex, g1, opening, ud, ud_period, ud_until, at, src_event) \
          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 \
-         WHERE NOT EXISTS (SELECT 1 FROM island_credits WHERE island = ?1 AND member_hex = ?2 AND (at > ?9 OR (at = ?9 AND src_event > ?10)))",
+         WHERE NOT EXISTS (SELECT 1 FROM island_credits WHERE island = ?1 AND member_hex = ?2 AND (at > ?9 OR (at = ?9 AND src_event < ?10)))",
         vec![text(&o.island), text(&o.member), text(&o.node), text(&o.g1), n(c.opening.0), n(c.ud.0), n(c.ud_period), n(c.ud_until), n(c.from), text(&e.id)],
     )])
 }
@@ -391,7 +420,7 @@ fn meeting(e: &Event) -> Result<Vec<Statement>, ProjectError> {
     let m = astro_economy::meet::Meeting::from_event(e).ok_or(ProjectError::MissingTag("p"))?;
     Ok(vec![Statement::new(
         "INSERT OR REPLACE INTO meetings(owner_hex, target_hex, how, verified, at, src_event) SELECT ?1, ?2, ?3, ?4, ?5, ?6 \
-         WHERE NOT EXISTS (SELECT 1 FROM meetings WHERE owner_hex = ?1 AND target_hex = ?2 AND (at > ?5 OR (at = ?5 AND src_event > ?6)))",
+         WHERE NOT EXISTS (SELECT 1 FROM meetings WHERE owner_hex = ?1 AND target_hex = ?2 AND (at > ?5 OR (at = ?5 AND src_event < ?6)))",
         vec![text(&m.owner), text(&m.target), text(m.how), Value::Integer(i64::from(m.verified)), int(m.at), text(&e.id)],
     )])
 }
@@ -470,7 +499,42 @@ fn app_params(e: &Event) -> Vec<Statement> {
     if e.tag_value("d") == Some(PLANE_LINK) {
         return plane_link(e);
     }
+    if let Some(promise) = e.tag_value("d").and_then(|d| d.strip_prefix(ISLAND_SETTLE)) {
+        return island_settle(e, promise);
+    }
     Vec::new()
+}
+
+/// Préfixe du `d`-tag d'un règlement d'île (`island-settle:<id de la promesse>`), publié par le NODE qui règle.
+pub const ISLAND_SETTLE: &str = "island-settle:";
+
+/// Règlement d'une promesse d'île (`d = island-settle:<promesse>`, étiquette `state`) : la trace qu'un virement Ğ1 est parti,
+/// rejouable. Sans elle, une base effacée ou restaurée depuis un instantané ferait régler une seconde fois une promesse déjà
+/// payée. Seul le NODE qui a ouvert le crédit de cette promesse est cru ; un état `paid` ou `unknown` ne recule jamais ;
+/// `retry` (rien n'est parti) n'efface qu'un envoi « en cours » plus ancien.
+fn island_settle(e: &Event, promise: &str) -> Vec<Statement> {
+    if !astro_nostr_proto::is_hex64(promise) {
+        return Vec::new();
+    }
+    let Some(state) = e.tag_value("state") else { return Vec::new() };
+    // Le NODE de l'île de la promesse, et lui seul.
+    const AUTH: &str = "EXISTS (SELECT 1 FROM island_promises p JOIN island_credits k ON k.island = p.island AND k.member_hex = p.author \
+                        WHERE p.event_id = ?1 AND k.node_hex = ?2)";
+    match state {
+        "sending" | "paid" | "unknown" | "short" => vec![Statement::new(
+            format!(
+                "INSERT INTO island_settle(event_id, state, at, detail) SELECT ?1, ?3, ?4, ?5 WHERE {AUTH} \
+                 ON CONFLICT(event_id) DO UPDATE SET state = excluded.state, at = excluded.at, detail = excluded.detail \
+                 WHERE island_settle.state NOT IN ('paid', 'unknown') AND excluded.at >= island_settle.at"
+            ),
+            vec![text(promise), text(&e.pubkey), text(state), int(e.created_at), text(&e.content.chars().take(500).collect::<String>())],
+        )],
+        "retry" => vec![Statement::new(
+            format!("DELETE FROM island_settle WHERE event_id = ?1 AND state = 'sending' AND at <= ?3 AND {AUTH}"),
+            vec![text(promise), text(&e.pubkey), int(e.created_at)],
+        )],
+        _ => Vec::new(),
+    }
 }
 
 /// `d`-tag du lien entre deux clés d'une même personne (voir [`plane_link`]).

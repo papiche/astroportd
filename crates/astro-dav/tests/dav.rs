@@ -504,3 +504,157 @@ async fn a_tampered_blob_is_reported_but_a_client_hanging_up_is_not() {
     assert!(got[0].integrity, "{got:?}");
     assert_eq!((got[0].path.as_str(), got[0].cid.as_str(), got[0].owner.clone()), ("/abime.bin", cid.as_str(), hex(&ALICE)));
 }
+
+fn blob_count(b: &Bench) -> usize {
+    std::fs::read_dir(b.blobs.root()).unwrap().filter(|e| e.as_ref().unwrap().file_name() != ".tmp").count()
+}
+
+#[tokio::test]
+async fn moving_or_copying_a_folder_onto_its_own_ancestor_is_refused_and_loses_nothing() {
+    let b = bench("ancestor").await;
+    let a = alice();
+    for p in ["/dav/Photos", "/dav/Photos/2024"] {
+        assert_eq!(call(&b.app, "MKCOL", p, Some(&a), &[], Body::empty()).await.status(), 201);
+    }
+    assert_eq!(call(&b.app, "PUT", "/dav/Photos/2024/a.jpg", Some(&a), &[], Body::from("photo a")).await.status(), 201);
+    assert_eq!(call(&b.app, "PUT", "/dav/Photos/b.jpg", Some(&a), &[], Body::from("photo b")).await.status(), 201);
+    let before = blob_count(&b);
+    // Attaque : la destination est un ancêtre de la source, Overwrite T : l'écrasement emporterait la source.
+    for m in ["MOVE", "COPY"] {
+        for dst in ["/dav/Photos", "http://localhost/dav/Photos/", "/dav/"] {
+            let r = call(&b.app, m, "/dav/Photos/2024", Some(&a), &[("destination", dst), ("overwrite", "T")], Body::empty()).await;
+            assert_eq!(r.status(), 403, "{m} → {dst}");
+        }
+        let r = call(&b.app, m, "/dav/Photos/2024/a.jpg", Some(&a), &[("destination", "/dav/Photos"), ("overwrite", "T")], Body::empty()).await;
+        assert_eq!(r.status(), 403, "{m} d'un fichier sur son dossier grand-parent");
+    }
+    for p in ["/dav/Photos/2024/a.jpg", "/dav/Photos/b.jpg"] {
+        assert_eq!(call(&b.app, "GET", p, Some(&a), &[], Body::empty()).await.status(), 200, "{p}");
+    }
+    assert_eq!(blob_count(&b), before, "aucun blob supprimé");
+}
+
+#[tokio::test]
+async fn two_puts_based_on_the_same_etag_only_one_wins() {
+    let b = bench("ifmatch").await;
+    let a = alice();
+    let r = call(&b.app, "PUT", "/dav/notes.txt", Some(&a), &[], Body::from("v1")).await;
+    assert_eq!(r.status(), 201);
+    let etag = r.headers()["etag"].to_str().unwrap().to_owned();
+    // Deux appareils modifient la même version en même temps : un seul l'emporte, l'autre reçoit 412.
+    for round in 0..5 {
+        let r = call(&b.app, "GET", "/dav/notes.txt", Some(&a), &[], Body::empty()).await;
+        let current = r.headers()["etag"].to_str().unwrap().to_owned();
+        let cond = [("if-match", current.as_str())];
+        let (x, y) = tokio::join!(
+            // Graines impaires toutes distinctes (`sample` force le bit de poids faible) : deux tours ne renvoient jamais un
+            // contenu déjà enregistré, qui garderait son ETag (déduplication) et laisserait légitimement passer l'autre.
+            call(&b.app, "PUT", "/dav/notes.txt", Some(&a), &cond, streamed(sample(50_000, 4 * round + 1), 7_000)),
+            call(&b.app, "PUT", "/dav/notes.txt", Some(&a), &cond, streamed(sample(50_000, 4 * round + 3), 7_000)),
+        );
+        let mut got = [x.status().as_u16(), y.status().as_u16()];
+        got.sort_unstable();
+        assert_eq!(got, [204, 412], "tour {round}");
+    }
+    assert_eq!(blob_count(&b), 1, "le perdant ne laisse pas de blob");
+    // Ancien ETag, ETag faible (comparaison forte), élément sans guillemets : refusés. Liste et `*` : acceptés.
+    for bad in [etag.as_str(), "W/\"x\"", "pas-un-etag"] {
+        assert_eq!(call(&b.app, "PUT", "/dav/notes.txt", Some(&a), &[("if-match", bad)], Body::from("x")).await.status(), 412, "{bad}");
+    }
+    let current = call(&b.app, "HEAD", "/dav/notes.txt", Some(&a), &[], Body::empty()).await.headers()["etag"].to_str().unwrap().to_owned();
+    let r = call(&b.app, "PUT", "/dav/notes.txt", Some(&a), &[("if-match", &format!("\"autre\", {current}"))], Body::from("v3")).await;
+    assert_eq!(r.status(), 204);
+    assert_eq!(call(&b.app, "PUT", "/dav/notes.txt", Some(&a), &[("if-match", "*")], Body::from("v4")).await.status(), 204);
+    assert_eq!(call(&b.app, "PUT", "/dav/absent.txt", Some(&a), &[("if-match", "*")], Body::from("x")).await.status(), 412);
+    // Création concurrente sans écrasement (If-None-Match: *) : une seule.
+    let cond = [("if-none-match", "*")];
+    let (x, y) = tokio::join!(
+        call(&b.app, "PUT", "/dav/nouveau.txt", Some(&a), &cond, streamed(sample(20_000, 9), 3_000)),
+        call(&b.app, "PUT", "/dav/nouveau.txt", Some(&a), &cond, streamed(sample(20_000, 10), 3_000)),
+    );
+    let mut got = [x.status().as_u16(), y.status().as_u16()];
+    got.sort_unstable();
+    assert_eq!(got, [201, 412]);
+}
+
+#[tokio::test]
+async fn the_propfind_cap_only_limits_infinite_depth() {
+    let b = bench_with("cap", |c| c.propfind_infinity_cap = 3).await;
+    let a = alice();
+    assert_eq!(call(&b.app, "MKCOL", "/dav/D", Some(&a), &[], Body::empty()).await.status(), 201);
+    for i in 0..6 {
+        assert_eq!(call(&b.app, "PUT", &format!("/dav/D/{i}.txt"), Some(&a), &[], Body::from(format!("{i}"))).await.status(), 201);
+    }
+    let (status, xml) = text(call(&b.app, "PROPFIND", "/dav/D", Some(&a), &[("depth", "1")], Body::empty()).await).await;
+    assert_eq!((status, xml.matches("<D:response>").count()), (207, 7), "un grand dossier reste listable en profondeur 1");
+    let (status, xml) = text(call(&b.app, "PROPFIND", "/dav/", Some(&a), &[("depth", "infinity")], Body::empty()).await).await;
+    assert_eq!(status, 403);
+    assert!(xml.contains("propfind-finite-depth"), "{xml}");
+}
+
+#[tokio::test]
+async fn a_stream_without_length_stops_as_soon_as_the_quota_is_reached() {
+    let b = bench_with("quota-stream", |c| {
+        c.max_file_multipass = 1000;
+        c.quota_multipass = 1500;
+    })
+    .await;
+    let a = alice();
+    assert_eq!(call(&b.app, "PUT", "/dav/a.bin", Some(&a), &[], Body::from(vec![1u8; 900])).await.status(), 201);
+    // 600 octets de place : un flux sans Content-Length de 5 000 octets est coupé au quota (507), pas au plafond par fichier.
+    assert_eq!(call(&b.app, "PUT", "/dav/b.bin", Some(&a), &[], streamed(sample(5_000, 4), 100)).await.status(), 507);
+    // Remplacer a.bin libère sa place : 1 000 octets passent.
+    assert_eq!(call(&b.app, "PUT", "/dav/a.bin", Some(&a), &[], streamed(sample(1_000, 5), 100)).await.status(), 204);
+    assert_eq!(call(&b.app, "PUT", "/dav/c.bin", Some(&a), &[], streamed(sample(500, 6), 100)).await.status(), 201);
+    assert_eq!(blob_count(&b), 2);
+}
+
+#[tokio::test]
+async fn if_match_and_if_range_follow_the_version_being_read() {
+    let b = bench("ifrange").await;
+    let a = alice();
+    let plain = sample(10_000, 8);
+    let r = call(&b.app, "PUT", "/dav/film.bin", Some(&a), &[], Body::from(plain.clone())).await;
+    let etag = r.headers()["etag"].to_str().unwrap().to_owned();
+    let (s, _, body) = bytes(call(&b.app, "GET", "/dav/film.bin", Some(&a), &[("range", "bytes=0-9"), ("if-range", &etag)], Body::empty()).await).await;
+    assert_eq!((s, body.as_slice()), (206, &plain[..10]));
+    // La version a changé (ou une date est donnée) : le fichier entier, jamais un morceau d'une autre version.
+    for other in ["\"autre\"", "Wed, 21 Oct 2015 07:28:00 GMT"] {
+        let (s, _, body) = bytes(call(&b.app, "GET", "/dav/film.bin", Some(&a), &[("range", "bytes=0-9"), ("if-range", other)], Body::empty()).await).await;
+        assert_eq!((s, body.len()), (200, 10_000), "{other}");
+    }
+    assert_eq!(call(&b.app, "GET", "/dav/film.bin", Some(&a), &[("if-match", "\"autre\"")], Body::empty()).await.status(), 412);
+    assert_eq!(call(&b.app, "GET", "/dav/film.bin", Some(&a), &[("if-match", &etag)], Body::empty()).await.status(), 200);
+}
+
+#[tokio::test]
+async fn concurrent_deposits_under_the_same_name_never_overwrite_each_other() {
+    let dir = TempDir::new("ingest-race");
+    let blobs = std::sync::Arc::new(astro_dav::FsBlobStore::open(dir.0.join("blobs")).unwrap());
+    let db = std::sync::Arc::new(astro_db::Db::open(&dir.0.join("uplanet.db"), 2).unwrap());
+    db.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'multipass', 'alice@example.org', 1)", vec![hex(&ALICE).into()]).await.unwrap();
+    let st = std::sync::Arc::new(astro_dav::DavState {
+        db: db.clone(),
+        blobs,
+        replay: std::sync::Arc::new(astro_db::SqliteReplayStore::in_memory().unwrap()),
+        publisher: None,
+        config: astro_dav::DavConfig::new(STATION_SECRET.to_vec()),
+        on_upload: None,
+    });
+    let owner = hex(&ALICE);
+    let jobs: Vec<_> = (0..6u64)
+        .map(|i| {
+            let (st, owner) = (st.clone(), owner.clone());
+            tokio::spawn(async move { astro_dav::ingest::ingest(&st, &owner, "/Docs", "contrat.pdf", None, std::io::Cursor::new(sample(30_000, 20 + i))).await.unwrap().path })
+        })
+        .collect();
+    let mut paths = Vec::new();
+    for j in jobs {
+        paths.push(j.await.unwrap());
+    }
+    paths.sort();
+    paths.dedup();
+    assert_eq!(paths.len(), 6, "six dépôts, six fichiers : {paths:?}");
+    let n: i64 = db.readers().read(|c| Ok(c.query_row("SELECT count(*) FROM ucloud_entries WHERE type = 'file'", [], |r| r.get(0))?)).await.unwrap();
+    assert_eq!(n, 6);
+}

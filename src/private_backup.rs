@@ -104,6 +104,18 @@ const MOVED_KEEP_SECS: i64 = 30 * 24 * 3600;
 const SHARE_SENT: &str = "backup_share_sent";
 /// Côté hébergeur : la part P3 qu'un ami lui a confiée (`<host>:<owner>` → texte de la part).
 const SHARE_HELD: &str = "backup_share_held";
+/// Côté propriétaire : « part tenue », dernier accusé du gardien (`<owner>:<host>` → empreinte, `updated_at` = date de
+/// l'accusé). Sa simple présence dit aussi que ce gardien sait acquitter : un ancien pair, qui n'acquitte jamais, n'est
+/// pas relancé (la part lui est confiée une fois, comme avant).
+const SHARE_ACKED: &str = "backup_share_acked";
+/// Côté hébergeur : dernier accusé « part tenue » renvoyé pour `<host>:<owner>` (`updated_at`).
+const SHARE_REACK: &str = "backup_share_reack";
+/// Un gardien redit qu'il tient la part au plus une fois par semaine (à 20h12).
+const SHARE_REACK_SECS: i64 = 7 * 86_400;
+/// Sans accusé depuis deux semaines, la part est tenue pour absente chez ce gardien : elle lui est renvoyée.
+const SHARE_STALE_SECS: i64 = 14 * 86_400;
+/// Une part confiée sans accusé n'est renvoyée qu'une fois par jour au plus.
+const SHARE_RESEND_SECS: i64 = 86_400;
 const JOB: &str = "backup_restore_job";
 /// Secours, côté nouvelle station : `<hex du compte>` → [`RescueOut`] (JSON).
 const RESCUE_OUT: &str = "backup_rescue_out";
@@ -166,6 +178,12 @@ pub fn captain_summary(c: &rusqlite::Connection) -> rusqlite::Result<Value> {
         "suspects": one("SELECT COUNT(*) FROM kv WHERE scope = 'backup_rs_suspect'".into())?,
         "held_for_friends": one("SELECT COUNT(*) FROM backup_frags WHERE owner_hex NOT IN (SELECT hex FROM identities WHERE hosted = 1)".into())?,
     }))
+}
+
+/// Empreinte courte d'une part P3 (8 octets de SHA-256, en hexadécimal) : ce que le propriétaire note et ce que le gardien
+/// acquitte, sans jamais renvoyer la part elle-même.
+fn share_fingerprint(text: &str) -> String {
+    hex::encode(&<sha2::Sha256 as sha2::Digest>::digest(text.as_bytes())[..8])
 }
 
 /// Secondes UNIX de l'horloge de la station.
@@ -313,6 +331,10 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
 
     /// Confie la part P3 de la clé de secours de chaque compte hébergé ici aux amis qui ont accepté d'héberger sa sauvegarde
     /// (un seul message par ami, renvoyé si la part change). Une part seule ne révèle rien à l'ami qui la garde.
+    ///
+    /// Un gardien qui sait acquitter (`share-ack`, empreinte de la part) redit chaque semaine qu'il la tient ; sans accusé de
+    /// la part courante (jamais reçu, ou plus vieux que [`SHARE_STALE_SECS`]), elle lui est renvoyée, une fois par jour au
+    /// plus. Un ancien pair, qui n'a jamais acquitté, n'est pas relancé.
     pub async fn send_shares(&self, at: i64) -> usize {
         let Some(dir) = self.accounts_dir.clone() else { return 0 };
         let pacts: Vec<(String, String, String)> = self
@@ -328,12 +350,16 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         for (owner, host, email) in pacts {
             let Some(share) = astro_lifecycle::share::read_share(&dir.join(&email), 3) else { continue };
             let (text, key) = (share.to_text(), format!("{owner}:{host}"));
-            let fingerprint = hex::encode(&<sha2::Sha256 as sha2::Digest>::digest(text.as_bytes())[..8]);
-            if self.kv_get(SHARE_SENT, &key).await.is_some_and(|(v, _)| v == fingerprint) {
-                continue;
+            let fingerprint = share_fingerprint(&text);
+            if let Some((_, sent_at)) = self.kv_get(SHARE_SENT, &key).await.filter(|(v, _)| *v == fingerprint) {
+                let Some((acked, acked_at)) = self.kv_get(SHARE_ACKED, &key).await else { continue }; // ancien pair : jamais relancé
+                if (acked == fingerprint && acked_at > at - SHARE_STALE_SECS) || sent_at > at - SHARE_RESEND_SECS {
+                    continue; // part tenue, ou renvoyée il y a moins d'un jour
+                }
             }
             let delivered = if self.hosted_here(&host).await {
                 self.kv_put(SHARE_HELD, &format!("{host}:{owner}"), &text, at).await;
+                self.kv_put(SHARE_ACKED, &key, &fingerprint, at).await;
                 Ok(())
             } else {
                 self.send_to(&owner, &host, kind::CHAT, vec![vec!["op".into(), "share".into()]], &text).await
@@ -990,10 +1016,26 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
                 // La part doit être celle de CET ami (clé publique du message) et porter le numéro 3.
                 match astro_lifecycle::share::SecretShare::parse(&rumor.content) {
                     Ok(share) if accepted && share.index == 3 && share.hex == sender => {
-                        self.kv_put(SHARE_HELD, &format!("{me}:{sender}"), &share.to_text(), at).await;
+                        let text = share.to_text();
+                        self.kv_put(SHARE_HELD, &format!("{me}:{sender}"), &text, at).await;
+                        self.share_ack(me, &sender, &text, at).await;
                         self.tell(me, format!("🔑 {label} vous a confié une part de sa clé de secours. Seule, elle ne sert à rien : s'il perd sa station, il vous la demandera : vous confirmerez d'un geste après lui avoir parlé (Moi › Sauvegarde).")).await;
                     }
                     _ => stats.ignored += 1,
+                }
+                self.claim(&wrap.id, at).await;
+                stats.control += 1;
+            }
+            // Mon gardien tient ma part P3 (empreinte) : notée seulement si c'est la part confiée en dernier.
+            Some("share-ack") => {
+                let key = format!("{me}:{sender}");
+                if let (Some(fp), Some((sent, _))) = (tag(&rumor.tags, "fp"), self.kv_get(SHARE_SENT, &key).await) {
+                    if fp == sent {
+                        self.kv_put(SHARE_ACKED, &key, fp, at).await;
+                    } else if self.kv_get(SHARE_ACKED, &key).await.is_none() {
+                        // Il tient une autre part (ancienne) : il sait acquitter, la part courante lui sera renvoyée.
+                        self.kv_put(SHARE_ACKED, &key, "", 0).await;
+                    }
                 }
                 self.claim(&wrap.id, at).await;
                 stats.control += 1;
@@ -1928,8 +1970,47 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         self.try_restore_manifest(me, at).await;
     }
 
+    /// Côté gardien : « je tiens ta part » (empreinte de la part), envoyé à son propriétaire.
+    async fn share_ack(&self, me: &str, owner: &str, text: &str, at: i64) {
+        let fp = share_fingerprint(text);
+        match self.control(me, owner, "share-ack", vec![vec!["fp".to_owned(), fp]]).await {
+            Ok(()) => self.kv_put(SHARE_REACK, &format!("{me}:{owner}"), "1", at).await,
+            Err(e) => {
+                self.activity.publish_to(Audience::Captain, "alert", "backup", format!("clé de secours : accusé de part non envoyé à …{} ({e})", &owner[..8.min(owner.len())]), None);
+            }
+        }
+    }
+
+    /// Côté gardien, à 20h12 : redit, au plus une fois par semaine, chaque part P3 tenue pour un ami d'une autre station.
+    /// Une part perdue ici (base refaite) n'est plus redite : son propriétaire la renvoie. Rend le nombre d'accusés.
+    pub async fn reack_shares(&self, at: i64) -> usize {
+        let held: Vec<(String, String)> = self
+            .db
+            .readers()
+            .read(|c| {
+                let mut s = c.prepare(
+                    "SELECT k.key, k.value FROM kv k WHERE k.scope = ?1 \
+                     AND EXISTS (SELECT 1 FROM identities i WHERE i.hosted = 1 AND i.hex = substr(k.key, 1, instr(k.key, ':') - 1))",
+                )?;
+                Ok(s.query_map([SHARE_HELD], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?)
+            })
+            .await
+            .unwrap_or_default();
+        let mut n = 0;
+        for (key, text) in held {
+            let Some((me, owner)) = key.split_once(':') else { continue };
+            if self.hosted_here(owner).await || self.kv_get(SHARE_REACK, &key).await.is_some_and(|(_, t)| t > at - SHARE_REACK_SECS) {
+                continue;
+            }
+            self.share_ack(me, owner, &text, at).await;
+            n += 1;
+        }
+        n
+    }
+
     /// Étape de la nuit (20h12 solaire) : envoie tout ce qui reste à sauvegarder, par lots, jusqu'à épuisement.
     pub async fn sync_night(&self) -> Result<String, String> {
+        self.reack_shares(now()).await;
         // Réparation d'abord : les fragments refaits partent avec l'envoi de la nuit (et l'index qui les cite).
         let repair = self.repair_night(now()).await;
         let mut total = 0;
@@ -4365,6 +4446,245 @@ mod tests {
         // Espace Capitaine : le résumé de la station.
         let sum = w.owner.db.readers().read(|c| Ok(captain_summary(c)?)).await.unwrap();
         assert_eq!((sum["packets"].as_i64(), sum["frags_acked"].as_i64(), sum["frags_lost"].as_i64()), (Some(1), Some(3), Some(0)));
+        cleanup(&w);
+    }
+
+    // ───────────────── Correctifs : accusés, blob corrompu, contrôles, part P3, index ─────────────────
+
+    const DAY: i64 = 86_400;
+
+    /// Compactage : les anciens fragments ne sont retirés qu'une fois le nouvel index ACQUITTÉ par chaque gardien, pas
+    /// seulement envoyé. Un gardien éteint à la bascule, puis revenu au ras de son quota : l'index lui est renvoyé au bout
+    /// d'un jour, il l'accepte (l'ancien index qu'il remplace ne compte plus dans le quota), l'acquitte, et alors seulement
+    /// les anciens fragments partent.
+    #[tokio::test]
+    async fn old_fragments_wait_for_every_guardian_to_ack_the_new_index_even_at_his_quota() {
+        let w = rs_world("idxack", 3).await;
+        let alice = hex(&ALICE);
+        let files = rs_files(&w.owner, &["a.jpg", "b.jpg", "c.jpg", "d.jpg"], 10).await;
+        for i in 0..3 {
+            rs_pact(&w, i, 8_000_000, true).await;
+        }
+        rs_night(&w, &[0, 1, 2]).await;
+        rs_night(&w, &[0, 1, 2]).await;
+        let live = vec![files[3].clone()];
+        for cid in &files[..3] {
+            delete_file(&w.owner, cid).await;
+        }
+        let t = now();
+        w.owner.backup.compact_step(&alice, t).await;
+        w.owner.backup.compact_step(&alice, t + GRACE_SECS + 1).await;
+        rs_night(&w, &[0, 1, 2]).await; // fragments neufs envoyés et acquittés
+        // Le gardien 0 est au ras de son quota : ancien et nouveau paquet, plus l'ancien index.
+        let g0 = &w.guards[0];
+        let used = scalar(&g0.db, "SELECT COALESCE((SELECT SUM(size) FROM backup_items WHERE owner_hex = ?1), 0) + COALESCE((SELECT SUM(size) FROM backup_frags WHERE owner_hex = ?1), 0)", vec![alice.clone()]).await;
+        g0.db.writer().execute("UPDATE backup_pacts SET quota_bytes = ?2 WHERE owner_hex = ?1", vec![alice.clone().into(), used.into()]).await.unwrap();
+        // Bascule et index neuf ; le gardien 0 est éteint.
+        rs_night(&w, &[1, 2]).await;
+        assert_eq!(scalar(&w.owner.db, "SELECT COUNT(*) FROM kv WHERE scope = 'backup_rs_drop'", vec![]).await, 3);
+        let index = scalar_text(&w.owner, "SELECT index_cid FROM backup_index").await;
+        // Nuit suivante : l'index est « envoyé » à tous, mais le gardien 0 ne l'a pas acquitté : aucun retrait.
+        rs_night(&w, &[1, 2]).await;
+        assert_eq!(scalar(&w.owner.db, "SELECT COUNT(*) FROM kv WHERE scope = 'backup_rs_drop'", vec![]).await, 3, "aucun frag-drop sans l'accusé de l'index");
+        for i in 0..3 {
+            assert_eq!(frag_rows(&w.guards[i], &alice, &gx(i)).await, 2, "gardien {i} : l'ancien fragment reste");
+        }
+        assert!(w.owner.backup.kv_get(rs::INDEX_ACKED, &format!("{alice}:{}", gx(0))).await.is_none_or(|(v, _)| v != index));
+        // Un jour plus tard, l'index non acquitté repart ; le gardien revenu l'accepte malgré son quota et l'acquitte.
+        w.owner.db.writer().execute("UPDATE kv SET updated_at = updated_at - 2 * 86400 WHERE scope = 'backup_index_sent'", vec![]).await.unwrap();
+        rs_night(&w, &[0, 1, 2]).await;
+        assert_eq!(g0.backup.kv_get(rs::INDEX_HELD, &format!("{}:{alice}", gx(0))).await.map(|v| v.0), Some(index.clone()), "index neuf rangé au ras du quota");
+        assert_eq!(w.owner.backup.kv_get(rs::INDEX_ACKED, &format!("{alice}:{}", gx(0))).await.map(|v| v.0), Some(index.clone()));
+        assert!(restorable(&w, &live).await);
+        // Maintenant seulement, les anciens fragments sont retirés partout.
+        rs_night(&w, &[0, 1, 2]).await;
+        assert_eq!(scalar(&w.owner.db, "SELECT COUNT(*) FROM kv WHERE scope = 'backup_rs_drop'", vec![]).await, 0);
+        for i in 0..3 {
+            assert_eq!(frag_rows(&w.guards[i], &alice, &gx(i)).await, 1, "gardien {i} : seul le paquet neuf reste");
+        }
+        assert!(restorable(&w, &live).await, "rien de perdu");
+        cleanup(&w);
+    }
+
+    /// Un blob corrompu sur le disque (son contenu ne donne plus son CID) ne bloque plus la sauvegarde : il est mis de côté,
+    /// le Capitaine est prévenu une seule fois, les autres fichiers entrent en paquet.
+    #[tokio::test]
+    async fn a_corrupt_blob_is_set_aside_once_and_the_others_are_still_backed_up() {
+        let w = rs_world("corrupt", 1).await;
+        let alice = hex(&ALICE);
+        let files = rs_files(&w.owner, &["a.jpg", "b.jpg", "c.jpg"], 10).await;
+        std::fs::write(w.owner.blobs.blob_path(&files[0]).unwrap(), b"octets abimes").unwrap();
+        rs_pact(&w, 0, 4_000_000, true).await;
+        rs_night(&w, &[0]).await;
+        assert_eq!(scalar(&w.owner.db, "SELECT COUNT(*) FROM backup_blobs WHERE owner_hex = ?1", vec![alice.clone()]).await, 2, "les deux fichiers sains sont sauvegardés");
+        assert_eq!(scalar(&w.owner.db, "SELECT COUNT(*) FROM kv WHERE scope = 'backup_corrupt' AND key = ?1", vec![format!("{alice}:{}", files[0])]).await, 1);
+        rs_night(&w, &[0]).await;
+        let (log, _) = w.owner.backup.activity.subscribe(0);
+        assert_eq!(log.iter().filter(|a| a.message.contains("corrompu")).count(), 1, "une seule alerte");
+        assert!(log.iter().any(|a| a.message.contains("/Docs/a.jpg")), "le Capitaine sait quel fichier");
+        assert_eq!(frag_rows(&w.guards[0], &alice, &gx(0)).await, 1);
+        cleanup(&w);
+    }
+
+    /// Un gardien qui répond « oui » à la sonde de présence puis coupe chaque lecture de plage : suspect chaque nuit (une
+    /// fois par nuit), perdu à la troisième.
+    #[tokio::test]
+    async fn a_guardian_who_says_yes_then_cuts_every_read_is_lost_after_three_nights() {
+        let mut w = rs_world("dodge", 1).await;
+        rs_files(&w.owner, &["a.jpg"], 10).await;
+        rs_pact(&w, 0, 4_000_000, true).await;
+        rs_night(&w, &[0]).await;
+        let t = now();
+        w.owner.backup = w.owner.backup.with_probe(mesh_probe(w.mesh.clone()));
+        w.owner.backup.sample = Some(scripted_sample(w.mesh.clone(), vec![None]));
+        assert_eq!(w.owner.backup.repair_night(t).await.lost, 0);
+        assert_eq!(w.owner.backup.repair_night(t + 60).await.lost, 0, "la même nuit ne compte qu'une fois");
+        assert_eq!(w.owner.backup.repair_night(t + DAY).await.lost, 0);
+        assert_eq!(lost_rows(&w.owner, &gx(0)).await, 0);
+        let st = w.owner.backup.repair_night(t + 2 * DAY).await;
+        assert_eq!((st.lost, st.liars), (1, 1), "troisième nuit : perdu");
+        assert_eq!(lost_rows(&w.owner, &gx(0)).await, 1);
+        assert_eq!(scalar(&w.owner.db, "SELECT COUNT(*) FROM kv WHERE scope = 'backup_rs_dodge'", vec![]).await, 0);
+        cleanup(&w);
+    }
+
+    /// Un « absent » d'une station qui répond ne fait perdre le fragment qu'au second constat, une autre nuit ; un « oui »
+    /// entre les deux efface le premier.
+    #[tokio::test]
+    async fn an_absent_answer_loses_a_fragment_only_on_two_nights_in_a_row() {
+        use tokio::io::AsyncReadExt as _;
+        let mut w = rs_world("absent2", 1).await;
+        rs_files(&w.owner, &["a.jpg"], 10).await;
+        rs_pact(&w, 0, 4_000_000, true).await;
+        rs_night(&w, &[0]).await;
+        w.owner.backup = w.owner.backup.with_probe(mesh_probe(w.mesh.clone()));
+        let frag = scalar_text(&w.owner, "SELECT cid FROM backup_frags").await;
+        let g = w.guards[0].blobs.clone();
+        let bytes = {
+            let (mut r, _) = g.open(&frag).await.unwrap();
+            let mut v = Vec::new();
+            r.read_to_end(&mut v).await.unwrap();
+            v
+        };
+        let t0 = (now() / DAY) * DAY + 3600;
+        g.remove(&frag).await.unwrap();
+        assert_eq!(w.owner.backup.repair_night(t0).await.lost, 0, "un seul constat : rien");
+        assert_eq!(w.owner.backup.repair_night(t0 + 60).await.lost, 0, "même nuit : toujours un seul constat");
+        // De retour la nuit suivante : le constat est effacé.
+        blob_in(&w.guards[0], &bytes).await;
+        assert_eq!(w.owner.backup.repair_night(t0 + DAY).await.lost, 0);
+        assert_eq!(scalar(&w.owner.db, "SELECT COUNT(*) FROM kv WHERE scope = 'backup_rs_absent'", vec![]).await, 0);
+        g.remove(&frag).await.unwrap();
+        assert_eq!(w.owner.backup.repair_night(t0 + 2 * DAY).await.lost, 0);
+        assert_eq!(w.owner.backup.repair_night(t0 + 3 * DAY).await.lost, 1, "deux nuits de suite : perdu");
+        assert_eq!(lost_rows(&w.owner, &gx(0)).await, 1);
+        cleanup(&w);
+    }
+
+    /// Part P3 : le gardien acquitte (empreinte) et le redit chaque semaine ; une part perdue chez lui lui est renvoyée ;
+    /// un ancien pair, qui n'acquitte jamais, n'est pas relancé.
+    #[tokio::test]
+    async fn the_third_share_is_acknowledged_resent_when_missing_and_never_looped_for_old_peers() {
+        let (alice, carol) = (hex(&ALICE), hex(&CAROL));
+        let owner = node("share-ack-o", &[(&ALICE, "alice@example.org")], &[(&CAROL, "carol@example.org")], "12D3KooWShareAckOwner", None, None).await;
+        let host = node("share-ack-h", &[(&CAROL, "carol@example.org")], &[(&ALICE, "alice@example.org")], "12D3KooWShareAckHost", None, None).await;
+        write_rescue_shares(&owner.dir, &ALICE, "alice@example.org");
+        mutual_friends(&owner, &ALICE, &CAROL).await;
+        mutual_friends(&host, &CAROL, &ALICE).await;
+        accept_pact(&owner.db, &ALICE, &CAROL).await;
+        accept_pact(&host.db, &ALICE, &CAROL).await;
+        let key = format!("{alice}:{carol}");
+        let t = now();
+        assert_eq!(owner.backup.send_shares(t).await, 1);
+        // Ancien pair (pas d'accusé) : jamais relancé, même un mois plus tard.
+        assert_eq!(owner.backup.send_shares(t + 30 * DAY).await, 0);
+        pump(&owner, &host).await;
+        host.backup.poll_once(now()).await;
+        pump(&host, &owner).await;
+        owner.backup.poll_once(now()).await;
+        let fp = owner.backup.kv_get(SHARE_SENT, &key).await.unwrap().0;
+        assert_eq!(owner.backup.kv_get(SHARE_ACKED, &key).await.map(|v| v.0), Some(fp), "part tenue, empreinte vérifiée");
+        assert_eq!(owner.backup.send_shares(t + DAY).await, 0, "part tenue : rien à renvoyer");
+        // Le gardien redit chaque semaine qu'il la tient.
+        assert_eq!(host.backup.reack_shares(t + 8 * DAY).await, 1);
+        assert_eq!(host.backup.reack_shares(t + 8 * DAY).await, 0, "une fois par semaine");
+        // Il la perd (base refaite) : plus d'accusé ; passé deux semaines, elle lui est renvoyée, une fois par jour au plus.
+        host.db.writer().execute("DELETE FROM kv WHERE scope = ?1", vec![SHARE_HELD.to_owned().into()]).await.unwrap();
+        assert_eq!(host.backup.reack_shares(t + 16 * DAY).await, 0);
+        host.outbox.0.lock().unwrap().clear();
+        owner.outbox.0.lock().unwrap().clear();
+        assert_eq!(owner.backup.send_shares(t + 15 * DAY).await, 1, "accusé trop vieux : renvoi");
+        assert_eq!(owner.backup.send_shares(t + 15 * DAY + 60).await, 0, "pas deux fois le même jour");
+        pump(&owner, &host).await;
+        host.backup.poll_once(now()).await;
+        assert!(host.backup.kv_get(SHARE_HELD, &format!("{carol}:{alice}")).await.is_some(), "le gardien la tient de nouveau");
+        for n in [owner, host] {
+            let _ = std::fs::remove_dir_all(n.dir);
+        }
+    }
+
+    /// Restauration : un index de révision plus haute remplace les lignes d'une révision antérieure ; une révision plus
+    /// basse n'ajoute rien.
+    #[tokio::test]
+    async fn a_higher_index_revision_replaces_the_rows_of_a_lower_one() {
+        use astro_dav::backup_pack::{BlobEntry, FragEntry, PackIndex, PacketEntry};
+        let w = rs_world("import", 1).await;
+        let alice = hex(&ALICE);
+        let mk = |rev: u64, id: &str| {
+            let mut i = PackIndex::new(&alice, rev);
+            i.packets.push(PacketEntry { id: id.repeat(16), key: "11".repeat(32), len: 1 << 20, k: 1, frags: vec![FragEntry { i: 0, cid: format!("bafkreifrag{id}"), host: Some(gx(0)) }] });
+            i.blobs.push(BlobEntry { cid: format!("bafkreiblob{id}"), packet: 0, off: 0, len: 10, held_whole: Vec::new() });
+            i
+        };
+        let rows = |w: &World| {
+            let db = w.owner.db.clone();
+            async move { db.readers().read(|c| Ok(c.query_row("SELECT (SELECT group_concat(packet_id) FROM backup_packets) || '|' || (SELECT group_concat(cid) FROM backup_frags) || '|' || (SELECT group_concat(cid) FROM backup_blobs)", [], |r| r.get::<_, String>(0))?)).await.unwrap() }
+        };
+        w.owner.backup.import_index(&alice, "bafkreiidxa", &mk(2, "aa"), now()).await;
+        w.owner.backup.import_index(&alice, "bafkreiidxb", &mk(3, "bb"), now()).await;
+        assert_eq!(rows(&w).await, format!("{}|bafkreifragbb|bafkreiblobbb", "bb".repeat(16)), "plus aucune ligne de la révision 2");
+        w.owner.backup.import_index(&alice, "bafkreiidxa", &mk(2, "aa"), now()).await;
+        assert_eq!(rows(&w).await, format!("{}|bafkreifragbb|bafkreiblobbb", "bb".repeat(16)), "une révision plus basse n'ajoute rien");
+        assert_eq!(scalar_text(&w.owner, "SELECT index_cid FROM backup_index").await, "bafkreiidxb");
+        cleanup(&w);
+    }
+
+    /// Restauration : un gardien qui tient plus de `MAX_HAS_MANY` fragments est sondé par tranches ; un fragment au-delà
+    /// de la première tranche est trouvé et rapatrié.
+    #[tokio::test]
+    async fn fragments_beyond_the_first_probe_slice_are_still_found() {
+        use astro_dav::backup_pack::{FragEntry, PackIndex, PacketEntry};
+        let max = astro_p2p::blob::MAX_HAS_MANY;
+        let mut w = rs_world("slices", 1).await;
+        let alice = hex(&ALICE);
+        let real = blob_in(&w.guards[0], b"fragment tenu loin dans la liste").await;
+        let mesh = w.mesh.clone();
+        let probe: Probe = Arc::new(move |cids: Vec<String>, peer: String| {
+            let mesh = mesh.clone();
+            Box::pin(async move {
+                if cids.len() > astro_p2p::blob::MAX_HAS_MANY {
+                    return Err("trop de CID pour une sonde".to_owned());
+                }
+                let store = mesh.lock().unwrap().get(&peer).cloned().ok_or_else(|| "station éteinte".to_owned())?;
+                let mut out = Vec::new();
+                for c in &cids {
+                    out.push(store.open(c).await.is_ok());
+                }
+                Ok(out)
+            })
+        });
+        w.owner.backup = w.owner.backup.with_probe(probe).with_prefetch(mesh_prefetch(w.mesh.clone(), w.owner.blobs.clone()));
+        let mut index = PackIndex::new(&alice, 1);
+        for p in 0..max + 5 {
+            let cid = if p == max + 4 { real.clone() } else { format!("bafkreifake{p}") };
+            index.packets.push(PacketEntry { id: format!("{p:032x}"), key: "11".repeat(32), len: 1 << 20, k: 1, frags: vec![FragEntry { i: 0, cid, host: Some(gx(0)) }] });
+        }
+        let f = index.packets[max + 4].frags[0].clone();
+        let mut probes = rs::Probes::new();
+        assert!(w.owner.backup.pull_fragment(&index, &f, &mut probes).await, "trouvé dans la seconde tranche");
+        assert!(w.owner.blobs.open(&real).await.is_ok());
+        let absent = index.packets[0].frags[0].clone();
+        assert!(!w.owner.backup.pull_fragment(&index, &absent, &mut probes).await, "sondé et absent : pas demandé");
         cleanup(&w);
     }
 }

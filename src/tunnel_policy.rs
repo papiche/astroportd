@@ -4,14 +4,18 @@
 //! - `off` : fermé à tous ;
 //! - `listed` : seulement les pairs de la liste (un PeerID, un nom, une expiration facultative) — « laisser un ami m'aider » ;
 //! - `friends` : les Capitaines **amis réciproques** de ce Capitaine, plus la liste ;
-//! - `swarm` : tout membre du réseau (privé en ẐEN, ouvert en ORIGIN).
+//! - `swarm` : les **stations connues du maillage qui servent l'UPlanet Â** — celles dont une balise 30850 récente porte
+//!   l'empreinte de Â dans son étiquette `uplanet:serves` ([`crate::uplanet_mesh::astro_stations`], lu en SQL, gardé
+//!   [`MESH_TTL`]). Jamais « tout PeerID d'Internet » : il n'y a plus de PSK sur le transport (une seule couche libp2p, celle
+//!   d'ORIGIN, voir [`crate::uplanet_mesh`]), donc n'importe qui peut joindre le nœud ; seul ce cercle-là passe.
 //!
 //! **SSH d'inspection** : fermé par défaut partout ; le Capitaine l'ouvre lui-même, à un ami nommé et pour une durée (ou par
 //! « S'entraider »), jamais à tout le réseau (`swarm` refusé). **Les autres services** (`comfyui`, `ollama`, `ai-index`, services
 //! partagés à chaud) ne s'ouvrent que sur une station qui sert l'UPlanet **Â** ([`crate::hosting_payer::astro_served`]) :
 //! ailleurs ils ne sont ni annoncés, ni servis, ni réglables. Sur une station Â : `ai-index` (cerveau partagé) fermé par
 //! défaut, `comfyui`, `ollama` aux Capitaines amis, un service partagé à chaud à personne tant qu'on ne le nomme. Le relai Nostr n'est pas un tunnel réglable : il a son propre pare-feu social (NIP-42). La décision est reprise par le watchdog de session : retirer un accès coupe les sessions
-//! ouvertes. L'accès SSH n'est jamais ouvert sans consentement visible : le Capitaine le règle ici, chaque ouverture de
+//! ouvertes, tout de suite (les watchdogs sont réveillés à chaque réglage), et une tâche de fond réaligne chaque minute
+//! `authorized_keys` (accès échu, ami qui ne suit plus). L'accès SSH n'est jamais ouvert sans consentement visible : le Capitaine le règle ici, chaque ouverture de
 //! session SSH est journalisée, et `~/.ssh/authorized_keys` n'est touché que dans un bloc balisé `astroportd`.
 //!
 //! Le Capitaine peut aussi **partager à chaud** d'autres services de sa machine (`nom` → `hôte:port`, ex. un bureau VNC sur
@@ -25,8 +29,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
+
+use tokio::sync::Notify;
 
 use crate::forwards::LocalBinds;
 
@@ -159,6 +165,10 @@ pub struct TunnelPolicy {
     alive: Mutex<BTreeMap<String, (Instant, bool)>>,
     /// Â imposée (tests) ; `None` : lue dans les guichets du processus ([`crate::hosting_payer::astro_served`]).
     astro: Mutex<Option<bool>>,
+    /// Stations du maillage qui servent Â (mode `swarm`), lues en SQL et gardées [`MESH_TTL`].
+    mesh_peers: Mutex<Option<(Instant, Arc<BTreeSet<String>>)>>,
+    /// Réveille les watchdogs des sessions ouvertes dès qu'un réglage change (sans attendre leur passage suivant).
+    wake: Arc<Notify>,
 }
 
 /// Le service d'inspection, le seul qu'une station sans Â peut ouvrir.
@@ -166,6 +176,11 @@ pub const INSPECTION: &str = "ssh";
 
 /// Refus d'un service autre que l'inspection sur une station sans Â.
 const NEEDS_ASTRO: &str = "partager des services entre stations est réservé aux stations de l'UPlanet Â ; sans elle, seul le SSH d'inspection s'ouvre";
+
+/// Durée pendant laquelle la liste des stations du maillage qui servent Â (mode `swarm`) est réutilisée.
+pub const MESH_TTL: Duration = Duration::from_secs(60);
+/// Période de la tâche de fond : réalignement de `authorized_keys` et réveil des watchdogs (accès échus).
+const MAINTENANCE_EVERY: Duration = Duration::from_secs(60);
 
 /// Durée pendant laquelle le sondage d'une cible (répond-elle ?) est réutilisé.
 const ALIVE_TTL: Duration = Duration::from_secs(30);
@@ -218,7 +233,39 @@ impl TunnelPolicy {
             .filter(|(n, t)| valid_service(n) && check_target(t).is_ok())
             .take(MAX_SHARED)
             .collect();
-        Arc::new(Self { db, origin, ssh_dir, activity, rules: Mutex::new(rules), shared: Mutex::new(shared), retired: Mutex::default(), mesh: Mutex::new(None), live: Mutex::default(), fixed: Mutex::default(), ai_default: Mutex::new(Mode::Off), answers: Mutex::new(None), fixed_targets: Mutex::default(), binds: Mutex::new(None), alive: Mutex::default(), astro: Mutex::new(None) })
+        let me = Arc::new(Self { db, origin, ssh_dir, activity, rules: Mutex::new(rules), shared: Mutex::new(shared), retired: Mutex::default(), mesh: Mutex::new(None), live: Mutex::default(), fixed: Mutex::default(), ai_default: Mutex::new(Mode::Off), answers: Mutex::new(None), fixed_targets: Mutex::default(), binds: Mutex::new(None), alive: Mutex::default(), astro: Mutex::new(None), mesh_peers: Mutex::new(None), wake: Arc::new(Notify::new()) });
+        spawn_maintenance(Arc::downgrade(&me));
+        me
+    }
+
+    /// Réveil des watchdogs de session : à passer dans [`ExposeOpts::wake`] de chaque service exposé derrière cette politique.
+    pub fn wake(&self) -> Arc<Notify> {
+        self.wake.clone()
+    }
+
+    /// Une passe d'entretien : réaligne `authorized_keys` sur la politique de `ssh` à l'instant `at` (accès échu, ami qui ne
+    /// suit plus) et réveille les watchdogs. Appelée chaque minute par la tâche de fond lancée par [`TunnelPolicy::load`].
+    pub async fn maintain(&self, at: i64) {
+        if let Err(e) = self.sync_ssh(at).await {
+            self.audit(format!("SSH : authorized_keys non réaligné ({e})"));
+        }
+        self.wake.notify_waiters();
+    }
+
+    /// `peer` est-il une station connue du maillage qui sert l'UPlanet Â ? (Seul cercle admis en mode `swarm`.)
+    async fn mesh_station(&self, peer: &str) -> bool {
+        let cached = self.mesh_peers.lock().unwrap_or_else(PoisonError::into_inner).as_ref().filter(|(at, _)| at.elapsed() < MESH_TTL).map(|(_, s)| s.clone());
+        let set = match cached {
+            Some(s) => s,
+            None => {
+                let origin = if self.origin { None } else { crate::hosting_payer::origin_db(&self.db) };
+                let db: &Db = origin.as_deref().unwrap_or(&self.db);
+                let s = Arc::new(crate::uplanet_mesh::astro_stations(db, u64::try_from(now()).unwrap_or(0)).await);
+                *self.mesh_peers.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), s.clone()));
+                s
+            }
+        };
+        set.contains(peer)
     }
 
     /// Note la cible d'un service offert au démarrage (`--p2p-ollama 127.0.0.1:11434`…) : elle sert à l'anti-cascade et au
@@ -327,7 +374,7 @@ impl TunnelPolicy {
     /// Expose `name` → `target` derrière la politique (remplace une exposition précédente du même nom).
     fn go_live(self: &Arc<Self>, handle: &P2pHandle, name: &str, target: &str) -> Result<(), String> {
         self.live.lock().unwrap_or_else(PoisonError::into_inner).remove(name);
-        let opts = ExposeOpts { gate: Some(Arc::new(PolicyGate::new(self.clone()))), ..ExposeOpts::default() };
+        let opts = ExposeOpts { gate: Some(Arc::new(PolicyGate::new(self.clone()))), wake: Some(self.wake()), ..ExposeOpts::default() };
         let exposed = expose(handle, name, target.to_owned(), opts).map_err(|e| e.to_string())?;
         self.live.lock().unwrap_or_else(PoisonError::into_inner).insert(name.to_owned(), exposed);
         Ok(())
@@ -395,6 +442,7 @@ impl TunnelPolicy {
         self.rules.lock().unwrap_or_else(PoisonError::into_inner).remove(name);
         self.store_shared().await?;
         self.store().await?;
+        self.wake.notify_waiters();
         Ok(format!("{name} : partage retiré"))
     }
 
@@ -488,8 +536,9 @@ impl TunnelPolicy {
         }
         match self.rule(service).mode {
             Mode::Off => false,
-            // Un ancien réglage « swarm » sur le SSH ne l'ouvre plus à tout le réseau.
-            Mode::Swarm => service != INSPECTION,
+            // Un ancien réglage « swarm » sur le SSH ne l'ouvre plus à tout le réseau ; pour les autres services, « swarm » ne
+            // veut dire que les stations connues du maillage qui servent Â, jamais un PeerID quelconque.
+            Mode::Swarm => service != INSPECTION && self.mesh_station(peer).await,
             Mode::Listed | Mode::Friends => self.named_peers(service, at).await.iter().any(|(p, _)| p == peer),
         }
     }
@@ -613,6 +662,8 @@ impl TunnelPolicy {
         }
         self.store().await?;
         self.audit(note);
+        // Les sessions ouvertes sont réexaminées tout de suite : retirer un accès coupe sans attendre le passage du watchdog.
+        self.wake.notify_waiters();
         if service == "ssh" {
             self.sync_ssh(at).await?;
         }
@@ -627,6 +678,18 @@ impl TunnelPolicy {
         write_block(&dir.join("authorized_keys"), &keys)?;
         Ok(keys.len())
     }
+}
+
+/// Tâche de fond de la politique : [`TunnelPolicy::maintain`] chaque [`MAINTENANCE_EVERY`] tant que la politique vit
+/// (référence faible : la tâche s'arrête avec elle).
+fn spawn_maintenance(policy: Weak<TunnelPolicy>) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(MAINTENANCE_EVERY).await;
+            let Some(p) = policy.upgrade() else { return };
+            p.maintain(now()).await;
+        }
+    });
 }
 
 fn parse_rules(v: &Value) -> BTreeMap<String, Rule> {
@@ -840,6 +903,52 @@ mod tests {
         assert!(!p.permits(PEER, "ssh", t0 + 2 * 3600).await);
         assert_eq!(p.sync_ssh(t0 + 2 * 3600).await.unwrap(), 0);
         assert_eq!(std::fs::read_to_string(&ak).unwrap(), "ssh-ed25519 AAAAmine moi@laptop\n", "seule sa propre clé reste");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn swarm_opens_only_to_known_astro_stations_of_the_mesh_never_to_any_peer_id() {
+        let (dir, db, p) = policy("swarm", true).await;
+        p.set(&json!({ "service": "ollama", "mode": "swarm" }), &exposed(), 0).await.unwrap();
+        let t = now();
+        // Hostile : sans PSK, n'importe quel PeerID d'Internet joint le nœud ; « swarm » ne doit pas l'admettre.
+        assert!(!p.permits(PEER, "ollama", t).await, "PeerID inconnu du maillage : refusé");
+        let astro: String = crate::coop_config::ASTRO_FINGERPRINT.chars().take(16).collect();
+        let third = "12D3KooWAncienneBaliseDeStation";
+        let beacon = |secret: u8, peer: &str, serves: &str, at: i64| {
+            let tags = vec![vec!["d".to_owned(), "economic-health".to_owned()], vec!["station".to_owned(), peer.to_owned()], vec![crate::uplanet_mesh::SERVES_TAG.to_owned(), serves.to_owned()]];
+            astro_nostr_proto::UnsignedEvent { created_at: u64::try_from(at).unwrap(), kind: 30850, tags, content: String::new() }.sign(&[secret; 32]).unwrap()
+        };
+        // Hostile aussi : l'empreinte courte de Â est publique ; un inconnu (hors du cercle N1/N2) qui annonce son PeerID n'entre pas.
+        let stranger = "12D3KooWInconnuQuiSeDitStationAstro";
+        for e in [beacon(1, PEER, &format!("0123456789abcdef|{astro}"), t - 3600), beacon(2, OTHER, "0123456789abcdef", t - 3600), beacon(3, third, &astro, t - 30 * 86_400), beacon(4, stranger, &astro, t - 60)] {
+            db.writer().transaction(move |tx| astro_db::events::insert_event(tx, &e).map(|_| ())).await.unwrap();
+        }
+        for secret in [1u8, 2, 3] {
+            let author = astro_nostr_proto::pubkey_of(&[secret; 32]).unwrap();
+            db.writer().execute("INSERT INTO social_graph(owner_hex, pubkey, level, updated_at) VALUES ('capitaine', ?1, 2, 0)", vec![author.into()]).await.unwrap();
+        }
+        assert!(!p.permits(PEER, "ollama", t).await, "liste gardée en cache {MESH_TTL:?}");
+        *p.mesh_peers.lock().unwrap() = None; // cache échu
+        assert!(p.permits(PEER, "ollama", t).await, "station connue du maillage qui sert Â : admise");
+        assert!(!p.permits(OTHER, "ollama", t).await, "station connue qui ne sert pas Â : refusée");
+        assert!(!p.permits(third, "ollama", t).await, "balise trop ancienne : refusée");
+        assert!(!p.permits(stranger, "ollama", t).await, "balise d'un auteur hors du cercle : refusée");
+        assert!(!p.permits(PEER, "ssh", t).await, "jamais l'inspection");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_periodic_maintenance_removes_an_expired_key_from_authorized_keys() {
+        let (dir, _, p) = policy("maintain", false).await;
+        let ak = dir.join("ssh/authorized_keys");
+        let t0 = 1_000_000;
+        p.set(&json!({ "service": "ssh", "grant": { "peer": PEER, "label": "Léa", "hours": 1 } }), &exposed(), t0).await.unwrap();
+        assert!(std::fs::read_to_string(&ak).unwrap().contains(BEGIN));
+        p.maintain(t0 + 1800).await;
+        assert!(std::fs::read_to_string(&ak).unwrap().contains(BEGIN), "encore valable : la clé reste");
+        p.maintain(t0 + 7200).await;
+        assert!(!std::fs::read_to_string(&ak).unwrap_or_default().contains(BEGIN), "échu : la passe d'entretien retire la clé sans attendre un réglage");
         let _ = std::fs::remove_dir_all(dir);
     }
 

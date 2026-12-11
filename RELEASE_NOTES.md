@@ -1,3 +1,44 @@
+## 3.6.3 — audit : aucune perte silencieuse, aucun double paiement, un maillage mieux gardé
+
+Corrections issues d'un audit du code ; chacune a son test.
+
+**Données et argent**
+- **WebDAV : déplacer ou copier un dossier sur son propre parent effaçait tout** (`MOVE /Photos/2024` → `/Photos` supprimait
+  `/Photos` et la source). Refusé (403), rien n'est touché.
+- **Île (ISLAND-1) : une promesse n'est plus jamais réglée deux fois.** Les règlements Ğ1 sont aussi notés dans un journal hors
+  base (`<comptes>/.island-settle.log`, synchronisé sur le disque avant chaque virement) et publiés par le NODE
+  (`31903 d=island-settle:<promesse>`, rejoués). Une base effacée, rejouée ou restaurée depuis l'instantané ne repaie rien ;
+  un journal illisible bloque les virements au lieu de risquer un doublon.
+- **`replay` reconstruit de nouveau les rencontres prouvées (30855) et les crédits d'île (30854)** : leurs tables étaient vidées
+  sans être reconstruites. Un test vérifie désormais que chaque kind projeté est rejoué.
+- **Sauvegarde k-sur-n** : les anciens fragments ne sont retirés qu'après l'**accusé** du nouvel index par chaque gardien (avant :
+  son envoi suffisait, et un gardien au quota le refusait en silence) ; un blob abîmé est mis de côté au lieu de bloquer toute la
+  sauvegarde du membre ; un gardien qui répond « oui » puis coupe chaque lecture est démasqué en 3 nuits ; un « absent » ne vaut
+  perte qu'à la deuxième nuit ; la part Shamir confiée à un ami est acquittée et renvoyée si elle disparaît.
+- **Recherche** : le retour d'un paquet d'index après restauration n'efface plus les vecteurs des photos déjà regardées ; les
+  vecteurs de deux modèles ne se mélangent plus pendant une réindexation ; une vidéo compte pour une, pas pour 12 images clés.
+
+**Écritures concurrentes (téléphone + ordinateur)**
+- `If-Match` / `If-None-Match` vérifiés **dans** la transaction pour WebDAV, CardDAV et CalDAV : deux envois sur la même version,
+  un seul passe (412 pour l'autre). Le carnet de l'interface ne réécrase plus une fiche changée entre-temps. Deux dépôts du même
+  nom ne s'écrasent plus.
+- Lecture `/play` liée au contenu (un fichier remplacé répond 410) ; `If-Range` géré.
+
+**Maillage et tunnels**
+- **Mode `swarm` des partages : seules les stations du cercle (N1/N2) qui servent l'UPlanet Â**, et non plus
+  n'importe quel PeerID d'Internet (le transport n'a plus de PSK).
+- Fermer un accès, ou son échéance, coupe aussi les connexions déjà ouvertes ; retirer un réglage réveille les contrôles tout de
+  suite ; `authorized_keys` est réaligné chaque minute (accès échu, ami qui ne suit plus).
+- Relai offert au maillage : délai d'inactivité, et limitation de débit **par station** (avant : toutes en `127.0.0.1`, un seul
+  seau). Serveur de blobs borné (flux par pair et au total, délai de requête, sondes groupées en une lecture).
+- `--p2p-forward` n'écoute que sur la boucle locale ; une `--swarm-key` à zéros est refusée ; relais libp2p élargi (256 circuits).
+- Crawl : le N² est borné (5 000 clés, les plus suivies par les amis d'abord) ; les lots publics reprennent à leur propre curseur.
+
+**Aussi** : suppressions NIP-09 indépendantes de l'ordre d'arrivée, et projetées tout de suite ; instantané nocturne pris sans
+bloquer les écritures ; miroir Kubo qui efface vraiment les blocs d'un fichier redevenu privé (`block/rm`) ; PROPFIND
+`Depth: 1` sans plafond ; quota respecté sans `Content-Length` ; REPORT CalDAV/CardDAV sans déchiffrer ce qui n'est pas
+demandé ; mémoire de BRO sans vecteurs d'oubliés ; énergie : date future refusée, tension inconnue non publiée à 0.
+
 ## 3.6.1 — les films de la médiathèque ne s'écrasent plus depuis Dossiers
 
 - **« Publier en commun » refuse un fichier déjà rangé par la médiathèque** (fiche `<nom>.media.json` à côté, dépôt `media-add`) :

@@ -44,6 +44,12 @@ struct Harness {
 }
 
 async fn start(config: RelayConfig) -> Harness {
+    start_with(config, None).await
+}
+
+/// Comme [`start`] ; avec `mesh`, l'écoute est celle du maillage ([`astro_relay::serve_mesh`]) et `mesh` dit quelle station
+/// a ouvert chaque connexion.
+async fn start_with(config: RelayConfig, mesh: Option<astro_relay::PeerOf>) -> Harness {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!("astro-relay-it-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::create_dir_all(&dir).unwrap();
@@ -65,7 +71,10 @@ async fn start(config: RelayConfig) -> Harness {
     let relay = Relay::new(db.clone(), circle, config);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(serve(listener, relay));
+    match mesh {
+        Some(peer_of) => tokio::spawn(astro_relay::serve_mesh(listener, relay, peer_of)),
+        None => tokio::spawn(serve(listener, relay)),
+    };
     Harness { addr, _dir: TempDir(dir), db }
 }
 
@@ -254,6 +263,25 @@ async fn gift_wrap_bootstrap_exception_with_rate_limit() {
     // Et pas d'autre kind : l'exception ne vaut que pour le kind 1059.
     let (ok, _) = stranger.publish(&event(&MALLORY, kind::TEXT_NOTE, vec![], "x")).await;
     assert!(!ok);
+}
+
+#[tokio::test]
+async fn on_the_mesh_the_gift_wrap_limit_is_per_station_not_per_loopback_address() {
+    // Toutes les connexions du maillage arrivent en 127.0.0.1 : chaque connexion est ici une station distincte (PeerID lu dans
+    // le carnet du tunnel ; simulé par le port client).
+    let peer_of: astro_relay::PeerOf = Arc::new(|addr: SocketAddr| Some(format!("12D3KooWStation{}", addr.port())));
+    let h = start_with(RelayConfig { gift_wrap_burst: 2, gift_wrap_per_minute: 1, ..RelayConfig::default() }, Some(peer_of)).await;
+    let mut noisy = Client::connect(h.addr).await;
+    for i in 0..2 {
+        let (ok, msg) = noisy.publish(&event(&MALLORY, kind::GIFT_WRAP, vec![p_tag(&ALICE)], &format!("flot {i}"))).await;
+        assert!(ok, "{msg}");
+    }
+    let (ok, msg) = noisy.publish(&event(&MALLORY, kind::GIFT_WRAP, vec![p_tag(&ALICE)], "de trop")).await;
+    assert!(!ok && msg.starts_with("rate-limited:"), "la station bavarde est freinée : {msg}");
+    // Hostile : une station qui inonde ne coupe pas la porte d'entrée des autres stations du maillage.
+    let mut other = Client::connect(h.addr).await;
+    let (ok, msg) = other.publish(&event(&MALLORY, kind::GIFT_WRAP, vec![p_tag(&ALICE)], "message légitime")).await;
+    assert!(ok, "une autre station passe encore : {msg}");
 }
 
 #[tokio::test]

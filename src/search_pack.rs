@@ -186,8 +186,12 @@ pub async fn import(db: &Db, owner: &str, items: Vec<Item>, jobs: &[Job]) -> Res
                     continue; // vecteur abîmé : le fichier sera simplement relu
                 }
                 tx.execute("DELETE FROM search_text WHERE owner_hex = ?1 AND sha = ?2 AND src = ?3", params![owner, it.s, task])?;
-                tx.execute("DELETE FROM search_vision_vectors WHERE vis_id IN (SELECT vis_id FROM search_frames WHERE owner_hex = ?1 AND sha = ?2)", params![owner, it.s])?;
-                tx.execute("DELETE FROM search_frames WHERE owner_hex = ?1 AND sha = ?2", params![owner, it.s])?;
+                // Les images clés n'appartiennent qu'à la tâche « vision » : une ligne `ocr` ne doit jamais effacer les vecteurs
+                // d'une photo déjà regardée (comme `search_index::store`).
+                if *task == "vision" {
+                    tx.execute("DELETE FROM search_vision_vectors WHERE vis_id IN (SELECT vis_id FROM search_frames WHERE owner_hex = ?1 AND sha = ?2)", params![owner, it.s])?;
+                    tx.execute("DELETE FROM search_frames WHERE owner_hex = ?1 AND sha = ?2", params![owner, it.s])?;
+                }
                 for (t_ms, blob) in &blobs {
                     tx.execute("INSERT INTO search_frames(owner_hex, sha, t_ms) VALUES (?1, ?2, ?3)", params![owner, it.s, t_ms])?;
                     tx.execute("INSERT INTO search_vision_vectors(vis_id, owner_hex, embedding) VALUES (?1, ?2, ?3)", params![tx.last_insert_rowid(), owner, blob])?;
@@ -428,6 +432,31 @@ mod tests {
         assert_eq!(parts_of(&whole), 9);
         assert_eq!(parts_of(b"{\"astroidx\":1,\"owner\":\"alice\",\"at\":1}\n"), 1, "un paquet d'avant le découpage est d'une part");
         assert_eq!((part_name(0).as_str(), part_name(2).as_str()), (PACK_NAME, "index-2.astroidx"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn importing_an_ocr_line_keeps_the_photo_vectors_already_there() {
+        let dir = std::env::temp_dir().join(format!("astroportd-pack-ocr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("u.db"), 1).unwrap();
+        let (ocr, photos) = (Job::ocr().unwrap(), Job::photos().unwrap());
+        db.writer().execute("INSERT INTO ucloud_entries(owner_hex, path, parent, type, cid, mime, size, mtime, sha_plain, data) VALUES ('alice', '/Photos/p.jpg', '/Photos', 'file', 'c', 'image/jpeg', 1, 1, 'p', '{}')", vec![]).await.unwrap();
+        // La photo a été regardée : un vecteur, état « vision done ».
+        let c = crate::search_index::Candidate { owner: "alice".into(), path: "/Photos/p.jpg".into(), sha: "p".into(), mime: "image/jpeg".into(), size: 1 };
+        let v: Vec<f32> = (0..768).map(|j| if j == 0 { 1.0 } else { 0.0 }).collect();
+        crate::search_index::record(&db, &c, &photos, &Ok(astro_index::Output { model: photos.model.clone(), text: None, vector: Some(v) }), None).await.unwrap();
+        // Le paquet revenu n'apporte que le texte lu (ocr) : il ne doit pas effacer le vecteur.
+        let it = Item { s: "p".into(), t: "ocr".into(), st: "done".into(), m: ocr.model.id.clone(), h: ocr.model.sha256.clone(), x: Some("FACTURE".into()), f: vec![] };
+        assert_eq!(import(&db, "alice", vec![it], &[ocr, photos]).await.unwrap(), (1, 0));
+        let (frames, vectors, text): (i64, i64, i64) = db
+            .readers()
+            .read(|c| Ok(c.query_row("SELECT (SELECT count(*) FROM search_frames), (SELECT count(*) FROM search_vision_vectors), (SELECT count(*) FROM search_text WHERE src = 'ocr')", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?))
+            .await
+            .unwrap();
+        assert_eq!((frames, vectors, text), (1, 1, 1), "le texte est repris, la photo garde son vecteur");
+        drop(db);
         let _ = std::fs::remove_dir_all(dir);
     }
 

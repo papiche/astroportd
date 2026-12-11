@@ -18,7 +18,7 @@ use axum::Router;
 use tokio::sync::broadcast;
 
 use crate::circle::CircleProvider;
-use crate::limits::RateLimiter;
+use crate::limits::{RateLimiter, Source};
 use crate::policy::{AuthState, Policy, ReadAccess, WriteDecision};
 
 /// Ping des connexions WebSocket : sous les 60 s après lesquelles nginx (Nginx Proxy Manager) coupe une connexion muette.
@@ -145,6 +145,13 @@ impl Relay {
         Router::new().route("/", get(root)).with_state(self)
     }
 
+    /// Source de la requête pour la limitation de débit : le PeerID de la station quand la connexion arrive par le maillage
+    /// (écoute ouverte par [`serve_mesh`], adresse cliente trouvée dans le carnet des pairs du tunnel), sinon l'adresse.
+    fn client_source(&self, req: &Request) -> Source {
+        let peer = req.extensions().get::<MeshPeers>().zip(req.extensions().get::<ConnectInfo<SocketAddr>>()).and_then(|(m, c)| (m.0)(c.0));
+        peer.map_or_else(|| Source::Ip(self.client_ip(req)), Source::Peer)
+    }
+
     fn client_ip(&self, req: &Request) -> IpAddr {
         if self.config.trust_forwarded_for {
             let forwarded = req
@@ -183,7 +190,7 @@ impl Relay {
         .to_string()
     }
 
-    async fn run(self: Arc<Self>, mut socket: WebSocket, ip: IpAddr) {
+    async fn run(self: Arc<Self>, mut socket: WebSocket, ip: Source) {
         let mut challenge_bytes = [0u8; 16];
         if getrandom::fill(&mut challenge_bytes).is_err() {
             return;
@@ -205,7 +212,7 @@ impl Relay {
                 }
                 incoming = socket.recv() => match incoming {
                     Some(Ok(Message::Text(text))) => {
-                        if !self.on_text(&mut socket, &mut conn, ip, text.as_str()).await {
+                        if !self.on_text(&mut socket, &mut conn, &ip, text.as_str()).await {
                             break;
                         }
                     }
@@ -230,7 +237,7 @@ impl Relay {
     }
 
     /// Traite un message texte ; `false` si la connexion est morte.
-    async fn on_text(&self, socket: &mut WebSocket, conn: &mut Conn, ip: IpAddr, text: &str) -> bool {
+    async fn on_text(&self, socket: &mut WebSocket, conn: &mut Conn, ip: &Source, text: &str) -> bool {
         let msg = match ClientMessage::parse(text) {
             Ok(m) => m,
             Err(e) => return send(socket, &RelayMessage::Notice(format!("invalid: {e}"))).await,
@@ -338,11 +345,11 @@ impl Relay {
     /// Publie un événement produit par la station elle-même (réponse de BRO…) : même contrôle de signature et de
     /// politique que pour un client, depuis la boucle locale. Retourne `(accepté, message)`.
     pub async fn publish_local(&self, e: &Event) -> (bool, String) {
-        self.process_event(e, IpAddr::from([127, 0, 0, 1])).await
+        self.process_event(e, &Source::Ip(IpAddr::from([127, 0, 0, 1]))).await
     }
 
     /// Valide, filtre, stocke et diffuse un événement. Retourne `(accepté, message)`.
-    async fn process_event(&self, e: &Event, ip: IpAddr) -> (bool, String) {
+    async fn process_event(&self, e: &Event, ip: &Source) -> (bool, String) {
         if e.verify().is_err() {
             return (false, "invalid: bad id or signature".into());
         }
@@ -360,7 +367,7 @@ impl Relay {
         let policy = self.policy();
         match policy.write_decision(e, self.circle.as_ref()) {
             WriteDecision::Reject(reason) => return (false, reason.to_owned()),
-            WriteDecision::AcceptGiftWrap | WriteDecision::AcceptLimited if !self.gift_limiter.check(ip) => {
+            WriteDecision::AcceptGiftWrap | WriteDecision::AcceptLimited if !self.gift_limiter.check_source(ip) => {
                 return (false, "rate-limited: too many events from this address".into());
             }
             WriteDecision::AcceptGiftWrap | WriteDecision::AcceptLimited | WriteDecision::Accept => {}
@@ -479,7 +486,7 @@ async fn send(socket: &mut WebSocket, m: &RelayMessage) -> bool {
 }
 
 async fn root(State(relay): State<Arc<Relay>>, req: Request) -> Response {
-    let ip = relay.client_ip(&req);
+    let ip = relay.client_source(&req);
     let wants_info = req.headers().get(header::ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|v| v.contains("application/nostr+json"));
     let (mut parts, _body) = req.into_parts();
     match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
@@ -493,4 +500,19 @@ async fn root(State(relay): State<Arc<Relay>>, req: Request) -> Response {
 /// Sert le relai sur `listener` (l'adresse cliente alimente la limitation de débit).
 pub async fn serve(listener: tokio::net::TcpListener, relay: Arc<Relay>) -> std::io::Result<()> {
     axum::serve(listener, relay.router().into_make_service_with_connect_info::<SocketAddr>()).await
+}
+
+/// Retrouve la station (PeerID) qui a ouvert une connexion locale par le maillage, d'après l'adresse cliente vue par le relai
+/// (carnet des pairs du tunnel, `astro_p2p::tunnel::PeerBook`). `None` : connexion inconnue du carnet.
+pub type PeerOf = Arc<dyn Fn(SocketAddr) -> Option<String> + Send + Sync>;
+
+/// Extension posée sur les requêtes d'une écoute du maillage.
+#[derive(Clone)]
+struct MeshPeers(PeerOf);
+
+/// Comme [`serve`], pour une écoute locale qui ne reçoit que le maillage P2P : toutes les connexions y viennent de
+/// `127.0.0.1`, la limitation de débit se fait donc par **station** (`peer_of`), pas par adresse.
+pub async fn serve_mesh(listener: tokio::net::TcpListener, relay: Arc<Relay>, peer_of: PeerOf) -> std::io::Result<()> {
+    let app = relay.router().layer(axum::Extension(MeshPeers(peer_of)));
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await
 }

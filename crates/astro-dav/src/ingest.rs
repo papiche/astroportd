@@ -67,18 +67,32 @@ fn numbered(name: &str, n: u32) -> String {
     }
 }
 
+/// Chemin du `i`-ième nom essayé dans `dir` (1 : le nom tel quel).
+fn candidate(dir: &str, name: &str, i: u32) -> String {
+    let n = if i == 1 { name.to_owned() } else { numbered(name, i) };
+    if dir == "/" { format!("/{n}") } else { format!("{dir}/{n}") }
+}
+
 /// Dépose `reader` sous `dir/name` dans l'uCloud de `owner`. `dir` est créé s'il n'existe pas ; si le nom est pris,
 /// un numéro est ajouté (un document rapatrié n'écrase jamais un fichier existant).
 pub async fn ingest<B: BlobStore, R: AsyncRead + Unpin>(st: &Arc<DavState<B>>, owner: &str, dir: &str, name: &str, mime_hint: Option<&str>, reader: R) -> Result<Ingested, IngestError> {
-    ingest_with(st, owner, dir, name, mime_hint, reader, false).await
+    ingest_with(st, owner, dir, name, mime_hint, reader, None).await
 }
 
 /// Comme [`ingest`], mais écrit EXACTEMENT sous `dir/name` : un fichier existant est remplacé (fiche de contact mise à jour).
 pub async fn replace<B: BlobStore, R: AsyncRead + Unpin>(st: &Arc<DavState<B>>, owner: &str, dir: &str, name: &str, mime_hint: Option<&str>, reader: R) -> Result<Ingested, IngestError> {
-    ingest_with(st, owner, dir, name, mime_hint, reader, true).await
+    ingest_with(st, owner, dir, name, mime_hint, reader, Some(vfs::Precondition::default())).await
 }
 
-async fn ingest_with<B: BlobStore, R: AsyncRead + Unpin>(st: &Arc<DavState<B>>, owner: &str, dir: &str, name: &str, mime_hint: Option<&str>, reader: R, replace: bool) -> Result<Ingested, IngestError> {
+/// Comme [`replace`], seulement si `pre` tient pour le fichier actuel, vérifié dans la transaction qui écrit
+/// (`IngestError::Vfs(VfsError::PreconditionFailed)` sinon) : lire, modifier puis réécrire sans perdre la modification
+/// qu'un autre appareil aurait faite entre-temps.
+pub async fn replace_if<B: BlobStore, R: AsyncRead + Unpin>(st: &Arc<DavState<B>>, owner: &str, dir: &str, name: &str, mime_hint: Option<&str>, reader: R, pre: vfs::Precondition) -> Result<Ingested, IngestError> {
+    ingest_with(st, owner, dir, name, mime_hint, reader, Some(pre)).await
+}
+
+/// `replace` : `None` dépose sous un nom libre (numéroté au besoin), `Some(pre)` écrit exactement sous `dir/name` si `pre` tient.
+async fn ingest_with<B: BlobStore, R: AsyncRead + Unpin>(st: &Arc<DavState<B>>, owner: &str, dir: &str, name: &str, mime_hint: Option<&str>, reader: R, replace: Option<vfs::Precondition>) -> Result<Ingested, IngestError> {
     // Disque physique sous la réserve : refus avant tout fichier temporaire ni CPU dépensé.
     if !crate::blob::disk_has_room(st.blobs.as_ref(), 0) {
         return Err(IngestError::TooLarge("espace disque de la station presque plein (réserve de sécurité atteinte) : dépôt refusé".into()));
@@ -88,31 +102,16 @@ async fn ingest_with<B: BlobStore, R: AsyncRead + Unpin>(st: &Arc<DavState<B>>, 
     let dir = vfs::normalize_path(dir)?;
     let name = sanitize_name(name).ok_or(IngestError::BadName)?;
 
-    // Dossier et nom libre.
-    let (o, d, n) = (owner.to_owned(), dir.clone(), name.clone());
-    let path = vfs_tx(&st.db, move |tx| {
-        match vfs::get_entry(tx, &o, &d)? {
-            None => vfs::mkdir_p_tx(tx, &o, &d, now())?,
-            Some(e) if e.kind == EntryKind::File => return Err(VfsError::NotCollection),
-            Some(_) => {}
-        }
-        if replace {
-            let full = if d == "/" { format!("/{n}") } else { format!("{d}/{n}") };
-            return match vfs::get_entry(tx, &o, &full)? {
-                Some(e) if e.kind == EntryKind::Dir => Err(VfsError::IsCollection),
-                _ => Ok(full),
-            };
-        }
-        for i in 1..=999u32 {
-            let candidate = if i == 1 { n.clone() } else { numbered(&n, i) };
-            let full = if d == "/" { format!("/{candidate}") } else { format!("{d}/{candidate}") };
-            if vfs::get_entry(tx, &o, &full)?.is_none() {
-                return Ok(full);
-            }
-        }
-        Err(VfsError::Exists)
+    // Dossier (créé au besoin). Le nom libre est choisi plus bas, dans la transaction qui écrit : choisi ici, il
+    // pourrait être pris par un autre dépôt avant l'écriture, qui l'écraserait.
+    let (o, d) = (owner.to_owned(), dir.clone());
+    vfs_tx(&st.db, move |tx| match vfs::get_entry(tx, &o, &d)? {
+        None => vfs::mkdir_p_tx(tx, &o, &d, now()),
+        Some(e) if e.kind == EntryKind::File => Err(VfsError::NotCollection),
+        Some(_) => Ok(()),
     })
     .await?;
+    let path = candidate(&dir, &name, 1);
 
     let mime = mime_hint.map(|m| m.split(';').next().unwrap_or("").trim().to_ascii_lowercase()).filter(|m| !m.is_empty() && !matches!(m.as_str(), "application/octet-stream" | "binary/octet-stream" | "application/x-www-form-urlencoded")).unwrap_or_else(|| vfs::guess_mime(&path).to_owned());
     let key = UencKey::generate().map_err(|_| IngestError::Crypto)?;
@@ -126,17 +125,33 @@ async fn ingest_with<B: BlobStore, R: AsyncRead + Unpin>(st: &Arc<DavState<B>>, 
     let (size, sha_plain) = (measured.count, hex::encode(measured.hasher.finalize()));
     let meta = blob.commit().await?;
     let file = NewFile { cid: meta.cid.clone(), size_cid: meta.size, size_plain: size, sha_plain, mime: mime.clone(), key_hex: key.to_hex(), now: now() };
-    let (o, p) = (owner.to_owned(), path.clone());
-    match vfs_tx(&st.db, move |tx| vfs::commit_file_dedup_tx(tx, &o, &p, &file, limits)).await {
-        Ok((old, redundant)) => {
+    let (o, d, n) = (owner.to_owned(), dir.clone(), name.clone());
+    let written = vfs_tx(&st.db, move |tx| {
+        if let Some(pre) = replace {
+            let full = candidate(&d, &n, 1);
+            return vfs::commit_file_dedup_tx(tx, &o, &full, &file, limits, &pre).map(|c| (full, c));
+        }
+        // Sans écrasement : l'absence est revérifiée ici même, dans la transaction qui écrit.
+        for i in 1..=999u32 {
+            let full = candidate(&d, &n, i);
+            match vfs::commit_file_dedup_tx(tx, &o, &full, &file, limits, &vfs::Precondition::absent()) {
+                Ok(c) => return Ok((full, c)),
+                Err(VfsError::PreconditionFailed | VfsError::IsCollection) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Err(VfsError::Exists)
+    })
+    .await;
+    let path = match written {
+        Ok((full, committed)) => {
             // Même clair déjà présent : le blob qu'on vient d'écrire fait doublon, on garde l'ancien.
-            if let Some(dup) = redundant {
-                let _ = st.blobs.remove(&dup).await;
+            if let Some(dup) = &committed.redundant {
+                let _ = st.blobs.remove(dup).await;
             }
-            // Remplacement : l'ancien blob n'est plus référencé par personne, il est libéré.
-            if let Some(prev) = old.and_then(|e| e.cid) {
-                crate::server::release_blobs(st, vec![prev]).await;
-            }
+            // Remplacement : l'ancien blob et l'ancienne miniature ne sont peut-être plus référencés, ils sont libérés.
+            crate::server::release_blobs(st, committed.released()).await;
+            full
         }
         Err(e) => {
             let _ = st.blobs.remove(&meta.cid).await;
@@ -146,7 +161,7 @@ async fn ingest_with<B: BlobStore, R: AsyncRead + Unpin>(st: &Arc<DavState<B>>, 
                 other => other.into(),
             });
         }
-    }
+    };
     if let Some(hook) = &st.on_upload {
         hook(owner, &path, &mime);
     }

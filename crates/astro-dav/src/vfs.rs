@@ -38,9 +38,12 @@ pub enum VfsError {
     /// Quota total dépassé.
     #[error("quota dépassé")]
     QuotaExceeded,
-    /// Déplacement d'un dossier dans lui-même, ou de la racine.
+    /// Déplacement d'un dossier dans lui-même, vers un de ses ancêtres, ou de la racine.
     #[error("déplacement invalide")]
     BadMove,
+    /// Condition d'écriture (`If-Match`, `If-None-Match`, version attendue) non remplie.
+    #[error("le fichier a changé depuis votre lecture")]
+    PreconditionFailed,
     /// Erreur de base.
     #[error("base : {0}")]
     Db(#[from] DbError),
@@ -338,8 +341,94 @@ fn require_dir_parent(tx: &Transaction<'_>, owner: &str, path: &str) -> Result<(
     }
 }
 
+/// Liste d'ETag d'une condition : `*` (n'importe quelle version) ou des CID précis.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tags {
+    /// `*`.
+    Any,
+    /// CID attendus (sans guillemets). Une liste vide ne correspond à rien.
+    List(Vec<String>),
+}
+
+impl Tags {
+    /// Lit un en-tête `If-Match` / `If-None-Match` (RFC 9110 § 13.1). `weak` : comparaison faible (`W/"x"` vaut `"x"`),
+    /// sinon un ETag faible ne correspond jamais (nos ETag sont forts). Un élément mal formé ne correspond à rien.
+    pub fn parse(header: &str, weak: bool) -> Self {
+        if header.trim() == "*" {
+            return Self::Any;
+        }
+        let tags = header
+            .split(',')
+            .map(str::trim)
+            .filter_map(|t| {
+                let (is_weak, rest) = t.strip_prefix("W/").map_or((false, t), |r| (true, r));
+                let inner = rest.strip_prefix('"')?.strip_suffix('"')?;
+                (weak || !is_weak).then(|| inner.to_owned())
+            })
+            .collect();
+        Self::List(tags)
+    }
+
+    /// La version `cid` est-elle désignée ?
+    pub fn matches_cid(&self, cid: &str) -> bool {
+        match self {
+            Self::Any => true,
+            Self::List(l) => l.iter().any(|t| t == cid),
+        }
+    }
+
+    fn matches(&self, current: Option<&Entry>) -> bool {
+        match (self, current) {
+            (_, None) => false,
+            (Self::Any, Some(_)) => true,
+            (Self::List(l), Some(e)) => e.cid.as_deref().is_some_and(|c| l.iter().any(|t| t == c)),
+        }
+    }
+}
+
+/// Conditions d'une écriture, vérifiées **dans** la transaction qui écrit (pas de fenêtre entre lecture et écriture).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Precondition {
+    /// `If-Match` : la version actuelle doit être l'une de celles-ci (`*` : le fichier doit exister).
+    pub if_match: Option<Tags>,
+    /// `If-None-Match` : la version actuelle ne doit être aucune de celles-ci (`*` : le fichier ne doit pas exister).
+    pub if_none_match: Option<Tags>,
+}
+
+impl Precondition {
+    /// Écrire seulement si le chemin est libre (création sans écrasement).
+    pub fn absent() -> Self {
+        Self { if_match: None, if_none_match: Some(Tags::Any) }
+    }
+
+    /// Écrire seulement si la version actuelle est `cid`.
+    pub fn version(cid: &str) -> Self {
+        Self { if_match: Some(Tags::List(vec![cid.to_owned()])), if_none_match: None }
+    }
+
+    /// Conditions des en-têtes d'une requête (`If-Match` en comparaison forte, `If-None-Match` en faible).
+    pub fn from_headers(if_match: Option<&str>, if_none_match: Option<&str>) -> Self {
+        Self { if_match: if_match.map(|h| Tags::parse(h, false)), if_none_match: if_none_match.map(|h| Tags::parse(h, true)) }
+    }
+
+    /// Les conditions tiennent-elles pour l'entrée actuelle ?
+    pub fn holds(&self, current: Option<&Entry>) -> bool {
+        self.if_match.as_ref().is_none_or(|t| t.matches(current)) && self.if_none_match.as_ref().is_none_or(|t| !t.matches(current))
+    }
+}
+
 /// Enregistre un fichier (création ou remplacement) et sa clé. Retourne l'ancienne entrée remplacée.
 pub fn commit_file_tx(tx: &Transaction<'_>, owner: &str, path: &str, f: &NewFile, limits: Limits) -> Result<Option<Entry>, VfsError> {
+    commit_file_if_tx(tx, owner, path, f, limits, &Precondition::default())
+}
+
+/// Comme [`commit_file_tx`], seulement si `pre` tient pour l'entrée actuelle ([`VfsError::PreconditionFailed`] sinon).
+pub fn commit_file_if_tx(tx: &Transaction<'_>, owner: &str, path: &str, f: &NewFile, limits: Limits, pre: &Precondition) -> Result<Option<Entry>, VfsError> {
+    commit_inner(tx, owner, path, f, limits, pre).map(|(old, _)| old)
+}
+
+/// Écrit l'entrée ; rend l'ancienne et le CID de son ancienne miniature (que l'appelant libère du magasin).
+fn commit_inner(tx: &Transaction<'_>, owner: &str, path: &str, f: &NewFile, limits: Limits, pre: &Precondition) -> Result<(Option<Entry>, Option<String>), VfsError> {
     if path == "/" {
         return Err(VfsError::IsCollection);
     }
@@ -347,6 +436,9 @@ pub fn commit_file_tx(tx: &Transaction<'_>, owner: &str, path: &str, f: &NewFile
     let old = get_entry(tx, owner, path)?;
     if old.as_ref().is_some_and(|e| e.kind == EntryKind::Dir) {
         return Err(VfsError::IsCollection);
+    }
+    if !pre.holds(old.as_ref()) {
+        return Err(VfsError::PreconditionFailed);
     }
     if f.size_plain > limits.max_file {
         return Err(VfsError::TooLarge);
@@ -378,14 +470,33 @@ pub fn commit_file_tx(tx: &Transaction<'_>, owner: &str, path: &str, f: &NewFile
     if let Some(thumb) = &old_thumb {
         drop_unreferenced_key(tx, owner, thumb)?;
     }
-    Ok(old)
+    Ok((old, old_thumb))
 }
 
-/// Comme [`commit_file_tx`], mais un fichier dont le clair (SHA-256 + taille) existe déjà chez ce compte, chiffré en
-/// UENC v2, **réutilise** ce blob et sa clé : une photo déposée deux fois n'occupe qu'une place. Retourne l'ancienne
-/// entrée remplacée et, si le blob qu'on vient d'écrire est devenu redondant, son CID (à supprimer du magasin par
-/// l'appelant).
-pub fn commit_file_dedup_tx(tx: &Transaction<'_>, owner: &str, path: &str, f: &NewFile, limits: Limits) -> Result<(Option<Entry>, Option<String>), VfsError> {
+/// Résultat d'un enregistrement dédupliqué.
+#[derive(Debug, Clone)]
+pub struct Committed {
+    /// Ancienne entrée remplacée.
+    pub old: Option<Entry>,
+    /// Blob qu'on vient d'écrire, devenu redondant (à supprimer du magasin par l'appelant).
+    pub redundant: Option<String>,
+    /// CID désormais référencé par l'entrée (son ETag).
+    pub cid: String,
+    /// Miniature de l'ancienne entrée, à libérer du magasin si plus rien ne la référence.
+    pub old_thumb: Option<String>,
+}
+
+impl Committed {
+    /// Blobs que le remplacement a pu rendre orphelins (ancien fichier, ancienne miniature) : à passer à
+    /// `server::release_blobs`, qui ne supprime que ceux que plus aucune entrée ne référence.
+    pub fn released(&self) -> Vec<String> {
+        self.old.as_ref().and_then(|e| e.cid.clone()).into_iter().chain(self.old_thumb.clone()).collect()
+    }
+}
+
+/// Comme [`commit_file_if_tx`], mais un fichier dont le clair (SHA-256 + taille) existe déjà chez ce compte, chiffré en
+/// UENC v2, **réutilise** ce blob et sa clé : une photo déposée deux fois n'occupe qu'une place.
+pub fn commit_file_dedup_tx(tx: &Transaction<'_>, owner: &str, path: &str, f: &NewFile, limits: Limits, pre: &Precondition) -> Result<Committed, VfsError> {
     let twin: Option<(String, String, Option<i64>)> = tx
         .query_row(
             "SELECT e.cid, k.key_hex, json_extract(e.data, '$.size_cid') FROM ucloud_entries e \
@@ -396,11 +507,11 @@ pub fn commit_file_dedup_tx(tx: &Transaction<'_>, owner: &str, path: &str, f: &N
         )
         .optional()?;
     let Some((cid, key_hex, size_cid)) = twin else {
-        return commit_file_tx(tx, owner, path, f, limits).map(|old| (old, None));
+        return commit_inner(tx, owner, path, f, limits, pre).map(|(old, old_thumb)| Committed { old, redundant: None, cid: f.cid.clone(), old_thumb });
     };
-    let shared = NewFile { cid, key_hex, size_cid: size_cid.map_or(f.size_cid, |n| n as u64), ..f.clone() };
-    let old = commit_file_tx(tx, owner, path, &shared, limits)?;
-    Ok((old, Some(f.cid.clone())))
+    let shared = NewFile { cid: cid.clone(), key_hex, size_cid: size_cid.map_or(f.size_cid, |n| n as u64), ..f.clone() };
+    let (old, old_thumb) = commit_inner(tx, owner, path, &shared, limits, pre)?;
+    Ok(Committed { old, redundant: Some(f.cid.clone()), cid, old_thumb })
 }
 
 /// Supprime la clé d'un blob que plus aucune entrée du compte ne référence (une copie partage le CID et la clé).
@@ -490,9 +601,15 @@ fn drop_faces(tx: &Transaction<'_>, owner: &str, path: &str, low: &str, high: &s
     Ok(())
 }
 
+/// Déplacement ou copie impossible : la racine, sur soi-même, dans sa propre descendance, ou **vers un de ses
+/// ancêtres** (`/Photos/2024` → `/Photos`) : écraser la destination effacerait la source avec elle.
+fn is_bad_move(from: &str, to: &str) -> bool {
+    from == "/" || to == "/" || to == from || to.starts_with(&format!("{from}/")) || from.starts_with(&format!("{to}/"))
+}
+
 /// Renomme `from` en `to` (avec sa descendance). Retourne les CID écrasés si `overwrite`.
 pub fn move_tx(tx: &Transaction<'_>, owner: &str, from: &str, to: &str, overwrite: bool, now: i64) -> Result<Vec<String>, VfsError> {
-    if from == "/" || to == "/" || to == from || to.starts_with(&format!("{from}/")) {
+    if is_bad_move(from, to) {
         return Err(VfsError::BadMove);
     }
     if get_entry(tx, owner, from)?.is_none() {
@@ -560,7 +677,7 @@ pub struct CopyOpts {
 /// la taille logique ajoutée. Retourne les CID écrasés si `overwrite`.
 pub fn copy_tx(tx: &Transaction<'_>, owner: &str, from: &str, to: &str, opts: CopyOpts) -> Result<Vec<String>, VfsError> {
     let CopyOpts { overwrite, recursive, now, quota_total } = opts;
-    if from == "/" || to == "/" || to == from || to.starts_with(&format!("{from}/")) {
+    if is_bad_move(from, to) {
         return Err(VfsError::BadMove);
     }
     let Some(src) = get_entry(tx, owner, from)? else { return Err(VfsError::NotFound) };
@@ -642,7 +759,13 @@ pub fn set_props_tx(tx: &Transaction<'_>, owner: &str, path: &str, changes: &[(S
 
 /// Le blob `cid` est-il encore référencé par une entrée (de n'importe quel compte) ?
 pub fn cid_in_use(conn: &Connection, cid: &str) -> Result<bool, VfsError> {
-    Ok(conn.query_row("SELECT 1 FROM ucloud_entries WHERE cid = ?1 OR json_extract(data, '$.thumb.cid') = ?1 LIMIT 1", [cid], |_| Ok(())).optional()?.is_some())
+    // Deux recherches séparées, chacune servie par son index (`ue_cid`, `ue_thumb_cid`) : un `OR` forcerait un parcours
+    // complet de la table. La miniature reprend **exactement** l'expression de l'index, sinon SQLite l'ignore.
+    let sql = format!(
+        "SELECT EXISTS (SELECT 1 FROM ucloud_entries WHERE cid = ?1) OR EXISTS (SELECT 1 FROM ucloud_entries WHERE {} = ?1)",
+        crate::pool::THUMB_CID
+    );
+    Ok(conn.query_row(&sql, [cid], |r| r.get::<_, bool>(0))?)
 }
 
 #[cfg(test)]
@@ -819,5 +942,81 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((entries, keys), (1, 1), "reste /ab.txt (ex-f.txt) et sa clé c1");
+    }
+
+    #[tokio::test]
+    async fn moving_or_copying_onto_an_ancestor_is_refused_and_deletes_nothing() {
+        let t = setup("ancestor");
+        tx(&t, |x| {
+            mkdir_p_tx(x, OWNER, "/Photos/2024", 1)?;
+            commit_file_tx(x, OWNER, "/Photos/2024/a.jpg", &file("c1", 5), LIMITS)?;
+            commit_file_tx(x, OWNER, "/Photos/b.jpg", &file("c2", 5), LIMITS).map(|_| ())
+        })
+        .await
+        .unwrap();
+        // Overwrite T : avant le correctif, la destination (ancêtre) était effacée, et la source avec elle.
+        for to in ["/Photos", "/"] {
+            let to = to.to_owned();
+            assert!(matches!(tx(&t, { let to = to.clone(); move |x| move_tx(x, OWNER, "/Photos/2024", &to, true, 9) }).await, Err(VfsError::BadMove)), "MOVE vers {to}");
+            let opts = CopyOpts { overwrite: true, recursive: true, now: 9, quota_total: 10_000 };
+            assert!(matches!(tx(&t, move |x| copy_tx(x, OWNER, "/Photos/2024", &to, opts)).await, Err(VfsError::BadMove)), "COPY");
+        }
+        assert!(matches!(tx(&t, |x| move_tx(x, OWNER, "/Photos/2024/a.jpg", "/Photos", true, 9)).await, Err(VfsError::BadMove)), "un fichier non plus");
+        let (paths, keys): (Vec<String>, i64) = t
+            .1
+            .readers()
+            .read(|c| Ok((list_subtree(c, OWNER, "/", 100).unwrap().into_iter().map(|e| e.path).collect(), c.query_row("SELECT count(*) FROM ucloud_keyring", [], |r| r.get(0))?)))
+            .await
+            .unwrap();
+        assert_eq!(paths, ["/Photos", "/Photos/2024", "/Photos/2024/a.jpg", "/Photos/b.jpg"]);
+        assert_eq!(keys, 2, "aucune clé perdue");
+        // Un voisin au nom plus long n'est pas un ancêtre.
+        tx(&t, |x| mkdir_tx(x, OWNER, "/Photos/2024b", 1)).await.unwrap();
+        tx(&t, |x| move_tx(x, OWNER, "/Photos/2024b", "/Photos/2024b-x", false, 9)).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_conditional_write_is_checked_inside_the_transaction() {
+        let t = setup("precond");
+        assert!(tx(&t, |x| commit_file_if_tx(x, OWNER, "/a.txt", &file("c1", 5), LIMITS, &Precondition::version("c1"))).await.is_err(), "If-Match sur un fichier absent");
+        tx(&t, |x| commit_file_if_tx(x, OWNER, "/a.txt", &file("c1", 5), LIMITS, &Precondition::absent())).await.unwrap();
+        assert!(matches!(tx(&t, |x| commit_file_if_tx(x, OWNER, "/a.txt", &file("c2", 5), LIMITS, &Precondition::absent())).await, Err(VfsError::PreconditionFailed)));
+        // Deux écritures fondées sur la même version : la première passe, la seconde est refusée et rien ne change.
+        tx(&t, |x| commit_file_dedup_tx(x, OWNER, "/a.txt", &file("c2", 6), LIMITS, &Precondition::version("c1"))).await.unwrap();
+        assert!(matches!(tx(&t, |x| commit_file_dedup_tx(x, OWNER, "/a.txt", &file("c3", 7), LIMITS, &Precondition::version("c1"))).await, Err(VfsError::PreconditionFailed)));
+        let cid = t.1.readers().read(|c| Ok(get_entry(c, OWNER, "/a.txt").unwrap().unwrap().cid)).await.unwrap();
+        assert_eq!(cid.as_deref(), Some("c2"));
+        // En-têtes : liste, `*`, ETag faible (refusé en If-Match, toléré en If-None-Match), élément mal formé.
+        let e = Entry { path: "/a".into(), kind: EntryKind::File, cid: Some("c2".into()), mime: None, size: 1, mtime: 0, dead_props: Vec::new() };
+        assert!(Precondition::from_headers(Some("\"x\", \"c2\""), None).holds(Some(&e)));
+        assert!(Precondition::from_headers(Some("*"), None).holds(Some(&e)) && !Precondition::from_headers(Some("*"), None).holds(None));
+        assert!(!Precondition::from_headers(Some("W/\"c2\""), None).holds(Some(&e)), "comparaison forte");
+        assert!(!Precondition::from_headers(None, Some("W/\"c2\"")).holds(Some(&e)), "comparaison faible");
+        assert!(!Precondition::from_headers(Some("c2"), None).holds(Some(&e)), "sans guillemets : rien");
+        assert!(Precondition::from_headers(None, Some("*")).holds(None));
+    }
+
+    #[tokio::test]
+    async fn cid_in_use_sees_files_and_thumbnails_through_their_indexes() {
+        let t = setup("inuse");
+        tx(&t, |x| {
+            commit_file_tx(x, OWNER, "/a.jpg", &file("c1", 5), LIMITS)?;
+            x.execute("UPDATE ucloud_entries SET data = json_set(data, '$.thumb.cid', 'th1') WHERE path = '/a.jpg'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let (a, b, c, plan) = t
+            .1
+            .readers()
+            .read(|c| {
+                let sql = format!("EXPLAIN QUERY PLAN SELECT EXISTS (SELECT 1 FROM ucloud_entries WHERE cid = ?1) OR EXISTS (SELECT 1 FROM ucloud_entries WHERE {} = ?1)", crate::pool::THUMB_CID);
+                let plan: Vec<String> = c.prepare(&sql)?.query_map(["x"], |r| r.get::<_, String>(3))?.collect::<Result<_, _>>()?;
+                Ok((cid_in_use(c, "c1").unwrap(), cid_in_use(c, "th1").unwrap(), cid_in_use(c, "zz").unwrap(), plan.join(" | ")))
+            })
+            .await
+            .unwrap();
+        assert_eq!((a, b, c), (true, true, false));
+        assert!(plan.contains("ue_cid") && plan.contains("ue_thumb_cid") && !plan.contains("SCAN ucloud_entries"), "les deux index servent : {plan}");
     }
 }

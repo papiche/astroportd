@@ -26,6 +26,11 @@ const IDENTIFY_PROTOCOL: &str = "/astro/id/1.0.0";
 /// connexion inactive.
 const IDENTIFY_CACHE: usize = 512;
 
+/// Circuits relayés en même temps au plus par une station relais.
+pub const RELAY_MAX_CIRCUITS: usize = 256;
+/// Réservations au plus chez une station relais (une par station derrière une box, avec de la marge).
+pub const RELAY_MAX_RESERVATIONS: usize = 512;
+
 /// Réglages du nœud.
 #[derive(Clone)]
 pub struct P2pConfig {
@@ -67,7 +72,9 @@ struct Behaviour {
 
 fn behaviour(key: &Keypair, relay_client: relay::client::Behaviour, relay_server: bool, lan: bool) -> Result<Behaviour, std::io::Error> {
     let peer = key.public().to_peer_id();
-    let relay_config = relay::Config { max_circuit_duration: Duration::from_secs(3600), max_circuit_bytes: 0, ..relay::Config::default() };
+    // Relais de la constellation : toutes les stations derrière une box passent par lui. Le défaut de libp2p (16 circuits) se
+    // remplit avec quelques stations ; on l'élargit explicitement, chaque pair restant borné (défaut : 4 circuits par pair).
+    let relay_config = relay::Config { max_circuit_duration: Duration::from_secs(3600), max_circuit_bytes: 0, max_circuits: RELAY_MAX_CIRCUITS, max_reservations: RELAY_MAX_RESERVATIONS, ..relay::Config::default() };
     let mdns = if lan { Some(mdns::tokio::Behaviour::new(mdns::Config::default(), peer)?) } else { None };
     Ok(Behaviour {
         relay_client,

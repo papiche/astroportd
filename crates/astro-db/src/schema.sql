@@ -449,7 +449,9 @@ CREATE TABLE IF NOT EXISTS island_promises (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS island_promises_author ON island_promises(island, author);
 CREATE INDEX IF NOT EXISTS island_promises_dest ON island_promises(dest, created_at DESC);
--- État LOCAL : règlement en vraie Ğ1 des promesses acceptées. Noté AVANT l'envoi ; `unknown` n'est JAMAIS rejoué.
+-- Règlement en vraie Ğ1 des promesses acceptées. Noté AVANT l'envoi ; `unknown` n'est JAMAIS rejoué. Pas vidé par le
+-- replay : il est aussi tenu par le journal hors base `<comptes>/.island-settle.log` (relu à chaque règlement) et projeté
+-- depuis les événements 31903 `d=island-settle:<promesse>` du NODE (src/island.rs) : une base perdue ne paie jamais deux fois.
 CREATE TABLE IF NOT EXISTS island_settle (
   event_id   TEXT PRIMARY KEY,
   state      TEXT NOT NULL CHECK (state IN ('sending', 'paid', 'unknown', 'short')),

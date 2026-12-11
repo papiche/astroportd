@@ -9,8 +9,12 @@ use astro_db::Db;
 use crate::projector::Projector;
 use crate::SyncError;
 
-/// Kinds rejoués, dans l'ordre : identités, réseau social, puis virements.
-const PHASES: [&[u32]; 4] = [&[30_800], &[3], &[30_850], &[30_852, 30_851, 31_903]];
+/// Kinds rejoués, dans l'ordre : identités, réseau social (et rencontres prouvées), balises, crédits d'île, puis virements et
+/// paramètres. Les crédits d'île (30854) précèdent les promesses (30852), qui précèdent leurs règlements (31903
+/// `island-settle:`) : un règlement n'est cru que si la promesse et le crédit de son NODE sont déjà là. Chaque kind de
+/// [`Projector::KINDS`] doit y figurer (test `every_projected_kind_is_replayed`) : un kind oublié a sa table vidée par
+/// [`Projector::reset`] sans jamais être reconstruite.
+const PHASES: [&[u32]; 5] = [&[30_800], &[3, 30_855], &[30_850], &[30_854], &[30_852, 30_851, 31_903]];
 
 /// Bilan d'un replay.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -175,6 +179,56 @@ mod tests {
             .read(|c| Ok(c.prepare("SELECT pubkey, level FROM social_graph ORDER BY pubkey")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?))
             .await
             .unwrap()
+    }
+
+    #[test]
+    fn every_projected_kind_is_replayed() {
+        // Un kind projeté mais absent des phases voit sa table vidée par `reset` et jamais reconstruite (rencontres et crédits
+        // d'île l'ont été jusqu'en 3.6.2).
+        for k in Projector::KINDS {
+            assert!(PHASES.iter().any(|p| p.contains(&k)), "kind {k} projeté mais jamais rejoué");
+        }
+        let pos = |k: u32| PHASES.iter().position(|p| p.contains(&k)).unwrap();
+        assert!(pos(30_854) < pos(30_852), "les crédits d'île avant leurs promesses");
+        let last = PHASES[pos(30_852)];
+        assert!(last.iter().position(|&k| k == 30_852) < last.iter().position(|&k| k == 31_903), "les promesses avant leurs règlements");
+    }
+
+    /// Une rencontre supprimée par son auteur disparaît tout de suite, comme après un replay (avant 3.6.3, elle restait jusqu'au
+    /// prochain replay).
+    #[tokio::test]
+    async fn a_deleted_meeting_leaves_the_projection_live_and_after_replay() {
+        let (dir, db) = db("meet-del");
+        let bob = hex(&BOB);
+        let meet = ev(&ALICE, 30_855, 10, vec![tag("p", &bob), tag("d", &bob)], "");
+        ingest_event(db.writer(), meet.clone(), "test").await.unwrap();
+        let count = || db.readers().read(|c| Ok(c.query_row("SELECT count(*) FROM meetings", [], |r| r.get::<_, i64>(0))?));
+        assert_eq!(count().await.unwrap(), 1);
+        // La suppression d'un autre ne touche à rien.
+        ingest_event(db.writer(), ev(&CAROL, 5, 20, vec![tag("e", &meet.id)], ""), "test").await.unwrap();
+        assert_eq!(count().await.unwrap(), 1);
+        ingest_event(db.writer(), ev(&ALICE, 5, 20, vec![tag("e", &meet.id)], ""), "test").await.unwrap();
+        assert_eq!(count().await.unwrap(), 0, "temps réel");
+        replay_local(&db, 100).await.unwrap();
+        assert_eq!(count().await.unwrap(), 0, "après replay");
+        // Par adresse aussi.
+        let again = ev(&ALICE, 30_855, 30, vec![tag("p", &bob), tag("d", &bob)], "");
+        ingest_event(db.writer(), again, "test").await.unwrap();
+        assert_eq!(count().await.unwrap(), 1);
+        ingest_event(db.writer(), ev(&ALICE, 5, 40, vec![tag("a", &format!("30855:{}:{bob}", hex(&ALICE)))], ""), "test").await.unwrap();
+        assert_eq!(count().await.unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn meetings_survive_a_replay() {
+        let (dir, db) = db("meet-replay");
+        let bob = hex(&BOB);
+        ingest_event(db.writer(), ev(&ALICE, 30_855, 10, vec![tag("p", &bob), tag("d", &bob)], ""), "test").await.unwrap();
+        replay_local(&db, 100).await.unwrap();
+        let n: i64 = db.readers().read(|c| Ok(c.query_row("SELECT count(*) FROM meetings", [], |r| r.get(0))?)).await.unwrap();
+        assert_eq!(n, 1, "une rencontre prouvée n'est plus perdue au replay");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

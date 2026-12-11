@@ -1,8 +1,11 @@
 //! Accès locaux aux services d'un ami, ouverts à chaud depuis l'écran d'assistance : l'ami aidant clique « Se connecter »
 //! au lieu de redémarrer avec `--p2p-forward`.
 //!
-//! L'écoute est **toujours** sur `127.0.0.1` et se ferme seule à l'échéance de l'aide. Elle ne donne aucun droit : c'est la
-//! politique de tunnels de la station aidée qui accepte ou refuse chaque flux.
+//! L'écoute est **toujours** sur `127.0.0.1` et se ferme seule à l'échéance de l'aide. Fermer un accès (ou son échéance)
+//! coupe aussi les connexions **déjà ouvertes** par lui (le [`Forward`] détruit les annule toutes) ; chaque accès a ses
+//! connexions bornées et l'ouverture du flux vers l'ami un délai ([`astro_p2p::tunnel::FORWARD_MAX_CONNS`],
+//! [`astro_p2p::tunnel::FORWARD_OPEN_TIMEOUT`]). Elle ne donne aucun droit : c'est la politique de tunnels de la station
+//! aidée qui accepte ou refuse chaque flux.
 //!
 //! **Port stable** ([`Forwards::open_stable`]) : le port habituel du client (Ollama 11434, ComfyUI 8188) s'il est libre, sinon
 //! un port déterministe pour le couple (service, station amie) dans la plage [`STABLE_PORTS`] — l'esprit de l'`ALT_PORT` de
@@ -213,5 +216,54 @@ mod tests {
         let peer = astro_p2p::keypair_from_seed(&[1; 32]).unwrap().public().to_peer_id().to_string();
         assert!(f.open("a", &peer, "ssh", 100, 0).await.unwrap_err().contains("P2P inactif"));
         assert!(f.list(0).is_empty());
+    }
+
+    /// Lit jusqu'à la fermeture : `true` si la connexion est coupée avant 5 s.
+    async fn cut(s: &mut tokio::net::TcpStream) -> bool {
+        use tokio::io::AsyncReadExt as _;
+        let mut sink = Vec::new();
+        tokio::time::timeout(std::time::Duration::from_secs(5), s.read_to_end(&mut sink)).await.is_ok()
+    }
+
+    async fn echo(s: &mut tokio::net::TcpStream) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        s.write_all(b"ping").await.unwrap();
+        let mut back = [0u8; 4];
+        tokio::time::timeout(std::time::Duration::from_secs(5), s.read_exact(&mut back)).await.unwrap().unwrap();
+        assert_eq!(&back, b"ping");
+    }
+
+    #[tokio::test]
+    async fn closing_an_access_or_its_deadline_cuts_the_connections_already_open() {
+        use astro_p2p::{P2pConfig, P2pNode};
+        let a = P2pNode::spawn(P2pConfig::local([0x5A; 32])).await.unwrap();
+        let b = P2pNode::spawn(P2pConfig::local([0x5B; 32])).await.unwrap();
+        let addr = a.handle.listen_addrs().into_iter().find(|x| x.to_string().contains("/tcp/")).unwrap();
+        b.handle.dial(format!("{addr}/p2p/{}", a.handle.peer_id()).parse().unwrap()).await.unwrap();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                tokio::spawn(async move {
+                    let (mut r, mut w) = s.split();
+                    let _ = tokio::io::copy(&mut r, &mut w).await;
+                });
+            }
+        });
+        let _exposed = astro_p2p::tunnel::expose(&a.handle, "bureau", target.to_string(), astro_p2p::tunnel::ExposeOpts::default()).unwrap();
+        let f = Forwards::new(Some(b.handle.clone()));
+        let peer = a.handle.peer_id().to_string();
+        // « Fermer » : la session déjà ouverte tombe avec l'accès.
+        let local = f.open("aide", &peer, "bureau", i64::MAX, 0).await.unwrap();
+        let mut s = tokio::net::TcpStream::connect(local).await.unwrap();
+        echo(&mut s).await;
+        f.close("aide");
+        assert!(cut(&mut s).await, "accès fermé : la connexion ouverte est coupée");
+        // Échéance : même chose, sans que personne ne touche à l'écran.
+        let t = i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()).unwrap();
+        let local = f.open("aide-courte", &peer, "bureau", t + 1, t).await.unwrap();
+        let mut s = tokio::net::TcpStream::connect(local).await.unwrap();
+        echo(&mut s).await;
+        assert!(cut(&mut s).await, "accès échu : la connexion ouverte est coupée");
     }
 }

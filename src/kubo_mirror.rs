@@ -66,6 +66,16 @@ pub fn published_set(c: &rusqlite::Connection) -> rusqlite::Result<HashSet<Strin
     rows.collect()
 }
 
+/// `cid` est-il dans [`published_set`] ? Même règle, pour un seul CID (relu juste avant chaque publication).
+pub fn published(c: &rusqlite::Connection, cid: &str) -> rusqlite::Result<bool> {
+    let sql = format!(
+        "SELECT EXISTS (SELECT 1 FROM public_blobs WHERE cid = ?1) \
+             OR EXISTS (SELECT 1 FROM ucloud_entries e WHERE e.cid = ?1 AND {SHARED_ENTRY}) \
+             OR EXISTS (SELECT 1 FROM ucloud_entries e WHERE json_valid(e.data) AND json_extract(e.data, '$.thumb.cid') = ?1 AND {SHARED_ENTRY})"
+    );
+    c.query_row(&sql, [cid], |r| r.get(0))
+}
+
 /// Ce qu'un passage a fait.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Pass {
@@ -191,7 +201,8 @@ impl Mirror {
                     }
                 }
             }
-            match self.kubo.remove(root).await {
+            // Désépinglé ET blocs effacés : un blob redevenu privé ne doit plus être servi par Kubo à quiconque le demande.
+            match self.kubo.withdraw(root).await.map(|_| ()) {
                 Ok(()) | Err(BlobError::NotFound) => {
                     // L'épingle est retirée ; la ligne de miroir doit partir aussi. Si la base refuse (étranger à la
                     // commande, disque plein), on le dit : le prochain balayage réessaiera, mais l'échec n'est pas muet.
@@ -225,7 +236,7 @@ impl Mirror {
                     Ok(true) => {
                         p.brought_back += 1;
                         if self.kubo.is_pinned(cid).await {
-                            match self.kubo.remove(cid).await {
+                            match self.kubo.withdraw(cid).await.map(|_| ()) {
                                 Ok(()) | Err(BlobError::NotFound) => p.withdrawn += 1,
                                 Err(e) => p.failures.push(format!("{cid} : désépinglage impossible : {e}")),
                             }
@@ -284,6 +295,10 @@ impl Mirror {
                 return self.record(cid, cid, false).await;
             }
         }
+        // Le fichier a pu redevenir privé depuis la lecture de l'ensemble publié (course) : on relit juste avant de publier.
+        if !self.still_published(cid).await? {
+            return Ok(());
+        }
         if nocopy && self.by_reference.load(Ordering::Relaxed) {
             match self.kubo.add_file(&path, AddMode::NoCopy).await {
                 Ok(root) if self.kubo.readable(&root).await => {
@@ -293,7 +308,7 @@ impl Mirror {
                 Ok(root) => {
                     // Kubo a pris la référence mais ne peut pas relire le fichier (il tourne sous un autre utilisateur ?) :
                     // la référence est retirée, et la suite se fait par copie.
-                    let remove = self.kubo.remove(&root).await;
+                    let remove = self.kubo.withdraw(&root).await;
                     self.by_reference.store(false, Ordering::Relaxed);
                     let mut why = String::from(
                         "Kubo ne peut pas relire les fichiers du disque : publication par copie (vérifiez que le service ipfs tourne sous le même utilisateur qu'astroportd)",
@@ -307,9 +322,18 @@ impl Mirror {
                 Err(e) => p.failures.push(format!("{cid} : référence refusée par Kubo ({e}) : copie")),
             }
         }
+        if !self.still_published(cid).await? {
+            return Ok(());
+        }
         let root = self.kubo.add_file(&path, AddMode::Copy).await.map_err(|e| format!("publication impossible : {e}"))?;
         p.copied += 1;
         self.record(cid, &root, false).await
+    }
+
+    /// `cid` est-il toujours public ou partagé, à l'instant (voir [`published`]) ?
+    async fn still_published(&self, cid: &str) -> Result<bool, String> {
+        let c = cid.to_owned();
+        self.db.readers().read(move |db| Ok(published(db, &c)?)).await.map_err(|e| format!("lecture de la base : {e}"))
     }
 
     /// Copie sur le disque un blob qui ne vit que dans Kubo, après vérification. `false` : Kubo ne l'a pas.

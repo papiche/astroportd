@@ -156,15 +156,26 @@ impl<B: BlobStore> AddressBook<B> {
     }
 
     async fn read(&self, owner: &str, path: &str) -> Result<String, BookError> {
-        Self::safe_path(path)?;
-        let bytes = carddav::read_file(&self.dav, owner, path).await.ok_or_else(|| BookError::NotFound("fiche introuvable".into()))?;
-        String::from_utf8(bytes).map_err(|_| BookError::Invalid("fiche illisible".into()))
+        self.read_versioned(owner, path).await.map(|(text, _)| text)
     }
 
-    async fn write(&self, owner: &str, path: &str, text: String) -> Result<(), BookError> {
+    /// Texte de la fiche et sa version (CID), à redonner à [`Self::write`].
+    async fn read_versioned(&self, owner: &str, path: &str) -> Result<(String, String), BookError> {
+        Self::safe_path(path)?;
+        let (bytes, cid) = carddav::read_file_versioned(&self.dav, owner, path).await.ok_or_else(|| BookError::NotFound("fiche introuvable".into()))?;
+        Ok((String::from_utf8(bytes).map_err(|_| BookError::Invalid("fiche illisible".into()))?, cid))
+    }
+
+    /// Réécrit la fiche lue en version `read_cid` ; si elle a changé depuis (téléphone qui synchronise, autre onglet),
+    /// rien n'est écrit : [`BookError::Conflict`], plutôt que d'effacer en silence la modification de l'autre.
+    async fn write(&self, owner: &str, path: &str, text: String, read_cid: &str) -> Result<(), BookError> {
         let name = astro_dav::vfs::name_of(path).to_owned();
-        ingest::replace(&self.dav, owner, carddav::CONTACTS_DIR, &name, Some("text/vcard"), std::io::Cursor::new(text.into_bytes())).await.map_err(internal)?;
-        Ok(())
+        let pre = astro_dav::vfs::Precondition::version(read_cid);
+        match ingest::replace_if(&self.dav, owner, carddav::CONTACTS_DIR, &name, Some("text/vcard"), std::io::Cursor::new(text.into_bytes()), pre).await {
+            Ok(_) => Ok(()),
+            Err(ingest::IngestError::Vfs(astro_dav::vfs::VfsError::PreconditionFailed)) => Err(BookError::Conflict("la fiche a été modifiée entre-temps (sur un autre appareil ?) : rouvrez-la, puis recommencez".into())),
+            Err(e) => Err(internal(e)),
+        }
     }
 
     /// Profil Nostr (kind 0) le plus récent de `hex`, connu du relai de la station.
@@ -281,9 +292,9 @@ impl<B: BlobStore> AddressBook<B> {
         }
         let path = match path {
             Some(p) => {
-                let text = self.read(owner, p).await?;
+                let (text, cid) = self.read_versioned(owner, p).await?;
                 let out = vcard::apply_fields(&text, fields, now()).ok_or_else(|| BookError::Invalid("un nom est nécessaire".into()))?;
-                self.write(owner, p, out).await?;
+                self.write(owner, p, out, &cid).await?;
                 p.to_owned()
             }
             None => {
@@ -353,11 +364,11 @@ impl<B: BlobStore> AddressBook<B> {
                 Some(base64::engine::general_purpose::STANDARD.encode(jpeg))
             }
         };
-        let text = self.read(owner, path).await?;
+        let (text, cid) = self.read_versioned(owner, path).await?;
         if vcard::is_me(&text) {
             return Err(BookError::Invalid("votre propre photo se change dans votre profil".into()));
         }
-        self.write(owner, path, vcard::set_embedded_photo(&text, b64.as_deref(), now())).await?;
+        self.write(owner, path, vcard::set_embedded_photo(&text, b64.as_deref(), now()), &cid).await?;
         self.links.sync_owner(owner).await?;
         Ok(json!({ "path": path, "photo": b64.is_some() }))
     }
@@ -402,7 +413,7 @@ impl<B: BlobStore> AddressBook<B> {
 
     /// Prend dans la fiche les valeurs choisies du profil Nostr de la personne (`keys` : `name`, `about`, `picture`, `website`, `nip05`, `lud16`).
     pub async fn take(&self, owner: &str, path: &str, keys: &[String]) -> Result<Value, BookError> {
-        let text = self.read(owner, path).await?;
+        let (text, cid) = self.read_versioned(owner, path).await?;
         let pubkey = self.get(owner, path).await?["pubkey"].as_str().map(str::to_owned).ok_or_else(|| BookError::Invalid("cette fiche n'est reliée à aucun profil Nostr".into()))?;
         let profile = self.profile_of(&pubkey).await.ok_or_else(|| BookError::NotFound("profil Nostr de cette personne inconnu de la station".into()))?;
         let mut f = vcard::read_fields(&text);
@@ -418,7 +429,7 @@ impl<B: BlobStore> AddressBook<B> {
             }
         }
         let out = vcard::apply_fields(&text, &f, now()).ok_or_else(|| BookError::Invalid("un nom est nécessaire".into()))?;
-        self.write(owner, path, out).await?;
+        self.write(owner, path, out, &cid).await?;
         self.links.sync_owner(owner).await?;
         Ok(json!({ "taken": taken }))
     }
@@ -431,11 +442,11 @@ impl<B: BlobStore> AddressBook<B> {
         }
         let mut changed = 0;
         for r in self.rows(owner).await?.into_iter().filter(|r| r.fields.groups.iter().any(|g| g == from)) {
-            let text = self.read(owner, &r.path).await?;
+            let (text, cid) = self.read_versioned(owner, &r.path).await?;
             let mut f = vcard::read_fields(&text);
             f.groups = f.groups.iter().filter_map(|g| if g == from { to.map(str::to_owned) } else { Some(g.clone()) }).collect::<BTreeSet<_>>().into_iter().collect();
             if let Some(out) = vcard::apply_fields(&text, &f, now()) {
-                self.write(owner, &r.path, out).await?;
+                self.write(owner, &r.path, out, &cid).await?;
                 changed += 1;
             }
         }
@@ -561,7 +572,7 @@ impl<B: BlobStore> AddressBook<B> {
     /// Le cœur de la fusion, sans relire le carnet : la fiche gardée n'est réécrite que si elle change (un doublon exact
     /// ne la modifie pas, et le téléphone n'a alors rien à resynchroniser) ; les visages des fiches fusionnées la rejoignent.
     async fn merge_cards(&self, owner: &str, keep: &str, drop: &[String]) -> Result<(), BookError> {
-        let keep_text = self.read(owner, keep).await?;
+        let (keep_text, keep_cid) = self.read_versioned(owner, keep).await?;
         let mut f = vcard::read_fields(&keep_text);
         let before = f.clone();
         let mut text = keep_text.clone();
@@ -613,7 +624,7 @@ impl<B: BlobStore> AddressBook<B> {
         f.note = notes.into_iter().filter(|n| !n.is_empty() && seen.insert(n.clone())).collect::<Vec<_>>().join("\n");
         if f != before || text != keep_text {
             let out = vcard::apply_fields(&text, &f, now()).ok_or_else(|| BookError::Invalid("un nom est nécessaire".into()))?;
-            self.write(owner, keep, out).await?;
+            self.write(owner, keep, out, &keep_cid).await?;
         }
         // Les visages des fiches fusionnées rejoignent la fiche gardée avant que celles-ci disparaissent (sinon ils seraient
         // déliés). Les UID viennent de l'index : réécrire une fiche garde son UID.
@@ -805,4 +816,42 @@ struct Row {
 /// Un champ typé simple, pour les appelants qui n'ont qu'une valeur.
 pub fn typed(kind: &str, value: &str) -> Typed {
     Typed { kind: kind.to_owned(), value: value.to_owned() }
+}
+
+#[cfg(test)]
+mod tests {
+    use astro_dav::{DavConfig, FsBlobStore};
+    use astro_db::SqliteReplayStore;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_card_changed_since_it_was_read_is_never_overwritten() {
+        let dir = std::env::temp_dir().join(format!("astroportd-book-cas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let owner = astro_nostr_proto::pubkey_of(&[0xA1; 32]).unwrap();
+        let db = Arc::new(Db::open(&dir.join("u.db"), 2).unwrap());
+        db.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'multipass', 'alice@example.org', 1)", vec![owner.clone().into()]).await.unwrap();
+        let blobs = Arc::new(FsBlobStore::open(dir.join("blobs")).unwrap());
+        let dav = Arc::new(DavState { db: db.clone(), blobs, replay: Arc::new(SqliteReplayStore::in_memory().unwrap()), publisher: None, config: DavConfig::new(b"secret".to_vec()), on_upload: None });
+        let links = Arc::new(IdentityLinks::new(db.clone(), dav.clone(), None, None));
+        let book = AddressBook::new(db, dav.clone(), links, None);
+        let card = |n: &str| format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:lea-1\r\nFN:{n}\r\nEND:VCARD\r\n");
+        let path = format!("{}/lea.vcf", carddav::CONTACTS_DIR);
+        ingest::replace(&dav, &owner, carddav::CONTACTS_DIR, "lea.vcf", Some("text/vcard"), std::io::Cursor::new(card("Léa").into_bytes())).await.unwrap();
+
+        // L'écran lit la fiche ; le téléphone la modifie entre-temps (CardDAV) ; l'écran réécrit ce qu'il avait lu.
+        let (_, read_cid) = book.read_versioned(&owner, &path).await.unwrap();
+        ingest::replace(&dav, &owner, carddav::CONTACTS_DIR, "lea.vcf", Some("text/vcard"), std::io::Cursor::new(card("Léa du téléphone").into_bytes())).await.unwrap();
+        let refused = book.write(&owner, &path, card("Léa de l'écran"), &read_cid).await;
+        assert!(matches!(refused, Err(BookError::Conflict(_))), "{refused:?}");
+        assert!(book.read(&owner, &path).await.unwrap().contains("Léa du téléphone"), "la modification du téléphone est gardée");
+
+        // Relue, la fiche s'écrit.
+        let (_, fresh) = book.read_versioned(&owner, &path).await.unwrap();
+        book.write(&owner, &path, card("Léa de l'écran"), &fresh).await.unwrap();
+        assert!(book.read(&owner, &path).await.unwrap().contains("Léa de l'écran"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

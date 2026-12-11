@@ -397,9 +397,8 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
     }
     async fn search_all(&self, who: &Principal, q: String, scopes: Vec<String>, limit: usize) -> Result<Value, ApiError> {
         let (owner, now) = (who.hex.clone(), crate::private_backup::now());
-        // L'index se met à jour (incrémental) puis se lit : une seule écriture, qui ne touche que ce qui a changé.
-        let o = owner.clone();
-        self.services.db.writer().transaction(move |tx| Ok(crate::unified_search::sync(tx, &o)?)).await.map_err(db_err)?;
+        // L'index se met à jour (incrémental, par lots bornés, au plus une fois toutes les quelques secondes) puis se lit.
+        crate::unified_search::refresh(&self.services.db, &owner).await.map_err(db_err)?;
         self.services.db.readers().read(move |c| Ok(crate::unified_search::search(c, &owner, &q, &scopes, now, limit)?)).await.map_err(db_err)
     }
     async fn blog(&self, who: &Principal, op: &'static str, body: Value) -> Result<Value, ApiError> {

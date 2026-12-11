@@ -317,7 +317,7 @@ impl<P: Publisher> Nightly<P> {
     async fn snapshot(&self, date: &str) -> Result<String, String> {
         tokio::fs::create_dir_all(&self.snapshot_dir).await.map_err(|e| format!("dossier {} : {e}", self.snapshot_dir.display()))?;
         let dest = self.snapshot_dir.join(format!("uplanet-{date}.db"));
-        self.db.writer().vacuum_into(&dest).await.map_err(|e| format!("VACUUM INTO : {e}"))?;
+        self.db.readers().vacuum_into(&dest).await.map_err(|e| format!("VACUUM INTO : {e}"))?;
         let mut names = Vec::new();
         let mut dir = tokio::fs::read_dir(&self.snapshot_dir).await.map_err(|e| e.to_string())?;
         while let Some(entry) = dir.next_entry().await.map_err(|e| e.to_string())? {

@@ -133,7 +133,12 @@ gardien = calculer une nouvelle ligne de parité **sans toucher** aux fragments 
 - **Suppression** : les paquets sont immuables. Un fichier disparu depuis `GRACE_SECS` (7 jours, inchangé) rend sa
   place « morte » dans son paquet. Le **compactage** nocturne réécrit un paquet dont la part vivante tombe sous 50 % :
   ses blobs vivants repartent dans le flux, puis l'ancien paquet est retiré (`drop` de ses fragments) une fois le
-  nouveau acquitté par assez de gardiens. Le propriétaire a toujours les blobs en local : le compactage ne télécharge rien.
+  nouveau acquitté par assez de gardiens **et le nouvel index acquitté par chaque gardien** (3.6.3 : `kv`
+  `backup_index_acked`, posé par le `frag-ack` qui porte le CID de l'index ; avant, son seul envoi suffisait, et un gardien au
+  quota le refusait en silence). Un index non acquitté est renvoyé après `RESEND_SECS` ; le gardien ne compte pas, dans son
+  quota, l'index qu'il remplace. Le propriétaire a toujours les blobs en local : le compactage ne télécharge rien.
+- **Blob abîmé sur le disque** (3.6.3) : mis de côté (`kv` `backup_corrupt`, Capitaine prévenu une fois) ; le paquet se
+  refait sans lui au lieu de bloquer toute la sauvegarde du membre.
 
 ---
 
@@ -534,7 +539,10 @@ sont des caches de l'index.
      par `getrandom`, lus par `astro_p2p::blob::fetch_range` (nouvelle, plafonnée à 1 Mio, `Ok(None)` = la station répond mais
      ne sert pas la plage) branché par `with_sample` dans `serve.rs`. Mauvaise réponse ⇒ fragment perdu, lignes
      `guardian_presence` du gardien effacées sur la fenêtre de 30 jours (sa disponibilité retombe à zéro et remonte avec sa
-     présence), `frag-drop`, Capitaine prévenu. Une station injoignable n'est pas contrôlée.
+     présence), `frag-drop`, Capitaine prévenu. Une station injoignable n'est pas contrôlée. Une station qui répond « oui » à
+     la sonde puis coupe la lecture de la plage est comptée une fois par nuit (`kv` `backup_rs_dodge`) : perdu à 3 nuits.
+     Un « absent » d'une station joignable n'est d'abord que noté (`kv` `backup_rs_absent`) : perdu au second constat, une
+     autre nuit (dans les 7 jours) ; un « oui » entre les deux efface la note (3.6.3).
    - **Absence** : dernier signe de vie = le plus récent de `seen_at`, `acked_at` et du dernier jour de `guardian_presence` ;
      perdu seulement s'il date de plus de `REPAIR_AFTER` = 14 jours. `frag-drop` lui est envoyé (traité à son retour).
    - **Retrait** : accord qui n'est plus `accepted` ⇒ perdu tout de suite (le gardien a déjà tout retiré au `revoke`).

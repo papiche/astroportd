@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use astro_crypto::{UencKey, uenc};
 use axum::body::Body;
 use axum::extract::Request;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use percent_encoding::percent_decode_str;
 use quick_xml::NsReader;
@@ -176,6 +176,12 @@ pub(crate) async fn announce_principal<B: BlobStore>(st: &DavState<B>, owner: &s
 
 /// Contenu en clair d'un fichier du uCloud (déchiffré par la station). `None` : absent ou illisible.
 pub async fn read_file<B: BlobStore>(st: &DavState<B>, owner: &str, path: &str) -> Option<Vec<u8>> {
+    read_file_versioned(st, owner, path).await.map(|(bytes, _)| bytes)
+}
+
+/// Comme [`read_file`], avec le CID lu (la version) : à redonner à l'écriture pour refuser d'écraser une modification
+/// survenue entre-temps (voir [`crate::ingest::replace_if`]).
+pub async fn read_file_versioned<B: BlobStore>(st: &DavState<B>, owner: &str, path: &str) -> Option<(Vec<u8>, String)> {
     let (o, p) = (owner.to_owned(), path.to_owned());
     let (entry, key) = st
         .db
@@ -194,7 +200,7 @@ pub async fn read_file<B: BlobStore>(st: &DavState<B>, owner: &str, path: &str) 
     let (mut reader, _) = st.blobs.open(&cid).await.ok()?;
     let mut out = Vec::new();
     uenc::decrypt_stream(&key, &mut reader, &mut out).await.ok()?;
-    Some(out)
+    Some((out, cid))
 }
 
 fn forbidden(msg: &str) -> Response {
@@ -304,16 +310,33 @@ async fn find<B: BlobStore>(st: &DavState<B>, owner: &str, file: &str) -> Option
     st.db.readers().read(move |c| Ok(vfs::get_entry(c, &o, &p).ok().flatten())).await.ok().flatten().filter(is_card)
 }
 
-/// Corps d'un `REPORT` : nature du rapport, `href` demandés (multiget) et jeton présenté (`sync-collection`).
-pub(crate) fn parse_report(body: &[u8]) -> Result<(String, Vec<String>, String), ()> {
+/// Corps d'un `REPORT` lu : nature du rapport, `href` demandés (multiget), jeton présenté (`sync-collection`), et si le
+/// contenu des fiches (`address-data` / `calendar-data`) est demandé dans `<prop>`.
+pub(crate) struct Report {
+    pub(crate) kind: String,
+    pub(crate) hrefs: Vec<String>,
+    pub(crate) token: String,
+    /// Sans cette demande, rien n'est déchiffré : seuls les ETag sont rendus (un client qui compare ses versions).
+    pub(crate) wants_data: bool,
+}
+
+pub(crate) fn parse_report(body: &[u8]) -> Result<Report, ()> {
     let mut reader = NsReader::from_reader(body);
     let (mut root, mut hrefs, mut in_href, mut in_token, mut token, mut buf) = (None::<String>, Vec::new(), false, false, String::new(), Vec::new());
+    let (mut prop_depth, mut wants_data) = (0usize, false);
     loop {
-        match reader.read_event_into(&mut buf).map_err(|_| ())? {
+        let ev = reader.read_event_into(&mut buf).map_err(|_| ())?;
+        let opens = matches!(ev, Event::Start(_));
+        match ev {
             Event::Start(e) | Event::Empty(e) => {
                 let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
                 if root.is_none() {
                     root = Some(name);
+                } else if name == "prop" {
+                    // `<D:prop/>` vide n'ouvre rien.
+                    prop_depth += usize::from(opens);
+                } else if prop_depth > 0 && (name == "address-data" || name == "calendar-data") {
+                    wants_data = true;
                 } else if name == "href" {
                     in_href = true;
                 } else if name == "sync-token" {
@@ -324,17 +347,18 @@ pub(crate) fn parse_report(body: &[u8]) -> Result<(String, Vec<String>, String),
             Event::Text(t) if in_token => token = t.unescape().map_err(|_| ())?.trim().to_owned(),
             Event::End(e) if e.local_name().as_ref() == b"href" => in_href = false,
             Event::End(e) if e.local_name().as_ref() == b"sync-token" => in_token = false,
+            Event::End(e) if e.local_name().as_ref() == b"prop" => prop_depth = prop_depth.saturating_sub(1),
             Event::Eof => break,
             _ => {}
         }
         buf.clear();
     }
-    Ok((root.ok_or(())?, hrefs, token))
+    Ok(Report { kind: root.ok_or(())?, hrefs, token, wants_data })
 }
 
 async fn report<B: BlobStore>(st: &DavState<B>, owner: &str, login: &str, req: Request) -> Response {
     let Ok(body) = axum::body::to_bytes(req.into_body(), crate::parse::MAX_XML).await else { return reply(StatusCode::PAYLOAD_TOO_LARGE, "corps trop volumineux") };
-    let Ok((kind, hrefs, token)) = parse_report(&body) else { return reply(StatusCode::BAD_REQUEST, "XML mal formé") };
+    let Ok(Report { kind, hrefs, token, wants_data }) = parse_report(&body) else { return reply(StatusCode::BAD_REQUEST, "XML mal formé") };
     let mount = st.config.mount.clone();
     if kind == "sync-collection" {
         return sync_collection(st, owner, login, &token).await;
@@ -345,7 +369,7 @@ async fn report<B: BlobStore>(st: &DavState<B>, owner: &str, login: &str, req: R
     match kind.as_str() {
         "addressbook-query" => {
             for e in &all {
-                let data = read_file(st, owner, &e.path).await.and_then(|b| String::from_utf8(b).ok());
+                let data = if wants_data { read_file(st, owner, &e.path).await.and_then(|b| String::from_utf8(b).ok()) } else { None };
                 parts.push(response(&href(&mount, login, Some(card_name(&e.path))), &card_props(e, data.as_deref())));
             }
         }
@@ -354,7 +378,7 @@ async fn report<B: BlobStore>(st: &DavState<B>, owner: &str, login: &str, req: R
                 let decoded = percent_decode_str(h.rsplit('/').next().unwrap_or("")).decode_utf8_lossy().into_owned();
                 match by_name.get(decoded.as_str()) {
                     Some(e) => {
-                        let data = read_file(st, owner, &e.path).await.and_then(|b| String::from_utf8(b).ok());
+                        let data = if wants_data { read_file(st, owner, &e.path).await.and_then(|b| String::from_utf8(b).ok()) } else { None };
                         parts.push(response(&href(&mount, login, Some(&decoded)), &card_props(e, data.as_deref())));
                     }
                     None => parts.push(format!("<D:response><D:href>{}</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>\n", escape(h))),
@@ -432,32 +456,25 @@ async fn put_card<B: BlobStore>(st: &DavState<B>, auth: &Auth, file: &str, req: 
         let body = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:error xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:carddav\"><C:valid-address-data/><D:responsedescription>{}</D:responsedescription></D:error>\n", escape(&e.to_string()));
         return (StatusCode::FORBIDDEN, XML, body).into_response();
     }
-    let existing = find(st, &owner, &decoded).await;
-    let cond = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::trim).map(str::to_owned);
-    if cond("if-none-match").as_deref() == Some("*") && existing.is_some() {
-        return reply(StatusCode::PRECONDITION_FAILED, "la fiche existe déjà");
-    }
-    if let Some(wanted) = cond("if-match") {
-        if wanted != "*" && existing.as_ref().is_none_or(|e| etag(e) != wanted) {
-            return reply(StatusCode::PRECONDITION_FAILED, "la fiche a changé depuis votre lecture");
-        }
-    }
     let o = owner.clone();
     if let Err(e) = vfs::vfs_tx(&st.db, move |tx| vfs::mkdir_p_tx(tx, &o, CONTACTS_DIR, now_secs()))
     .await
     {
         return reply(StatusCode::INTERNAL_SERVER_ERROR, &format!("dossier des contacts : {e}"));
     }
-    let Ok(request) = Request::builder().method("PUT").uri("/").header(header::CONTENT_TYPE, "text/vcard; charset=utf-8").header(header::CONTENT_LENGTH, bytes.len()).body(Body::from(bytes)) else {
+    // `If-Match` / `If-None-Match` passent au PUT, qui les vérifie dans la transaction d'écriture : vérifiés ici, une
+    // autre écriture pourrait se glisser entre la vérification et le dépôt.
+    let mut builder = Request::builder().method("PUT").uri("/").header(header::CONTENT_TYPE, "text/vcard; charset=utf-8").header(header::CONTENT_LENGTH, bytes.len());
+    for name in [header::IF_MATCH, header::IF_NONE_MATCH] {
+        if let Some(v) = headers.get(&name) {
+            builder = builder.header(name, v);
+        }
+    }
+    let Ok(request) = builder.body(Body::from(bytes)) else {
         return reply(StatusCode::INTERNAL_SERVER_ERROR, "requête interne invalide");
     };
-    let mut response = crate::server::put(st, auth, &format!("{CONTACTS_DIR}/{decoded}"), request).await;
+    let response = crate::server::put(st, auth, &format!("{CONTACTS_DIR}/{decoded}"), request).await;
     if response.status().is_success() {
-        if let Some(e) = find(st, &owner, &decoded).await {
-            if let Ok(v) = HeaderValue::from_str(&etag(&e)) {
-                response.headers_mut().insert(header::ETAG, v);
-            }
-        }
         if let Some(p) = &st.publisher {
             p.notify(&owner);
         }

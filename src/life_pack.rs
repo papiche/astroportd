@@ -576,11 +576,18 @@ fn import_face(tx: &rusqlite::Transaction<'_>, owner: &str, f: &FaceLine) -> rus
 fn import_memory(tx: &rusqlite::Transaction<'_>, owner: &str, m: &MemoryLine) -> rusqlite::Result<usize> {
     let here: Option<String> = tx.query_row("SELECT owner_hex FROM memory WHERE point_id = ?1", [&m.point_id], |r| r.get(0)).optional()?;
     match here {
-        Some(o) if o == owner => tx.execute(
-            "UPDATE memory SET status = ?2 WHERE point_id = ?1 \
-               AND (CASE status WHEN 'active' THEN 0 WHEN 'superseded' THEN 1 ELSE 2 END) < (CASE ?2 WHEN 'active' THEN 0 WHEN 'superseded' THEN 1 ELSE 2 END)",
-            params![m.point_id, m.status],
-        ),
+        Some(o) if o == owner => {
+            let n = tx.execute(
+                "UPDATE memory SET status = ?2 WHERE point_id = ?1 \
+                   AND (CASE status WHEN 'active' THEN 0 WHEN 'superseded' THEN 1 ELSE 2 END) < (CASE ?2 WHEN 'active' THEN 0 WHEN 'superseded' THEN 1 ELSE 2 END)",
+                params![m.point_id, m.status],
+            )?;
+            // Un souvenir effacé ne garde pas son vecteur (comme `forget`) : il encombrerait la fenêtre du rappel.
+            if m.status == "deleted" {
+                tx.execute("DELETE FROM memory_vectors WHERE mem_id = (SELECT mem_id FROM memory WHERE point_id = ?1)", [&m.point_id])?;
+            }
+            Ok(n)
+        }
         Some(_) => Ok(0), // identifiant d'un autre compte : jamais touché
         None => {
             tx.execute(
@@ -588,7 +595,9 @@ fn import_memory(tx: &rusqlite::Transaction<'_>, owner: &str, m: &MemoryLine) ->
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
                 params![m.point_id, owner, m.content, m.content_hash, m.ts, m.event_id, m.season, m.importance, m.kind, m.source, m.visibility, m.confidence, m.status, m.embed_model, m.schema_v, m.origin, m.slot, m.src_cid],
             )?;
-            if let Some(blob) = m.v.as_deref().and_then(|v| vector(v, VectorTable::Memory).ok()) {
+            // Un souvenir déjà effacé revient sans vecteur : sa pierre tombale suffit à bloquer son retour.
+            let blob = m.v.as_deref().filter(|_| m.status != "deleted").and_then(|v| vector(v, VectorTable::Memory).ok());
+            if let Some(blob) = blob {
                 tx.execute("INSERT INTO memory_vectors(mem_id, owner_hex, embedding) VALUES (?1, ?2, ?3)", params![tx.last_insert_rowid(), owner, blob])?;
             }
             Ok(1)
@@ -728,9 +737,50 @@ mod tests {
         Arc::new(DavState { db, blobs, replay: Arc::new(SqliteReplayStore::in_memory().unwrap()), publisher: None, config: DavConfig::new(vec![7; 32]), on_upload: None })
     }
 
+    /// Un souvenir effacé qui revient par un paquet ne garde pas son vecteur (il encombrait la fenêtre du rappel de BRO).
+    #[tokio::test]
+    async fn an_imported_deleted_memory_keeps_no_vector() {
+        let st = station("forget").await;
+        let v = base64::engine::general_purpose::STANDARD.encode(blob(1024, 0.5));
+        let line = |id: &str, status: &str| MemoryLine {
+            point_id: id.into(),
+            content: "c".into(),
+            content_hash: format!("h-{id}"),
+            ts: 1,
+            event_id: None,
+            season: None,
+            importance: None,
+            kind: None,
+            source: None,
+            visibility: None,
+            confidence: None,
+            status: status.into(),
+            embed_model: None,
+            schema_v: None,
+            origin: None,
+            slot: None,
+            src_cid: None,
+            v: Some(v.clone()),
+        };
+        let (kept, gone, late) = (line("p1", "active"), line("p2", "deleted"), line("p1", "deleted"));
+        st.db
+            .writer()
+            .transaction(move |tx| {
+                import_memory(tx, ALICE, &kept)?;
+                import_memory(tx, ALICE, &gone)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let vectors = || st.db.readers().read(|c| Ok(c.query_row("SELECT count(*) FROM memory_vectors", [], |r| r.get::<_, i64>(0))?));
+        assert_eq!(vectors().await.unwrap(), 1, "le souvenir déjà effacé arrive sans vecteur");
+        st.db.writer().transaction(move |tx| Ok(import_memory(tx, ALICE, &late)?)).await.unwrap();
+        assert_eq!(vectors().await.unwrap(), 0, "un souvenir effacé ensuite perd son vecteur");
+    }
+
     /// Un peu de vie : un visage nommé, un inconnu, un message, un effacé, une réaction, des préférences, deux souvenirs.
     async fn live(db: &Db) {
-        let (f1, f2, m1, m2) = (blob(512, 0.1), blob(512, 0.2), blob(1024, 0.3), blob(1024, 0.4));
+        let (f1, f2, m1) = (blob(512, 0.1), blob(512, 0.2), blob(1024, 0.3));
         db.writer()
             .transaction(move |tx| {
                 tx.execute("INSERT INTO faces(owner_hex, name, contact_uid, embed_hash, ts, ucloud_path, bbox_x1, bbox_y1, bbox_x2, bbox_y2) VALUES (?1, 'Léa', 'uid-léa', 'h1', 5, '/Photos/a.jpg', 1, 2, 3, 4)", [ALICE])?;
@@ -745,8 +795,8 @@ mod tests {
                 tx.execute("INSERT INTO kv(scope, key, value, updated_at) VALUES ('chat_deleted', ?1 || ':m0', '1', 99)", [ALICE])?;
                 tx.execute("INSERT INTO memory(point_id, owner_hex, content, content_hash, ts, kind, status) VALUES ('p1', ?1, 'Aime le thé', 'c1', 1, 'fact', 'active')", [ALICE])?;
                 tx.execute("INSERT INTO memory_vectors(mem_id, owner_hex, embedding) VALUES (?1, ?2, ?3)", params![tx.last_insert_rowid(), ALICE, m1])?;
+                // Un souvenir effacé n'a plus de vecteur (`forget` l'efface) : seule sa pierre tombale voyage.
                 tx.execute("INSERT INTO memory(point_id, owner_hex, content, content_hash, ts, kind, status) VALUES ('p2', ?1, 'Ancien', 'c2', 1, 'fact', 'deleted')", [ALICE])?;
-                tx.execute("INSERT INTO memory_vectors(mem_id, owner_hex, embedding) VALUES (?1, ?2, ?3)", params![tx.last_insert_rowid(), ALICE, m2])?;
                 Ok(())
             })
             .await
@@ -795,7 +845,7 @@ mod tests {
             .read(|c| Ok((c.query_row("SELECT (SELECT count(*) FROM face_vectors) + (SELECT count(*) FROM memory_vectors)", [], |r| r.get(0))?, c.query_row("SELECT status FROM memory WHERE point_id = 'p2'", [], |r| r.get(0))?)))
             .await
             .unwrap();
-        assert_eq!((vecs, deleted.as_str()), (3, "deleted"));
+        assert_eq!((vecs, deleted.as_str()), (2, "deleted"), "le visage nommé et le souvenir actif ; le souvenir effacé revient sans vecteur");
 
         // Deux relectures n'en font pas doublon.
         for part in Part::ALL {

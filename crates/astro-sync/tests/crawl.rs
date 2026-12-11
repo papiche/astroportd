@@ -142,8 +142,10 @@ async fn crawl_needs_a_station_key_inside_the_remote_circle() {
         assert!(stats.inserted > 0, "{label} : le public passe (profil, contacts, DID…)");
         let private = "SELECT count(*) FROM nostr_events WHERE kind NOT IN (0, 1, 3, 10002, 30023, 30800, 30850)";
         assert_eq!(count(&db, private).await, 0, "{label} : rien de privé sans clé dans le cercle distant");
-        // Aucun curseur : le jour où ce relai nous ouvre son cercle, le privé est rapatrié depuis le début.
-        assert_eq!(count(&db, "SELECT count(*) FROM kv WHERE scope = 'crawl_cursor'").await, 0, "{label}");
+        // Aucun curseur du lot complet : le jour où ce relai nous ouvre son cercle, le privé est rapatrié depuis le début. Le
+        // lot public a le sien, distinct (`relai|clé|public`) : il ne relit pas tout l'historique public à chaque passage.
+        assert_eq!(count(&db, "SELECT count(*) FROM kv WHERE scope = 'crawl_cursor' AND key NOT LIKE '%|public'").await, 0, "{label}");
+        assert!(count(&db, "SELECT count(*) FROM kv WHERE scope = 'crawl_cursor' AND key LIKE '%|public'").await > 0, "{label}");
     }
 }
 

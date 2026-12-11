@@ -55,6 +55,22 @@ impl ReaderPool {
         .map_err(|_| DbError::ReaderPanicked)?
     }
 
+    /// Instantané atomique de la base (`VACUUM INTO` vers un fichier voisin, `fsync`, puis `rename`) depuis une connexion
+    /// de **lecture** : en WAL, SQLite fige un instantané cohérent sans rien verrouiller, et l'acteur d'écriture continue de
+    /// servir pendant toute la copie (une copie de plusieurs Gio ne met plus les écritures en file). `dest` est remplacé
+    /// atomiquement s'il existe.
+    pub async fn vacuum_into(&self, dest: &Path) -> Result<(), DbError> {
+        let dest = dest.to_owned();
+        self.read(move |conn| {
+            // `query_only` interdit tout `VACUUM` ; seul le fichier de destination est écrit, la base reste en lecture seule.
+            conn.execute_batch("PRAGMA query_only = OFF;")?;
+            let copied = crate::writer::vacuum_atomic(conn, &dest);
+            conn.execute_batch("PRAGMA query_only = ON;")?;
+            copied
+        })
+        .await
+    }
+
     /// Les `k` plus proches voisins (distance cosinus croissante) de `query` parmi les vecteurs de `owner_hex`.
     ///
     /// Retourne `(identifiant, distance)`.

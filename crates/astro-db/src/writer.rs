@@ -282,7 +282,7 @@ fn run_statement(tx: &Transaction<'_>, s: &Statement) -> Result<WriteOutcome, Db
     Ok(WriteOutcome { changes, last_insert_rowid: tx.last_insert_rowid() })
 }
 
-fn vacuum_atomic(conn: &Connection, dest: &Path) -> Result<(), DbError> {
+pub(crate) fn vacuum_atomic(conn: &Connection, dest: &Path) -> Result<(), DbError> {
     let mut partial = dest.as_os_str().to_owned();
     partial.push(".partial");
     let partial = PathBuf::from(partial);
@@ -526,6 +526,54 @@ mod tests {
         let again = crate::open(&dest).unwrap();
         let n: i64 = again.query_row("SELECT count(*) FROM kv WHERE scope='v'", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 201);
+    }
+
+    /// L'instantané pris par une connexion de lecture ne retient pas l'acteur d'écriture : une écriture lancée pendant la
+    /// copie aboutit, et la copie reste cohérente ; la connexion revient au pool en lecture seule.
+    #[tokio::test]
+    async fn a_snapshot_from_a_reader_does_not_hold_the_writer() {
+        let tmp = TempDir::new("vacuum-reader");
+        let db = Arc::new(open_db(&tmp));
+        for i in 0..300 {
+            db.writer().execute("INSERT INTO kv(scope,key,value,updated_at) VALUES ('r', ?1, 'x', 0)", vec![text(&i.to_string())]).await.unwrap();
+        }
+        let dest = tmp.path().join("snap.db");
+        // Un lecteur occupé dans une transaction longue : la copie se fait quand même, et l'écrivain écrit pendant ce temps.
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let g = gate.clone();
+        let hold = {
+            let db = db.clone();
+            tokio::spawn(async move {
+                db.readers()
+                    .read(move |c| {
+                        c.execute_batch("BEGIN; SELECT count(*) FROM kv;")?;
+                        g.wait();
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                        c.execute_batch("COMMIT")?;
+                        Ok(())
+                    })
+                    .await
+                    .unwrap()
+            })
+        };
+        tokio::task::spawn_blocking(move || gate.wait()).await.unwrap();
+        let snap = {
+            let (db, dest) = (db.clone(), dest.clone());
+            tokio::spawn(async move { db.readers().vacuum_into(&dest).await })
+        };
+        db.writer().execute("INSERT INTO kv(scope,key,value,updated_at) VALUES ('r','pendant','x',0)", vec![]).await.unwrap();
+        snap.await.unwrap().unwrap();
+        hold.await.unwrap();
+        let copy = crate::open(&dest).unwrap();
+        let n: i64 = copy.query_row("SELECT count(*) FROM kv WHERE scope='r'", [], |r| r.get(0)).unwrap();
+        assert!(n == 300 || n == 301, "instantané cohérent : {n}");
+        let check: String = copy.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+        assert_eq!(check, "ok");
+        assert!(!dest.with_extension("db.partial").exists());
+        // Les lecteurs restent en lecture seule.
+        for _ in 0..3 {
+            assert!(db.readers().read(|c| Ok(c.execute_batch("INSERT INTO kv(scope,key,value,updated_at) VALUES ('r','x','x',0)")?)).await.is_err());
+        }
     }
 
     #[tokio::test]

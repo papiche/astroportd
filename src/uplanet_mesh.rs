@@ -101,6 +101,39 @@ pub async fn sister_relays(origin_db: &Db, uplanet_name: &str, own: Option<&str>
     out
 }
 
+/// Fraîcheur d'une balise qui fait d'une station un membre connu du maillage de l'UPlanet Â ([`astro_stations`]) : une station
+/// publie sa balise plusieurs fois par jour, une semaine de silence la fait sortir du cercle.
+pub const ASTRO_BEACON_FRESH_SECS: u64 = 7 * 86_400;
+
+/// Stations connues du maillage qui servent l'UPlanet **Â** : PeerID annoncés (`station`) par les balises 30850 des
+/// [`ASTRO_BEACON_FRESH_SECS`] dernières secondes dont l'étiquette [`SERVES_TAG`] porte l'empreinte courte de
+/// [`crate::coop_config::ASTRO_FINGERPRINT`], **signées par une clé du cercle social de la station** (N1/N2, `social_graph`).
+/// L'empreinte courte est publique (elle est dans toutes les balises) : sans ce lien à un auteur connu, n'importe qui pourrait
+/// publier une balise qui annonce son propre PeerID comme station Â et entrer. Décision prise **en SQL** dans la base
+/// d'ORIGIN (`origin_db`) ; base illisible : ensemble vide (on ferme, on n'ouvre jamais par défaut).
+pub async fn astro_stations(origin_db: &Db, now: u64) -> std::collections::BTreeSet<String> {
+    let want: String = crate::coop_config::ASTRO_FINGERPRINT.chars().take(16).collect();
+    let since = i64::try_from(now.saturating_sub(ASTRO_BEACON_FRESH_SECS)).unwrap_or(0);
+    let rows: Vec<String> = origin_db
+        .readers()
+        .read(move |c| {
+            let mut stmt = c.prepare(
+                "SELECT DISTINCT json_extract(s.value, '$[1]') FROM nostr_events e, json_each(e.tags) s, json_each(e.tags) v \
+                 WHERE e.kind = 30850 AND e.created_at >= ?1 AND json_valid(e.tags) \
+                   AND EXISTS (SELECT 1 FROM social_graph g WHERE g.pubkey = e.pubkey AND g.level IN (1, 2)) \
+                   AND json_extract(s.value, '$[0]') = 'station' \
+                   AND json_extract(v.value, '$[0]') = ?2 \
+                   AND instr('|' || json_extract(v.value, '$[1]') || '|', '|' || ?3 || '|') > 0 \
+                 LIMIT 5000",
+            )?;
+            let rows = stmt.query_map(rusqlite::params![since, SERVES_TAG, want], |r| r.get::<_, Option<String>>(0))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect())
+        })
+        .await
+        .unwrap_or_default();
+    rows.into_iter().filter(|p| p.starts_with("12D3KooW") && p.len() <= 64 && p.bytes().all(|b| b.is_ascii_alphanumeric())).collect()
+}
+
 /// Liste des stations sœurs, tenue à jour en tâche de fond (le crawl la lit sans attendre) : relue toutes les 5 minutes
 /// dans la base d'ORIGIN, dès que celle-ci tourne dans le processus.
 pub fn spawn_sisters(own_db: Arc<Db>, uplanet_name: String, own: Option<String>, mut stop: tokio::sync::watch::Receiver<bool>) -> (Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {

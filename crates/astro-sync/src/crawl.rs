@@ -27,6 +27,23 @@ const CLAIM_RETENTION_SECS: u64 = 7 * 24 * 3600;
 /// page d'au moins ce nombre d'événements est traitée comme pleine (on remonte le temps), pour qu'un lot de clés ne
 /// perde pas ce qu'une requête par clé aurait reçu.
 const RELAY_CAP_FLOOR: usize = 100;
+/// Clés N² suivies au plus par passage. Le N² grandit comme le carré du cercle (100 amis de 1 000 contacts = 100 000 clés) :
+/// sans borne, un seul ami aux milliers de contacts ferait crawler la station sans fin. Les clés suivies par le plus d'amis
+/// N¹ passent d'abord (une clé que deux amis suivent est une vraie connaissance commune), à égalité par ordre de clé.
+pub const MAX_N2_KEYS: usize = 5_000;
+
+/// Les clés N² retenues ([`MAX_N2_KEYS`] au plus), les plus suivies par les amis N¹ d'abord. Sous-requête SQL à placer dans
+/// un `FROM`.
+fn n2_capped_sql() -> String {
+    format!(
+        "(SELECT g.pubkey AS pubkey FROM (SELECT DISTINCT pubkey FROM social_graph WHERE level = 2) g \
+         ORDER BY (SELECT COUNT(DISTINCT e.pubkey) FROM nostr_tags t JOIN nostr_events e ON e.seq = t.event_id \
+                   WHERE t.name = 'p' AND t.value = g.pubkey AND e.kind = 3 \
+                     AND e.pubkey IN (SELECT pubkey FROM social_graph WHERE level = 1)) DESC, g.pubkey \
+         LIMIT {MAX_N2_KEYS})"
+    )
+}
+
 /// Événements locaux au plus dans une réconciliation de lot (le relai astroportd en accepte autant) : au-delà, les pages.
 const NEG_LOCAL_CAP: usize = 100_000;
 
@@ -236,19 +253,21 @@ impl<C: RelayClient> Crawler<C> {
         all
     }
 
-    /// Clés à synchroniser : MULTIPASS hébergés ∪ N1 ∪ N2 ∪ clés demandées non expirées ([`WANTED_SCOPE`]), triées. Le N²
-    /// est toujours suivi : il ne réplique que des kinds publics de découverte.
+    /// Clés à synchroniser : MULTIPASS hébergés ∪ N1 ∪ N2 (borné à [`MAX_N2_KEYS`]) ∪ clés demandées non expirées
+    /// ([`WANTED_SCOPE`]), triées. Le N² est toujours suivi : il ne réplique que des kinds publics de découverte.
     pub async fn targets(&self) -> Result<Vec<String>, SyncError> {
         Ok(self
             .db
             .readers()
             .read(|c| {
-                let mut stmt = c.prepare(
+                let mut stmt = c.prepare(&format!(
                     "SELECT hex FROM identities WHERE hosted = 1 \
-                     UNION SELECT pubkey FROM social_graph WHERE level IN (1, 2) \
+                     UNION SELECT pubkey FROM social_graph WHERE level = 1 \
+                     UNION SELECT pubkey FROM {} \
                      UNION SELECT key FROM kv WHERE scope = 'crawl_wanted' AND length(key) = 64 AND CAST(value AS INTEGER) > CAST(strftime('%s','now') AS INTEGER) \
                      ORDER BY 1",
-                )?;
+                    n2_capped_sql()
+                ))?;
                 Ok(stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?)
             })
             .await?)
@@ -260,12 +279,13 @@ impl<C: RelayClient> Crawler<C> {
             .db
             .readers()
             .read(|c| {
-                let mut stmt = c.prepare(
+                let mut stmt = c.prepare(&format!(
                     "SELECT hex, 0 FROM identities WHERE hosted = 1 \
                      UNION ALL SELECT pubkey, 1 FROM social_graph WHERE level = 1 \
                      UNION ALL SELECT key, 1 FROM kv WHERE scope = 'crawl_wanted' AND length(key) = 64 AND CAST(value AS INTEGER) > CAST(strftime('%s','now') AS INTEGER) \
-                     UNION ALL SELECT pubkey, 2 FROM social_graph WHERE level = 2",
-                )?;
+                     UNION ALL SELECT pubkey, 2 FROM {}",
+                    n2_capped_sql()
+                ))?;
                 let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
                 // Le cercle le plus proche l'emporte (hébergé, puis N1, puis N2).
                 let mut best: HashMap<String, i64> = HashMap::new();
@@ -367,8 +387,8 @@ impl<C: RelayClient> Crawler<C> {
                 Ok(s) => stats.merge(s),
                 // Relai qui ne nous compte pas dans son cercle (Capitaine ami sur une autre station : c'est son Capitaine, pas
                 // notre NODE, qui est suivi) : ce qui est public passe quand même — profil, contacts, DID… — sans curseur.
-                Err(e) if refused(&e) && self.public_lot(&lot).is_some() => {
-                    let Some(public) = self.public_lot(&lot) else { continue };
+                Err(e) if refused(&e) && self.public_lot(&lot, &cursors).is_some() => {
+                    let Some(public) = self.public_lot(&lot, &cursors) else { continue };
                     match self.sync_lot(open.as_mut(), &relay, &public, &cursors).await {
                         Ok(s) => {
                             stats.merge(s);
@@ -394,11 +414,14 @@ impl<C: RelayClient> Crawler<C> {
         stats
     }
 
-    /// Le lot réduit à ses kinds publics, s'il en a et s'il en demandait d'autres. Jamais de curseur : les événements privés
-    /// restent à rapatrier le jour où ce relai nous ouvre son cercle.
-    fn public_lot(&self, lot: &Lot) -> Option<Lot> {
+    /// Le lot réduit à ses kinds publics, s'il en a et s'il en demandait d'autres. Son curseur est **distinct**
+    /// (`relai|clé|public`) : la reprise des kinds publics avance sans toucher au curseur du lot complet, dont les événements
+    /// privés restent à rapatrier le jour où ce relai nous ouvre son cercle — et le lot public ne relit plus tout l'historique
+    /// à chaque passage. `since` : le plus ancien curseur public du lot (aucun si une de ses clés n'en a pas encore).
+    fn public_lot(&self, lot: &Lot, cursors: &HashMap<String, u64>) -> Option<Lot> {
         let kinds: Vec<u32> = lot.kinds.iter().copied().filter(|k| self.config.public_kinds.contains(k)).collect();
-        (!kinds.is_empty() && kinds.len() < lot.kinds.len()).then(|| Lot { keys: lot.keys.clone(), since: None, kinds, cursor: false })
+        let since = if lot.cursor { lot.keys.iter().map(|k| cursors.get(&format!("{k}{PUBLIC_CURSOR}")).copied()).collect::<Option<Vec<u64>>>().and_then(|v| v.into_iter().min()).map(|c| c.saturating_sub(self.config.overlap_secs)) } else { None };
+        (!kinds.is_empty() && kinds.len() < lot.kinds.len()).then(|| Lot { keys: lot.keys.clone(), since, kinds, cursor: lot.cursor, public: true })
     }
 
     /// Lots de clés, par cercle (un lot = un même jeu de kinds) : d'abord les clés jamais synchronisées sur ce relai (sans
@@ -416,10 +439,10 @@ impl<C: RelayClient> Crawler<C> {
                 }
             }
             known.sort();
-            lots.extend(fresh.chunks(size).map(|c| Lot { keys: c.to_vec(), since: None, kinds: kinds.clone(), cursor }));
+            lots.extend(fresh.chunks(size).map(|c| Lot { keys: c.to_vec(), since: None, kinds: kinds.clone(), cursor, public: false }));
             for chunk in known.chunks(size) {
                 let oldest = chunk.iter().map(|(c, _)| *c).min().unwrap_or(0);
-                lots.push(Lot { keys: chunk.iter().map(|(_, k)| k.clone()).collect(), since: Some(oldest.saturating_sub(self.config.overlap_secs)), kinds: kinds.clone(), cursor });
+                lots.push(Lot { keys: chunk.iter().map(|(_, k)| k.clone()).collect(), since: Some(oldest.saturating_sub(self.config.overlap_secs)), kinds: kinds.clone(), cursor, public: false });
             }
         }
         lots
@@ -430,7 +453,7 @@ impl<C: RelayClient> Crawler<C> {
         let cursors = self.cursors(relay).await?;
         // La clé de la coopérative (clé d'amorçage) porte les témoins de Ğ1Billets : son lot est celui d'un membre hébergé (kind 31903).
         let circle = if self.extra_keys.iter().any(|k| k == key) { Circle::Hosted } else { Circle::Near };
-        let lot = self.lots(&[(key.to_owned(), circle)], &cursors).pop().unwrap_or(Lot { keys: vec![key.to_owned()], since: None, kinds: self.kinds_for(circle), cursor: true });
+        let lot = self.lots(&[(key.to_owned(), circle)], &cursors).pop().unwrap_or(Lot { keys: vec![key.to_owned()], since: None, kinds: self.kinds_for(circle), cursor: true, public: false });
         let mut session = match tokio::time::timeout(self.config.fetch_timeout, self.client.session(relay)).await {
             Ok(Ok(s)) => s,
             Ok(Err(e)) => return Err(relay_error(e.to_string())),
@@ -515,8 +538,9 @@ impl<C: RelayClient> Crawler<C> {
             *slot = (*slot).max(at);
         }
         for (key, at) in newest.into_iter().filter(|_| lot.cursor) {
-            if at > cursors.get(key).copied().unwrap_or(0) {
-                self.set_cursor(&format!("{relay}|{key}"), at).await?;
+            let name = lot.cursor_name(key);
+            if at > cursors.get(&name).copied().unwrap_or(0) {
+                self.set_cursor(&format!("{relay}|{name}"), at).await?;
             }
         }
         Ok(Some(stats))
@@ -557,8 +581,9 @@ impl<C: RelayClient> Crawler<C> {
             }
         }
         for (key, at) in newest.into_iter().filter(|_| lot.cursor) {
-            if at > cursors.get(key).copied().unwrap_or(0) {
-                self.set_cursor(&format!("{relay}|{key}"), at).await?;
+            let name = lot.cursor_name(key);
+            if at > cursors.get(&name).copied().unwrap_or(0) {
+                self.set_cursor(&format!("{relay}|{name}"), at).await?;
             }
         }
         Ok(stats)
@@ -669,6 +694,18 @@ struct Lot {
     /// Le lot fait avancer les curseurs de ses clés. Pas pour le cercle [`Circle::Mesh`] : le jour où la clé est suivie, ses
     /// événements plus anciens (privés) doivent encore être rapatriés depuis le début.
     cursor: bool,
+    /// Lot réduit aux kinds publics ([`Crawler::public_lot`]) : son curseur est `relai|clé|public`, distinct du lot complet.
+    public: bool,
+}
+
+/// Suffixe du curseur d'un lot réduit aux kinds publics.
+const PUBLIC_CURSOR: &str = "|public";
+
+impl Lot {
+    /// Nom du curseur de `key` pour ce lot (sans le préfixe du relai).
+    fn cursor_name(&self, key: &str) -> String {
+        if self.public { format!("{key}{PUBLIC_CURSOR}") } else { key.to_owned() }
+    }
 }
 
 /// Cercle d'une clé suivie : il décide des kinds demandés pour elle (voir [`CrawlConfig`]). Ordonné du plus proche au plus loin.
@@ -778,6 +815,49 @@ mod tests {
         assert!(alice.contains(&31_903) && alice.contains(&5) && alice.contains(&1), "{alice:?}");
         assert!(!bob.contains(&31_903) && bob.contains(&1) && bob.contains(&30_023) && bob.contains(&5), "{bob:?}");
         assert!(!carol.contains(&1) && !carol.contains(&30_023) && [0, 3, 10_002, 30_800].iter().all(|k| carol.contains(k)), "{carol:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_public_only_lot_resumes_from_its_own_cursor_never_from_the_full_one() {
+        let (dir, db) = db("public-cursor");
+        let crawler = Crawler::new(db, WsClient::new(Duration::from_secs(1)), CrawlConfig::default());
+        let bob = hex(&BOB);
+        let kinds = crawler.kinds_for(Circle::Near);
+        let full = Lot { keys: vec![bob.clone()], since: Some(5_000), kinds, cursor: true, public: false };
+        // Jamais lu en public sur ce relai : tout l'historique public, et rien ne vient du curseur du lot complet.
+        let mut cursors = HashMap::from([(bob.clone(), 9_000)]);
+        let public = crawler.public_lot(&full, &cursors).unwrap();
+        assert!(public.public && public.cursor && public.since.is_none() && public.kinds.len() < full.kinds.len(), "{:?}", public.since);
+        assert_eq!(public.cursor_name(&bob), format!("{bob}|public"), "curseur distinct : relai|clé|public");
+        assert_eq!(full.cursor_name(&bob), bob);
+        // Déjà lu : reprise au curseur public (moins la marge), pas depuis le début à chaque passage.
+        cursors.insert(format!("{bob}{PUBLIC_CURSOR}"), 7_000);
+        assert_eq!(crawler.public_lot(&full, &cursors).unwrap().since, Some(7_000 - crawler.config.overlap_secs));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_n2_is_capped_and_keys_shared_by_several_friends_come_first() {
+        let (dir, db) = db("n2-cap");
+        graph(&db).await;
+        // Hostile : un ami aux milliers de contacts gonfle le N² au-delà de la borne.
+        let mut fill = vec![Statement::new("INSERT INTO social_graph(owner_hex, pubkey, level, updated_at) VALUES (?1, ?2, 1, 0)", vec![hex(&ALICE).into(), hex(&ZED).into()])];
+        for i in 0..MAX_N2_KEYS {
+            fill.push(Statement::new("INSERT INTO social_graph(owner_hex, pubkey, level, via, updated_at) VALUES (?1, ?2, 2, ?3, 0)", vec![hex(&ALICE).into(), format!("00000{i:059x}").into(), hex(&BOB).into()]));
+        }
+        // Carol est suivie par deux amis N¹ (Bob et Zed) : une vraie connaissance commune, gardée malgré la borne. (Contacts
+        // ingérés d'abord : leur projection recalcule le graphe, le remplissage vient ensuite.)
+        let carol = hex(&CAROL);
+        ingest_events(db.writer(), vec![note(&BOB, 3, 10, vec![vec!["p".into(), carol.clone()]]), note(&ZED, 3, 10, vec![vec!["p".into(), carol.clone()]])], "t").await.unwrap();
+        db.writer().batch(fill).await.unwrap();
+        let crawler = Crawler::new(db, WsClient::new(Duration::from_secs(1)), CrawlConfig::default());
+        let circles = crawler.circles().await.unwrap();
+        let far: Vec<&String> = circles.iter().filter(|(_, c)| *c == Circle::Far).map(|(k, _)| k).collect();
+        assert_eq!(far.len(), MAX_N2_KEYS, "N² borné");
+        assert!(far.contains(&&carol), "la clé suivie par deux amis passe d'abord");
+        let targets = crawler.targets().await.unwrap();
+        assert!(targets.len() <= MAX_N2_KEYS + 3 && targets.contains(&carol), "{}", targets.len());
         let _ = std::fs::remove_dir_all(dir);
     }
 

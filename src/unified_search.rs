@@ -172,16 +172,22 @@ pub fn media_doc(item: &Value) -> Doc {
     }
 }
 
-fn sync_media(c: &Connection, owner: &str) -> rusqlite::Result<()> {
+/// Budget d'un lot en `LIMIT` SQL.
+fn lim(left: usize) -> i64 {
+    i64::try_from(left).unwrap_or(i64::MAX)
+}
+
+fn sync_media(c: &Connection, owner: &str, left: &mut usize) -> rusqlite::Result<()> {
     prune(c, owner, "media", "NOT EXISTS (SELECT 1 FROM media_index m WHERE m.owner_hex = r.owner_hex AND m.path = r.ref AND m.item IS NOT NULL)")?;
     let rows: Vec<(String, String, String)> = c
         .prepare(
             "SELECT m.path, m.cid, m.item FROM media_index m LEFT JOIN search_docs_ref r ON r.owner_hex = m.owner_hex AND r.scope = 'media' AND r.ref = m.path \
-             WHERE m.owner_hex = ?1 AND m.item IS NOT NULL AND (r.ver IS NULL OR r.ver <> m.cid)",
+             WHERE m.owner_hex = ?1 AND m.item IS NOT NULL AND (r.ver IS NULL OR r.ver <> m.cid) LIMIT ?2",
         )?
-        .query_map([owner], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)))?
+        .query_map(params![owner, lim(*left)], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)))?
         .collect::<Result<_, _>>()?;
     for (path, cid, item) in rows {
+        *left = left.saturating_sub(1);
         if let Ok(v) = serde_json::from_str::<Value>(&item) {
             put(c, owner, "media", &path, &cid, &media_doc(&v))?;
         }
@@ -189,18 +195,19 @@ fn sync_media(c: &Connection, owner: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn sync_messages(c: &Connection, owner: &str) -> rusqlite::Result<()> {
+fn sync_messages(c: &Connection, owner: &str, left: &mut usize) -> rusqlite::Result<()> {
     prune(c, owner, "messages", "NOT EXISTS (SELECT 1 FROM chat_messages m WHERE m.owner_hex = r.owner_hex AND m.id = r.ref)")?;
     type Row = (String, String, i64, String, i64, Option<String>);
     let rows: Vec<Row> = c
         .prepare(
             "SELECT m.id, m.peer, m.at, m.text, m.edited, m.author FROM chat_messages m LEFT JOIN search_docs_ref r ON r.owner_hex = m.owner_hex AND r.scope = 'messages' AND r.ref = m.id \
-             WHERE m.owner_hex = ?1 AND (r.ver IS NULL OR r.ver <> CAST(m.edited AS TEXT))",
+             WHERE m.owner_hex = ?1 AND (r.ver IS NULL OR r.ver <> CAST(m.edited AS TEXT)) LIMIT ?2",
         )?
-        .query_map([owner], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get(3)?, x.get(4)?, x.get(5)?)))?
+        .query_map(params![owner, lim(*left)], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get(3)?, x.get(4)?, x.get(5)?)))?
         .collect::<Result<_, _>>()?;
     let mut names: HashMap<String, String> = HashMap::new();
     for (id, peer, at, text, edited, author) in rows {
+        *left = left.saturating_sub(1);
         let mut who = |k: &str| -> rusqlite::Result<String> {
             if let Some(n) = names.get(k) {
                 return Ok(n.clone());
@@ -221,16 +228,17 @@ fn sync_messages(c: &Connection, owner: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn sync_contacts(c: &Connection, owner: &str) -> rusqlite::Result<()> {
+fn sync_contacts(c: &Connection, owner: &str, left: &mut usize) -> rusqlite::Result<()> {
     prune(c, owner, "contacts", "NOT EXISTS (SELECT 1 FROM contact_cards k WHERE k.owner_hex = r.owner_hex AND k.path = r.ref)")?;
     let rows: Vec<(String, String, String)> = c
         .prepare(
             "SELECT k.path, k.fields, k.search FROM contact_cards k LEFT JOIN search_docs_ref r ON r.owner_hex = k.owner_hex AND r.scope = 'contacts' AND r.ref = k.path \
-             WHERE k.owner_hex = ?1 AND (r.ver IS NULL OR r.ver <> k.search)",
+             WHERE k.owner_hex = ?1 AND (r.ver IS NULL OR r.ver <> k.search) LIMIT ?2",
         )?
-        .query_map([owner], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)))?
+        .query_map(params![owner, lim(*left)], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)))?
         .collect::<Result<_, _>>()?;
     for (path, fields, search) in rows {
+        *left = left.saturating_sub(1);
         let f: Value = serde_json::from_str(&fields).unwrap_or(Value::Null);
         let s = |k: &str| f[k].as_str().unwrap_or_default().to_owned();
         let doc = Doc { kind: "contact".into(), title: s("name"), people: join([s("given"), s("family"), s("org")]), body: search.clone(), meta: join(strings(&f["groups"])), ..Doc::default() };
@@ -240,17 +248,18 @@ fn sync_contacts(c: &Connection, owner: &str) -> rusqlite::Result<()> {
 }
 
 /// Le coffre : le nom de ses fichiers, jamais leur contenu (chiffré par un mot de passe que la station ne connaît pas).
-fn sync_coffre(c: &Connection, owner: &str) -> rusqlite::Result<()> {
+fn sync_coffre(c: &Connection, owner: &str, left: &mut usize) -> rusqlite::Result<()> {
     const IN_COFFRE: &str = "e.path >= '/_/Coffre/' AND e.path < '/_/Coffre0' AND e.type = 'file' AND e.cid IS NOT NULL";
     prune(c, owner, "coffre", &format!("NOT EXISTS (SELECT 1 FROM ucloud_entries e WHERE e.owner_hex = r.owner_hex AND e.path = r.ref AND {IN_COFFRE})"))?;
     let rows: Vec<(String, String, Option<i64>)> = c
         .prepare(&format!(
             "SELECT e.path, e.cid, e.mtime FROM ucloud_entries e LEFT JOIN search_docs_ref r ON r.owner_hex = e.owner_hex AND r.scope = 'coffre' AND r.ref = e.path \
-             WHERE e.owner_hex = ?1 AND {IN_COFFRE} AND (r.ver IS NULL OR r.ver <> e.cid)"
+             WHERE e.owner_hex = ?1 AND {IN_COFFRE} AND (r.ver IS NULL OR r.ver <> e.cid) LIMIT ?2"
         ))?
-        .query_map([owner], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)))?
+        .query_map(params![owner, lim(*left)], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)))?
         .collect::<Result<_, _>>()?;
     for (path, cid, mtime) in rows {
+        *left = left.saturating_sub(1);
         let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
         put(c, owner, "coffre", &path, &cid, &Doc { kind: "coffre".into(), ts: mtime.unwrap_or(0), title: name, ..Doc::default() })?;
     }
@@ -259,7 +268,7 @@ fn sync_coffre(c: &Connection, owner: &str) -> rusqlite::Result<()> {
 
 /// Les fichiers (hors tiroir système, hors compagnons de fiche, hors ce que la Médiathèque décrit déjà) : nom, texte lu (OCR, parole),
 /// description, personnes reconnues, dossier, année et mois. Ce que la photo **montre** (vecteurs de vision) reste à `library::search`.
-fn sync_files(c: &Connection, owner: &str) -> rusqlite::Result<()> {
+fn sync_files(c: &Connection, owner: &str, left: &mut usize) -> rusqlite::Result<()> {
     let files = format!("SELECT e.path, e.cid, e.sha_plain, e.mime, COALESCE(e.taken_at, e.mtime, 0), COALESCE(length(e.desc_text), 0) FROM ucloud_entries e WHERE {}", crate::library::FILES);
     prune(c, owner, "files", &format!("NOT EXISTS (SELECT 1 FROM ucloud_entries e WHERE e.path = r.ref AND {})", crate::library::FILES.replace("?1", "r.owner_hex")))?;
     let in_media: std::collections::HashSet<String> =
@@ -294,6 +303,10 @@ fn sync_files(c: &Connection, owner: &str) -> rusqlite::Result<()> {
         if known.get(&path) == Some(&ver) {
             continue;
         }
+        if *left == 0 {
+            break; // lot plein : la suite au prochain lot
+        }
+        *left -= 1;
         let desc: Option<String> = c.query_row("SELECT desc_text FROM ucloud_entries WHERE owner_hex = ?1 AND path = ?2", params![owner, path], |x| x.get(0)).optional()?.flatten();
         let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
         let parent = path.rsplit_once('/').map_or("", |p| p.0);
@@ -334,6 +347,14 @@ fn civil(ts: i64) -> (String, String) {
 /// Les fichiers ne sont relus au plus qu'une fois par ce délai (ils peuvent être des dizaines de milliers).
 const FILES_EVERY_S: i64 = 20;
 
+/// Documents réécrits au plus par lot (une transaction de l'acteur d'écriture) : la première indexation d'un gros compte se fait
+/// en plusieurs lots, sans bloquer les autres écritures de la station.
+pub const BATCH_DOCS: usize = 500;
+/// Lots au plus par recherche : au-delà, la suite se fait aux recherches suivantes.
+const MAX_BATCHES: usize = 8;
+/// Écart minimal entre deux mises à jour de l'index d'un même compte par la recherche (index complet).
+pub const SYNC_EVERY_S: i64 = 10;
+
 /// Met l'index du membre à jour depuis les tables sources : seul ce qui a changé est réécrit. À appeler dans une transaction.
 pub fn sync(c: &Connection, owner: &str) -> rusqlite::Result<()> {
     sync_with(c, owner, FILES_EVERY_S)
@@ -341,17 +362,73 @@ pub fn sync(c: &Connection, owner: &str) -> rusqlite::Result<()> {
 
 /// [`sync`] avec le délai minimal entre deux relectures des fichiers (0 : toujours).
 pub fn sync_with(c: &Connection, owner: &str, files_every_s: i64) -> rusqlite::Result<()> {
-    sync_media(c, owner)?;
-    sync_messages(c, owner)?;
-    sync_contacts(c, owner)?;
-    sync_coffre(c, owner)?;
+    sync_batch(c, owner, files_every_s, usize::MAX).map(|_| ())
+}
+
+/// Un lot de [`sync`] : au plus `batch` documents réécrits. Rend `true` s'il en reste (à reprendre dans un autre lot).
+pub fn sync_batch(c: &Connection, owner: &str, files_every_s: i64, batch: usize) -> rusqlite::Result<bool> {
+    let mut left = batch;
+    sync_media(c, owner, &mut left)?;
+    sync_messages(c, owner, &mut left)?;
+    sync_contacts(c, owner, &mut left)?;
+    sync_coffre(c, owner, &mut left)?;
+    if left == 0 {
+        return Ok(true);
+    }
     let now: i64 = c.query_row("SELECT CAST(strftime('%s', 'now') AS INTEGER)", [], |x| x.get(0))?;
     let last: Option<i64> = c.query_row("SELECT updated_at FROM kv WHERE scope = 'unified_files' AND key = ?1", [owner], |x| x.get(0)).optional()?;
     if last.is_none_or(|l| now - l >= files_every_s) {
-        sync_files(c, owner)?;
+        sync_files(c, owner, &mut left)?;
+        if left == 0 {
+            return Ok(true); // fichiers pas tous relus : pas d'horodatage, le lot suivant reprend
+        }
         c.execute("INSERT INTO kv(scope, key, value, updated_at) VALUES ('unified_files', ?1, '', ?2) ON CONFLICT(scope, key) DO UPDATE SET updated_at = excluded.updated_at", params![owner, now])?;
     }
-    Ok(())
+    Ok(false)
+}
+
+/// Met l'index de `owner` à jour avant une recherche : au plus une fois toutes les [`SYNC_EVERY_S`] quand il est complet, et
+/// par lots de [`BATCH_DOCS`] (une transaction chacun, au plus [`MAX_BATCHES`]). Rend `false` si rien n'a été fait (trop tôt).
+pub async fn refresh(db: &astro_db::Db, owner: &str) -> Result<bool, astro_db::DbError> {
+    refresh_with(db, owner, BATCH_DOCS, SYNC_EVERY_S).await
+}
+
+/// [`refresh`] avec une taille de lot et un écart donnés (les tests en prennent de petits).
+pub async fn refresh_with(db: &astro_db::Db, owner: &str, batch: usize, every_s: i64) -> Result<bool, astro_db::DbError> {
+    let o = owner.to_owned();
+    let recent: bool = db
+        .readers()
+        .read(move |c| {
+            Ok(c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM kv WHERE scope = 'unified_sync' AND key = ?1 AND value = '' AND updated_at > CAST(strftime('%s', 'now') AS INTEGER) - ?2)",
+                params![o, every_s],
+                |r| r.get(0),
+            )?)
+        })
+        .await?;
+    if recent {
+        return Ok(false);
+    }
+    for _ in 0..MAX_BATCHES {
+        let o = owner.to_owned();
+        let more = db
+            .writer()
+            .transaction(move |tx| {
+                let more = sync_batch(tx, &o, FILES_EVERY_S, batch)?;
+                // Valeur « 1 » : index incomplet, la prochaine recherche reprend sans attendre.
+                tx.execute(
+                    "INSERT INTO kv(scope, key, value, updated_at) VALUES ('unified_sync', ?1, ?2, CAST(strftime('%s', 'now') AS INTEGER)) \
+                     ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                    params![o, if more { "1" } else { "" }],
+                )?;
+                Ok(more)
+            })
+            .await?;
+        if !more {
+            break;
+        }
+    }
+    Ok(true)
 }
 
 // ───────────────────────────── La requête ─────────────────────────────
@@ -571,6 +648,47 @@ mod tests {
         json!({ "type": "film", "path": "/F/c.mp4", "title": "Le Voyage de Chihiro", "year": 2001, "genres": ["Animation"], "keywords": ["esprits"], "overview": "Une fillette dans un monde d'esprits.",
                 "roles": [{ "name": "Rumi Hiiragi", "character": "Chihiro" }], "crew": [{ "name": "Hayao Miyazaki", "job": "Director" }], "countries": ["JP"], "original_language": "ja",
                 "audio": [{ "lang": "fr" }], "collection": "Ghibli", "tagline": "Un voyage" })
+    }
+
+    #[test]
+    fn a_first_indexing_is_cut_into_bounded_batches() {
+        let c = db();
+        for n in 0..12 {
+            media(&c, ME, &format!("/F/{n}.mp4"), &format!("c{n}"), &chihiro());
+        }
+        let docs = |c: &Connection| c.query_row("SELECT count(*) FROM search_docs_ref WHERE owner_hex = ?1", [ME], |r| r.get::<_, i64>(0)).unwrap();
+        assert!(sync_batch(&c, ME, 0, 5).unwrap(), "il en reste");
+        assert_eq!(docs(&c), 5, "un lot ne réécrit pas plus que son budget");
+        assert!(sync_batch(&c, ME, 0, 5).unwrap());
+        assert!(!sync_batch(&c, ME, 0, 5).unwrap(), "tout est là");
+        assert_eq!(docs(&c), 12);
+    }
+
+    #[tokio::test]
+    async fn a_search_refreshes_the_index_in_batches_and_not_at_every_keystroke() {
+        let dir = std::env::temp_dir().join(format!("astroportd-unified-refresh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = astro_db::Db::open(&dir.join("u.db"), 1).unwrap();
+        db.writer()
+            .transaction(|tx| {
+                for n in 0..12 {
+                    tx.execute("INSERT INTO media_index(owner_hex, path, cid, item) VALUES (?1, ?2, ?3, ?4)", params![ME, format!("/F/{n}.mp4"), format!("c{n}"), chihiro().to_string()])?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let docs = || db.readers().read(|c| Ok(c.query_row("SELECT count(*) FROM search_docs_ref WHERE owner_hex = ?1", [ME], |r| r.get::<_, i64>(0))?));
+        assert!(refresh_with(&db, ME, 5, 60).await.unwrap());
+        assert_eq!(docs().await.unwrap(), 12, "trois lots de 5 au plus, une transaction chacun");
+        db.writer().execute("INSERT INTO media_index(owner_hex, path, cid, item) VALUES (?1, '/F/x.mp4', 'cx', ?2)", vec![ME.to_owned().into(), chihiro().to_string().into()]).await.unwrap();
+        assert!(!refresh_with(&db, ME, 5, 60).await.unwrap(), "index complet mis à jour il y a moins d'une minute : pas de nouvelle écriture");
+        assert_eq!(docs().await.unwrap(), 12);
+        assert!(refresh_with(&db, ME, 5, -1).await.unwrap(), "le délai passé, la mise à jour reprend");
+        assert_eq!(docs().await.unwrap(), 13);
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

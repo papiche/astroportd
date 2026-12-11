@@ -19,6 +19,9 @@ use serde_json::{Value, json};
 pub const SCHEMA: &str = "energy/v1";
 /// Au-delà, les mesures sont périmées (le plugin écrit toutes les 5 minutes).
 pub const STALE_AFTER_SECS: u64 = 3_600;
+/// Avance tolérée de l'horloge du plugin : au-delà, `generated_at` est dans le futur et le fichier est refusé (sinon il
+/// resterait « à jour » pour toujours).
+pub const MAX_AHEAD_SECS: u64 = 300;
 /// Taille maximale lue : le fichier fait quelques centaines d'octets.
 const MAX_BYTES: u64 = 64 * 1024;
 
@@ -150,6 +153,9 @@ pub fn read(station_home: &Path, now: u64) -> Energy {
     };
     match parse(&text) {
         Err(e) => Energy::Invalid(e),
+        Ok(r) if r.generated_at > now.saturating_add(MAX_AHEAD_SECS) => {
+            Energy::Invalid(format!("{} : daté de {} s dans le futur (horloge du plugin ?)", path.display(), r.generated_at - now))
+        }
         Ok(r) => {
             let age = now.saturating_sub(r.generated_at);
             if age > STALE_AFTER_SECS { Energy::Stale { age_secs: age, reading: r } } else { Energy::Fresh(r) }
@@ -172,11 +178,16 @@ pub fn beacon_tags(r: &Reading) -> Vec<Vec<String>> {
         add("hw:avg_w_recent", num(c.avg_w_recent, 1));
     }
     if let Some(p) = &r.production {
-        add("hw:solar_power_w", num(p.power_w.unwrap_or(0.0), 0));
+        // Une mesure inconnue n'est pas un zéro : l'étiquette est omise.
+        if let Some(w) = p.power_w {
+            add("hw:solar_power_w", num(w, 0));
+        }
         add("hw:solar_yield_today_wh", num(p.today_wh, 0));
         add("hw:solar_month_wh", num(p.month_wh, 0));
         add("hw:solar_total_wh", num(p.total_wh, 0));
-        add("hw:solar_battery_v", num(p.battery_v.unwrap_or(0.0), 2));
+        if let Some(v) = p.battery_v {
+            add("hw:solar_battery_v", num(v, 2));
+        }
         add("hw:solar_charge_state", p.charge_state.clone().unwrap_or_else(|| "unknown".to_owned()));
     }
     tags
@@ -185,11 +196,18 @@ pub fn beacon_tags(r: &Reading) -> Vec<Vec<String>> {
 /// Contenu de la balise : `hardware.energy` / `hardware.solar`, comme le rapport d'Astroport.ONE. `None` sans mesure.
 pub fn beacon_content(r: &Reading) -> Option<Value> {
     let mut hw = serde_json::Map::new();
+    // Une valeur inconnue est omise (ni zéro ni `null`) : un lecteur ne la prend pas pour une mesure.
+    let known = |mut v: Value| {
+        if let Some(o) = v.as_object_mut() {
+            o.retain(|_, x| !x.is_null());
+        }
+        v
+    };
     if let Some(c) = &r.consumption {
-        hw.insert("energy".into(), json!({ "today_kwh": c.today_kwh, "month_kwh": c.month_kwh, "total_kwh": c.total_kwh, "avg_w_recent": c.avg_w_recent, "power_w": c.power_w, "days_recorded": c.days_recorded, "since": c.since }));
+        hw.insert("energy".into(), known(json!({ "today_kwh": c.today_kwh, "month_kwh": c.month_kwh, "total_kwh": c.total_kwh, "avg_w_recent": c.avg_w_recent, "power_w": c.power_w, "days_recorded": c.days_recorded, "since": c.since })));
     }
     if let Some(p) = &r.production {
-        hw.insert("solar".into(), json!({ "power_w": p.power_w.unwrap_or(0.0), "yield_today_wh": p.today_wh, "month_wh": p.month_wh, "total_wh": p.total_wh, "battery_v": p.battery_v, "charge_state": p.charge_state, "days_recorded": p.days_recorded }));
+        hw.insert("solar".into(), known(json!({ "power_w": p.power_w, "yield_today_wh": p.today_wh, "month_wh": p.month_wh, "total_wh": p.total_wh, "battery_v": p.battery_v, "charge_state": p.charge_state, "days_recorded": p.days_recorded })));
     }
     (!hw.is_empty()).then(|| json!({ "hardware": hw }))
 }
@@ -253,5 +271,32 @@ mod tests {
         let r = parse(&both).unwrap();
         assert!(beacon_tags(&r).contains(&vec!["hw:solar_yield_today_wh".to_owned(), "950".to_owned()]));
         assert_eq!(view(&Energy::Fresh(r))["production"]["devices"], json!(2));
+    }
+
+    #[test]
+    fn a_reading_dated_in_the_future_is_refused_not_fresh_forever() {
+        let dir = std::env::temp_dir().join(format!("astroportd-energy-future-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("plugins/energy")).unwrap();
+        std::fs::write(file(&dir), OK).unwrap(); // generated_at = 1000
+        assert!(matches!(read(&dir, 1000 - MAX_AHEAD_SECS), Energy::Fresh(_)), "un léger décalage d'horloge est toléré");
+        let far = read(&dir, 1000 - MAX_AHEAD_SECS - 1);
+        assert!(matches!(&far, Energy::Invalid(why) if why.contains("futur")), "{far:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_battery_and_power_are_omitted_not_published_as_zero() {
+        let unknown = OK.replace(r#""production":null"#, r#""production":{"source":"victron","power_w":null,"battery_v":null,"last_sample_at":null,"today_wh":0,"month_wh":0,"total_wh":0,"since":null,"days_recorded":0}"#);
+        let r = parse(&unknown).unwrap();
+        let tags = beacon_tags(&r);
+        assert!(!tags.iter().any(|t| t[0] == "hw:solar_power_w" || t[0] == "hw:solar_battery_v"), "{tags:?}");
+        assert!(tags.iter().any(|t| t[0] == "hw:solar_yield_today_wh"), "le reste est publié");
+        let content = beacon_content(&r).unwrap();
+        let solar = content["hardware"]["solar"].as_object().unwrap();
+        assert!(!solar.contains_key("power_w") && !solar.contains_key("battery_v"), "{solar:?}");
+        let known = parse(&OK.replace(r#""production":null"#, r#""production":{"source":"victron","power_w":0,"battery_v":12.5,"last_sample_at":1,"today_wh":0,"month_wh":0,"total_wh":0,"since":null,"days_recorded":0}"#)).unwrap();
+        let tags = beacon_tags(&known);
+        assert!(tags.contains(&vec!["hw:solar_power_w".to_owned(), "0".to_owned()]) && tags.contains(&vec!["hw:solar_battery_v".to_owned(), "12.50".to_owned()]), "un vrai zéro reste publié");
     }
 }

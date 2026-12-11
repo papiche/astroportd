@@ -80,9 +80,21 @@ async fn echo() -> String {
 }
 
 /// Une station qui offre `ollama` selon `mode`, et dont le service renvoie ce qu'on lui envoie.
-async fn provider(node: &P2pNode, tag: &str, mode: &str) -> std::path::PathBuf {
+/// Le maillage Â de `db` connaît `peer` : balise 30850 fraîche qui sert Â, signée par un auteur du cercle (N2).
+/// Sans PSK sur ORIGIN, « tout le réseau » ne s'ouvre qu'aux stations ainsi reconnues, jamais à un PeerID quelconque.
+async fn mesh_knows(db: &Db, peer: &str, secret: u8) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let astro: String = astroportd::coop_config::ASTRO_FINGERPRINT.chars().take(16).collect();
+    let tags = vec![vec!["d".into(), "economic-health".into()], vec!["station".into(), peer.to_owned()], vec![astroportd::uplanet_mesh::SERVES_TAG.into(), astro]];
+    store(db, UnsignedEvent { created_at: now, kind: kind::ECONOMIC_HEALTH, tags, content: String::new() }.sign(&[secret; 32]).unwrap()).await;
+    let author = astro_nostr_proto::pubkey_of(&[secret; 32]).unwrap();
+    db.writer().execute("INSERT OR IGNORE INTO social_graph(owner_hex, pubkey, level, updated_at) VALUES ('capitaine', ?1, 2, 0)", vec![author.into()]).await.unwrap();
+}
+
+async fn provider(node: &P2pNode, tag: &str, mode: &str, client: &str) -> std::path::PathBuf {
     let dir = tmp(tag);
     let db = Arc::new(Db::open(&dir.join("u.db"), 2).unwrap());
+    mesh_knows(&db, client, 200).await;
     let policy = TunnelPolicy::load(db, false, None, ActivityBus::new()).await;
     policy.force_astro(true); // station de l'UPlanet Â : le partage de services y est ouvert
     let fixed = vec!["ollama".to_owned()];
@@ -104,7 +116,7 @@ async fn route_picks_the_strongest_station_that_opens_the_service_to_us_and_conn
     }
     let (pa, pb, pc, pd) = (na.handle.peer_id().to_string(), nb.handle.peer_id().to_string(), nc.handle.peer_id().to_string(), nd.handle.peer_id().to_string());
     // B (20) et C (80) offrent ollama à tout le réseau ; D (99) l'a fermé : plus puissante, mais inutilisable.
-    let dirs = [provider(&nb, "b", "swarm").await, provider(&nc, "c", "swarm").await, provider(&nd, "d", "off").await];
+    let dirs = [provider(&nb, "b", "swarm", &pa).await, provider(&nc, "c", "swarm", &pa).await, provider(&nd, "d", "off", &pa).await];
     let da = tmp("a");
     let dba = Arc::new(Db::open(&da.join("u.db"), 2).unwrap());
     beacon(&dba, 1, &pa, "moi", 10, Some(("45.76", "4.83"))).await; // Lyon
@@ -242,11 +254,12 @@ async fn a_station_never_republishes_a_friends_service_it_opened_locally() {
     let a_addr: Multiaddr = format!("{}/p2p/{}", na.handle.listen_addrs().into_iter().find(|a| a.to_string().contains("/tcp/")).unwrap(), na.handle.peer_id()).parse().unwrap();
     nc.handle.dial(a_addr).await.unwrap();
     let (pa, pb) = (na.handle.peer_id().to_string(), nb.handle.peer_id().to_string());
-    let db_b = provider(&nb, "casc-b", "swarm").await;
+    let db_b = provider(&nb, "casc-b", "swarm", &pa).await;
 
     // A : ollama attendu sur 127.0.0.1:P (rien n'y tourne), comfyui sur un port mort ; les deux ouverts à tout le réseau.
     let da = tmp("casc-a");
     let dba = Arc::new(Db::open(&da.join("u.db"), 2).unwrap());
+    mesh_knows(&dba, &nc.handle.peer_id().to_string(), 201).await; // C est une station Â connue : seule la cascade la retient
     let policy = TunnelPolicy::load(dba, false, None, ActivityBus::new()).await;
     policy.force_astro(true); // station de l'UPlanet Â : le partage de services y est ouvert
     let binds = Arc::new(LocalBinds::default());

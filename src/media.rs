@@ -90,15 +90,16 @@ fn mac(secret: &[u8], payload: &[u8]) -> Hmac<Sha256> {
     m
 }
 
-/// Jeton de lecture de `path` (compte `owner`), valable jusqu'à `now + PLAY_TTL_SECS`.
-pub fn play_token(secret: &[u8], owner: &str, path: &str, now: i64) -> String {
-    let payload = format!("{owner}\n{}\n{path}", now + PLAY_TTL_SECS);
+/// Jeton de lecture de `path` (compte `owner`) dans sa version `cid`, valable jusqu'à `now + PLAY_TTL_SECS`. Lié au CID :
+/// un fichier remplacé entre-temps n'est pas servi sous l'ancien jeton (le lecteur mélangerait les deux versions).
+pub fn play_token(secret: &[u8], owner: &str, path: &str, cid: &str, now: i64) -> String {
+    let payload = format!("{owner}\n{}\n{cid}\n{path}", now + PLAY_TTL_SECS);
     let tag = mac(secret, payload.as_bytes()).finalize().into_bytes();
     format!("{}.{}", B64.encode(payload.as_bytes()), B64.encode(&tag[..18]))
 }
 
-/// `(compte, chemin)` d'un jeton authentique et non expiré.
-pub fn check_token(secret: &[u8], token: &str, now: i64) -> Option<(String, String)> {
+/// `(compte, chemin, CID)` d'un jeton authentique et non expiré.
+pub fn check_token(secret: &[u8], token: &str, now: i64) -> Option<(String, String, String)> {
     let (body, tag) = token.split_once('.')?;
     let (payload, tag) = (B64.decode(body).ok()?, B64.decode(tag).ok()?);
     if tag.len() != 18 {
@@ -106,9 +107,9 @@ pub fn check_token(secret: &[u8], token: &str, now: i64) -> Option<(String, Stri
     }
     mac(secret, &payload).verify_truncated_left(&tag).ok()?;
     let text = String::from_utf8(payload).ok()?;
-    let mut it = text.splitn(3, '\n');
-    let (owner, exp, path) = (it.next()?, it.next()?.parse::<i64>().ok()?, it.next()?);
-    (exp >= now && owner.len() == 64 && owner.bytes().all(|b| b.is_ascii_hexdigit()) && path.starts_with('/')).then(|| (owner.to_owned(), path.to_owned()))
+    let mut it = text.splitn(4, '\n');
+    let (owner, exp, cid, path) = (it.next()?, it.next()?.parse::<i64>().ok()?, it.next()?, it.next()?);
+    (exp >= now && owner.len() == 64 && owner.bytes().all(|b| b.is_ascii_hexdigit()) && astro_dav::blob::is_cid(cid) && path.starts_with('/')).then(|| (owner.to_owned(), path.to_owned(), cid.to_owned()))
 }
 
 /// Ce type de fichier peut-il être lu par le lecteur (son, image animée, sous-titres) ?
@@ -126,10 +127,17 @@ pub fn router<B: BlobStore>(dav: Arc<DavState<B>>) -> Router {
 }
 
 async fn play<B: BlobStore>(State(dav): State<Arc<DavState<B>>>, method: Method, Path(token): Path<String>, headers: HeaderMap) -> Response {
-    let Some((owner, path)) = check_token(&dav.config.station_secret, &token, now()) else {
+    let Some((owner, path, cid)) = check_token(&dav.config.station_secret, &token, now()) else {
         return (StatusCode::FORBIDDEN, "adresse de lecture invalide ou expirée").into_response();
     };
+    // La version signée doit être celle du fichier : `If-Match` est vérifié par `get_owner` contre le CID actuel.
+    let mut headers = headers;
+    let Ok(expected) = HeaderValue::from_str(&format!("\"{cid}\"")) else { return (StatusCode::FORBIDDEN, "adresse de lecture invalide").into_response() };
+    headers.insert(header::IF_MATCH, expected);
     let mut r = astro_dav::get_owner(&dav, &owner, &path, &headers, method == Method::HEAD).await;
+    if r.status() == StatusCode::PRECONDITION_FAILED {
+        return (StatusCode::GONE, "ce fichier a été remplacé : rouvrez-le pour le lire").into_response();
+    }
     let h = r.headers_mut();
     h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; sandbox"));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -708,16 +716,16 @@ pub async fn library<B: BlobStore>(dav: &DavState<B>, owner: &str) -> Result<Val
 /// lisibles par un lecteur (son, vidéo, sous-titres) en reçoivent une.
 pub async fn play_urls<B: BlobStore>(dav: &DavState<B>, owner: &str, paths: Vec<String>, now: i64) -> Result<Value, astro_db::DbError> {
     let o = owner.to_owned();
-    let found: Vec<(String, Option<String>)> = dav
+    let found: Vec<(String, Option<String>, String)> = dav
         .db
         .readers()
         .read(move |c| {
             let mut out = Vec::new();
             for p in &paths {
                 let row = rusqlite::OptionalExtension::optional(c.query_row(
-                    "SELECT path, mime FROM ucloud_entries WHERE owner_hex = ?1 AND path = ?2 AND type = 'file' AND cid IS NOT NULL",
+                    "SELECT path, mime, cid FROM ucloud_entries WHERE owner_hex = ?1 AND path = ?2 AND type = 'file' AND cid IS NOT NULL",
                     params![o, p],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)),
                 ))?;
                 out.extend(row);
             }
@@ -726,9 +734,9 @@ pub async fn play_urls<B: BlobStore>(dav: &DavState<B>, owner: &str, paths: Vec<
         .await?;
     let urls: HashMap<String, String> = found
         .into_iter()
-        .filter(|(p, mime)| playable(mime.as_deref(), p))
-        .map(|(p, _)| {
-            let url = format!("/play/{}", play_token(&dav.config.station_secret, owner, &p, now));
+        .filter(|(p, mime, _)| playable(mime.as_deref(), p))
+        .map(|(p, _, cid)| {
+            let url = format!("/play/{}", play_token(&dav.config.station_secret, owner, &p, &cid, now));
             (p, url)
         })
         .collect();
@@ -743,9 +751,11 @@ mod tests {
 
     #[test]
     fn a_play_token_opens_one_file_of_one_account_until_it_expires() {
-        let t = play_token(b"secret", ME, "/Vidéos/Films/Le Voyage (2001).mp4", 1000);
-        assert_eq!(check_token(b"secret", &t, 1000), Some((ME.to_owned(), "/Vidéos/Films/Le Voyage (2001).mp4".to_owned())));
-        assert_eq!(check_token(b"secret", &t, 1000 + PLAY_TTL_SECS), Some((ME.to_owned(), "/Vidéos/Films/Le Voyage (2001).mp4".to_owned())));
+        let cid = astro_dav::blob::cid_raw_sha256(&[7u8; 32]);
+        let t = play_token(b"secret", ME, "/Vidéos/Films/Le Voyage (2001).mp4", &cid, 1000);
+        let expected = Some((ME.to_owned(), "/Vidéos/Films/Le Voyage (2001).mp4".to_owned(), cid.clone()));
+        assert_eq!(check_token(b"secret", &t, 1000), expected);
+        assert_eq!(check_token(b"secret", &t, 1000 + PLAY_TTL_SECS), expected);
         assert_eq!(check_token(b"secret", &t, 1001 + PLAY_TTL_SECS), None, "expiré");
         assert_eq!(check_token(b"autre", &t, 1000), None, "signé par une autre station");
         // Changer le chemin (ou le compte) sans la clé de la station : refusé.
@@ -755,6 +765,45 @@ mod tests {
         for bad in ["", ".", "x.y", &format!("{body}."), &format!("{body}.{}", B64.encode([0u8; 18]))] {
             assert_eq!(check_token(b"secret", bad, 1000), None, "{bad:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_play_address_stops_when_the_file_is_replaced_and_if_range_follows_the_version() {
+        use astro_dav::{DavConfig, FsBlobStore, ingest};
+        use axum::body::Body;
+        use tower::ServiceExt;
+
+        let dir = std::env::temp_dir().join(format!("astroportd-play-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Arc::new(astro_db::Db::open(&dir.join("u.db"), 2).unwrap());
+        db.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'multipass', 'a@example.org', 1)", vec![ME.to_owned().into()]).await.unwrap();
+        let blobs = Arc::new(FsBlobStore::open(dir.join("blobs")).unwrap());
+        let dav = Arc::new(DavState { db, blobs, replay: Arc::new(astro_db::SqliteReplayStore::in_memory().unwrap()), publisher: None, config: DavConfig::new(b"secret".to_vec()), on_upload: None });
+        let film = |seed: u8| (0..20_000u32).map(|i| (i % 251) as u8 ^ seed).collect::<Vec<u8>>();
+        ingest::replace(&dav, ME, "/Films", "f.mp4", Some("video/mp4"), std::io::Cursor::new(film(1))).await.unwrap();
+        let urls = play_urls(&dav, ME, vec!["/Films/f.mp4".into()], now()).await.unwrap();
+        let url = urls["urls"]["/Films/f.mp4"].as_str().unwrap().to_owned();
+        let app = router(dav.clone());
+        let get = |extra: Vec<(&'static str, String)>| {
+            let (app, url) = (app.clone(), url.clone());
+            async move {
+                let mut b = axum::http::Request::builder().uri(url);
+                for (k, v) in extra {
+                    b = b.header(k, v);
+                }
+                app.oneshot(b.body(Body::empty()).unwrap()).await.unwrap()
+            }
+        };
+        let r = get(vec![("range", "bytes=0-9".into())]).await;
+        assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
+        let etag = r.headers()["etag"].to_str().unwrap().to_owned();
+        assert_eq!(get(vec![("range", "bytes=0-9".into()), ("if-range", "\"autre\"".into())]).await.status(), StatusCode::OK, "If-Range périmé : tout le fichier");
+        assert_eq!(get(vec![("range", "bytes=0-9".into()), ("if-range", etag)]).await.status(), StatusCode::PARTIAL_CONTENT);
+        // Remplacé sous le même nom : l'ancienne adresse ne sert pas la nouvelle version.
+        ingest::replace(&dav, ME, "/Films", "f.mp4", Some("video/mp4"), std::io::Cursor::new(film(2))).await.unwrap();
+        assert_eq!(get(vec![("range", "bytes=0-9".into())]).await.status(), StatusCode::GONE);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
