@@ -111,6 +111,7 @@ pub struct StationUi<B: BlobStore> {
     pull: Option<Arc<crate::webdav_pull::PullService<B>>>,
     organize: Option<Arc<crate::organize::OrganizeService<B>>>,
     send_fn: Option<SendFn>,
+    exchanges_fn: Option<ExchangesFn>,
     board: astro_facecloud::board::BoardCache,
     registrar: Option<Arc<crate::register::Registrar>>,
     stations: Option<Arc<crate::beacon::Stations>>,
@@ -234,11 +235,13 @@ pub struct BackupFns {
 
 /// Envoi de fichiers d'un titulaire à des proches : `(titulaire, chemins, proches)`.
 pub type SendFn = Arc<dyn Fn(String, Vec<String>, Vec<String>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, String>> + Send>> + Send + Sync>;
+/// Fichiers échangés avec une personne et ses portes chez le compte : `(compte, personne)`.
+pub type ExchangesFn = Arc<dyn Fn(String, String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, String>> + Send>> + Send + Sync>;
 
 impl<B: BlobStore> StationUi<B> {
     /// Assemble l'interface.
     pub fn new(services: Arc<StationServices>, dav: Arc<DavState<B>>, memory: Option<Arc<BroMemory>>, ollama: Option<Arc<OllamaClient>>, faces_enabled: bool) -> Self {
-        Self { services, dav, memory, ollama, faces_enabled, thumbs_fn: None, pending_fn: None, friends_fn: None, backup: None, media_friends: None, replicate_fn: None, send_fn: None, coop: None, constellation: None, member_history: None, charter: None, expenses: None, billet: None, zen_credit: None, island: None, ventilation: None, site: None, admin: None, account: None, contacts: None, invites: None, floor_keys: None, wallets: None, rooms: None, beacon_nudge: None, welcome: None, agents: None, cosurf: None, pull: None, organize: None, board: astro_facecloud::board::BoardCache::new(), registrar: None, stations: None, feedback: None, oc: None, setup: None, conf_path: None, blobs_dir: None, planes_home: None, unit_exe: None, ai: None, reading: None, seer: None, book: None, chat: None, people: None, ice: (None, None, Vec::new()), presence: None }
+        Self { services, dav, memory, ollama, faces_enabled, thumbs_fn: None, pending_fn: None, friends_fn: None, backup: None, media_friends: None, replicate_fn: None, send_fn: None, exchanges_fn: None, coop: None, constellation: None, member_history: None, charter: None, expenses: None, billet: None, zen_credit: None, island: None, ventilation: None, site: None, admin: None, account: None, contacts: None, invites: None, floor_keys: None, wallets: None, rooms: None, beacon_nudge: None, welcome: None, agents: None, cosurf: None, pull: None, organize: None, board: astro_facecloud::board::BoardCache::new(), registrar: None, stations: None, feedback: None, oc: None, setup: None, conf_path: None, blobs_dir: None, planes_home: None, unit_exe: None, ai: None, reading: None, seer: None, book: None, chat: None, people: None, ice: (None, None, Vec::new()), presence: None }
     }
 
     /// Annuaire des clés d'une même personne dans plusieurs UPlanet.
@@ -437,9 +440,10 @@ impl<B: BlobStore> StationUi<B> {
     }
 
     /// Active l'envoi de fichiers à des proches.
-    pub fn with_sharing(mut self, friends: FriendsFn, send: SendFn) -> Self {
+    pub fn with_sharing(mut self, friends: FriendsFn, send: SendFn, exchanges: ExchangesFn) -> Self {
         self.friends_fn = Some(friends);
         self.send_fn = Some(send);
+        self.exchanges_fn = Some(exchanges);
         self
     }
 
@@ -521,7 +525,7 @@ impl<B: BlobStore> StationUi<B> {
     /// `StationUi` n'est plus qu'un plan de câblage consommé au démarrage.
     pub fn into_router(self, activity: astro_core::ActivityBus, public_origin: Option<String>) -> axum::Router {
         astro_ui::api::Routes::new(activity, public_origin)
-            .ucloud(Arc::new(UcloudBackend { services: self.services.clone(), dav: self.dav.clone(), friends_fn: self.friends_fn.clone(), backup: self.backup.clone(), media_friends: self.media_friends.clone(), replicate_fn: self.replicate_fn.clone(), site: self.site.clone(), pull: self.pull.clone(), organize: self.organize.clone(), send_fn: self.send_fn.clone(), seer: self.seer.clone(), zen_credit: self.zen_credit.clone() }))
+            .ucloud(Arc::new(UcloudBackend { services: self.services.clone(), dav: self.dav.clone(), friends_fn: self.friends_fn.clone(), backup: self.backup.clone(), media_friends: self.media_friends.clone(), replicate_fn: self.replicate_fn.clone(), site: self.site.clone(), pull: self.pull.clone(), organize: self.organize.clone(), send_fn: self.send_fn.clone(), exchanges_fn: self.exchanges_fn.clone(), seer: self.seer.clone(), zen_credit: self.zen_credit.clone() }))
             .faces(Arc::new(FacesBackend { services: self.services.clone(), dav: self.dav.clone(), faces_enabled: self.faces_enabled, thumbs_fn: self.thumbs_fn.clone(), pending_fn: self.pending_fn.clone(), contacts: self.contacts.clone(), board: self.board, book: self.book.clone() }))
             .coop(Arc::new(CoopBackend { services: self.services.clone(), dav: self.dav.clone(), coop: self.coop.clone(), constellation: self.constellation.clone(), member_history: self.member_history.clone(), charter: self.charter.clone(), billet: self.billet.clone(), zen_credit: self.zen_credit.clone(), island: self.island.clone(), ventilation: self.ventilation.clone(), stations: self.stations.clone(), oc: self.oc.clone(), expenses: self.expenses.clone() }))
             .social(Arc::new(SocialBackend { services: self.services.clone(), dav: self.dav.clone(), memory: self.memory.clone(), contacts: self.contacts.clone(), agents: self.agents.clone(), cosurf: self.cosurf.clone(), ai: self.ai.clone(), reading: self.reading.clone(), book: self.book.clone(), chat: self.chat.clone(), ice: self.ice.clone(), presence: self.presence.clone(), people: self.people.clone(), invites: self.invites.clone(), seer: self.seer.clone(), rooms: self.rooms.clone() }))

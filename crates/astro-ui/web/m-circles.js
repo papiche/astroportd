@@ -102,6 +102,7 @@ export default async function circles(root, K) {
           h('li', {}, '👥 ', t('{0} personnes', here.length), facts && facts.met ? [' · ', h('span', { class: 'ok' }, '✓ ', t('{0} rencontrées en personne', facts.met))] : ''),
           facts ? h('li', {}, '💬 ', t('{0} messages envoyés · {1} reçus (30 jours)', facts.msgs_out, facts.msgs_in)) : '',
           facts ? h('li', {}, '📰 ', t('{0} articles réservés lui sont destinés', facts.articles)) : '',
+          facts ? h('li', {}, '📎 ', t('{0} fichiers donnés · {1} reçus (30 jours)', facts.files_out || 0, facts.files_in || 0)) : '',
           rights.map(r => { const ok = fl >= r.min; return h('li', { class: ok ? 'ok' : 'muted' }, ok ? '✓ ' : '✗ ', (RIGHTS[r.right] || [''])[0], ' ', t((RIGHTS[r.right] || [])[3] || r.name)); })),
         here.length ? h('p', { class: 'ci-names' }, here.map(p => h('button', { type: 'button', class: 'ghost', onclick: () => { sel = p.hex; draw(v); } }, p.label))) : h('p', { class: 'muted' }, t('Personne à cet étage pour l\'instant : glissez-y un visage.'))); };
     const detail = !who && fl ? fcard() : who ? h('section', { class: 'card ci-detail' },

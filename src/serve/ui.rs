@@ -60,16 +60,20 @@ pub(super) fn wire<B: astro_dav::BlobStore>(mut ui: StationUi<B>, db: &Arc<Db>, 
     if let Some(home) = std::env::var_os("HOME") {
         ui = ui.with_planes_home(PathBuf::from(home));
     }
-    let (for_friends, for_send) = (sharing.clone(), sharing.clone());
+    let (for_friends, for_send, for_exchanges) = (sharing.clone(), sharing.clone(), sharing.clone());
     let friends: astroportd::ui_backend::FriendsFn = Arc::new(move |owner: String| {
         let sharing = for_friends.clone();
-        Box::pin(async move { sharing.friends(&owner).await.map(|f| serde_json::json!({ "friends": f.iter().map(|x| serde_json::json!({ "hex": x.hex, "label": x.label, "hosted": x.hosted })).collect::<Vec<_>>() })) })
+        Box::pin(async move { sharing.friends(&owner).await.map(|f| serde_json::json!({ "friends": f.iter().map(|x| serde_json::json!({ "hex": x.hex, "label": x.label, "hosted": x.hosted, "level": x.level })).collect::<Vec<_>>() })) })
+    });
+    let exchanges: astroportd::ui_backend::ExchangesFn = Arc::new(move |owner: String, other: String| {
+        let sharing = for_exchanges.clone();
+        Box::pin(async move { sharing.exchanges_with_doors(&owner, &other).await })
     });
     let send: astroportd::ui_backend::SendFn = Arc::new(move |owner: String, paths: Vec<String>, to: Vec<String>| {
         let sharing = for_send.clone();
         Box::pin(async move { sharing.send(&owner, &paths, &to).await })
     });
-    ui = ui.with_sharing(friends, send);
+    ui = ui.with_sharing(friends, send, exchanges);
     let (b1, b2, b3, b4, b5, b6) = (backup.clone(), backup.clone(), backup.clone(), backup.clone(), backup.clone(), backup.clone());
     let for_replicas = backup.clone();
     let b7 = backup.clone();

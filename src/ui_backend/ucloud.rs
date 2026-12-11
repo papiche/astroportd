@@ -20,6 +20,7 @@ pub struct UcloudBackend<B: BlobStore> {
     pub(super) pull: Option<Arc<crate::webdav_pull::PullService<B>>>,
     pub(super) organize: Option<Arc<crate::organize::OrganizeService<B>>>,
     pub(super) send_fn: Option<SendFn>,
+    pub(super) exchanges_fn: Option<ExchangesFn>,
     pub(super) seer: Option<Arc<astro_index::LocalIndexer>>,
     pub(super) zen_credit: Option<BilletFn>,
 }
@@ -551,6 +552,13 @@ impl<B: BlobStore> UcloudApi for UcloudBackend<B> {
         let hex = who.hex.clone();
         let used = self.services.db.readers().read(move |c| astro_dav::vfs::used_bytes(c, &hex).map_err(|_| astro_db::DbError::Aborted)).await.map_err(db_err)?;
         (b.respond)(who.hex.clone(), owner, accept, quota_bytes, quota.saturating_sub(used)).await.map_err(ApiError::bad_request)
+    }
+    async fn exchanges(&self, who: &Principal, other: String) -> Result<Value, ApiError> {
+        let f = self.exchanges_fn.as_ref().ok_or_else(|| ApiError::unavailable("envoi à des proches non activé"))?;
+        f(who.hex.clone(), other).await.map_err(|e| {
+            eprintln!("interface : échanges : {e}");
+            ApiError::internal("échanges illisibles")
+        })
     }
     async fn ucloud_send(&self, who: &Principal, paths: Vec<String>, friends: Vec<String>) -> Result<Value, ApiError> {
         let f = self.send_fn.as_ref().ok_or_else(|| ApiError::unavailable("envoi à des proches non activé"))?;

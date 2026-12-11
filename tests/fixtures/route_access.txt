@@ -114,6 +114,7 @@ GET /api/v1/station/wallet-offers anon=401 member=403
 GET /api/v1/station/welcome anon=401 member=403
 GET /api/v1/stations anon=200 member=200
 GET /api/v1/ucloud/duplicates anon=401 member=200
+GET /api/v1/ucloud/exchanges anon=401 member=400
 GET /api/v1/ucloud/list anon=401 member=200
 GET /api/v1/ucloud/map anon=401 member=200
 GET /api/v1/ucloud/media anon=401 member=200

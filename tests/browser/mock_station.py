@@ -461,7 +461,10 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/me/zen/history':  # Mes Ẑen › historique (m-history.js) : deux pages, la seconde par le curseur
             return self.send(200, ZEN_HISTORY[1] if 'after=' in self.path else ZEN_HISTORY[0])
         if p == '/api/v1/station/island': return self.send(200, ISLAND_STATION)
-        if p == '/api/v1/friends': return self.send(200, dict(friends=[dict(hex='ab' * 32, label='Léa', hosted=False), dict(hex='cd' * 32, label='Marc', hosted=True)]))
+        if p == '/api/v1/friends': return self.send(200, dict(friends=[dict(hex='ef' * 32, label='Maman', hosted=True, level=5), dict(hex='ab' * 32, label='Léa', hosted=False, level=3), dict(hex='cd' * 32, label='Marc', hosted=True, level=3)]))
+        if p == '/api/v1/ucloud/exchanges':  # fiche du carnet : fichiers échangés et portes de la personne chez soi
+            return self.send(200, dict(received=[dict(name='vacances.jpg', dir='/Partages/De_Lea', path='/Partages/De_Lea/vacances.jpg', size=120000, mime='image/jpeg', at=1790000000)],
+                                       sent=[dict(name='recette.pdf', size=3000, mime='application/pdf', via='maillage', at=1790050000)], doors=dict(chat=True, call=True, files=False)))
         if p == '/api/v1/chat':
             c = STATE['chat']; unread = sum(1 for m in c if not m['mine'] and not STATE.get('chat_read'))
             return self.send(200, dict(unread=unread, plane='origin', conversations=[dict(peer='ab' * 32, label='Léa', last=c[-1]['text'], at=c[-1]['at'], mine=c[-1]['mine'], unread=unread, plane='origin', channels=[dict(plane='origin', peer='ab' * 32, unread=unread), dict(plane='zen1', peer='cd' * 32, unread=0)])] if c else []))
@@ -681,6 +684,10 @@ class H(BaseHTTPRequestHandler):
             if body.get('level') is None: MEET['ranks'].pop(body['hex'], None)
             else: MEET['ranks'][body['hex']] = body['level']
             return self.send(200, circles())
+        if p == '/api/v1/ucloud/send':  # même porte qu'à distance : Marc (ici) a fermé ses fichiers
+            res = [dict(friend=f, label={'ab' * 32: 'Léa', 'cd' * 32: 'Marc', 'ef' * 32: 'Maman'}.get(f, f[:8]), via='maillage' if f == 'ab' * 32 else 'local', sent=0 if f == 'cd' * 32 else len(body['paths']),
+                        error="ce proche ne reçoit pas de fichiers de votre part pour l'instant" if f == 'cd' * 32 else None) for f in body['friends']]
+            return self.send(200, dict(files=len(body['paths']), results=res))
         if p.startswith('/api/v1/me/meet/'):
             x = p.rsplit('/', 1)[1]
             if (body.get('proof') or '').startswith('1.'): return self.send(400, dict(error="ce code a expiré : demandez à la personne de le remontrer"))

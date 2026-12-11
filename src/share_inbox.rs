@@ -187,7 +187,7 @@ impl<B: BlobStore> ShareInbox<B> {
             if let Some(receipt) = crate::cascade_features::parse_thank_you(&rumor, &sender, owner) {
                 if crate::cascade_features::record_received(&self.db, &receipt).await {
                     let who = if receipt.anonymous { "Un proche".to_owned() } else { self.label(&sender).await };
-                    let zen = format!("{:.2}", receipt.deci_zen as f64 / 10.0).replace('.', ",");
+                    let zen = deci_zen_text(receipt.deci_zen);
                     let extra = receipt.note.as_deref().map(|n| format!(" — « {n} »")).unwrap_or_default();
                     let what = if receipt.title.is_empty() { "votre œuvre".to_owned() } else { format!("« {} »", safe(&receipt.title)) };
                     self.tell(owner, format!("💚 {who} a soutenu {what} (+{zen} Ẑ){extra}")).await;
@@ -310,6 +310,11 @@ impl<B: BlobStore> ShareInbox<B> {
     }
 }
 
+/// Montant en dixièmes de Ẑen écrit en Ẑen à deux décimales (`25` → `2,50`), en entiers : jamais de flottant pour la monnaie.
+fn deci_zen_text(deci: u64) -> String {
+    format!("{},{}0", deci / 10, deci % 10)
+}
+
 /// Nom court et sans retour à la ligne pour un message.
 fn safe(name: &str) -> String {
     astro_dav::adopt::safe_file_name(name)
@@ -328,6 +333,11 @@ mod tests {
     use tokio::io::AsyncWriteExt;
 
     use super::*;
+
+    #[test]
+    fn a_thank_you_amount_is_written_from_integers() {
+        assert_eq!([deci_zen_text(0), deci_zen_text(1), deci_zen_text(25), deci_zen_text(u64::MAX)], ["0,00", "0,10", "2,50", "1844674407370955161,50"]);
+    }
 
     #[test]
     fn the_largest_file_an_account_may_store_can_still_be_pulled_by_a_friend() {

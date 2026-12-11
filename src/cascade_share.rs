@@ -711,20 +711,29 @@ pub async fn publish_commons_or_remix<B: BlobStore>(
     let (file_name, file_sha, file_mime, file_size, fiche_path, remix) = if let Some(fp) = req.file_path.as_deref() {
         let fp = astro_dav::vfs::normalize_path(fp).map_err(|_| "chemin du fichier invalide")?;
         let (o, p) = (owner.to_owned(), fp.clone());
-        let row: Option<(Option<String>, Option<String>, i64)> = dav
+        // `own` : le membre a au moins une copie de ce contenu qui ne lui a pas été confiée par un proche (`shared_by`,
+        // `friend-share`). Un fichier seulement reçu reste la copie privée de quelqu'un d'autre : le publier en commun le
+        // signerait du nom du destinataire, lui en verserait les Ẑen et effacerait la lignée de partage.
+        let row: Option<(Option<String>, Option<String>, i64, bool)> = dav
             .db
             .readers()
             .read(move |c| {
                 Ok(c.query_row(
-                    "SELECT sha_plain, mime, COALESCE(size, 0) FROM ucloud_entries WHERE owner_hex = ?1 AND path = ?2 AND type = 'file' AND cid IS NOT NULL",
+                    "SELECT e.sha_plain, e.mime, COALESCE(e.size, 0), \
+                            EXISTS (SELECT 1 FROM ucloud_entries x WHERE x.owner_hex = e.owner_hex AND x.type = 'file' AND (x.cid = e.cid OR x.sha_plain = e.sha_plain) \
+                                      AND COALESCE(x.origin, '') <> 'friend-share' AND json_extract(x.data, '$.shared_by') IS NULL) \
+                     FROM ucloud_entries e WHERE e.owner_hex = ?1 AND e.path = ?2 AND e.type = 'file' AND e.cid IS NOT NULL",
                     params![o, p],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? == 1)),
                 )
                 .optional()?)
             })
             .await
             .map_err(|e| e.to_string())?;
-        let (sha, mime, size) = row.ok_or("fichier média introuvable dans votre uCloud")?;
+        let (sha, mime, size, own) = row.ok_or("fichier média introuvable dans votre uCloud")?;
+        if !own {
+            return Err("ce fichier vous a été confié par un proche : seul son auteur peut le publier en commun (s'il le fait, vous pourrez en faire un remix)".into());
+        }
         let sha = sha.filter(|s| is_hex64(s)).ok_or("empreinte SHA-256 du fichier inconnue")?;
         let name = astro_dav::vfs::name_of(&fp).to_owned();
         let stem = name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s);
@@ -1123,6 +1132,51 @@ mod tests {
         assert_eq!(flat.get(&alice), Some(&4_000));
         assert_eq!(flat.get(&bob), Some(&6_000));
 
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[tokio::test]
+    async fn a_photo_only_received_from_a_friend_cannot_be_published_as_ones_own_common() {
+        let (dir, dav, keys) = setup_dav("laundering").await;
+        let (alice, bob) = (pk(&ALICE_SK), pk(&BOB_SK));
+        // Alice confie sa photo à Bob (copie privée, même blob, même clé), rangée sous /Partages/De_alice.
+        astro_dav::ingest::replace(&dav, &alice, "/Photos", "ortie.jpg", Some("image/jpeg"), &b"fake-jpg-ortie"[..]).await.unwrap();
+        let a = alice.clone();
+        let (cid, sha, key): (String, String, String) = dav
+            .db
+            .readers()
+            .read(move |c| Ok(c.query_row("SELECT e.cid, e.sha_plain, k.key_hex FROM ucloud_entries e JOIN ucloud_keyring k ON k.owner_hex = e.owner_hex AND k.cid = e.cid WHERE e.owner_hex = ?1 AND e.path = '/Photos/ortie.jpg'", [a], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?))
+            .await
+            .unwrap();
+        let file = astro_dav::adopt::SharedFile { cid, key_hex: key, mime: "image/jpeg".into(), size: 14, sha_plain: sha, name: "ortie.jpg".into() };
+        let path = astro_dav::adopt::adopt_shared_file_into(&dav.db, &bob, &alice, "alice", &file, "friend-share", None).await.unwrap();
+        let req = |file_path: &str| PublishRemixRequest {
+            title: "Mon ortie".into(),
+            kind: "photo".into(),
+            spdx: "CC-BY-4.0".into(),
+            allow_remix: true,
+            remix_min_bps: 0,
+            pricing: PricingMode::Free,
+            split: None,
+            credits: None,
+            file_path: Some(file_path.into()),
+            parent_fiche_path: None,
+            parent_share_bps: None,
+            parent_role: None,
+            plant_from_photo: None,
+            plant: None,
+            umap: None,
+            observed_at: None,
+            tracks: None,
+            subtitle_path: None,
+            subtitle_lang: None,
+            overview: None,
+            dest_dir: None,
+            dest_name: None,
+        };
+        let err = publish_commons_or_remix(&dav, &keys, &bob, req(&path)).await.unwrap_err();
+        assert!(err.contains("confié par un proche"), "{err}");
+        // L'autrice, elle, publie sa propre photo.
+        assert!(publish_commons_or_remix(&dav, &keys, &alice, req("/Photos/ortie.jpg")).await.is_ok());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

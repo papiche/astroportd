@@ -143,7 +143,18 @@ export default async function card(K, { path, me, blank, groups, onSaved, onClos
     seen.lastChild.replaceChildren(...r.photos.map(p => h('button', { type: 'button', class: 'ab-face', title: t('Voir la photo'), onclick: () => fr.showFace(K, p, f.name + ' · ' + p.path) }, h('img', { src: th[p.id] || '', alt: '', width: 56, height: 56 }))),
       ...(r.total > r.photos.length ? [h('a', { href: '#/people/tri' }, t('et {0} autre(s) sur la table de tri', r.total - r.photos.length))] : []));
   })().catch(e => seen.lastChild.replaceChildren(h('span', { class: 'muted' }, e.message)));
-  box.append(head, pic, seen, compare(),
+  // Fichiers échangés avec cette personne, et ce qu'elle peut faire chez vous : la fiche montre le lien, pas seulement l'adresse.
+  const ex = !isMe && d.pubkey ? h('section', { class: 'ab-seen ab-ex' }, h('h4', {}, '📎 ', t('Fichiers échangés')), h('p', { class: 'muted' }, t('Chargement…'))) : null;
+  if (ex) api('/api/v1/ucloud/exchanges?hex=' + d.pubkey).then(r => {
+    const DOORS = [['chat', '💬', 'écrire'], ['call', '📹', 'vous appeler'], ['files', '📎', 'vous envoyer des fichiers']];
+    const doors = r.doors ? h('p', { class: 'ab-doors' }, t('Chez vous, selon son cercle :'), ' ', DOORS.map(([k, i, l]) => h('span', { class: 'pill ' + (r.doors[k] ? 'ok' : 'muted'), title: r.doors[k] ? t('porte ouverte') : t('porte fermée') }, (r.doors[k] ? '✓ ' : '✗ ') + i + ' ' + t(l)))) : null;
+    const day = K.when;
+    const list = (rows, label, item) => rows.length ? h('details', { open: rows.length <= 5 }, h('summary', {}, t(label, rows.length)), h('ul', { class: 'files' }, rows.slice(0, 30).map(item))) : null;
+    const got = list(r.received, '{0} reçu(s) de sa part', x => h('li', {}, h('a', { href: '#/cloud?p=' + encodeURIComponent(x.dir) }, x.name), ' ', h('span', { class: 'muted' }, day(x.at))));
+    const gave = list(r.sent, '{0} envoyé(s) par vous', x => h('li', {}, x.name, ' ', h('span', { class: 'muted' }, day(x.at), ' · ', x.via === 'maillage' ? t('confié à sa station') : t('déposé'))));
+    ex.replaceChildren(...[ex.firstChild, doors, got, gave, got || gave ? null : h('p', { class: 'muted' }, t('Aucun fichier échangé pour l\'instant. Pour lui en envoyer : Fichiers, cochez, puis « Envoyer à des proches ».'))].filter(Boolean));
+  }, e => ex.lastChild.replaceChildren(e.message));
+  box.append(head, pic, seen, ex, compare(),
     h('fieldset', {}, h('legend', {}, t('Identité')), text('name', t('Nom affiché'), { public: true, max: 80 }), h('div', { class: 'ab-2' }, text('given', t('Prénom'), { max: 60 }), text('family', t('Nom de famille'), { max: 60 })), h('div', { class: 'ab-2' }, text('org', t('Société'), { max: 80 }), text('title', t('Fonction'), { max: 80 })), text('birthday', t('Anniversaire'), { type: 'date', max: 12 })),
     h('fieldset', {}, h('legend', {}, t('Joindre')), typedList('phones', t('Téléphones'), '+33 6 12 34 56 78', 'tel'), typedList('emails', t('Emails'), 'nom@exemple.org', 'email'), addresses(), urls(), link, keys),
     h('fieldset', {}, h('legend', {}, pub ? t('Profil public (Nostr)') : t('À propos')), text('about', t('Présentation'), { area: true, max: 500, public: true }), text('picture', t('Image (https)'), { type: 'url', max: 256, public: true }), text('nip05', t('Adresse vérifiée (nom@domaine)'), { ph: 'nom@domaine.org', max: 100, public: true }), text('lud16', t('Adresse Lightning'), { ph: 'nom@domaine.org', max: 100, public: true })),

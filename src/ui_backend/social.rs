@@ -696,10 +696,12 @@ async fn floor_facts(db: &astro_db::Db, me: &str, people: &[Value]) -> Vec<Value
                 let (id, who) = r?;
                 arts.entry(id).or_default().push(who);
             }
-            Ok((msgs, arts))
+            // Fichiers échangés (reçus, remis) par personne : la part « fichiers » du graphe des partages.
+            let files = crate::sharing::exchange_counts(c, &o, since)?;
+            Ok((msgs, arts, files))
         })
         .await;
-    let (msgs, arts) = read.unwrap_or_default();
+    let (msgs, arts, files) = read.unwrap_or_default();
     let mut out = Vec::new();
     for level in (1..=5u64).rev() {
         let here: Vec<&Value> = people.iter().filter(|p| p["level"].as_u64() == Some(level)).collect();
@@ -710,7 +712,8 @@ async fn floor_facts(db: &astro_db::Db, me: &str, people: &[Value]) -> Vec<Value
             }
         }
         let articles = arts.values().filter(|to| to.iter().any(|k| level_of.get(k) == Some(&level))).count();
-        out.push(json!({ "level": level, "people": here.len(), "met": here.iter().filter(|p| p["met_verified"] == true).count(), "msgs_out": sent, "msgs_in": got, "articles": articles }));
+        let (files_in, files_out) = files.iter().filter(|(who, _)| level_of.get(*who) == Some(&level)).fold((0, 0), |(i, o), (_, (a, b))| (i + a, o + b));
+        out.push(json!({ "level": level, "people": here.len(), "met": here.iter().filter(|p| p["met_verified"] == true).count(), "msgs_out": sent, "msgs_in": got, "articles": articles, "files_in": files_in, "files_out": files_out }));
     }
     out
 }

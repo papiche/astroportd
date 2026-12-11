@@ -43,6 +43,8 @@
 .ab-sas{display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:center;margin-bottom:1rem;border-color:var(--accent)}.ab-sas[hidden]{display:none}.ab-sas p{margin:.15rem 0 0}.ab-sas>div{flex:1;min-width:14rem}
 .ab-sas-n{font-size:1.8rem;font-weight:700;min-width:3.2rem;text-align:center;color:var(--accent)}.ab-sas-go{display:flex;flex-wrap:wrap;gap:.4rem}
 .ab-seen h4{margin:.6rem 0 .3rem}
+/* Fiche : fichiers échangés et portes de la personne chez soi. */
+.ab-doors{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center}.ab-ex details{margin:.3rem 0}.ab-ex summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
 /* « ⋯ Plus » du carnet : menu déroulant des actions secondaires. */
 .ab-more{position:relative}.ab-more>summary{list-style:none;cursor:pointer}.ab-more>summary::-webkit-details-marker{display:none}
 .ab-more.dot>summary::after{content:'';display:inline-block;width:.5rem;height:.5rem;border-radius:50%;background:var(--warn);margin-left:.4rem;vertical-align:middle}

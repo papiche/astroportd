@@ -131,6 +131,7 @@ ul.files input { width: auto; }
 dialog { border: 1px solid var(--line); border-radius: 1.1rem; background: var(--panel); color: var(--ink); max-width: min(94vw, 42rem); width: 100%; padding: 1.4rem; box-shadow: 0 20px 60px #0006; }
 dialog::backdrop { background: #0b122099; backdrop-filter: blur(3px); }
 dialog menu { display: flex; justify-content: flex-end; gap: .5rem; padding: 0; margin: .8rem 0 0; }
+#send .send-floor { border: 1px solid var(--line); border-radius: .8rem; margin: .6rem 0; } #send .send-all { display: inline-flex; gap: .4rem; align-items: center; font-weight: 700; min-height: 44px; }
 dialog .x { position: absolute; right: .6rem; top: .4rem; background: none; border: 0; color: var(--muted); font-size: 1.6rem; line-height: 1; padding: .2rem .5rem; }
 #login { max-width: 26rem; }
 #view { max-width: 96vw; }

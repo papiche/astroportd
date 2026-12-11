@@ -19,7 +19,8 @@
 //! | `GET` · `POST /api/v1/station/admin/{section}` | réglages du Capitaine par section (`face` : moteur FaceID ; `kinds` : matrice du relai) |
 //! | `GET /api/v1/account` · `POST …/profile` · `…/token` · `…/keys` | Mon compte : identité, profil, nouveau jeton WebDAV, export des clés |
 //! | `GET /api/v1/contacts` · `POST …/sync` · `…/from-person` · `…/link` | annuaire CardDAV : fiches, personnes sans fiche, rapprochement visage ↔ fiche ↔ MULTIPASS |
-//! | `GET /api/v1/friends` · `POST /api/v1/ucloud/send` | proches réciproques ; envoi de fichiers à des proches |
+//! | `GET /api/v1/friends` · `POST /api/v1/ucloud/send` | proches réciproques (avec leur cercle) ; envoi de fichiers à des proches |
+//! | `GET /api/v1/ucloud/exchanges?hex=` | fichiers échangés avec une personne et ses portes chez moi (fiche du carnet) |
 //! | `GET`/`POST /api/v1/backup` · `POST /api/v1/backup/respond` | sauvegarde privée chez un ami : réglage, demandes reçues, réponse de l'hébergeur |
 //! | `POST /api/v1/backup/rescue` · `POST /api/v1/restore/ask` | secours par les gardiens : réponse du gardien ; demande depuis la carte imprimée (public) |
 //! | `GET /api/v1/station/energy` | énergie de la station préparée par le plugin système `energy` (consommation, production solaire), Capitaine |

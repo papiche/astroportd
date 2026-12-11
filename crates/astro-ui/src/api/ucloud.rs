@@ -184,6 +184,11 @@ pub trait UcloudApi: Auth {
     fn friends(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("envoi à des proches non disponible sur cette station")) }
     }
+    /// Fichiers échangés avec une personne (reçus d'elle, remis par moi) et ce qu'elle peut faire chez moi (portes) :
+    /// `{ received: [{ name, dir, path, size, at }], sent: [{ name, via, at }], doors: { chat, call, files } }`.
+    fn exchanges(&self, _who: &Principal, _other: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("envoi à des proches non disponible sur cette station")) }
+    }
     /// Envoie des fichiers (ou dossiers) du uCloud à des proches réciproques.
     fn ucloud_send(&self, _who: &Principal, _paths: Vec<String>, _friends: Vec<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("envoi à des proches non disponible sur cette station")) }
@@ -276,6 +281,7 @@ pub(super) fn routes<B: UcloudApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/upload/image", post(upload_image::<B>).options(cors_preflight).layer(axum::extract::DefaultBodyLimit::max(UPLOAD_MAX + 64 * 1024)))
         .route("/api/v1/friends", get(friends::<B>))
         .route("/api/v1/ucloud/send", post(ucloud_send::<B>))
+        .route("/api/v1/ucloud/exchanges", get(exchanges::<B>))
         .route("/api/v1/backup", get(backup_status::<B>).post(backup_set::<B>))
         .route("/api/v1/backup/respond", post(backup_respond::<B>))
         .route("/api/v1/backup/rescue", post(backup_rescue::<B>))
@@ -798,6 +804,18 @@ async fn public_images<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p
 
 async fn friends<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
     reply(st.backend.friends(&p).await)
+}
+
+#[derive(serde::Deserialize)]
+struct HexQuery {
+    hex: String,
+}
+
+async fn exchanges<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Query(q): Query<HexQuery>) -> Response {
+    if q.hex.len() != 64 || !q.hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return reply(Err(ApiError::bad_request("clé de la personne attendue (64 caractères hexadécimaux)")));
+    }
+    reply(st.backend.exchanges(&p, q.hex.to_ascii_lowercase()).await)
 }
 
 #[derive(serde::Deserialize)]

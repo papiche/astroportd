@@ -27,6 +27,7 @@ export default {
 "{0} personnes": "{0} people",
 "{0} rencontrées en personne": "{0} met in person",
 "{0} messages envoyés · {1} reçus (30 jours)": "{0} messages sent · {1} received (30 days)",
+"{0} fichiers donnés · {1} reçus (30 jours)": "{0} files given · {1} received (30 days)",
 "{0} articles réservés lui sont destinés": "{0} reserved articles are addressed to it",
 "Personne à cet étage pour l'instant : glissez-y un visage.": "Nobody on this floor yet: drag a face here.",
 };

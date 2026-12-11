@@ -5,7 +5,13 @@
 //!   ([`crate::mesh_outbox::MeshOutbox`]) ; sa station rapatrie le blob chiffré par le maillage ([`crate::share_inbox`]),
 //!   sans kubo.
 //!
-//! Seuls les proches **réciproques** reçoivent : un envoi à quelqu'un qui ne vous suit pas est refusé avec sa raison.
+//! Seuls les proches **réciproques** reçoivent : un envoi à quelqu'un qui ne vous suit pas est refusé avec sa raison. Le
+//! destinataire garde la main : sa porte « Me envoyer des fichiers » ([`crate::proximity::may`]) s'applique de la même façon
+//! qu'il soit hébergé ici (vérifiée à l'envoi) ou ailleurs (vérifiée par sa station, [`crate::share_inbox`]).
+//!
+//! Traçabilité : chaque fichier remis est noté chez l'expéditeur (`kv`, portée [`SENT_SCOPE`], clé `<moi>:<proche>:<cid>`,
+//! état local effacé avec le compte) ; ce qu'on a reçu porte `shared_by` dans son entrée. [`exchanges`] réunit les deux pour
+//! la fiche d'une personne du carnet.
 
 use std::sync::Arc;
 
@@ -23,6 +29,10 @@ use serde_json::{Value, json};
 pub const MAX_FILES: usize = 200;
 /// Destinataires au plus par envoi.
 pub const MAX_FRIENDS: usize = 50;
+/// Portée `kv` du journal des fichiers remis (état local de l'expéditeur).
+pub const SENT_SCOPE: &str = "share_sent";
+/// Fichiers au plus dans chaque sens, pour une fiche.
+pub const MAX_EXCHANGES: usize = 60;
 
 /// Un proche réciproque.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +43,8 @@ pub struct Friend {
     pub label: String,
     /// Hébergé sur cette station.
     pub hosted: bool,
+    /// Son cercle chez l'expéditeur (1 Contact … 5 Famille), connu de lui seul.
+    pub level: u8,
 }
 
 /// Fichiers (et contenu des dossiers) de `owner` désignés par `paths`, avec ce qu'il faut pour les envoyer : chemin et
@@ -68,6 +80,66 @@ pub async fn resolve_files(db: &Db, owner: &str, paths: &[String]) -> Result<Vec
         .map_err(|e| e.to_string())
 }
 
+/// Note chez `owner` que `file` est parti vers `friend` (`via` : `local`, remis ; `maillage`, confié à sa station).
+async fn record_sent(db: &Db, owner: &str, friend: &str, file: &SharedFile, via: &str, at: i64) {
+    let value = json!({ "name": file.name, "size": file.size, "mime": file.mime, "via": via, "at": at }).to_string();
+    let _ = db
+        .writer()
+        .execute(
+            "INSERT INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            vec![SENT_SCOPE.to_owned().into(), format!("{owner}:{friend}:{}", file.cid).into(), value.into(), at.into()],
+        )
+        .await;
+}
+
+/// Fichiers échangés entre `owner` et `other` : reçus de lui (rangés chez `owner`, `shared_by`) et remis par `owner`
+/// (journal [`SENT_SCOPE`]), les plus récents d'abord, [`MAX_EXCHANGES`] au plus dans chaque sens. Aucun contenu, aucune clé.
+pub async fn exchanges(db: &Db, owner: &str, other: &str) -> Result<Value, String> {
+    let (o, p) = (owner.to_owned(), other.to_owned());
+    db.readers()
+        .read(move |c| {
+            let lim = i64::try_from(MAX_EXCHANGES).unwrap_or(60);
+            let mut st = c.prepare(
+                "SELECT path, COALESCE(size, 0), COALESCE(mime, ''), COALESCE(mtime, 0) FROM ucloud_entries \
+                 WHERE owner_hex = ?1 AND type = 'file' AND json_extract(data, '$.shared_by') = ?2 ORDER BY mtime DESC LIMIT ?3",
+            )?;
+            let received = st
+                .query_map(rusqlite::params![o, p, lim], |r| {
+                    let path: String = r.get(0)?;
+                    Ok(json!({ "name": astro_dav::vfs::name_of(&path), "dir": astro_dav::vfs::parent_of(&path), "path": path, "size": r.get::<_, i64>(1)?, "mime": r.get::<_, String>(2)?, "at": r.get::<_, i64>(3)? }))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let like = format!("{o}:{p}:%");
+            let mut st = c.prepare("SELECT value FROM kv WHERE scope = ?1 AND key LIKE ?2 ORDER BY updated_at DESC LIMIT ?3")?;
+            let sent = st
+                .query_map(rusqlite::params![SENT_SCOPE, like, lim], |r| r.get::<_, String>(0))?
+                .filter_map(|v| v.ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()))
+                .collect::<Vec<_>>();
+            Ok(json!({ "received": received, "sent": sent }))
+        })
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Nombre de fichiers échangés par personne depuis `since` : `(reçus, remis)`, pour les étages de la tour des cercles.
+pub fn exchange_counts(c: &rusqlite::Connection, owner: &str, since: i64) -> rusqlite::Result<std::collections::HashMap<String, (i64, i64)>> {
+    let mut out: std::collections::HashMap<String, (i64, i64)> = std::collections::HashMap::new();
+    let mut st = c.prepare("SELECT json_extract(data, '$.shared_by'), COUNT(*) FROM ucloud_entries WHERE owner_hex = ?1 AND type = 'file' AND origin = 'friend-share' AND mtime >= ?2 GROUP BY 1")?;
+    for r in st.query_map(rusqlite::params![owner, since], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)))? {
+        if let (Some(who), n) = r? {
+            out.entry(who).or_default().0 += n;
+        }
+    }
+    let prefix = format!("{owner}:");
+    let mut st = c.prepare("SELECT key FROM kv WHERE scope = ?1 AND key LIKE ?2 AND updated_at >= ?3")?;
+    for k in st.query_map(rusqlite::params![SENT_SCOPE, format!("{prefix}%"), since], |r| r.get::<_, String>(0))? {
+        if let Some(who) = k?.strip_prefix(&prefix).and_then(|rest| rest.split(':').next()).map(str::to_owned) {
+            out.entry(who).or_default().1 += 1;
+        }
+    }
+    Ok(out)
+}
+
 /// Envoi de fichiers.
 pub struct Sharing<O: Outbox> {
     db: Arc<Db>,
@@ -90,7 +162,7 @@ impl<O: Outbox> Sharing<O> {
     /// Proches réciproques de `owner` : il les suit (niveau 1) et ils le suivent (leur dernière liste de contacts).
     pub async fn friends(&self, owner: &str) -> Result<Vec<Friend>, String> {
         let o = owner.to_owned();
-        self.db
+        let rows = self.db
             .readers()
             .read(move |c| {
                 let mut stmt = c.prepare(
@@ -105,13 +177,36 @@ impl<O: Outbox> Sharing<O> {
                     .query_map([&o], |r| {
                         let (hex, hosted, email, name): (String, i64, Option<String>, Option<String>) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
                         let label = name.filter(|n| !n.trim().is_empty()).or_else(|| email.map(|e| e.split('@').next().unwrap_or_default().to_owned())).filter(|l| !l.is_empty()).unwrap_or_else(|| hex.chars().take(8).collect());
-                        Ok(Friend { hex, label, hosted: hosted == 1 })
+                        Ok(Friend { hex, label, hosted: hosted == 1, level: crate::proximity::default_level(true) })
                     })?
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(rows)
             })
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        // Cercles illisibles : le niveau par défaut (Ami) reste, l'envoi n'en dépend pas.
+        let ranks = crate::proximity::load(&self.db, self.keys.as_ref(), owner).await.map(|r| r.0).unwrap_or_default();
+        let mut rows = rows;
+        for f in &mut rows {
+            if let Some(l) = ranks.get(&f.hex) {
+                f.level = *l;
+            }
+        }
+        // Du plus proche au plus lointain, puis par nom : l'envoi se pense par cercle.
+        rows.sort_by(|a, b| b.level.cmp(&a.level).then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase())));
+        Ok(rows)
+    }
+
+    /// [`exchanges`] avec `other`, plus ses portes chez `owner` (`doors` : `chat`, `call`, `files`), décidées par les cercles
+    /// et les seuils d'`owner` seulement : ce que la fiche du carnet montre, sans rien dire de ce que l'autre a choisi.
+    pub async fn exchanges_with_doors(&self, owner: &str, other: &str) -> Result<Value, String> {
+        let mut out = exchanges(&self.db, owner, other).await?;
+        let mut doors = serde_json::Map::new();
+        for (right, _, _) in crate::proximity::RIGHTS {
+            doors.insert(right.to_owned(), json!(crate::proximity::may(&self.db, self.keys.as_ref(), owner, other, right).await));
+        }
+        out["doors"] = Value::Object(doors);
+        Ok(out)
     }
 
     /// Message fichier (NIP-17, kind 15) emballé en NIP-59 pour `friend`, avec l'indication de la station qui détient le blob.
@@ -156,7 +251,10 @@ impl<O: Outbox> Sharing<O> {
                 Err(e) => Err(e),
             };
             match result {
-                Ok(()) => sent += 1,
+                Ok(()) => {
+                    sent += 1;
+                    record_sent(&self.db, owner, friend, file, "maillage", ts).await;
+                }
                 Err(e) => first = first.or(Some(e)),
             }
         }
@@ -204,6 +302,12 @@ impl<O: Outbox> Sharing<O> {
                 report.push(json!({ "friend": friend, "sent": 0, "error": "pas un proche réciproque (vous vous suivez mutuellement ?)" }));
                 continue;
             };
+            // Même porte qu'à distance : un proche hébergé ici qui a fermé ses fichiers à ce cercle ne les reçoit pas. On le dit
+            // (ici, la station sait) sans dire à quel cercle il vous a rangé.
+            if f.hosted && !crate::proximity::may(&self.db, self.keys.as_ref(), &f.hex, owner, "files").await {
+                report.push(json!({ "friend": f.hex, "label": f.label, "via": "local", "sent": 0, "error": "ce proche ne reçoit pas de fichiers de votre part pour l'instant" }));
+                continue;
+            }
             let (mut sent, mut errors) = (0usize, Vec::new());
             let ts = now();
             for (path, file) in &files {
@@ -229,6 +333,7 @@ impl<O: Outbox> Sharing<O> {
                     Ok(()) => {
                         sent += 1;
                         astro_dav::adopt::mark_shared(&self.db, owner, vec![file.cid.clone()], "friend").await;
+                        record_sent(&self.db, owner, &f.hex, file, if f.hosted { "local" } else { "maillage" }, ts).await;
                     }
                     Err(e) => errors.push(e),
                 }
@@ -293,7 +398,9 @@ mod tests {
         for who in [&BOB, &CAROL, &DAVE] {
             db.writer().execute("INSERT INTO social_graph(owner_hex, pubkey, level, updated_at) VALUES (?1, ?2, 1, 0)", vec![hex(&ALICE).into(), hex(who).into()]).await.unwrap();
         }
-        for (secret, follows) in [(&BOB, [&ALICE]), (&CAROL, [&ALICE]), (&DAVE, [&CAROL])] {
+        // Bob, hébergé ici, suit Alice : sa porte « fichiers » se décide sur cette station.
+        db.writer().execute("INSERT INTO social_graph(owner_hex, pubkey, level, updated_at) VALUES (?1, ?2, 1, 0)", vec![hex(&BOB).into(), hex(&ALICE).into()]).await.unwrap();
+        for (secret, follows) in [(&BOB, vec![&ALICE]), (&CAROL, vec![&ALICE]), (&DAVE, vec![&CAROL]), (&ALICE, vec![&BOB, &CAROL, &DAVE])] {
             let ev = UnsignedEvent { created_at: 100, kind: 3, tags: follows.iter().map(|f| vec!["p".to_owned(), hex(f)]).collect(), content: String::new() }.sign(secret).unwrap();
             db.writer().transaction(move |tx| insert_event(tx, &ev).map(|_| ())).await.unwrap();
         }
@@ -309,7 +416,7 @@ mod tests {
         }
         db.writer().execute("INSERT INTO ucloud_keyring(owner_hex, cid, key_hex, enc) VALUES (?1, ?2, ?3, 'uenc2')", vec![hex(&ALICE).into(), cid.to_owned().into(), "ab".repeat(32).into()]).await.unwrap();
         let outbox = Arc::new(Capture::default());
-        let keys: Arc<dyn KeySource> = Arc::new(StaticKeySource::new().with(ALICE));
+        let keys: Arc<dyn KeySource> = Arc::new(StaticKeySource::new().with(ALICE).with(BOB));
         let sharing = Sharing::new(db.clone(), keys, outbox.clone(), None, Some("12D3KooWSender".into()));
         (dir, db, outbox, sharing)
     }
@@ -349,6 +456,49 @@ mod tests {
         let carol_chain = crate::cascade_share::verify_incoming_chain(&tag(crate::cascade_share::SHARE_CHAIN_TAG).unwrap(), &"ee".repeat(32), &hex(&ALICE), &hex(&CAROL)).unwrap();
         assert_eq!(carol_chain.depth(), 1);
         assert!(nip59::unwrap(&BOB, &sent[0].1).is_err(), "personne d'autre ne l'ouvre");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_local_friend_who_closed_his_files_door_receives_nothing_and_the_sender_is_told() {
+        let (dir, db, outbox, sharing) = rig("door").await;
+        // Bob ne reçoit plus de fichiers que de sa Famille (5) ; Alice reste à son défaut (Ami, 3).
+        let mut rights = crate::proximity::Rights::new();
+        crate::proximity::set_right(&mut rights, "files", Some(5)).unwrap();
+        let keys = StaticKeySource::new().with(BOB);
+        let ev = crate::proximity::rights_event(&keys, &hex(&BOB), &rights, 200, 0).unwrap();
+        db.writer().transaction(move |tx| insert_event(tx, &ev).map(|_| ())).await.unwrap();
+        let r = sharing.send(&hex(&ALICE), &["/Photos/a.jpg".to_owned()], &[hex(&BOB)]).await.unwrap();
+        let bob = &r["results"][0];
+        assert_eq!(bob["sent"], 0);
+        let why = bob["error"].as_str().unwrap();
+        assert!(why.contains("ne reçoit pas") && !why.contains("Famille") && !why.contains("cercle"), "refus dit, sans révéler le cercle : {why}");
+        let n: i64 = db.readers().read(|c| Ok(c.query_row("SELECT COUNT(*) FROM ucloud_entries WHERE owner_hex = ?1 AND path LIKE '/Partages/%'", [hex(&BOB)], |r| r.get(0))?)).await.unwrap();
+        assert_eq!(n, 0, "rien n'est déposé chez Bob");
+        assert!(outbox.0.lock().unwrap().is_empty());
+        assert_eq!(exchanges(&db, &hex(&ALICE), &hex(&BOB)).await.unwrap()["sent"].as_array().unwrap().len(), 0, "rien de noté comme remis");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn each_card_shows_what_was_given_and_received_with_that_person_only() {
+        let (dir, db, _, sharing) = rig("trace").await;
+        let (alice, bob, carol) = (hex(&ALICE), hex(&BOB), hex(&CAROL));
+        sharing.send(&alice, &["/Photos/a.jpg".to_owned()], &[bob.clone(), carol.clone()]).await.unwrap();
+        // Côté Alice : remis à Bob (sur place) et confié à la station de Carol ; rien de l'un chez l'autre.
+        let to_bob = exchanges(&db, &alice, &bob).await.unwrap();
+        assert_eq!((to_bob["sent"][0]["name"].as_str(), to_bob["sent"][0]["via"].as_str()), (Some("a.jpg"), Some("local")));
+        assert_eq!(to_bob["received"].as_array().unwrap().len(), 0);
+        assert_eq!(exchanges(&db, &alice, &carol).await.unwrap()["sent"][0]["via"], "maillage");
+        // Côté Bob : reçu d'Alice, rangé dans son dossier de partages ; aucun envoi de sa part.
+        let from_alice = exchanges(&db, &bob, &alice).await.unwrap();
+        assert_eq!(from_alice["received"][0]["dir"], "/Partages/De_alice");
+        assert_eq!(from_alice["sent"].as_array().unwrap().len(), 0);
+        // Les compteurs de la tour : Alice a remis 1 fichier à Bob et 1 à Carol ; Bob en a reçu 1 d'Alice.
+        let (a, b) = (alice.clone(), bob.clone());
+        let (mine, his) = db.readers().read(move |c| Ok((exchange_counts(c, &a, 0)?, exchange_counts(c, &b, 0)?))).await.unwrap();
+        assert_eq!((mine.get(&bob).copied(), mine.get(&carol).copied()), (Some((0, 1)), Some((0, 1))));
+        assert_eq!(his.get(&alice).copied(), Some((1, 0)));
         let _ = std::fs::remove_dir_all(dir);
     }
 

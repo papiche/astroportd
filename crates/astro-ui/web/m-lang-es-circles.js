@@ -27,6 +27,7 @@ export default {
 "{0} personnes": "{0} personas",
 "{0} rencontrées en personne": "{0} conocidas en persona",
 "{0} messages envoyés · {1} reçus (30 jours)": "{0} mensajes enviados · {1} recibidos (30 días)",
+"{0} fichiers donnés · {1} reçus (30 jours)": "{0} archivos dados · {1} recibidos (30 días)",
 "{0} articles réservés lui sont destinés": "{0} artículos reservados le están destinados",
 "Personne à cet étage pour l'instant : glissez-y un visage.": "Nadie en esta planta por ahora: arrastre una cara aquí.",
 };

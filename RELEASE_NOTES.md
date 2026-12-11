@@ -1,3 +1,30 @@
+## 3.6.4 — partages entre proches : même porte partout, traçables d'une fiche à l'autre
+
+Revue de la logique des partages (cinq cercles, portes, remix) ; chaque correction a son test.
+
+**Confidentialité et signatures**
+- **La porte « Me envoyer des fichiers » vaut aussi entre membres d'une même station.** Un proche hébergé ici qui a fermé ses
+  fichiers à votre cercle ne reçoit plus rien (avant : le fichier était déposé sans la consulter ; seule une autre station la
+  respectait). L'expéditeur voit le refus, sans apprendre à quel cercle il est rangé.
+- **Une copie reçue ne se publie plus « en commun » sous son nom.** Publier une œuvre racine exige d'en détenir une copie qui
+  n'a pas été confiée par un proche : sinon la fiche aurait été signée par le destinataire, lui aurait versé les Ẑen et aurait
+  effacé la lignée de partage. Le remix de la fiche commune que l'auteur publie reste ouvert.
+- Le remerciement « Merci » (soutien d'une œuvre) écrit son montant en entiers, jamais en flottant.
+
+**Traçabilité et graphe des partages**
+- **Fiche du carnet : « 📎 Fichiers échangés »** — ce que la personne vous a envoyé (lien vers le dossier), ce que vous lui avez
+  remis (« déposé » ici ou « confié à sa station »), et ses portes chez vous (écrire, appeler, envoyer des fichiers) selon le
+  cercle où vous l'avez rangée. Route `GET /api/v1/ucloud/exchanges?hex=`.
+- Chaque fichier remis est noté chez l'expéditeur (état local, effacé avec le compte) ; la tour des cercles compte par étage
+  les fichiers donnés et reçus sur 30 jours, à côté des messages et des articles.
+
+**Envoyer à des proches**
+- Proches rangés par cercle, de Famille à Contact, avec une case « tout l'étage » ; fenêtre traduite (anglais, espagnol).
+- Le compte rendu distingue ce qui est fait (« déposé dans ses Partages ») de ce qui reste à la station de l'ami (« confié à sa
+  station, qui le rapatrie si vous pouvez lui envoyer des fichiers ») ; il rappelle où retrouver ces envois.
+- La fenêtre se ferme quand on change d'écran (elle restait ouverte en travers de la page suivante).
+- Test navigateur : `tests/browser/smoke_exchanges.py` (ordinateur, 400 px, anglais).
+
 ## 3.6.3 — audit : aucune perte silencieuse, aucun double paiement, un maillage mieux gardé
 
 Corrections issues d'un audit du code ; chacune a son test.
