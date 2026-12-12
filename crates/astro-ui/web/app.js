@@ -102,7 +102,7 @@ throw new Error('Connexion requise');
 }
 async function api(path, opts) {
 const r = await req(path, opts), j = await r.json().catch(() => ({}));
-if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { code: j.code, suggestion: j.suggestion });
+if (!r.ok) throw Object.assign(new Error(j.error || r.statusText || (r.status === 413 ? 'envoi trop gros pour la station (413)' : 'erreur HTTP ' + r.status)), { code: j.code, suggestion: j.suggestion });
 return j;
 }
 $('#out').onclick = () => { store.set('basic', null); store.set('nip07', null); store.set('nip07_off', '1'); location.reload(); };

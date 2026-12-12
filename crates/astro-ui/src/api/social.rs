@@ -4,6 +4,9 @@
 
 use super::*;
 
+/// Corps JSON d'un import `.vcf` : 32 Mo de vCard, plus l'échappement JSON des fins de ligne.
+const BOOK_IMPORT_BODY_MAX: usize = 40 << 20;
+
 /// Social : carnet de contacts, messagerie, présence et visio, agents, BRO, serveur MCP.
 pub trait SocialApi: Auth {
     /// Paramètres IA du MULTIPASS, sans la clé d'API : `{ ollama_url, provider, has_key, model, declared }`.
@@ -201,7 +204,8 @@ pub(super) fn routes<B: SocialApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/book/photo-choices", get(book_photo_choices::<B>))
         .route("/api/v1/book/take", post(book_take::<B>))
         .route("/api/v1/book/group", post(book_group::<B>))
-        .route("/api/v1/book/import", post(book_import::<B>))
+        // Un export de téléphone porte les photos en base64 : bien plus que les 2 Mo par défaut d'axum (le carnet borne lui-même à 32 Mo de vCard).
+        .route("/api/v1/book/import", post(book_import::<B>).layer(axum::extract::DefaultBodyLimit::max(BOOK_IMPORT_BODY_MAX)))
         .route("/api/v1/book/duplicates", get(book_duplicates::<B>))
         .route("/api/v1/book/merge", post(book_merge::<B>))
         .route("/api/v1/book/merge-exact", post(book_merge_exact::<B>))

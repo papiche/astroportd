@@ -87,6 +87,7 @@ export default async function contacts(root, K, qs) {
   }
   const file = h('input', { type: 'file', accept: '.vcf,text/vcard', hidden: true, onchange: async () => {
     const f = file.files[0]; if (!f) return;
+    if (f.size > 32 << 20) { K.toast(t('Fichier trop gros : 32 Mo au plus par import (exportez sans les photos, ou en plusieurs fois).')); file.value = ''; return; }
     try { const r = await api('/api/v1/book/import', { method: 'POST', body: { vcf: await f.text() } }); K.toast(t('{0} fiche(s) importée(s), {1} doublon(s) ignoré(s)', r.imported, r.duplicates) + (r.rejected.length ? ' · ' + t('{0} refusée(s)', r.rejected.length) : ''), 1); load(); } catch (e) { K.toast(e.message); }
     file.value = '';
   } });

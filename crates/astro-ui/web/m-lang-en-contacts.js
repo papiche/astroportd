@@ -27,6 +27,7 @@ export default {
 "Renommer le groupe « {0} » (vide : le retirer de toutes les fiches)": "Rename the group “{0}” (empty: remove it from every card)",
 "{0} fiche(s) modifiée(s)": "{0} card(s) changed",
 "{0} fiche(s) importée(s), {1} doublon(s) ignoré(s)": "{0} card(s) imported, {1} duplicate(s) skipped",
+"Fichier trop gros : 32 Mo au plus par import (exportez sans les photos, ou en plusieurs fois).": "File too large: 32 MB at most per import (export without photos, or in several parts).",
 "Aucun doublon probable": "No likely duplicate",
 "Doublons probables": "Likely duplicates",
 "Choisissez la fiche à garder : les autres y sont fusionnées (téléphones, emails, adresses, groupes et notes sont additionnés) puis supprimées.": "Choose the card to keep: the others are merged into it (phones, emails, addresses, groups and notes are added together) then deleted.",

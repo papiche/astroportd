@@ -59,7 +59,7 @@ fn now() -> i64 {
 
 /// Cartes importées au plus d'un coup, et taille maximale d'un fichier d'import.
 const MAX_IMPORT_CARDS: usize = 2000;
-const MAX_IMPORT_BYTES: usize = 4 << 20;
+const MAX_IMPORT_BYTES: usize = 32 << 20;
 /// Fiches examinées au plus (liste, doublons).
 const MAX_CARDS: i64 = 5000;
 
@@ -458,7 +458,7 @@ impl<B: BlobStore> AddressBook<B> {
     /// invalides sont dites avec leur raison.
     pub async fn import(&self, owner: &str, text: &str) -> Result<Value, BookError> {
         if text.len() > MAX_IMPORT_BYTES {
-            return Err(BookError::Invalid("fichier trop gros (4 Mo au plus)".into()));
+            return Err(BookError::Invalid("fichier trop gros (32 Mo au plus)".into()));
         }
         let existing = self.rows(owner).await?;
         let mut seen: Vec<(Option<String>, String, BTreeSet<String>)> = Vec::new();

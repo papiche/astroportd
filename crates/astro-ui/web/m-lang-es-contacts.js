@@ -27,6 +27,7 @@ export default {
 "Renommer le groupe « {0} » (vide : le retirer de toutes les fiches)": "Renombrar el grupo «{0}» (vacío: quitarlo de todas las fichas)",
 "{0} fiche(s) modifiée(s)": "{0} ficha(s) modificada(s)",
 "{0} fiche(s) importée(s), {1} doublon(s) ignoré(s)": "{0} ficha(s) importada(s), {1} duplicado(s) ignorado(s)",
+"Fichier trop gros : 32 Mo au plus par import (exportez sans les photos, ou en plusieurs fois).": "Archivo demasiado grande: 32 MB como máximo por importación (exporte sin las fotos, o en varias partes).",
 "Aucun doublon probable": "Ningún duplicado probable",
 "Doublons probables": "Duplicados probables",
 "Choisissez la fiche à garder : les autres y sont fusionnées (téléphones, emails, adresses, groupes et notes sont additionnés) puis supprimées.": "Elige la ficha que conservar: las demás se fusionan en ella (teléfonos, correos, direcciones, grupos y notas se suman) y luego se eliminan.",
