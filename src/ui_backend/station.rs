@@ -252,6 +252,11 @@ impl<B: BlobStore> StationApi for StationBackend<B> {
                 v["todo"] = json!(todo);
                 v["configurable"] = json!(g.desk().is_some());
             }
+            // Arrêtée sur erreur pendant que la station tourne : la raison, pas « au prochain démarrage ».
+            if let Some(why) = plane::failure(&p.name) {
+                v["running"] = json!(false);
+                v["error"] = json!(why);
+            }
             rows.push(v);
         }
         Ok(json!({ "configured": existed, "multi_process": multi, "planes": rows, "origin_members": origin_members(&file, home), "restart_needed": !pending.is_empty() || !stopping.is_empty(), "pending": pending, "stopping": stopping, "path": path.display().to_string(), "service": service }))

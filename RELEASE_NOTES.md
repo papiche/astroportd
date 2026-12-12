@@ -1,3 +1,36 @@
+## 3.6.5 — UPlanet rejointe par parrainage qui démarre, sources WebDAV à parcourir, tâches abandonnées expliquées
+
+**UPlanet rejointes par parrainage**
+- **Une UPlanet Ẑen rejointe avec la clé d'une autre station ne démarrait pas.** Le parrainage écrivait l'adresse de la station
+  marraine (`--p2p-bootstrap`) dans les options de la couche économique, qui tourne toujours sans nœud (`--no-p2p`) et refuse
+  toute option P2P : la couche s'arrêtait aussitôt, et l'écran restait sur « Pas encore servie ». L'adresse est désormais
+  confiée au nœud d'ORIGIN, que l'UPlanet emprunte (`serve` comme `planes`) ; les `planes.json` déjà écrits se corrigent seuls.
+- **Un plan arrêté sur erreur le dit tout de suite**, dans le journal et sur l'écran des UPlanet (« arrêtée sur erreur » et la
+  raison) : l'erreur attendait l'arrêt de tout le processus.
+
+**Sources (reprise depuis un autre serveur WebDAV)**
+- **Parcourir le serveur** : un explorateur montre ses dossiers un à un (fil d'Ariane) ; on coche ceux à reprendre, à
+  n'importe quelle profondeur. Le dossier parent commun devient la racine de la source. Routes `POST /api/v1/pull/browse`
+  et `POST /api/v1/pull/folders`.
+- **« Choisir les dossiers »** sur la carte d'une source : cocher ou décocher des sous-dossiers ne fait rien reprendre en double
+  (la racine de la source ne change pas).
+- **Un comptage ne se fait plus passer pour une copie.** Après un redémarrage, un « Aperçu » s'affichait comme « Dernière reprise
+  … 31302 repris » alors que rien n'était copié. Boutons renommés « Copier dans mon uCloud » et « Compter sans copier » ; la
+  station compte d'elle-même à l'ajout d'une source.
+- Test navigateur : `tests/browser/smoke_sources.py`.
+
+**Tâches abandonnées (Options de la station)**
+- Chaque tâche abandonnée dit quoi (le document), pour quel membre, quand, pourquoi en clair, et **si relancer peut servir**
+  (un refus 403 ou 404 ne s'arrange pas en relançant ; une panne 5xx, si) ; on la relance ou on l'**oublie** une à une. La
+  section s'ouvre d'elle-même quand il y en a. Test navigateur : `tests/browser/smoke_tasks.py`.
+
+**Sauvegarde et restauration**
+- **Restauré sur la station même de son gardien**, un compte retrouve aussi ses fichiers découpés entre les gardiens : l'index
+  des paquets gardé sur place n'était pas lu (personne ne le renvoie, le gardien étant devenu « d'ici »).
+
+**Traductions**
+- Le lien magique est traduit (anglais, espagnol).
+
 ## 3.6.4 — partages entre proches : même porte partout, traçables d'une fiche à l'autre
 
 Revue de la logique des partages (cinq cercles, portes, remix) ; chaque correction a son test.

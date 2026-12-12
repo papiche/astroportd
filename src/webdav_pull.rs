@@ -54,6 +54,10 @@ pub const DEFAULT_MAX_FILE: u64 = 200 << 20;
 const FILE_TIMEOUT: Duration = Duration::from_secs(900);
 /// Sources par titulaire au plus.
 const MAX_SOURCES: usize = 8;
+/// Sous-dossiers choisis au plus par source.
+const MAX_INCLUDE: usize = 64;
+/// Dossiers montrés au plus par l'explorateur pour un même dossier distant.
+const MAX_BROWSE: usize = 2000;
 
 const PATH_SEGMENT: &AsciiSet = &CONTROLS.add(b' ').add(b'"').add(b'#').add(b'%').add(b'<').add(b'>').add(b'?').add(b'`').add(b'{').add(b'}').add(b'/').add(b'\\');
 
@@ -90,6 +94,11 @@ pub struct Source {
     /// Dossier distant à reprendre, relatif à la racine (`Photos`, vide pour tout).
     #[serde(default)]
     pub remote_path: String,
+    /// Sous-dossiers choisis sous `remote_path` (`2019`, `Vacances/Été`), parcourus seuls ; vide : tout le dossier distant. Les
+    /// fichiers gardent leur chemin depuis `remote_path` : la mémoire des reprises (`pull_imported`) reste la même quand on en
+    /// coche ou décoche.
+    #[serde(default)]
+    pub include: Vec<String>,
     /// Dossier du uCloud où ranger la reprise (`/Photos/Import_Fred`).
     pub dest_prefix: String,
     /// Types de fichiers repris (`images`, `music`, `videos`, `documents`, `archives`) ; vide : tout est repris. Ce qui est d'un
@@ -180,6 +189,20 @@ impl Sources {
         Ok(src)
     }
 
+    /// Change les sous-dossiers repris d'une source, revalidés.
+    ///
+    /// # Errors
+    /// Source inconnue ou chemin invalide.
+    pub async fn set_include(&self, owner: &str, id: &str, include: Vec<String>) -> Result<Source, PullError> {
+        let mut all = self.list(owner).await?;
+        let src = all.iter_mut().find(|s| s.id == id).ok_or_else(|| PullError::Invalid("source inconnue".into()))?;
+        src.include = include;
+        validate(src)?;
+        let saved = src.clone();
+        self.save(owner, &all).await?;
+        Ok(saved)
+    }
+
     /// Retire une source (ce qui a déjà été repris reste dans le uCloud).
     ///
     /// # Errors
@@ -207,10 +230,17 @@ fn validate(src: &mut Source) -> Result<(), PullError> {
     if src.password.is_empty() || src.password.len() > 512 || src.password.chars().any(char::is_control) {
         return Err(PullError::Invalid("mot de passe attendu".into()));
     }
-    src.remote_path = src.remote_path.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("/");
-    if src.remote_path.split('/').any(|s| s == "." || s == "..") {
-        return Err(PullError::Invalid("dossier distant : « . » et « .. » refusés".into()));
+    src.remote_path = clean_rel(&src.remote_path)?;
+    let mut inc = src.include.iter().map(|p| clean_rel(p)).collect::<Result<Vec<_>, _>>()?;
+    inc.retain(|p| !p.is_empty());
+    inc.sort();
+    inc.dedup();
+    // Un dossier dont un parent est déjà choisi y est déjà compris.
+    let kept: Vec<String> = inc.iter().filter(|p| !inc.iter().any(|q| q != *p && p.starts_with(&format!("{q}/")))).cloned().collect();
+    if kept.len() > MAX_INCLUDE {
+        return Err(PullError::Invalid(format!("{MAX_INCLUDE} dossiers au plus par source : choisissez un dossier parent")));
     }
+    src.include = kept;
     src.dest_prefix = normalize_path(&src.dest_prefix).map_err(|_| PullError::Invalid("dossier de destination invalide".into()))?;
     if src.dest_prefix == "/" || astro_dav::vfs::is_vault(&src.dest_prefix) {
         return Err(PullError::Invalid("dossier de destination : choisir un sous-dossier (pas la racine, ni le coffre)".into()));
@@ -225,6 +255,40 @@ fn validate(src: &mut Source) -> Result<(), PullError> {
         return Err(PullError::Invalid(format!("type de fichier inconnu : {bad}")));
     }
     Ok(())
+}
+
+/// Chemin distant relatif nettoyé (`a/b`, sans `/` en trop) ; « . » et « .. » refusés.
+fn clean_rel(p: &str) -> Result<String, PullError> {
+    let segs: Vec<&str> = p.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.iter().any(|s| *s == "." || *s == ".." || s.chars().any(char::is_control)) {
+        return Err(PullError::Invalid("dossier distant : « . », « .. » et caractères de contrôle refusés".into()));
+    }
+    Ok(segs.join("/"))
+}
+
+/// Dossiers choisis dans l'explorateur (chemins depuis la racine du serveur) → `(remote_path, include)` : le dossier parent
+/// commun devient la racine de la source, les autres y sont relatifs. Un seul dossier : il est la racine, tout y est repris.
+///
+/// # Errors
+/// Chemin invalide.
+pub fn split_folders(folders: &[String]) -> Result<(String, Vec<String>), PullError> {
+    let mut all: Vec<Vec<String>> = Vec::new();
+    for f in folders {
+        let c = clean_rel(f)?;
+        let segs: Vec<String> = c.split('/').filter(|s| !s.is_empty()).map(str::to_owned).collect();
+        if !all.contains(&segs) {
+            all.push(segs);
+        }
+    }
+    let Some(first) = all.first() else { return Ok((String::new(), Vec::new())) };
+    let mut common = first.len();
+    for f in &all[1..] {
+        common = common.min(f.iter().zip(first).take_while(|(a, b)| a == b).count());
+    }
+    // Un seul dossier (ou tous dans le même) : la racine, c'est lui. Sinon le parent commun, et chacun relatif à lui.
+    let root = first[..common].join("/");
+    let include = if all.len() == 1 { Vec::new() } else { all.iter().map(|f| f[common..].join("/")).filter(|p| !p.is_empty()).collect() };
+    Ok((root, if include.len() < all.len() { Vec::new() } else { include }))
 }
 
 /// Un fichier distant.
@@ -366,7 +430,9 @@ pub async fn check(src: &Source) -> Result<usize, PullError> {
 /// illisible est ignoré et le parcours est marqué borné).
 pub async fn walk(src: &Source) -> Result<Walk, PullError> {
     let mut out = Walk::default();
-    let mut queue: VecDeque<Vec<String>> = VecDeque::from([Vec::new()]);
+    // Les dossiers choisis (ou toute la racine) : chacun garde son chemin depuis la racine de la source.
+    let roots: Vec<Vec<String>> = if src.include.is_empty() { vec![Vec::new()] } else { src.include.iter().map(|p| p.split('/').map(str::to_owned).collect()).collect() };
+    let mut queue: VecDeque<Vec<String>> = roots.iter().cloned().collect();
     while let Some(segs) = queue.pop_front() {
         if out.dirs >= MAX_DIRS {
             out.capped = true;
@@ -376,23 +442,13 @@ pub async fn walk(src: &Source) -> Result<Walk, PullError> {
         let entries = match list_dir(src, &segs).await {
             Ok(e) => e,
             Err(e) if segs.is_empty() => return Err(e),
+            Err(e) if roots.contains(&segs) => return Err(PullError::Remote(format!("dossier choisi « {} » : {e}", segs.join("/")))),
             Err(_) => {
                 out.capped = true;
                 continue;
             }
         };
-        // Les enfants sont les `href` qui prolongent EXACTEMENT le chemin demandé d'un seul segment : le dossier lui-même, un
-        // chemin voisin, ou un `href` qui sortirait du dossier sont ignorés.
-        let Some(want) = href_segments(&dir_url(src, &segs)) else { continue };
-        for e in entries {
-            let Some(path) = href_segments(&e.href) else { continue };
-            if path.len() != want.len() + 1 || path[..want.len()] != want[..] {
-                continue;
-            }
-            let name = path[want.len()].clone();
-            if name == "." || name == ".." || name.contains('\\') || name.chars().any(char::is_control) {
-                continue;
-            }
+        for (name, e) in children(src, &segs, entries) {
             if e.is_dir {
                 if segs.len() + 1 > MAX_DEPTH {
                     out.capped = true;
@@ -408,6 +464,62 @@ pub async fn walk(src: &Source) -> Result<Walk, PullError> {
             }
         }
     }
+    Ok(out)
+}
+
+/// Enfants directs du dossier `segs` : les `href` qui prolongent EXACTEMENT le chemin demandé d'un seul segment. Le dossier
+/// lui-même, un chemin voisin, un `href` qui sortirait du dossier ou un nom piégé sont ignorés.
+fn children(src: &Source, segs: &[String], entries: Vec<Entry>) -> Vec<(String, Entry)> {
+    let Some(want) = href_segments(&dir_url(src, segs)) else { return Vec::new() };
+    entries
+        .into_iter()
+        .filter_map(|e| {
+            let path = href_segments(&e.href)?;
+            if path.len() != want.len() + 1 || path[..want.len()] != want[..] {
+                return None;
+            }
+            let name = path[want.len()].clone();
+            (name != "." && name != ".." && !name.contains('\\') && !name.chars().any(char::is_control)).then_some((name, e))
+        })
+        .collect()
+}
+
+/// Contenu d'un dossier distant vu par l'explorateur : ses sous-dossiers (triés), et combien de fichiers il contient lui-même.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+pub struct Listing {
+    /// Chemin montré, relatif à la racine de la source.
+    pub path: String,
+    /// Sous-dossiers (au plus [`MAX_BROWSE`]).
+    pub dirs: Vec<String>,
+    /// Fichiers directement dans ce dossier.
+    pub files: usize,
+    /// Leur taille annoncée.
+    pub bytes: u64,
+    /// La liste des sous-dossiers a été bornée.
+    pub capped: bool,
+}
+
+/// Un seul `PROPFIND` : les sous-dossiers de `path` (relatif à la racine de la source), pour choisir quoi reprendre.
+///
+/// # Errors
+/// Serveur injoignable, identifiants refusés ou dossier introuvable.
+pub async fn browse(src: &Source, path: &str) -> Result<Listing, PullError> {
+    let path = clean_rel(path)?;
+    let segs: Vec<String> = path.split('/').filter(|s| !s.is_empty()).map(str::to_owned).collect();
+    let mut out = Listing { path, ..Listing::default() };
+    for (name, e) in children(src, &segs, list_dir(src, &segs).await?) {
+        if e.is_dir {
+            if out.dirs.len() < MAX_BROWSE {
+                out.dirs.push(name);
+            } else {
+                out.capped = true;
+            }
+        } else {
+            out.files += 1;
+            out.bytes += e.size.unwrap_or(0);
+        }
+    }
+    out.dirs.sort_by_key(|d| d.to_lowercase());
     Ok(out)
 }
 
@@ -631,6 +743,9 @@ pub struct Draft {
     /// Dossier distant (défaut : tout).
     #[serde(default)]
     pub remote_path: String,
+    /// Dossiers choisis dans l'explorateur, depuis la racine du serveur : remplacent `remote_path` (voir [`split_folders`]).
+    #[serde(default)]
+    pub folders: Vec<String>,
     /// Dossier de dépôt dans le uCloud (défaut : `/Imports/<libellé>`).
     #[serde(default)]
     pub dest: Option<String>,
@@ -640,6 +755,26 @@ pub struct Draft {
     /// Ranger chaque fichier dans le dossier de son type.
     #[serde(default)]
     pub sort: bool,
+}
+
+/// Demande de l'explorateur : une source enregistrée (`id`), ou une adresse et des identifiants saisis, et le dossier à montrer.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Browse {
+    /// Source enregistrée.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// Racine WebDAV saisie.
+    #[serde(default)]
+    pub url: String,
+    /// Identifiant saisi.
+    #[serde(default)]
+    pub username: String,
+    /// Mot de passe saisi.
+    #[serde(default)]
+    pub password: String,
+    /// Dossier à montrer, relatif à la racine.
+    #[serde(default)]
+    pub path: String,
 }
 
 /// Les reprises d'un titulaire : sources, passages en cours, derniers bilans.
@@ -690,7 +825,7 @@ impl<B: BlobStore> PullService<B> {
                 json!({ "state": state, "dry_run": j.dry_run, "started": j.started, "finished": j.finished, "progress": j.progress,
                         "report": j.outcome.as_ref().and_then(|o| o.as_ref().ok()), "error": j.outcome.as_ref().and_then(|o| o.as_ref().err()) })
             });
-            out.push(json!({ "id": s.id, "label": s.label, "url": s.url, "username": s.username, "remote_path": s.remote_path, "dest_prefix": s.dest_prefix, "kinds": s.kinds, "sort": s.sort, "private_ok": s.allow_private, "job": job, "last": self.last(owner, &s.id).await }));
+            out.push(json!({ "id": s.id, "label": s.label, "url": s.url, "username": s.username, "remote_path": s.remote_path, "include": s.include, "dest_prefix": s.dest_prefix, "kinds": s.kinds, "sort": s.sort, "private_ok": s.allow_private, "job": job, "last": self.last(owner, &s.id).await }));
         }
         Ok(json!({ "sources": out }))
     }
@@ -705,12 +840,43 @@ impl<B: BlobStore> PullService<B> {
             Some(x) => x.to_owned(),
             None => format!("/Imports/{}", sanitize_name(&name).unwrap_or_else(|| "source".into())),
         };
-        let draft = Source { id: String::new(), label: d.label, url: d.url, username: d.username, password: d.password, remote_path: d.remote_path, dest_prefix, kinds: d.kinds, sort: d.sort, allow_private: false, created_at: 0 };
+        let (remote_path, include) = if d.folders.is_empty() { (d.remote_path, Vec::new()) } else { split_folders(&d.folders)? };
+        let draft = Source { id: String::new(), label: d.label, url: d.url, username: d.username, password: d.password, remote_path, include, dest_prefix, kinds: d.kinds, sort: d.sort, allow_private: false, created_at: 0 };
         let mut probe = draft.clone();
         validate(&mut probe)?;
         check(&probe).await?;
         let saved = self.sources.add(owner, draft).await?;
         Ok(json!({ "id": saved.id, "label": saved.label, "dest_prefix": saved.dest_prefix }))
+    }
+
+    /// Explorateur : sous-dossiers d'un dossier distant. Une source enregistrée (`id`) se parcourt depuis sa racine, avec ses
+    /// identifiants rangés ; sinon l'adresse et les identifiants saisis, depuis la racine du serveur, **jamais** une adresse
+    /// privée depuis l'interface.
+    ///
+    /// # Errors
+    /// Saisie invalide, source inconnue, serveur injoignable ou identifiants refusés.
+    pub async fn browse(&self, owner: &str, b: Browse) -> Result<Value, PullError> {
+        let src = match b.id.as_deref().filter(|i| !i.is_empty()) {
+            Some(id) => self.sources.list(owner).await?.into_iter().find(|s| s.id == id).ok_or_else(|| PullError::Invalid("source inconnue".into()))?,
+            None => {
+                let mut s = Source { id: String::new(), label: String::new(), url: b.url, username: b.username, password: b.password, remote_path: String::new(), include: Vec::new(), dest_prefix: "/Imports/explorateur".into(), kinds: Vec::new(), sort: false, allow_private: false, created_at: 0 };
+                validate(&mut s)?;
+                s
+            }
+        };
+        serde_json::to_value(browse(&src, &b.path).await?).map_err(|e| PullError::Internal(e.to_string()))
+    }
+
+    /// Change les sous-dossiers repris d'une source (sa racine ne change pas : rien ne serait reconnu comme déjà repris).
+    ///
+    /// # Errors
+    /// Source inconnue, passage en cours ou chemin invalide.
+    pub async fn set_folders(&self, owner: &str, id: &str, include: Vec<String>) -> Result<Value, PullError> {
+        if self.jobs().get(&format!("{owner}:{id}")).is_some_and(|j| j.outcome.is_none()) {
+            return Err(PullError::Invalid("une reprise de cette source est en cours : l'arrêter d'abord".into()));
+        }
+        let saved = self.sources.set_include(owner, id, include).await?;
+        Ok(json!({ "id": saved.id, "include": saved.include }))
     }
 
     /// Retire une source (pas de passage en cours).

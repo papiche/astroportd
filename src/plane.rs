@@ -211,7 +211,52 @@ pub fn plan(file: &PlanesFile, home: &Path) -> Result<Vec<Plane>, PlaneError> {
     if origins == 0 {
         return Err(PlaneError::Config("une station sert toujours ORIGIN (le plan sans `swarm.key`) : c'est lui qui tient le stockage, le port et le nœud libp2p".into()));
     }
+    let boots = layer_bootstraps(&mut out);
+    if let Some(o) = out.iter_mut().find(|p| p.origin) {
+        for b in boots {
+            if !o.args.windows(2).any(|w| w[0] == "--p2p-bootstrap" && w[1] == b) {
+                o.args.extend(["--p2p-bootstrap".to_owned(), b]);
+            }
+        }
+    }
     Ok(out)
+}
+
+/// Retire des UPlanet Ẑen leurs `--p2p-bootstrap` et les rend : une couche économique n'a pas de nœud (`--no-p2p`, qui refuse
+/// toute option P2P), c'est le nœud d'ORIGIN qui joint la station marraine. Un plan rejoint par parrainage en porte un.
+pub fn layer_bootstraps(planes: &mut [Plane]) -> Vec<String> {
+    let mut out = Vec::new();
+    for p in planes.iter_mut().filter(|p| !p.origin) {
+        let (mut kept, mut it) = (Vec::new(), std::mem::take(&mut p.args).into_iter());
+        while let Some(a) = it.next() {
+            if a == "--p2p-bootstrap" {
+                out.extend(it.next());
+            } else if let Some(v) = a.strip_prefix("--p2p-bootstrap=") {
+                out.push(v.to_owned());
+            } else {
+                kept.push(a);
+            }
+        }
+        p.args = kept;
+    }
+    out.dedup();
+    out
+}
+
+fn failures() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    static F: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> = std::sync::OnceLock::new();
+    F.get_or_init(Default::default)
+}
+
+/// Note qu'un plan de ce processus s'est arrêté sur erreur : l'écran des UPlanet le dit tout de suite, sans attendre que tout
+/// le processus s'arrête.
+pub fn set_failed(name: &str, why: &str) {
+    failures().lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(name.to_owned(), why.to_owned());
+}
+
+/// Raison de l'arrêt d'un plan de ce processus, s'il s'est arrêté sur erreur.
+pub fn failure(name: &str) -> Option<String> {
+    failures().lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(name).cloned()
 }
 
 /// Retire `--plane NOM` (ou `--plane=NOM`) des arguments : rend le nom demandé et le reste.
@@ -603,6 +648,10 @@ mod tests {
         // Le même plan, décrit comme au démarrage, fait une offre de parrainage : sa clé, et le nœud d'ORIGIN de la station.
         let planes = plan(&file, &home).unwrap();
         let zen5 = planes.iter().find(|p| p.name == "zen5").unwrap();
+        // La couche économique n'a pas de nœud (`--no-p2p` refuse toute option P2P) : c'est ORIGIN qui joint la marraine.
+        assert!(!zen5.args.iter().any(|x| x.contains("p2p-bootstrap")) && zen5.args.contains(&"--no-p2p".to_owned()), "{:?}", zen5.args);
+        let origin = planes.iter().find(|p| p.origin).unwrap();
+        assert_eq!(origin.args.windows(2).filter(|w| w[0] == "--p2p-bootstrap" && w[1] == boot).count(), 1, "{:?}", origin.args);
         let offer = crate::sponsor::offer_for_plane(zen5, &origin_p2p(&planes), Some("bons.example.org"), "12D3KooWTest").unwrap();
         assert_eq!(offer.swarm_key.as_deref().map(str::trim), std::fs::read_to_string(&c.swarm_key_path).ok().as_deref().map(str::trim));
         assert_eq!(offer.bootstrap, ["/dns4/bons.example.org/tcp/4101/p2p/12D3KooWTest"], "le port libp2p d'ORIGIN, 4101 par défaut");

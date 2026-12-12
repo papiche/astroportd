@@ -60,6 +60,11 @@ TUNNELS = dict(origin=False, modes=['off', 'listed', 'friends', 'swarm'], max_sh
                           dict(port=8096, target='127.0.0.1:8096', local_only=False, program='jellyfin', name='jellyfin', label='Films et musique (Jellyfin)'),
                           dict(port=7070, target='127.0.0.1:7070', local_only=True, program='navidrome', name='navidrome', label=None)])
 ADMIN['tunnels'] = TUNNELS
+# File de traitement : un dépôt refusé pour de bon (403) et un autre tombé sur une panne passagère (503).
+ADMIN['tasks'] = dict(kinds=[dict(kind='bro.upload', pending=0, running=0, done=1, failed=2, oldest_pending=None), dict(kind='facecloud', pending=0, running=0, done=16, failed=0, oldest_pending=None)],
+    failed=[dict(id=6, kind='bro.upload', attempts=1, created_at=1797000000, why='le serveur répond 403', subject='site.example/…/rapport final.pdf', member='lea@example.org', retry_helps=False,
+                 advice="Le site refuse de donner ce document à la station (il exige une connexion, ou bloque les robots) : relancer n'y changera rien. Le membre peut le télécharger lui-même, puis le déposer dans ses Fichiers."),
+            dict(id=5, kind='bro.upload', attempts=5, created_at=1796990000, why='le serveur répond 503', subject='Notes', member='lea@example.org', retry_helps=True, advice='Le site était en panne ou surchargé : relancez plus tard.')])
 def tunnels_view():
     """Comme `TunnelPolicy::view` : sans l'UPlanet Â (`STATE['astro']` faux), seul le SSH d'inspection est montré."""
     astro = STATE.get('astro', True)
@@ -620,7 +625,9 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/devices': return self.send(200, dict(devices=[dict(id='d1', label='Téléphone de Léa', root='/Photos/Léa', mode='write', created_at=1790000000, last_used=None)], max=16))
         if p == '/api/v1/organize': return self.send(200, dict(folders=[], job=None, runs=[dict(run_id='r1', at=1790000000, moved=7, undone=False, options={})]))
         if p == '/api/v1/pull': return self.send(200, dict(sources=[dict(id='s1', label='Mon Nextcloud', url='https://nc.example/remote.php/dav/files/fred', username='fred', remote_path='Photos', dest_prefix='/Imports/Mon Nextcloud', private_ok=False,
-            job=dict(state='running', dry_run=False, started=1, finished=None, progress=dict(done=40, total=100, imported=30, skipped=8, errors=2), report=None, error=None), last=None)]))
+            job=dict(state='running', dry_run=False, started=1, finished=None, progress=dict(done=40, total=100, imported=30, skipped=8, errors=2), report=None, error=None), last=None),
+            dict(id='s2', label='NextCloud', url='https://cloud.example/remote.php/dav/files/fred', username='fred', remote_path='Photos', include=['Vacances'], dest_prefix='/Photos', kinds=['images'], private_ok=False, job=None,
+                 last=dict(at=1797019841, report=dict(remote=32778, imported=31302, skipped=0, errors=0, filtered=1476, bytes=52193970807, dry_run=True)))]))
         if p == '/api/v1/station/update': return self.send(200, STATE.get('update') or dict(current='1.7.0', latest='v1.7.0', newer=False, error=None, models=[], plugins=[], running=False, log=[], can_run=True, command='curl … | bash'))  # smoke_update.py
         if p == '/api/v1/dashboard': return self.send(200, STATE.get('dashboard') or DASHBOARD)  # accueil d'un membre (m-home.js) ; Détails techniques : smoke_backup_rs.py
         if p == '/api/v1/ucloud/media/chain': return self.send(200, STATE.get('chain') or dict(chain=None, official=None, dag_verified=None))  # chaîne N¹ (m-media-cascade.js) : rien à dire
@@ -684,6 +691,8 @@ class H(BaseHTTPRequestHandler):
             if body.get('level') is None: MEET['ranks'].pop(body['hex'], None)
             else: MEET['ranks'][body['hex']] = body['level']
             return self.send(200, circles())
+        if p == '/api/v1/ucloud/share':  # lien magique : la clé reste après « # »
+            return self.send(200, dict(url='http://127.0.0.1/s/essai#cle', items=len(body['paths']), expires_at=1790000000, qr_svg='<svg xmlns="http://www.w3.org/2000/svg"/>'))
         if p == '/api/v1/ucloud/send':  # même porte qu'à distance : Marc (ici) a fermé ses fichiers
             res = [dict(friend=f, label={'ab' * 32: 'Léa', 'cd' * 32: 'Marc', 'ef' * 32: 'Maman'}.get(f, f[:8]), via='maillage' if f == 'ab' * 32 else 'local', sent=0 if f == 'cd' * 32 else len(body['paths']),
                         error="ce proche ne reçoit pas de fichiers de votre part pour l'instant" if f == 'cd' * 32 else None) for f in body['friends']]
@@ -840,7 +849,15 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/devices/revoke': return self.send(200, dict(revoked=body['id']))
         if p == '/api/v1/organize/preview': return self.send(200, dict(total=7, placed=1, protected=4, unknown=1, capped=False, by_kind=[dict(kind='images', folder='Images', files=2, bytes=3000, sample=[dict(**{'from': '/Imports/A/p.jpg', 'to': '/Images/p.jpg'})]), dict(kind='documents', folder='Documents', files=5, bytes=900, sample=[])]))
         if p == '/api/v1/organize/undo': return self.send(200, dict(restored=7))
+        if p == '/api/v1/pull/browse':  # explorateur : un faux Nextcloud de trois niveaux
+            tree = {'': ['Documents', 'Musique', 'Photos'], 'Photos': ['2019', '2020', 'Vacances'], 'Photos/Vacances': ['Été', 'Hiver']}
+            base = ('Photos/' if body.get('id') == 's2' else '') + (body.get('path') or '')
+            return self.send(200, dict(path=body.get('path') or '', dirs=tree.get(base.rstrip('/'), []), files=3, bytes=4200000, capped=False))
         if p.startswith('/api/v1/organize') or p.startswith('/api/v1/pull'): return self.send(200, dict(ok=True))
+        if p == '/api/v1/station/admin/tasks':  # comme tasks_retry / tasks_forget : une tâche (id), un genre, ou toutes
+            t = ADMIN['tasks']; gone = [f for f in t['failed'] if body.get('id') in (None, f['id'])]
+            t['failed'] = [f for f in t['failed'] if f not in gone]
+            return self.send(200, dict(t, **{'retried' if body['action'] == 'retry' else 'forgotten': len(gone)}))
         if p == '/api/v1/station/admin/dnslink': return self.send(200, dict(ok=False, error='This credential is not valid') if body['values'].get('OVH_APP_SECRET') == 'faux' else dict(ok=True, zone='coop.example'))
         if p == '/api/v1/station/restart': return self.send(200, dict(restarting=True))
         if p == '/api/v1/station/update': STATE.setdefault('update_posts', []).append(1); STATE['update'] = {**STATE.get('update', {}), 'running': True, 'log': ['▶ Téléchargement et vérification', '  ✔ empreinte SHA-256 vérifiée']}; return self.send(200, dict(started=True, version='v1.8.0'))

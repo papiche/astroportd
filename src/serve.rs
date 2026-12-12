@@ -513,20 +513,31 @@ struct PlaneArgs {
     serve: ServeArgs,
 }
 
+/// Nom d'ORIGIN, UPlanet Ẑen à servir à côté de lui (nom, options), stations d'amorçage qu'elles confient au nœud d'ORIGIN.
+type EconomyPlanes = (String, Vec<(String, ServeArgs)>, Vec<Multiaddr>);
+
 /// UPlanet Ẑen de `planes.json` à servir à côté de cet ORIGIN : `(nom, options)`. Rien si ce `serve` n'est pas ORIGIN, s'il est
-/// déjà une couche économique, avec `--no-planes`, ou sans `planes.json`.
-fn economy_planes(a: &ServeArgs) -> Result<(String, Vec<(String, ServeArgs)>), Failure> {
+/// déjà une couche économique, avec `--no-planes`, ou sans `planes.json`. Le troisième élément : les stations d'amorçage des
+/// UPlanet (rejointes par parrainage), que le nœud d'ORIGIN joint à leur place.
+fn economy_planes(a: &ServeArgs) -> Result<EconomyPlanes, Failure> {
     let origin = astroportd::init::uplanet_name_of(a.swarm_key.as_deref()).is_ok_and(|n| astroportd::init::is_origin(&n));
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return Ok((String::new(), Vec::new())) };
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return Ok((String::new(), Vec::new(), Vec::new())) };
     let path = astroportd::plane::default_path(&home);
     if !origin || a.no_http || a.no_planes || !path.is_file() {
-        return Ok((String::new(), Vec::new()));
+        return Ok((String::new(), Vec::new(), Vec::new()));
     }
     let (file, _) = astroportd::plane::load(&path, &home)?;
     let node_game = file.game_dir.as_deref().map_or_else(|| home.join(".zen/game"), |g| g.strip_prefix("~/").map_or_else(|| PathBuf::from(g), |r| home.join(r)));
-    let (mut out, mut origin_name) = (Vec::new(), "origin".to_owned());
+    let (mut out, mut origin_name, mut boots) = (Vec::new(), "origin".to_owned(), Vec::new());
     for p in astroportd::plane::plan(&file, &home)? {
         if p.origin {
+            // `serve` garde ses propres options pour ORIGIN : seules les stations d'amorçage confiées par les UPlanet s'y ajoutent.
+            for w in p.args.windows(2).filter(|w| w[0] == "--p2p-bootstrap") {
+                let addr: Multiaddr = w[1].parse().map_err(|e| format!("planes.json : adresse d'amorçage invalide « {} » : {e}", w[1]))?;
+                if !a.p2p_bootstrap.contains(&addr) {
+                    boots.push(addr);
+                }
+            }
             origin_name = p.name;
             continue;
         }
@@ -535,13 +546,14 @@ fn economy_planes(a: &ServeArgs) -> Result<(String, Vec<(String, ServeArgs)>), F
         println!("UPlanet {} : couche économique servie par ce processus (base {})", p.name, p.db.display());
         out.push((p.name, parsed.serve));
     }
-    Ok((origin_name, out))
+    Ok((origin_name, out, boots))
 }
 
 /// Lance le démon complet : ORIGIN, et les UPlanet Ẑen de `planes.json` dans le même processus.
-pub async fn run(a: ServeArgs) -> Result<(), Failure> {
+pub async fn run(mut a: ServeArgs) -> Result<(), Failure> {
     astroportd::station_domain::arm();
-    let (origin_name, planes) = economy_planes(&a)?;
+    let (origin_name, planes, boots) = economy_planes(&a)?;
+    a.p2p_bootstrap.extend(boots);
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
         tokio::select! {
@@ -560,12 +572,22 @@ pub async fn run(a: ServeArgs) -> Result<(), Failure> {
         let mut runs = vec![Box::pin(async { (origin_name, run_until(a, until(stop_rx.clone())).await) }) as std::pin::Pin<Box<dyn std::future::Future<Output = (String, Result<(), Failure>)>>>];
         for (name, pa) in planes {
             let rx = stop_rx.clone();
-            runs.push(Box::pin(async move { (name, run_until(pa, until(rx)).await) }));
+            runs.push(Box::pin(async move {
+                let r = run_until(pa, until(rx)).await;
+                // Dit tout de suite (journal, écran des UPlanet) : ORIGIN continue de tourner, l'erreur ne doit pas attendre son arrêt.
+                if let Err(e) = &r {
+                    eprintln!("plan {name} : arrêté sur erreur : {e}");
+                    astroportd::plane::set_failed(&name, &e.to_string());
+                }
+                (name, r)
+            }));
         }
         let mut failed = Vec::new();
         for (name, r) in futures_util::future::join_all(runs).await {
             if let Err(e) = r {
-                eprintln!("plan {name} : arrêté sur erreur : {e}");
+                if astroportd::plane::failure(&name).is_none() {
+                    eprintln!("plan {name} : arrêté sur erreur : {e}");
+                }
                 failed.push(name);
             }
         }

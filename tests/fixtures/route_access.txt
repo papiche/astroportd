@@ -250,6 +250,8 @@ POST /api/v1/pull anon=401 member=400
 POST /api/v1/pull/remove anon=401 member=422
 POST /api/v1/pull/run anon=401 member=422
 POST /api/v1/pull/stop anon=401 member=501
+POST /api/v1/pull/browse anon=401 member=501
+POST /api/v1/pull/folders anon=401 member=422
 POST /api/v1/push/subscribe anon=401 member=501
 POST /api/v1/register anon=400 member=400
 POST /api/v1/restore anon=400 member=400

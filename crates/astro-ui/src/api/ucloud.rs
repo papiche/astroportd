@@ -28,6 +28,15 @@ pub trait UcloudApi: Auth {
     fn pull_run(&self, _who: &Principal, _id: String, _dry_run: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("reprise depuis un autre serveur WebDAV non disponible sur cette station")) }
     }
+    /// Explorateur d'un serveur WebDAV (corps JSON : `id` d'une source, ou `url`, `username`, `password` ; et `path`) : rend
+    /// `{ path, dirs, files, bytes, capped }`.
+    fn pull_browse(&self, _who: &Principal, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("reprise depuis un autre serveur WebDAV non disponible sur cette station")) }
+    }
+    /// Change les sous-dossiers repris d'une source (`include`, relatifs à sa racine ; vide : tout).
+    fn pull_folders(&self, _who: &Principal, _id: String, _include: Vec<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("reprise depuis un autre serveur WebDAV non disponible sur cette station")) }
+    }
     /// Demande l'arrêt de la reprise en cours.
     fn pull_stop(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("reprise depuis un autre serveur WebDAV non disponible sur cette station")) }
@@ -269,6 +278,8 @@ pub(super) fn routes<B: UcloudApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/pull/remove", post(pull_remove::<B>))
         .route("/api/v1/pull/run", post(pull_run::<B>))
         .route("/api/v1/pull/stop", post(pull_stop::<B>))
+        .route("/api/v1/pull/browse", post(pull_browse::<B>))
+        .route("/api/v1/pull/folders", post(pull_folders::<B>))
         .route("/api/v1/organize", get(organize_status::<B>))
         .route("/api/v1/organize/preview", post(organize_preview::<B>))
         .route("/api/v1/organize/run", post(organize_run::<B>))
@@ -751,6 +762,21 @@ struct PullRunBody {
 
 async fn pull_run<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<PullRunBody>) -> Response {
     reply(st.backend.pull_run(&p, body.id, body.dry_run).await)
+}
+
+async fn pull_browse<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<Value>) -> Response {
+    reply(st.backend.pull_browse(&p, body).await)
+}
+
+#[derive(Deserialize)]
+struct PullFoldersBody {
+    id: String,
+    #[serde(default)]
+    include: Vec<String>,
+}
+
+async fn pull_folders<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<PullFoldersBody>) -> Response {
+    reply(st.backend.pull_folders(&p, body.id, body.include).await)
 }
 
 async fn pull_stop<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {

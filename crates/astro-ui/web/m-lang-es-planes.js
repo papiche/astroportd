@@ -72,4 +72,5 @@ export default {
 "Retirer malgré tout": "Quitar de todos modos",
 "Risque de perdre l’accès à des Ẑ. Retapez le nom pour confirmer :": "Riesgo de perder el acceso a Ẑ. Vuelve a escribir el nombre para confirmar:",
 "UPlanet retirée de la configuration. Ses données restent ici : {0} et {1}. Gardez-les tant que des Ẑ en dépendent.": "UPlanet quitada de la configuración. Sus datos siguen aquí: {0} y {1}. Consérvalos mientras haya Ẑ que dependan de ellos.",
+"arrêtée sur erreur": "detenida por un error",
 };

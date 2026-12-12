@@ -80,7 +80,8 @@ export default async function planes(root, K) {
   const eco = (p, path) => '#' + path + (p.here ? '' : '?plane=' + encodeURIComponent(p.name));
   const todo = p => {
     const out = [], go = (label, href) => out.push(h('a', { class: 'ck-btn pl-todo', href }, t(label)));
-    if (!p.running) out.push(h('span', { class: 'pill disabled' }, t('au prochain démarrage')));
+    if (p.error) out.push(h('span', { class: 'pill degraded', title: p.error }, t('arrêtée sur erreur')), h('small', { class: 'muted' }, ' ' + p.error));
+    else if (!p.running) out.push(h('span', { class: 'pill disabled' }, t('au prochain démarrage')));
     if (p.todo?.includes('captain')) out.push(p.served ? h('button', { type: 'button', onclick: ev => helm(ev, p) }, t('Prendre la barre')) : h('span', { class: 'muted' }, t('sans Capitaine')));
     if (p.todo?.includes('charter')) go('Signer la charte', eco(p, '/constellation'));
     if (p.todo?.includes('oc') && (p.here || p.configurable)) go('Brancher OpenCollective', eco(p, '/coop'));

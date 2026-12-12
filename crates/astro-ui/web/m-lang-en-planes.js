@@ -72,4 +72,5 @@ export default {
 "Retirer malgré tout": "Remove anyway",
 "Risque de perdre l’accès à des Ẑ. Retapez le nom pour confirmer :": "You may lose access to Ẑ. Retype the name to confirm:",
 "UPlanet retirée de la configuration. Ses données restent ici : {0} et {1}. Gardez-les tant que des Ẑ en dépendent.": "UPlanet removed from the configuration. Its data stays here: {0} and {1}. Keep it as long as Ẑ depend on it.",
+"arrêtée sur erreur": "stopped on error",
 };

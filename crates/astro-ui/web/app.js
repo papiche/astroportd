@@ -154,7 +154,7 @@ picker.change();
 function togglePick(path) { if (picker.set.has(path)) picker.set.delete(path); else picker.set.add(path); mark(); }
 const photos = async () => (await mod('m-photos.js')).default({ api, toast, t, h, blobs, del, picker, mark, viewer, cur: () => ({ items, at }), show });
 $('#share-x').onclick = () => $('#share').close();
-const share = async paths => (await mod('m-share.js')).default({ api, toast, h, $, when, b64 })(paths);
+const share = async paths => (await mod('m-share.js')).default({ api, toast, t, h, $, when, b64 })(paths);
 let cleanups = [];
 const every = (ms, fn) => { const t = setInterval(fn, ms); cleanups.push(() => clearInterval(t)); };
 const pill = s => h('span', { class: 'pill ' + s }, t({ ok: 'OK', degraded: 'Dégradé', down: 'Panne', disabled: 'Inactif', warn: 'À regarder', info: 'Info', run: 'En cours' }[s] || s));

@@ -1224,14 +1224,19 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
     }
 
     /// Plus récent index qui se déchiffre parmi ceux renvoyés par les gardiens (et celui connu ici) : `(CID, index)`.
-    async fn best_index(&self, owner: &str) -> Option<(String, PackIndex)> {
+    pub(super) async fn best_index(&self, owner: &str) -> Option<(String, PackIndex)> {
         let o = owner.to_owned();
         let cids: Vec<String> = self
             .db
             .readers()
             .read(move |c| {
-                let mut s = c.prepare("SELECT value FROM kv WHERE scope = ?1 AND key LIKE ?2 || ':%' UNION SELECT index_cid FROM backup_index WHERE owner_hex = ?2")?;
-                Ok(s.query_map(rusqlite::params![RESTORE_INDEX, o], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?)
+                // Renvoyés par les gardiens d'ailleurs, le sien d'avant, et ceux que gardent pour lui des comptes de CETTE station
+                // (rétabli chez son gardien : personne ne lui renvoie rien, l'index est déjà là, rangé sous `<gardien>:<compte>`).
+                let mut s = c.prepare(
+                    "SELECT value FROM kv WHERE scope = ?1 AND key LIKE ?2 || ':%' UNION SELECT index_cid FROM backup_index WHERE owner_hex = ?2 \
+                     UNION SELECT value FROM kv WHERE scope = ?3 AND key LIKE '%:' || ?2",
+                )?;
+                Ok(s.query_map(rusqlite::params![RESTORE_INDEX, o, INDEX_HELD], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?)
             })
             .await
             .unwrap_or_default();

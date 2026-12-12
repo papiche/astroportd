@@ -351,11 +351,20 @@ pub async fn tasks_view(db: &Db) -> Result<Value, String> {
             let kinds = stmt
                 .query_map([], |r| Ok(json!({ "kind": r.get::<_, String>(0)?, "pending": r.get::<_, i64>(1)?, "running": r.get::<_, i64>(2)?, "done": r.get::<_, i64>(3)?, "failed": r.get::<_, i64>(4)?, "oldest_pending": r.get::<_, Option<i64>>(5)? })))?
                 .collect::<Result<Vec<_>, _>>()?;
-            let mut stmt = c.prepare("SELECT id, kind, attempts, created_at, json_extract(payload, '$.result.error'), json_extract(payload, '$.result') FROM tasks WHERE status = 'failed' ORDER BY id DESC LIMIT 20")?;
+            let mut stmt = c.prepare(
+                "SELECT t.id, t.kind, t.attempts, t.created_at, json_extract(t.payload, '$.result.error'), json_extract(t.payload, '$.result'), \
+                        json_extract(t.payload, '$.name'), json_extract(t.payload, '$.source'), i.email \
+                 FROM tasks t LEFT JOIN identities i ON i.hex = json_extract(t.payload, '$.owner') \
+                 WHERE t.status = 'failed' ORDER BY t.id DESC LIMIT 20",
+            )?;
             let failed = stmt
                 .query_map([], |r| {
                     let why: Option<String> = r.get::<_, Option<String>>(4)?.or(r.get::<_, Option<String>>(5)?);
-                    Ok(json!({ "id": r.get::<_, i64>(0)?, "kind": r.get::<_, String>(1)?, "attempts": r.get::<_, i64>(2)?, "created_at": r.get::<_, i64>(3)?, "why": why.map(|w| w.chars().take(200).collect::<String>()) }))
+                    let (retry, advice) = why.as_deref().map_or((true, ADVICE_DEFAULT), task_advice);
+                    let subject = r.get::<_, Option<String>>(6)?.filter(|n| !n.trim().is_empty()).or(r.get::<_, Option<String>>(7)?.map(|u| short_source(&u)));
+                    Ok(json!({ "id": r.get::<_, i64>(0)?, "kind": r.get::<_, String>(1)?, "attempts": r.get::<_, i64>(2)?, "created_at": r.get::<_, i64>(3)?,
+                               "why": why.map(|w| w.chars().take(200).collect::<String>()), "subject": subject, "member": r.get::<_, Option<String>>(8)?,
+                               "retry_helps": retry, "advice": advice }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(json!({ "kinds": kinds, "failed": failed }))
@@ -364,12 +373,56 @@ pub async fn tasks_view(db: &Db) -> Result<Value, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Remet en file les tâches abandonnées (`kind` précis, ou toutes) avec un compteur d'essais remis à zéro.
-pub async fn tasks_retry(db: &Db, kind: Option<&str>) -> Result<Value, String> {
-    let sql = if kind.is_some() { "UPDATE tasks SET status = 'pending', attempts = 0, not_before = NULL WHERE status = 'failed' AND kind = ?1" } else { "UPDATE tasks SET status = 'pending', attempts = 0, not_before = NULL WHERE status = 'failed' AND ?1 IS NULL" };
-    let n = db.writer().execute(sql, vec![kind.map_or(rusqlite::types::Value::Null, |k| k.to_owned().into())]).await.map_err(|e| e.to_string())?.changes;
+const ADVICE_DEFAULT: &str = "Relancer peut suffire si la cause était passagère.";
+
+/// Ce que veut dire l'échec d'une tâche, pour le Capitaine : relancer peut-il servir, et quoi faire sinon.
+fn task_advice(why: &str) -> (bool, &'static str) {
+    let status = why.split("répond ").nth(1).and_then(|s| s.split(|c: char| !c.is_ascii_digit()).next()).and_then(|s| s.parse::<u16>().ok());
+    match status {
+        Some(401 | 403) => (false, "Le site refuse de donner ce document à la station (il exige une connexion, ou bloque les robots) : relancer n'y changera rien. Le membre peut le télécharger lui-même, puis le déposer dans ses Fichiers."),
+        Some(404 | 410) => (false, "Le document n'existe plus à cette adresse : relancer n'y changera rien. Vérifiez le lien avec le membre."),
+        Some(429) => (true, "Le site a limité les demandes de la station : relancez plus tard."),
+        Some(s) if s >= 500 => (true, "Le site était en panne ou surchargé : relancez plus tard."),
+        Some(_) => (false, "Le site a refusé la demande : relancer n'y changera probablement rien."),
+        None if why.contains("quota") || why.contains("plafond") || why.contains("volumineux") => (false, "Le document dépasse ce que le compte du membre peut recevoir : agrandissez son espace, puis relancez."),
+        None if why.contains("adresse") && why.contains("refus") => (false, "L'adresse est refusée par la station (réseau privé ou non permise) : relancer n'y changera rien."),
+        None => (true, ADVICE_DEFAULT),
+    }
+}
+
+/// Une adresse de document raccourcie pour l'écran : `site/…/fichier`.
+fn short_source(url: &str) -> String {
+    let Ok(u) = url::Url::parse(url) else { return url.chars().take(80).collect() };
+    let last = u.path_segments().and_then(|mut s| s.rfind(|x| !x.is_empty())).unwrap_or_default();
+    let last = percent_encoding::percent_decode_str(last).decode_utf8_lossy().chars().take(60).collect::<String>();
+    format!("{}{}", u.host_str().unwrap_or_default(), if last.is_empty() { String::new() } else { format!("/…/{last}") })
+}
+
+/// Choix de tâches abandonnées : une précise (`id`), un genre (`kind`), ou toutes.
+fn failed_filter(kind: Option<&str>, id: Option<i64>) -> (&'static str, Vec<rusqlite::types::Value>) {
+    match (id, kind) {
+        (Some(i), _) => ("status = 'failed' AND id = ?1", vec![i.into()]),
+        (None, Some(k)) => ("status = 'failed' AND kind = ?1", vec![k.to_owned().into()]),
+        (None, None) => ("status = 'failed' AND ?1 IS NULL", vec![rusqlite::types::Value::Null]),
+    }
+}
+
+/// Remet en file les tâches abandonnées (une précise, un genre, ou toutes) avec un compteur d'essais remis à zéro.
+pub async fn tasks_retry(db: &Db, kind: Option<&str>, id: Option<i64>) -> Result<Value, String> {
+    let (cond, args) = failed_filter(kind, id);
+    let n = db.writer().execute(&format!("UPDATE tasks SET status = 'pending', attempts = 0, not_before = NULL WHERE {cond}"), args).await.map_err(|e| e.to_string())?.changes;
     let mut view = tasks_view(db).await?;
     view["retried"] = json!(n);
+    Ok(view)
+}
+
+/// Oublie des tâches abandonnées (une précise, un genre, ou toutes) : vues, comprises, et qu'on ne relancera pas. La file est un
+/// état local de la station : rien d'autre n'en dépend.
+pub async fn tasks_forget(db: &Db, kind: Option<&str>, id: Option<i64>) -> Result<Value, String> {
+    let (cond, args) = failed_filter(kind, id);
+    let n = db.writer().execute(&format!("DELETE FROM tasks WHERE {cond}"), args).await.map_err(|e| e.to_string())?.changes;
+    let mut view = tasks_view(db).await?;
+    view["forgotten"] = json!(n);
     Ok(view)
 }
 
@@ -420,8 +473,9 @@ impl Admin {
                         let db = me.tasks.as_ref().ok_or("file de tâches indisponible")?;
                         match body {
                             None => tasks_view(db).await,
-                            Some(b) if b["action"] == "retry" => tasks_retry(db, b["kind"].as_str().filter(|k| !k.is_empty())).await,
-                            Some(_) => Err("action attendue : retry".to_owned()),
+                            Some(b) if b["action"] == "retry" => tasks_retry(db, b["kind"].as_str().filter(|k| !k.is_empty()), b["id"].as_i64()).await,
+                            Some(b) if b["action"] == "forget" => tasks_forget(db, b["kind"].as_str().filter(|k| !k.is_empty()), b["id"].as_i64()).await,
+                            Some(_) => Err("action attendue : retry ou forget".to_owned()),
                         }
                     }
                     ("dnslink", body) => {

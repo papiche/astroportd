@@ -152,7 +152,7 @@ async fn nextcloud(hostile: bool) -> (String, Arc<Fake>, String) {
 }
 
 fn source(url: &str, remote: &str, dest: &str) -> Source {
-    Source { id: "src1".into(), label: "Nextcloud d'essai".into(), url: url.into(), username: "fred".into(), password: PASS.into(), remote_path: remote.into(), dest_prefix: dest.into(), kinds: Vec::new(), sort: false, allow_private: true, created_at: 0 }
+    Source { id: "src1".into(), label: "Nextcloud d'essai".into(), url: url.into(), username: "fred".into(), password: PASS.into(), remote_path: remote.into(), include: Vec::new(), dest_prefix: dest.into(), kinds: Vec::new(), sort: false, allow_private: true, created_at: 0 }
 }
 
 async fn paths(b: &Bench) -> Vec<String> {
@@ -352,4 +352,49 @@ async fn the_service_runs_in_the_background_reports_progress_and_allows_one_pass
     assert_eq!((last["job"]["dry_run"].as_bool(), last["job"]["report"]["imported"].as_u64(), last["job"]["report"]["skipped"].as_u64()), (Some(true), Some(0), Some(3)), "{last}");
     let _: HashMap<(), ()> = HashMap::new();
     service.remove(&owner, &saved.id).await.unwrap();
+}
+
+/// Explorateur : on parcourt le serveur dossier par dossier, on coche plusieurs dossiers ; la source les reprend seuls, chacun
+/// sous son chemin depuis leur parent commun. Cocher d'autres sous-dossiers ensuite ne fait rien reprendre en double.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_remote_tree_is_browsed_and_only_the_ticked_folders_are_pulled() {
+    let b = bench("browse").await;
+    let (url, _, _) = nextcloud(false).await;
+    let owner = hex(&ALICE);
+    let root = source(&url, "", "/Imports/Nextcloud");
+    let top = pull::browse(&root, "").await.unwrap();
+    assert_eq!((top.dirs.clone(), top.files), (vec!["Musique".to_owned(), "Photos".to_owned()], 0), "{top:?}");
+    let photos = pull::browse(&root, "Photos").await.unwrap();
+    assert_eq!((photos.dirs.clone(), photos.files), (vec!["2003".to_owned()], 2), "{photos:?}");
+    assert!(pull::browse(&root, "Photos/../..").await.is_err(), "« .. » refusé");
+    assert!(pull::browse(&root, "Inexistant").await.is_err());
+
+    // Le parent commun devient la racine ; un seul dossier : lui-même, tout entier.
+    assert_eq!(pull::split_folders(&["Photos/2003".into(), "Musique".into()]).unwrap(), (String::new(), vec!["Photos/2003".to_owned(), "Musique".to_owned()]));
+    assert_eq!(pull::split_folders(&["Photos/2003/06".into()]).unwrap(), ("Photos/2003/06".to_owned(), Vec::new()));
+    assert_eq!(pull::split_folders(&["Photos".into(), "Photos/2003".into()]).unwrap(), ("Photos".to_owned(), Vec::new()), "le parent comprend l'enfant");
+
+    // Racine « Photos », seul « 2003 » coché : a.jpg et les notes restent sur le serveur.
+    let mut src = source(&url, "Photos", "/Imports/Nextcloud");
+    src.include = vec!["2003".into()];
+    let r = pull::pull(&b.dav, &owner, &src, &PullOptions::default(), |_| {}).await.unwrap();
+    assert_eq!((r.remote, r.imported), (1, 1), "{r:?}");
+    assert_eq!(paths(&b).await, ["/Imports/Nextcloud/2003/06/b.jpg"]);
+    // Puis tout le dossier : seul ce qui manquait arrive.
+    src.include.clear();
+    let r = pull::pull(&b.dav, &owner, &src, &PullOptions::default(), |_| {}).await.unwrap();
+    assert_eq!((r.imported, r.skipped), (2, 1), "{r:?}");
+
+    // Par le service : une source enregistrée se parcourt depuis sa racine, ses dossiers se changent sans changer sa racine.
+    let svc = PullService::new(b.dav.clone(), b.keys.clone(), None);
+    let sources = Sources::new(b.dav.db.clone(), b.keys.clone());
+    let saved = sources.add(&owner, source(&url, "Photos", "/Imports/Autre")).await.unwrap();
+    let seen = svc.browse(&owner, pull::Browse { id: Some(saved.id.clone()), ..pull::Browse::default() }).await.unwrap();
+    assert_eq!(seen["dirs"], serde_json::json!(["2003"]));
+    let set = svc.set_folders(&owner, &saved.id, vec!["2003/".into(), "2003/06".into()]).await.unwrap();
+    assert_eq!(set["include"], serde_json::json!(["2003"]), "nettoyé, l'enfant compris dans le parent");
+    assert!(svc.set_folders(&owner, &saved.id, vec!["../x".into()]).await.is_err());
+    // Jamais d'adresse privée depuis l'interface, même pour explorer.
+    let e = svc.browse(&owner, pull::Browse { url: url.clone(), username: "fred".into(), password: PASS.into(), ..pull::Browse::default() }).await.unwrap_err();
+    assert!(!e.to_string().is_empty());
 }

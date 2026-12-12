@@ -95,9 +95,40 @@ async fn the_task_queue_health_lists_failures_and_retries_them() {
     assert_eq!((face["pending"].as_i64(), face["failed"].as_i64(), face["oldest_pending"].as_i64()), (Some(1), Some(1), Some(100)));
     assert_eq!(v["failed"].as_array().unwrap().len(), 2);
     assert!(v["failed"].as_array().unwrap().iter().any(|f| f["why"].as_str().is_some_and(|w| w.contains("source injoignable"))));
-    let v = tasks_retry(&db, Some("bro.upload")).await.unwrap();
+    let v = tasks_retry(&db, Some("bro.upload"), None).await.unwrap();
     assert_eq!(v["retried"], 1);
     assert_eq!(v["failed"].as_array().unwrap().len(), 1, "seul le genre demandé est relancé");
-    let v = tasks_retry(&db, None).await.unwrap();
+    let v = tasks_retry(&db, None, None).await.unwrap();
     assert_eq!((v["retried"].as_i64(), v["failed"].as_array().map(Vec::len)), (Some(1), Some(0)));
+}
+
+/// Une tâche abandonnée se comprend : quoi (le document), pour qui, pourquoi en clair, et si relancer peut servir ; on la relance
+/// ou on l'oublie une à une.
+#[tokio::test]
+async fn a_given_up_task_says_what_for_whom_why_and_whether_retrying_helps() {
+    use astroportd::station_admin::{tasks_forget, tasks_retry, tasks_view};
+    let d = dir("tasks-why");
+    let db = Arc::new(Db::open(&d.join("u.db"), 2).unwrap());
+    db.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES ('aa', 'multipass', 'lea@example.org', 1)", vec![]).await.unwrap();
+    for payload in [
+        r#"{"owner":"aa","source":"https://site.example/docs/rapport%20final.pdf","result":{"error":"le serveur répond 403"}}"#,
+        r#"{"owner":"aa","source":"https://site.example/x","name":"Notes","result":{"error":"le serveur répond 503"}}"#,
+    ] {
+        db.writer().execute("INSERT INTO tasks(kind, payload, status, attempts, created_at) VALUES ('bro.upload', ?1, 'failed', 1, 100)", vec![payload.to_owned().into()]).await.unwrap();
+    }
+    let v = tasks_view(&db).await.unwrap();
+    let f = v["failed"].as_array().unwrap();
+    let forbidden = f.iter().find(|x| x["why"].as_str().unwrap().contains("403")).unwrap();
+    assert_eq!((forbidden["subject"].as_str(), forbidden["member"].as_str(), forbidden["retry_helps"].as_bool()), (Some("site.example/…/rapport final.pdf"), Some("lea@example.org"), Some(false)));
+    assert!(forbidden["advice"].as_str().unwrap().contains("relancer n'y changera rien"));
+    let busy = f.iter().find(|x| x["why"].as_str().unwrap().contains("503")).unwrap();
+    assert_eq!((busy["subject"].as_str(), busy["retry_helps"].as_bool()), (Some("Notes"), Some(true)));
+    // Une à une : relancer celle qui peut réussir, oublier l'autre.
+    let v = tasks_retry(&db, None, busy["id"].as_i64()).await.unwrap();
+    assert_eq!((v["retried"].as_i64(), v["failed"].as_array().map(Vec::len)), (Some(1), Some(1)));
+    let v = tasks_forget(&db, None, forbidden["id"].as_i64()).await.unwrap();
+    assert_eq!((v["forgotten"].as_i64(), v["failed"].as_array().map(Vec::len)), (Some(1), Some(0)));
+    let pending: i64 = db.readers().read(|c| Ok(c.query_row("SELECT COUNT(*) FROM tasks WHERE status = 'pending'", [], |r| r.get(0))?)).await.unwrap();
+    assert_eq!(pending, 1, "oublier ne touche pas à la tâche relancée");
+    let _ = std::fs::remove_dir_all(d);
 }

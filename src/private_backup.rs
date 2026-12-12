@@ -4301,6 +4301,27 @@ mod tests {
         true
     }
 
+    /// Rétablie chez l'un de ses gardiens (ou chez un ami commun qui en héberge un) : ce gardien est désormais « d'ici », personne
+    /// ne lui renvoie l'index des paquets, qui est pourtant déjà sur la station ; la restauration le trouve quand même.
+    #[tokio::test]
+    async fn restored_at_her_guardians_station_she_finds_the_index_he_keeps() {
+        let mut w = rs_world("athome", 3).await;
+        let alice = hex(&ALICE);
+        rs_files(&w.owner, &["a.jpg", "b.jpg"], 10).await;
+        for i in 0..3 {
+            rs_pact(&w, i, 8_000_000, true).await;
+        }
+        rs_night(&w, &[0, 1, 2]).await;
+        rs_night(&w, &[0, 1, 2]).await;
+        let held = w.guards[0].backup.kv_get(rs::INDEX_HELD, &format!("{}:{alice}", gx(0))).await.map(|v| v.0);
+        assert!(held.is_some(), "le gardien tient l'index d'Alice");
+        // Alice rétablit son compte sur la station de ce gardien (sa carte rend sa clé).
+        w.guards[0].db.writer().execute("UPDATE identities SET hosted = 1 WHERE hex = ?1", vec![alice.clone().into()]).await.unwrap();
+        w.guards[0].backup.keys = Arc::new(StaticKeySource::new().with(*guard(0)).with(ALICE));
+        assert_eq!(w.guards[0].backup.best_index(&alice).await.map(|(cid, _)| cid), held, "l'index gardé ici sert à la restauration");
+        cleanup(&w);
+    }
+
     async fn delete_file(n: &Node, cid: &str) {
         n.db.writer().execute("DELETE FROM ucloud_entries WHERE cid = ?1", vec![cid.to_owned().into()]).await.unwrap();
     }

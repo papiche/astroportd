@@ -1771,13 +1771,17 @@ async fn planes_cmd(args: PlanesArgs) -> Result<(), Failure> {
                 let _ = rx.wait_for(|stop| *stop).await;
             })
             .await;
+            // Dit tout de suite : les autres plans continuent de tourner, l'erreur n'attend pas leur arrêt.
+            if let Err(e) = &r {
+                eprintln!("plan {name} : arrêté sur erreur : {e}");
+                astroportd::plane::set_failed(&name, &e.to_string());
+            }
             (name, r)
         }
     });
     let mut failed = 0;
-    for (name, r) in futures_util::future::join_all(runs).await {
-        if let Err(e) = r {
-            eprintln!("plan {name} : arrêté sur erreur : {e}");
+    for (_, r) in futures_util::future::join_all(runs).await {
+        if r.is_err() {
             failed += 1;
         }
     }
@@ -1872,7 +1876,7 @@ async fn pull_webdav_cmd(args: PullArgs) -> Result<(), Failure> {
             let password = line.trim_end_matches(['\r', '\n']).to_owned();
             let name = if label.trim().is_empty() { url::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_else(|| "source".into()) } else { label.clone() };
             let dest = dest.unwrap_or_else(|| format!("/Imports/{}", astro_dav::ingest::sanitize_name(&name).unwrap_or_else(|| "source".into())));
-            let draft = pull::Source { id: String::new(), label, url, username: user, password, remote_path, dest_prefix: dest, kinds, sort, allow_private, created_at: 0 };
+            let draft = pull::Source { id: String::new(), label, url, username: user, password, remote_path, include: Vec::new(), dest_prefix: dest, kinds, sort, allow_private, created_at: 0 };
             let mut probe = draft.clone();
             probe.dest_prefix = "/Verification".into();
             let seen = pull::check(&probe).await.map_err(|e| format!("source refusée : {e}"))?;

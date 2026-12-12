@@ -479,6 +479,13 @@ impl<B: BlobStore> UcloudApi for UcloudBackend<B> {
         self.pull_service()?.run(&who.hex, &id, dry_run).await.map_err(pull_err)?;
         Ok(json!({ "started": id, "dry_run": dry_run }))
     }
+    async fn pull_browse(&self, who: &Principal, body: Value) -> Result<Value, ApiError> {
+        let b: crate::webdav_pull::Browse = serde_json::from_value(body).map_err(|_| ApiError::bad_request("source, ou adresse et identifiants, attendus"))?;
+        self.pull_service()?.browse(&who.hex, b).await.map_err(pull_err)
+    }
+    async fn pull_folders(&self, who: &Principal, id: String, include: Vec<String>) -> Result<Value, ApiError> {
+        self.pull_service()?.set_folders(&who.hex, &id, include).await.map_err(pull_err)
+    }
     async fn pull_stop(&self, who: &Principal) -> Result<Value, ApiError> {
         self.pull_service()?.stop(&who.hex).map_err(pull_err)?;
         Ok(json!({ "stopping": true }))
