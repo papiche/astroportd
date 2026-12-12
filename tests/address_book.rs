@@ -159,7 +159,7 @@ async fn groups_are_renamed_or_removed_on_every_card_and_import_skips_duplicates
     assert_eq!((r["imported"].as_i64(), r["duplicates"].as_i64(), r["rejected"].as_array().unwrap().len()), (Some(1), Some(2), 1), "{r}");
     assert!(r["rejected"][0].as_str().unwrap().contains("nom"), "{r}");
     assert_eq!(names(&b.book.list(&me, "nina", None).await.unwrap()), ["Nina Roy"]);
-    assert_eq!(b.book.import(&me, &"x".repeat(5 << 20)).await.unwrap_err(), BookError::Invalid("fichier trop gros (4 Mo au plus)".into()));
+    assert_eq!(b.book.import(&me, &"x".repeat(33 << 20)).await.unwrap_err(), BookError::Invalid("fichier trop gros (32 Mo au plus)".into()));
 }
 
 #[tokio::test]
