@@ -44,6 +44,99 @@ pub(super) async fn vision_query(services: &StationServices, seer: Option<&Arc<a
     Ok(astro_index::Indexer::index(seer.as_ref(), astro_index::Task::VisionQuery, input).await.ok().and_then(|o| o.vector))
 }
 
+/// Nom d'affichage d'une clé, en SQL (`{who}` : l'expression de la clé) : profil Nostr, sinon partie locale de l'email d'un
+/// compte hébergé ici, sinon début de la clé.
+const LABEL_SQL: &str = "COALESCE(NULLIF((SELECT json_extract(k.content, '$.name') FROM nostr_events k WHERE k.pubkey = {who} AND k.kind = 0 ORDER BY k.created_at DESC LIMIT 1), ''), \
+     NULLIF((SELECT substr(i.email, 1, instr(i.email, '@') - 1) FROM identities i WHERE i.hex = {who}), ''), substr({who}, 1, 8))";
+
+/// `path` est `/Public` ou s'y trouve : visible de tous sur le site du membre.
+fn is_public(path: &str) -> bool {
+    path == crate::public_site::DIR || path.starts_with("/Public/")
+}
+
+/// Bornes `[bas, haut[` des clés du journal des fichiers remis par `owner` (`<moi>:<proche>:<cid>`, [`crate::sharing::SENT_SCOPE`]).
+fn sent_bounds(owner: &str) -> (String, String) {
+    (format!("{owner}:"), format!("{owner};"))
+}
+
+/// Entrées de l'écran Fichiers : la forme de [`entry_json`], plus, pour un fichier, `thumb` (une miniature existe), `from`
+/// (nom du proche qui l'a envoyé) et `seen` (qui le voit hors de l'espace du membre : sous-ensemble trié de `friend`,
+/// `invite`, `link`, `public` ; vide = jamais sorti) ; pour un dossier, `seen` = `["public"]` sous `/Public`. Trois lectures
+/// pour toute la liste, jamais une par fichier.
+fn decorate(c: &Connection, owner: &str, entries: &[astro_dav::vfs::Entry]) -> rusqlite::Result<Vec<Value>> {
+    use std::collections::{BTreeSet, HashMap, HashSet};
+    let files: Vec<&str> = entries.iter().filter(|e| e.kind == astro_dav::vfs::EntryKind::File).map(|e| e.path.as_str()).collect();
+    let cids: HashSet<&str> = entries.iter().filter_map(|e| e.cid.as_deref()).collect();
+    let mut extra: HashMap<String, (bool, Option<String>)> = HashMap::new();
+    if !files.is_empty() {
+        let sql = format!(
+            "SELECT e.path, json_extract(e.data, '$.thumb.cid') IS NOT NULL, CASE WHEN json_extract(e.data, '$.shared_by') IS NOT NULL THEN {} END \
+             FROM ucloud_entries e WHERE e.owner_hex = ?1 AND e.path IN (SELECT value FROM json_each(?2))",
+            LABEL_SQL.replace("{who}", "json_extract(e.data, '$.shared_by')")
+        );
+        let mut stmt = c.prepare(&sql)?;
+        for row in stmt.query_map(params![owner, json!(files).to_string()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, Option<String>>(2)?)))? {
+            let (path, thumb, from) = row?;
+            extra.insert(path, (thumb, from));
+        }
+    }
+    let mut kinds: HashMap<String, BTreeSet<&'static str>> = HashMap::new();
+    if !cids.is_empty() {
+        let mut stmt = c.prepare("SELECT cid, kind FROM ucloud_sharing WHERE owner_hex = ?1 AND cid IN (SELECT value FROM json_each(?2))")?;
+        for row in stmt.query_map(params![owner, json!(cids).to_string()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (cid, kind) = row?;
+            let k = match kind.as_str() {
+                "friend" => "friend",
+                "link" => "link",
+                _ => "invite",
+            };
+            kinds.entry(cid).or_default().insert(k);
+        }
+        // Le journal des fichiers remis à des proches (clé `<moi>:<proche>:<cid>`) : une lecture de la plage du membre.
+        let (low, high) = sent_bounds(owner);
+        let mut stmt = c.prepare("SELECT key FROM kv WHERE scope = ?1 AND key >= ?2 AND key < ?3")?;
+        for key in stmt.query_map(params![crate::sharing::SENT_SCOPE, low, high], |r| r.get::<_, String>(0))? {
+            if let Some((_, cid)) = key?.rsplit_once(':') {
+                if cids.contains(cid) {
+                    kinds.entry(cid.to_owned()).or_default().insert("friend");
+                }
+            }
+        }
+    }
+    Ok(entries
+        .iter()
+        .map(|e| {
+            let mut v = entry_json(e);
+            let mut seen: BTreeSet<&str> = e.cid.as_deref().and_then(|cid| kinds.get(cid)).cloned().unwrap_or_default();
+            if is_public(&e.path) {
+                seen.insert("public");
+            }
+            if e.kind == astro_dav::vfs::EntryKind::File {
+                let (thumb, from) = extra.remove(&e.path).unwrap_or((false, None));
+                v["thumb"] = json!(thumb);
+                v["from"] = json!(from);
+            }
+            v["seen"] = json!(seen);
+            v
+        })
+        .collect())
+}
+
+/// Message lisible d'un échec de la corbeille.
+fn trash_error(e: &astro_dav::vfs::VfsError) -> String {
+    use astro_dav::vfs::VfsError as E;
+    match e {
+        E::NotFound => "cet élément n'existe plus".into(),
+        E::BadPath => "chemin invalide".into(),
+        E::NotCollection => "la place d'origine est occupée par un fichier".into(),
+        E::Exists => "aucun nom libre pour le remettre à sa place".into(),
+        other => {
+            eprintln!("interface : corbeille : {other}");
+            "opération impossible pour l'instant".into()
+        }
+    }
+}
+
 impl<B: BlobStore> UcloudBackend<B> {
     fn now() -> i64 {
         SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
@@ -270,6 +363,7 @@ impl<B: BlobStore> UcloudApi for UcloudBackend<B> {
     }
     async fn ucloud_list(&self, who: &Principal, path: String) -> Result<Value, ApiError> {
         let path = astro_dav::vfs::normalize_path(&path).map_err(|_| ApiError::bad_request("chemin invalide"))?;
+        let total = astro_dav::auth::lookup_by_hex(&self.services.db, &who.hex).await.map(|a| self.dav.config.limits_for(&a).quota_total);
         let (owner, p) = (who.hex.clone(), path.clone());
         let listing = self
             .services
@@ -277,21 +371,168 @@ impl<B: BlobStore> UcloudApi for UcloudBackend<B> {
             .readers()
             .read(move |c| {
                 let Some(dir) = astro_dav::vfs::get_entry(c, &owner, &p).map_err(|_| astro_db::DbError::Aborted)? else { return Ok(None) };
-                if dir.kind != astro_dav::vfs::EntryKind::Dir {
-                    return Ok(Some(Vec::new()));
-                }
-                Ok(Some(astro_dav::vfs::list_children(c, &owner, &p).map_err(|_| astro_db::DbError::Aborted)?))
+                let entries = if dir.kind == astro_dav::vfs::EntryKind::Dir { astro_dav::vfs::list_children(c, &owner, &p).map_err(|_| astro_db::DbError::Aborted)? } else { Vec::new() };
+                // Fiches de la médiathèque et leurs compagnons (affiche, pochette, sous-titres) : rangés avec le fichier qu'ils
+                // décrivent, visibles dans la Médiathèque et par WebDAV, pas dans cette liste.
+                let hidden = crate::media::hidden_names(entries.iter().map(|e| astro_dav::vfs::name_of(&e.path)));
+                let shown: Vec<astro_dav::vfs::Entry> = entries.into_iter().filter(|e| !hidden.contains(astro_dav::vfs::name_of(&e.path))).collect();
+                let rows = decorate(c, &owner, &shown)?;
+                let used = astro_dav::vfs::used_bytes(c, &owner).map_err(|_| astro_db::DbError::Aborted)?;
+                let trash = astro_dav::trash::count(c, &owner).map_err(|_| astro_db::DbError::Aborted)?;
+                Ok(Some((rows, used, trash)))
             })
             .await
             .map_err(db_err)?;
-        let Some(entries) = listing else { return Err(ApiError::not_found("dossier introuvable")) };
-        // Fiches de la médiathèque et leurs compagnons (affiche, pochette, sous-titres) : rangés avec le fichier qu'ils
-        // décrivent, visibles dans la Médiathèque et par WebDAV, pas dans cette liste.
-        let hidden = crate::media::hidden_names(entries.iter().map(|e| astro_dav::vfs::name_of(&e.path)));
-        let mut entries: Vec<Value> = entries.iter().filter(|e| !hidden.contains(astro_dav::vfs::name_of(&e.path))).map(entry_json).collect();
+        let Some((mut entries, used, trash)) = listing else { return Err(ApiError::not_found("dossier introuvable")) };
         // Dossiers d'abord, puis par nom.
         entries.sort_by(|a, b| (a["type"] != "dir", a["name"].as_str()).cmp(&(b["type"] != "dir", b["name"].as_str())));
-        Ok(json!({ "path": path, "dav": self.dav.config.mount, "entries": entries }))
+        Ok(json!({ "path": path, "dav": self.dav.config.mount, "entries": entries, "quota": { "used": used, "total": total }, "trash": trash }))
+    }
+    async fn ucloud_recent(&self, who: &Principal, limit: usize) -> Result<Value, ApiError> {
+        let owner = who.hex.clone();
+        let limit = i64::try_from(limit.clamp(1, 60)).unwrap_or(24);
+        let items = self
+            .services
+            .db
+            .readers()
+            .read(move |c| {
+                // Hors tiroir système, hors éléments cachés (un segment qui commence par `.`), hors compagnons de la médiathèque.
+                let sql = concat!(
+                    "SELECT e.path, e.cid, e.mime, e.size, e.mtime FROM ucloud_entries e WHERE e.owner_hex = ?1 AND e.type = 'file' AND e.cid IS NOT NULL \
+                     AND NOT (e.path >= '/_/' AND e.path < '/_0') AND e.path NOT LIKE '%/.%' AND ",
+                    crate::not_companion_sql!(),
+                    " ORDER BY e.mtime DESC, e.path LIMIT ?2"
+                );
+                let mut stmt = c.prepare_cached(sql)?;
+                let entries = stmt
+                    .query_map(params![owner, limit], |r| {
+                        Ok(astro_dav::vfs::Entry {
+                            path: r.get(0)?,
+                            kind: astro_dav::vfs::EntryKind::File,
+                            cid: r.get(1)?,
+                            mime: r.get(2)?,
+                            size: u64::try_from(r.get::<_, Option<i64>>(3)?.unwrap_or(0)).unwrap_or(0),
+                            mtime: r.get::<_, Option<i64>>(4)?.unwrap_or(0),
+                            dead_props: Vec::new(),
+                        })
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(decorate(c, &owner, &entries)?)
+            })
+            .await
+            .map_err(db_err)?;
+        Ok(json!({ "dav": self.dav.config.mount, "items": items }))
+    }
+    async fn ucloud_audience(&self, who: &Principal, path: String) -> Result<Value, ApiError> {
+        let path = astro_dav::vfs::normalize_path(&path).map_err(|_| ApiError::bad_request("chemin invalide"))?;
+        let (owner, p) = (who.hex.clone(), path.clone());
+        let found = self
+            .services
+            .db
+            .readers()
+            .read(move |c| {
+                if p == "/" {
+                    return Ok(None);
+                }
+                let row: Option<(Option<String>, Option<String>)> = c
+                    .query_row(
+                        &format!("SELECT e.cid, CASE WHEN json_extract(e.data, '$.shared_by') IS NOT NULL THEN {} END FROM ucloud_entries e WHERE e.owner_hex = ?1 AND e.path = ?2", LABEL_SQL.replace("{who}", "json_extract(e.data, '$.shared_by')")),
+                        params![owner, p],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                let Some((cid, from)) = row else { return Ok(None) };
+                let (mut link, mut invite, mut friends) = (None, None, Vec::new());
+                if let Some(cid) = &cid {
+                    let mut stmt = c.prepare("SELECT kind, at FROM ucloud_sharing WHERE owner_hex = ?1 AND cid = ?2")?;
+                    for row in stmt.query_map(params![owner, cid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+                        match row? {
+                            (k, at) if k == "link" => link = Some(at),
+                            (k, at) if k == "invite" => invite = Some(at),
+                            _ => {}
+                        }
+                    }
+                    let (low, high) = sent_bounds(&owner);
+                    let suffix = format!(":{cid}");
+                    let mut stmt = c.prepare("SELECT key FROM kv WHERE scope = ?1 AND key >= ?2 AND key < ?3 AND substr(key, -length(?4)) = ?4 ORDER BY updated_at DESC")?;
+                    let hexes: Vec<String> = stmt
+                        .query_map(params![crate::sharing::SENT_SCOPE, low, high, suffix], |r| r.get::<_, String>(0))?
+                        .filter_map(|k| k.ok().and_then(|k| k.strip_prefix(&low).and_then(|rest| rest.split(':').next()).map(str::to_owned)))
+                        .collect();
+                    if !hexes.is_empty() {
+                        let mut stmt = c.prepare(&format!("SELECT j.value, {} FROM json_each(?1) j ORDER BY j.key", LABEL_SQL.replace("{who}", "j.value")))?;
+                        friends = stmt.query_map([json!(hexes).to_string()], |r| Ok(json!({ "hex": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)? })))?.collect::<Result<Vec<_>, _>>()?;
+                    }
+                }
+                Ok(Some(json!({ "path": p, "public": is_public(&p), "link": link, "invite": invite, "friends": friends, "from": from })))
+            })
+            .await
+            .map_err(db_err)?;
+        found.ok_or_else(|| ApiError::not_found("fichier introuvable"))
+    }
+    async fn trash_put(&self, who: &Principal, paths: Vec<String>) -> Result<Value, ApiError> {
+        let (mut trashed, mut failed) = (Vec::new(), Vec::new());
+        for raw in paths {
+            let path = match astro_dav::vfs::normalize_path(&raw) {
+                Ok(p) => p,
+                Err(_) => {
+                    failed.push(json!({ "path": raw, "error": "chemin invalide" }));
+                    continue;
+                }
+            };
+            if let Err(why) = astro_dav::trash::check_trashable(&path) {
+                failed.push(json!({ "path": path, "error": why }));
+                continue;
+            }
+            let (o, p, now) = (who.hex.clone(), path.clone(), Self::now());
+            match astro_dav::vfs::vfs_tx(&self.dav.db, move |tx| astro_dav::trash::trash_tx(tx, &o, &p, now)).await {
+                Ok(item) => trashed.push(json!({ "id": item.id, "path": item.path })),
+                Err(e) => failed.push(json!({ "path": path, "error": trash_error(&e) })),
+            }
+        }
+        if !trashed.is_empty() {
+            self.dav.publisher.as_ref().inspect(|p| p.notify(&who.hex));
+            self.services.activity.publish_to(astro_core::Audience::Owner(who.hex.clone()), "ucloud", "ui:trash", format!("{} élément(s) mis à la corbeille", trashed.len()), None);
+        }
+        Ok(json!({ "trashed": trashed, "failed": failed }))
+    }
+    async fn trash_list(&self, who: &Principal) -> Result<Value, ApiError> {
+        let owner = who.hex.clone();
+        let items = self.services.db.readers().read(move |c| astro_dav::trash::list(c, &owner).map_err(|_| astro_db::DbError::Aborted)).await.map_err(db_err)?;
+        let items: Vec<Value> = items
+            .iter()
+            .map(|i| {
+                json!({
+                    "id": i.id, "path": i.path, "name": astro_dav::vfs::name_of(&i.path),
+                    "type": if i.kind == astro_dav::vfs::EntryKind::Dir { "dir" } else { "file" },
+                    "size": i.size, "mime": i.mime, "at": i.at, "expires": i.expires(),
+                })
+            })
+            .collect();
+        Ok(json!({ "items": items, "retention_days": astro_dav::trash::RETENTION_DAYS }))
+    }
+    async fn trash_restore(&self, who: &Principal, ids: Vec<i64>) -> Result<Value, ApiError> {
+        let (mut restored, mut failed) = (Vec::new(), Vec::new());
+        for id in ids {
+            let (o, now) = (who.hex.clone(), Self::now());
+            match astro_dav::vfs::vfs_tx(&self.dav.db, move |tx| astro_dav::trash::restore_tx(tx, &o, id, now)).await {
+                Ok(path) => restored.push(json!({ "id": id, "path": path })),
+                Err(astro_dav::vfs::VfsError::NotFound) => failed.push(json!({ "id": id, "error": "cet élément n'est plus dans la corbeille" })),
+                Err(e) => failed.push(json!({ "id": id, "error": trash_error(&e) })),
+            }
+        }
+        if !restored.is_empty() {
+            self.dav.publisher.as_ref().inspect(|p| p.notify(&who.hex));
+            self.services.activity.publish_to(astro_core::Audience::Owner(who.hex.clone()), "ucloud", "ui:trash", format!("{} élément(s) restauré(s)", restored.len()), None);
+        }
+        Ok(json!({ "restored": restored, "failed": failed }))
+    }
+    async fn trash_empty(&self, who: &Principal, ids: Option<Vec<i64>>) -> Result<Value, ApiError> {
+        let o = who.hex.clone();
+        let out = astro_dav::vfs::vfs_tx(&self.dav.db, move |tx| astro_dav::trash::empty_tx(tx, &o, ids.as_deref())).await.map_err(db_err)?;
+        // Seuls les blobs que plus aucune entrée ne référence quittent le magasin (une copie ailleurs les garde).
+        astro_dav::server::release_blobs(&self.dav, out.cids).await;
+        Ok(json!({ "removed": out.removed, "freed": out.freed }))
     }
     async fn ucloud_photos(&self, who: &Principal, before: Option<i64>, limit: usize) -> Result<Value, ApiError> {
         let owner = who.hex.clone();

@@ -98,6 +98,14 @@ ASTRO = dict(name='Monnaie libre', currency='Âstro', symbol='Â', origin=False,
              logo='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
 ORIGIN_LOOK = dict(name='ORIGIN', currency='Zen', symbol='Ẑ', origin=True)
 STATE = dict(faces=make_faces(), posts=[], deleted=[], chat=[])
+# Fichiers (m-files.js) : un petit uCloud, qui voit chaque fichier (`seen`, `from`), l'espace utilisé et une corbeille d'un élément.
+_f = lambda path, mime=None, size=0, **kw: dict(dict(name=path.rsplit('/', 1)[1], path=path, type='dir' if mime is None else 'file', mime=mime, size=size, mtime=1790000000, thumb=False, seen=[]), **kw)
+CLOUD = [_f('/Documents'), _f('/Partages'), _f('/Public'), _f('/notes.txt', 'text/plain', 120, seen=['friend', 'link']), _f('/vacances.jpg', 'image/jpeg', 2_400_000, thumb=True, mtime=1795000000),
+         _f('/rapport.pdf', 'application/pdf', 380_000, mtime=1794000000), _f('/chanson.mp3', 'audio/mpeg', 4_100_000), _f('/Documents/facture.pdf', 'application/pdf', 90_000),
+         _f('/Partages/De_Lea'), _f('/Partages/De_Lea/vacances.jpg', 'image/jpeg', 1_200_000, thumb=True, from_='Léa'), _f('/Public/affiche.png', 'image/png', 300_000, seen=['public'])]
+for _e in CLOUD:
+    if 'from_' in _e: _e['from'] = _e.pop('from_')
+TRASH = [dict(id=1, path='/ancien-devis.pdf', name='ancien-devis.pdf', type='file', size=52_000, mime='application/pdf', at=int(time.time()) - 3 * 86400, expires=int(time.time()) + 27 * 86400)]
 # Salon de zen1 : Alice (moi, Capitaine) et Dan (portefeuille seul, MULTIPASS ailleurs).
 ROOM = dict(me='a1' * 32, muted=[], seen=0, members=[dict(hex='a1' * 32, name='Alice', home=None, captain=True), dict(hex='d5' * 32, name='Dan', home='https://station.dan.example', captain=False)],
             messages=[dict(n=1, id='01' * 32, author='a1' * 32, at=1790000000, text='Bienvenue dans le salon'), dict(n=2, id='02' * 32, author='d5' * 32, at=1790000100, text='Bonjour de chez moi')])
@@ -568,7 +576,19 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/ucloud/person': return self.send(200, STATE.get('person') or dict(name='?', photos=0, items=[], years=[], trips=[]))
         if p == '/api/v1/ucloud/list' and 'Favoris' in self.path:
             return self.send(200, dict(dav='/dav', entries=[dict(name=k.rsplit('/', 1)[1], path=k, type='file', mime='application/internet-shortcut', size=len(v), mtime=1795000000) for k, v in STATE.setdefault('dav', {}).items() if k.startswith('/Favoris/')]))
-        if p == '/api/v1/ucloud/list': return self.send(200, dict(dav='/dav', entries=[dict(name='Documents', path='/Documents', type='dir', mime=None, size=None, mtime=1790000000), dict(name='notes.txt', path='/notes.txt', type='file', mime='text/plain', size=120, mtime=1790000000)]))
+        if p == '/api/v1/ucloud/list':
+            from urllib.parse import parse_qs, urlsplit
+            d = parse_qs(urlsplit(self.path).query).get('path', ['/'])[0]
+            ents = [e for e in CLOUD if e['path'].rsplit('/', 1)[0] == ('' if d == '/' else d)]
+            return self.send(200, dict(path=d, dav='/dav', entries=ents, quota=dict(used=3_400_000_000, total=10 ** 10), trash=len(TRASH)))
+        if p == '/api/v1/ucloud/trash': return self.send(200, dict(items=TRASH, retention_days=30))
+        if p == '/api/v1/ucloud/recent': return self.send(200, dict(dav='/dav', items=sorted([e for e in CLOUD if e['type'] == 'file'], key=lambda e: -e['mtime'])[:8]))
+        if p == '/api/v1/ucloud/audience':
+            from urllib.parse import parse_qs, urlsplit
+            e = next((e for e in CLOUD if e['path'] == parse_qs(urlsplit(self.path).query).get('path', [''])[0]), None)
+            if not e: return self.send(404, dict(error='introuvable'))
+            return self.send(200, dict(path=e['path'], public='public' in e['seen'], link=1795000000 if 'link' in e['seen'] else None, invite=None,
+                                       friends=[dict(hex='ab' * 32, name='Léa')] if 'friend' in e['seen'] else [], **{'from': e.get('from')}))
         if p == '/api/v1/me/blog/friends': return self.send(200, dict(posts=[dict(author='cd' * 32, name='Léa', picture=None, site='/site/lea/', d='potager', title='Mon potager en novembre', summary='Ce qui pousse encore quand il fait froid.', image=None, tags=['jardin'], published_at=1795100000, reserved=False, minutes=3, html='<p>Les poireaux tiennent bon.</p><h2>Les choux</h2><p>Ils adorent le froid.</p>'), dict(author='ef' * 32, name='Paul', picture=None, site='/site/paul/', d='fete', title='La fête de samedi', summary='Rien que pour la famille.', image=None, tags=[], published_at=1795000000, reserved=True, minutes=1, html='<p>Rendez-vous à 19 h.</p>')]))
         if p == '/api/v1/me/blog': return self.send(200, dict(near=[dict(hex='34' * 32, label='Hugo')], groups=[dict(id='ab' * 32, name='Famille', members=4)], theme='aurore', site='/site/alice/', hex='aa' * 32, posts=[dict(draft=False, d='levain', title='Mon levain a dix ans', summary='Farine, eau, patience.', image=None, tags=['pain'], published_at=1795000000, updated_at=1795000000, scheduled=False, content='Texte'), dict(draft=True, d='coop', title='Pourquoi une coopérative ?', summary='', image=None, tags=[], published_at=1795100000, updated_at=1795100000, scheduled=False, content='Brouillon')]))
         if p == '/api/v1/me/reading': return self.send(200, READING)
@@ -663,7 +683,7 @@ class H(BaseHTTPRequestHandler):
         if self.command == 'DELETE': STATE.setdefault('dav', {}).pop(path, None)
         STATE.setdefault('dav_ops', []).append((self.command, path))
         return self.send(201 if self.command != 'DELETE' else 204, b'', 'text/plain')
-    do_PUT = do_MKCOL = _dav_write
+    do_PUT = do_MKCOL = do_MOVE = _dav_write
 
     def do_DELETE(self):  # WebDAV dans /dav ; ailleurs, les DELETE de l'API (liens, invitations)
         if self.path.startswith('/dav/'): return self._dav_write()
@@ -691,6 +711,23 @@ class H(BaseHTTPRequestHandler):
             if body.get('level') is None: MEET['ranks'].pop(body['hex'], None)
             else: MEET['ranks'][body['hex']] = body['level']
             return self.send(200, circles())
+        if p == '/api/v1/ucloud/trash':  # corbeille : les éléments quittent la liste, avec un numéro pour « Annuler »
+            out = []
+            for path in body['paths']:
+                for e in [e for e in CLOUD if e['path'] == path or e['path'].startswith(path + '/')]:
+                    CLOUD.remove(e)
+                    if e['path'] == path:
+                        i = max([x['id'] for x in TRASH] + [0]) + 1; now = int(__import__('time').time())
+                        TRASH.insert(0, dict(id=i, path=path, name=e['name'], type=e['type'], size=e['size'], mime=e['mime'], at=now, expires=now + 30 * 86400, _e=e)); out.append(dict(id=i, path=path))
+            return self.send(200, dict(trashed=out, failed=[]))
+        if p == '/api/v1/ucloud/trash/restore':
+            back = [x for x in TRASH if x['id'] in body['ids']]
+            for x in back: TRASH.remove(x); CLOUD.append(x.get('_e') or _f(x['path'], x['mime'], x['size']))
+            return self.send(200, dict(restored=[dict(id=x['id'], path=x['path']) for x in back], failed=[]))
+        if p == '/api/v1/ucloud/trash/empty':
+            gone = [x for x in TRASH if not body.get('ids') or x['id'] in body['ids']]
+            for x in gone: TRASH.remove(x)
+            return self.send(200, dict(removed=len(gone), freed=sum(x['size'] or 0 for x in gone)))
         if p == '/api/v1/ucloud/share':  # lien magique : la clé reste après « # »
             return self.send(200, dict(url='http://127.0.0.1/s/essai#cle', items=len(body['paths']), expires_at=1790000000, qr_svg='<svg xmlns="http://www.w3.org/2000/svg"/>'))
         if p == '/api/v1/ucloud/send':  # même porte qu'à distance : Marc (ici) a fermé ses fichiers

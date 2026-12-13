@@ -322,12 +322,15 @@ where
     }
 }
 
-/// Octets de clair occupés par le compte : ses fichiers d'uCloud **plus** les images publiques qu'il a déposées (avatar, envois NIP-96),
-/// qui sont des blobs en clair adressés par leur contenu et occupent le disque de la station au même titre.
+/// Octets de clair occupés par le compte : ses fichiers d'uCloud **plus** ceux de sa corbeille (sans quoi mettre à la corbeille
+/// contournerait le quota) **plus** les images publiques qu'il a déposées (avatar, envois NIP-96), qui sont des blobs en clair
+/// adressés par leur contenu et occupent le disque de la station au même titre.
 pub fn used_bytes(conn: &Connection, owner: &str) -> Result<u64, VfsError> {
     let n: i64 = conn.query_row(
-        "SELECT COALESCE((SELECT SUM(size) FROM ucloud_entries WHERE owner_hex = ?1 AND type = 'file'), 0) + COALESCE((SELECT SUM(size) FROM public_blobs WHERE owner = ?1), 0)",
-        [owner],
+        "SELECT COALESCE((SELECT SUM(size) FROM ucloud_entries WHERE owner_hex = ?1 AND type = 'file'), 0) \
+         + COALESCE((SELECT SUM(size) FROM ucloud_entries WHERE owner_hex = ?2 AND type = 'file'), 0) \
+         + COALESCE((SELECT SUM(size) FROM public_blobs WHERE owner = ?1), 0)",
+        params![owner, crate::trash::owner_of(owner)],
         |r| r.get(0),
     )?;
     Ok(u64::try_from(n).unwrap_or(0))
@@ -580,6 +583,12 @@ pub fn delete_tree_tx(tx: &Transaction<'_>, owner: &str, path: &str) -> Result<V
         drop_unreferenced_key(tx, owner, cid)?;
     }
     Ok(cids)
+}
+
+/// Comme [`drop_faces`], pour `path` et toute sa descendance (mise à la corbeille).
+pub(crate) fn drop_faces_below(tx: &Transaction<'_>, owner: &str, path: &str) -> Result<(), VfsError> {
+    let (low, high) = subtree_bounds(path);
+    drop_faces(tx, owner, path, &low, &high)
 }
 
 /// Une photo supprimée emporte ses visages (et leurs vecteurs) et son analyse en attente : sans cela, la table de tri

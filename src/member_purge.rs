@@ -31,6 +31,7 @@ const OWNED: &[(&str, &str)] = &[
     ("ucloud_entries", "owner_hex"),
     ("ucloud_keyring", "owner_hex"),
     ("ucloud_sharing", "owner_hex"),
+    ("ucloud_trash", "owner_hex"),
     ("identity_links", "owner_hex"),
     ("contact_cards", "owner_hex"),
     ("chat_messages", "owner_hex"),
@@ -165,6 +166,15 @@ pub async fn purge(db: &Db, hex: &str) -> Result<Vec<String>, String> {
                  AND NOT EXISTS (SELECT 1 FROM ucloud_entries o WHERE o.cid = ucloud_embeddings.cid AND o.owner_hex <> ?1)",
                 [&h],
             )?;
+            // Sa corbeille : ses lignes et ses clés sont tenues par le propriétaire `corbeille:<hex>` (`astro_dav::trash`).
+            let bin = astro_dav::trash::owner_of(&h);
+            tx.execute(
+                "DELETE FROM ucloud_embeddings WHERE cid IN (SELECT cid FROM ucloud_entries WHERE owner_hex = ?1 AND cid IS NOT NULL) \
+                 AND NOT EXISTS (SELECT 1 FROM ucloud_entries o WHERE o.cid = ucloud_embeddings.cid AND o.owner_hex NOT IN (?1, ?2))",
+                params![bin, h],
+            )?;
+            tx.execute("DELETE FROM ucloud_entries WHERE owner_hex = ?1", [&bin])?;
+            tx.execute("DELETE FROM ucloud_keyring WHERE owner_hex = ?1", [&bin])?;
             for (t, col) in OWNED {
                 if exists(t)? {
                     tx.execute(&format!("DELETE FROM {t} WHERE {col} = ?1"), [&h])?;

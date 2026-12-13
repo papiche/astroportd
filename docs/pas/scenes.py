@@ -77,8 +77,12 @@ def _select_file(pg):
     pg.wait_for_selector('input[aria-label="Sélectionner notes.txt"]'); pg.check('input[aria-label="Sélectionner notes.txt"]')
 
 
+def _share_menu(pg):
+    _select_file(pg); pg.click('.fm-selbar button:has-text("Partager…")'); pg.wait_for_selector('.fm-share')
+
+
 def _share_dialog(pg):
-    _select_file(pg); pg.click('button:has-text("Partager la sélection")'); pg.wait_for_selector('#share input')
+    _share_menu(pg); pg.click('.fm-share button:has-text("Lien sécurisé privé")'); pg.wait_for_selector('#share input')
 
 
 def _open_add(pg):
@@ -230,6 +234,7 @@ PROCEDURES = {
     'deposer-fichiers': [
         dict(url='/#/cloud', prep=_open_add, hold=500, marks=['button:has-text("＋ Ajouter")', 'button:has-text("Téléverser des fichiers")']),
         dict(url='/#/cloud', wait='button:has-text("＋ Ajouter")', marks=['button:has-text("⋯") >> nth=0']),
+        dict(url='/#/cloud?m=trash', wait='li:has-text("ancien-devis.pdf")', marks=['li:has-text("ancien-devis.pdf") button:has-text("Restaurer")']),
     ],
     'retrouver-fichier': [
         dict(url='/#/cloud', wait='input[placeholder^="Nom, description"]', marks=['input[placeholder^="Nom, description"]', 'button:has-text("🔍")']),
@@ -254,7 +259,8 @@ PROCEDURES = {
         dict(url='/#/payer', wait='button:has-text("Choisir dans mes proches")', marks=['button:has-text("Choisir dans mes proches")']),
     ],
     'partager-lien': [
-        dict(url='/#/cloud', prep=_select_file, marks=['input[aria-label="Sélectionner notes.txt"]', 'button:has-text("Partager la sélection")']),
+        dict(url='/#/cloud', prep=_select_file, marks=['input[aria-label="Sélectionner notes.txt"]', '.fm-selbar button:has-text("Partager…")']),
+        dict(url='/#/cloud', prep=_share_menu, region='.fm-share', marks=['.fm-share button:has-text("Lien sécurisé privé")']),
         dict(url='/#/cloud', prep=_share_dialog, region='#share', marks=['#share input']),
     ],
     'blog': [

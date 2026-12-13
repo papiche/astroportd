@@ -8,7 +8,10 @@
 //! | `GET /api/v1/me` | le compte connecté |
 //! | `GET /api/v1/dashboard` | tableau de bord et widget de souveraineté |
 //! | `GET /api/v1/activity` | flux SSE des événements de la station |
-//! | `GET /api/v1/ucloud/list?path=` | dossier uCloud |
+//! | `GET /api/v1/ucloud/list?path=` | dossier uCloud (miniature, qui voit chaque fichier, expéditeur, quota, éléments en corbeille) |
+//! | `GET /api/v1/ucloud/recent?limit=` | fichiers modifiés le plus récemment (24 par défaut, 60 au plus), hors tiroir système et cachés |
+//! | `GET /api/v1/ucloud/audience?path=` | qui voit ce fichier : public, lien, invitation, proches qui l'ont reçu, expéditeur |
+//! | `GET` · `POST /api/v1/ucloud/trash` · `POST …/restore` · `…/empty` | corbeille (30 jours) : contenu, mise à la corbeille, restauration, vidage |
 //! | `GET /api/v1/ucloud/photos?before=&limit=` | album photo (du plus récent au plus ancien) |
 //! | `POST /api/v1/ucloud/share` | lien magique `#clé` + QR |
 //! | `GET /api/v1/faces` | visages reconnus et suggestions « est-ce X ? » |
@@ -667,6 +670,18 @@ mod tests {
         async fn ucloud_share(&self, _: &Principal, paths: Vec<String>, ttl: i64, origin: String) -> Result<Value, ApiError> {
             Ok(json!({ "url": format!("{origin}/s/abc#{}", "cd".repeat(32)), "items": paths.len(), "expires_at": ttl }))
         }
+        async fn trash_put(&self, _: &Principal, paths: Vec<String>) -> Result<Value, ApiError> {
+            Ok(json!({ "trashed": paths.len() }))
+        }
+        async fn trash_restore(&self, _: &Principal, ids: Vec<i64>) -> Result<Value, ApiError> {
+            Ok(json!({ "restored": ids }))
+        }
+        async fn trash_empty(&self, _: &Principal, ids: Option<Vec<i64>>) -> Result<Value, ApiError> {
+            Ok(json!({ "ids": ids }))
+        }
+        async fn ucloud_recent(&self, _: &Principal, limit: usize) -> Result<Value, ApiError> {
+            Ok(json!({ "limit": limit }))
+        }
     }
 
     impl FacesApi for Fake {
@@ -772,6 +787,32 @@ mod tests {
         assert_eq!(named["name"], "Léa");
         let (s, v, _) = call(app(&bus), Method::GET, "/api/v1/faces", true, None).await;
         assert_eq!((s, v["error"].as_str()), (StatusCode::NOT_IMPLEMENTED, Some("FaceCloud non activé")));
+    }
+
+    #[tokio::test]
+    async fn the_trash_and_recent_files_are_bounded() {
+        let bus = ActivityBus::new();
+        for (method, uri) in [(Method::GET, "/api/v1/ucloud/trash"), (Method::GET, "/api/v1/ucloud/recent"), (Method::GET, "/api/v1/ucloud/audience?path=/a")] {
+            assert_eq!(call(app(&bus), method, uri, false, None).await.0, StatusCode::UNAUTHORIZED, "{uri}");
+        }
+        assert_eq!(call(app(&bus), Method::POST, "/api/v1/ucloud/trash", false, Some(json!({ "paths": ["/a"] }))).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(call(app(&bus), Method::POST, "/api/v1/ucloud/trash", true, Some(json!({ "paths": ["/a", "/b"] }))).await.1["trashed"], 2);
+        let many: Vec<String> = (0..501).map(|i| format!("/f{i}")).collect();
+        for body in [json!({ "paths": [] }), json!({ "paths": many }), json!({ "paths": ["x".repeat(1025)] })] {
+            assert_eq!(call(app(&bus), Method::POST, "/api/v1/ucloud/trash", true, Some(body)).await.0, StatusCode::BAD_REQUEST);
+        }
+        assert_eq!(call(app(&bus), Method::POST, "/api/v1/ucloud/trash/restore", true, Some(json!({ "ids": [3, 4] }))).await.1["restored"], json!([3, 4]));
+        let ids: Vec<i64> = (0..501).collect();
+        for body in [json!({}), json!({ "ids": [] }), json!({ "ids": ids })] {
+            assert_eq!(call(app(&bus), Method::POST, "/api/v1/ucloud/trash/restore", true, Some(body.clone())).await.0, StatusCode::BAD_REQUEST, "{body}");
+        }
+        assert_eq!(call(app(&bus), Method::POST, "/api/v1/ucloud/trash/empty", true, Some(json!({}))).await.1["ids"], Value::Null, "corps vide : tout vider");
+        assert_eq!(call(app(&bus), Method::POST, "/api/v1/ucloud/trash/empty", true, Some(json!({ "ids": [9] }))).await.1["ids"], json!([9]));
+        assert_eq!(call(app(&bus), Method::POST, "/api/v1/ucloud/trash/empty", true, Some(json!({ "ids": [] }))).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(call(app(&bus), Method::GET, "/api/v1/ucloud/recent?limit=1000", true, None).await.1["limit"], 60, "limite bornée");
+        assert_eq!(call(app(&bus), Method::GET, "/api/v1/ucloud/recent", true, None).await.1["limit"], 24);
+        // Le faux n'implémente pas « qui voit » : la réponse par défaut le dit.
+        assert_eq!(call(app(&bus), Method::GET, "/api/v1/ucloud/audience?path=/a", true, None).await.0, StatusCode::NOT_IMPLEMENTED);
     }
 
     #[tokio::test]

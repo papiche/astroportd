@@ -1,20 +1,102 @@
-/* Gestion de fichiers du uCloud (m-files.js). */
-ul.files li { flex-wrap: wrap; }
-.fm-act { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .2rem 0 .3rem 2.4rem; }
-.fm-more { padding: .25rem .7rem; font-size: 1.1rem; line-height: 1; }
+/* Fichiers du uCloud (m-files.js, m-files-ops.js, m-files-trash.js). */
+.fbar { align-items: center; }
+.fbar .crumbs { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.fm-filter { width: 12rem; flex: 0 1 12rem; }
+.fbar .fm-sort { width: auto; max-width: 11rem; flex: 0 0 auto; }
+.fm-view { min-width: 2.75rem; font-size: 1.1rem; line-height: 1; }
+.fm-h { margin: 0; font-size: 1.1rem; }
+.fm-intro { margin: -.4rem 0 .8rem; font-size: .9rem; }
 .fm-menu { margin-bottom: 1rem; }
 .fm-menu .bar { margin-bottom: .6rem; }
 .fm-menu .bar:last-of-type { margin-bottom: 0; }
-.fm-menu input[type=text], .fm-menu .bar input:not([type]) { flex: 1; min-width: 10rem; }
+.fm-menu .bar input:not([type]), .fm-mk input { flex: 1; min-width: 10rem; }
+.fm-tip { margin: .4rem 0 0; font-size: .82rem; }
+
+/* Barre de sélection : remplace la barre du haut ; en bas de l'écran au téléphone (au pouce). */
+.fm-selbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0 0 1rem; padding: .45rem .7rem; position: sticky; top: .5rem; z-index: 5;
+  background: var(--panel); border: 1px solid var(--accent); border-radius: var(--rc); box-shadow: 0 6px 18px #0003; }
+.fm-selbar[hidden] { display: none; }
+.fm-selbar .sp { flex: 1; }
+.fm-selbar .danger { color: var(--bad); }
+
+/* Lignes : case large (48 px au doigt), icône ou miniature, nom, qui voit, taille, date, ⋯. */
+ul.files li { flex-wrap: wrap; position: relative; gap: .6rem; }
+ul.files li.sel, .fm-tile.sel { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.fm-check { display: inline-flex; align-items: center; justify-content: center; min-width: 2.2rem; min-height: 2.6rem; margin: -.4rem 0 -.4rem -.5rem; cursor: pointer; }
+.fm-check input { width: 1.15rem; height: 1.15rem; cursor: pointer; }
+.fm-ic { width: 2.2rem; text-align: center; font-size: 1.3rem; flex: none; }
+.fm-ic.big { width: auto; font-size: 2.6rem; }
+.fm-th { width: 2.2rem; height: 2.2rem; object-fit: cover; border-radius: .35rem; flex: none; }
+.fm-name { flex: 1; min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; overflow-wrap: anywhere; }
+ul.files .fm-name .link { flex: none; max-width: 100%; }
+.fm-name small { margin-left: .3rem; }
+.fm-size { min-width: 4.5rem; text-align: right; }
+.fm-date { min-width: 9rem; text-align: right; }
+.fm-ren { flex: 1; min-width: 8rem; }
+.fm-seen { display: inline-flex; gap: .15rem; padding: .15rem .45rem; border-radius: 1rem; background: var(--panel2); border: 1px solid var(--line); color: inherit; font-size: .85rem; line-height: 1.2; cursor: pointer; }
+.fm-seen:hover { border-color: var(--accent); }
+.fm-more { padding: .25rem .7rem; font-size: 1.1rem; line-height: 1; min-height: 2.4rem; }
+.fm-lock { width: 2.4rem; text-align: center; }
+.fm-act { position: absolute; right: .5rem; top: 100%; z-index: 6; display: grid; gap: .1rem; padding: .35rem; min-width: 13rem; box-shadow: 0 10px 30px #0004; }
+.fm-act button { justify-content: flex-start; text-align: left; border: 0; }
 .fm-drop { outline: 2px dashed var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 8%, transparent); }
+[draggable=true] { -webkit-user-drag: element; }
+
+/* Grille : tuiles carrées, miniature ou grande icône, nom dessous. */
+.fm-grid { display: grid; gap: .6rem; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); }
+.fm-tile { position: relative; display: flex; flex-direction: column; gap: .3rem; padding: .4rem; border: 1px solid var(--line); border-radius: var(--rc); background: var(--panel); }
+.fm-tile:hover { background: var(--panel2); }
+.fm-tile .fm-check { position: absolute; left: .55rem; top: .45rem; z-index: 1; margin: 0; min-height: 2.2rem; background: var(--panel); border-radius: .4rem; opacity: .85; }
+.fm-tile .fm-more, .fm-tile .fm-lock { position: absolute; right: .35rem; top: .35rem; background: var(--panel); }
+.fm-tile .fm-seen { position: absolute; right: .45rem; bottom: 2.1rem; }
+.fm-face { aspect-ratio: 1; padding: 0; border: 0; border-radius: .6rem; overflow: hidden; background: var(--panel2); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.fm-face .fm-th.big { width: 100%; height: 100%; border-radius: 0; }
+.fm-rc .fm-th.big { width: 7rem; height: 7rem; flex: none; }
+.fm-cap { font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Racine : récents en bandeau. */
+.fm-recent { margin: 0 0 1.2rem; }
+.fm-recent h2 { font-size: 1rem; display: flex; align-items: baseline; gap: .6rem; }
+.fm-all { font-size: .85rem; font-weight: 400; margin-left: auto; }
+.fm-strip { display: flex; gap: .5rem; overflow-x: auto; padding-bottom: .3rem; scroll-snap-type: x proximity; }
+.fm-rc { flex: none; width: 7rem; display: flex; flex-direction: column; gap: .25rem; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: .8rem; cursor: pointer; scroll-snap-align: start; }
+.fm-rc > :first-child { width: 7rem; height: 7rem; border-radius: .6rem; background: var(--panel2); display: flex; align-items: center; justify-content: center; object-fit: cover; }
+.fm-rc span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Vide, bas de page, jauge. */
+.fm-empty { text-align: center; padding: 2rem 1rem; border-style: dashed; }
+.fm-empty .bar { justify-content: center; }
+.fm-foot { margin-top: 1.2rem; }
+.fm-tools { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; margin: .7rem 0 0; font-size: .9rem; }
+.fm-quota { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; }
+.fm-quota progress { flex: 1; min-width: 10rem; max-width: 24rem; height: .55rem; accent-color: var(--accent); }
+.fm-quota.warn progress { accent-color: var(--warn); }
+
+/* Fenêtres : déplacer, partager, qui voit. */
+.fm-dlg ul.files { max-height: 50vh; overflow: auto; }
+.fm-dlg h2 { margin-top: 0; font-size: 1.1rem; padding-right: 2rem; }
+.fm-opt { display: flex; align-items: center; gap: .8rem; width: 100%; text-align: left; margin: 0 0 .5rem; padding: .7rem .9rem; background: var(--panel2); color: inherit; border: 1px solid var(--line); border-radius: var(--rc); min-height: 3.2rem; }
+.fm-opt:hover { border-color: var(--accent); }
+.fm-opt > span:last-child { display: flex; flex-direction: column; gap: .1rem; }
+.fm-who-l { list-style: none; padding: 0; margin: 0 0 .8rem; display: grid; gap: .45rem; }
+
+/* Téléversements en cours. */
 .fm-up { position: fixed; z-index: 20; right: 1rem; bottom: calc(1rem + env(safe-area-inset-bottom, 0px)); width: min(24rem, calc(100vw - 2rem)); max-height: 50vh; overflow: auto;
   padding: .8rem 1rem; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--rc); box-shadow: 0 10px 30px #0004; }
 .fm-up .x { position: absolute; right: .3rem; top: .1rem; }
+.fm-up-act { margin: .5rem 0 0; }
 .fm-line { margin-top: .5rem; font-size: .85rem; }
 .fm-line span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fm-dlg ul.files { max-height: 50vh; overflow: auto; }
-.fm-dlg h2 { margin-top: 0; font-size: 1.1rem; }
-/* Barre de Fichiers : les actions sur la sélection n'apparaissent que lorsqu'un fichier est coché (barre contextuelle). */
-.fbar button:disabled { display: none; }
-ul.files li > .link { min-width: 0; text-align: left; }
-@media (max-width: 40rem) { ul.files li > span.muted + span.muted { display: none; } }
+.fm-inbox ul { padding-left: 1.2rem; overflow-wrap: anywhere; }
+
+@media (max-width: 40rem) {
+  .fm-date, .fm-size { display: none; }
+  .fm-filter { flex: 1 1 100%; width: 100%; order: 5; }
+  .fm-selbar { position: fixed; left: .5rem; right: .5rem; top: auto; bottom: calc(.5rem + env(safe-area-inset-bottom, 0px)); margin: 0; z-index: 30; }
+  .fm-selbar { gap: .3rem; padding: .35rem .45rem; }
+  .fm-selbar > .sp { display: none; }
+  .fm-selbar button { min-height: 44px; padding: .3rem .6rem; }
+  main:has(.fm-selbar:not([hidden])) { padding-bottom: 8rem; }
+  .fm-grid { grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); }
+  .fm-act { left: .5rem; right: .5rem; }
+}

@@ -12,6 +12,30 @@ pub trait UcloudApi: Auth {
     fn ucloud_photos(&self, who: &Principal, before: Option<i64>, limit: usize) -> impl Future<Output = Result<Value, ApiError>> + Send;
     /// Crée un lien magique ; doit renvoyer `{ "url", "expires_at", "items" }`.
     fn ucloud_share(&self, who: &Principal, paths: Vec<String>, ttl_secs: i64, origin: String) -> impl Future<Output = Result<Value, ApiError>> + Send;
+    /// Met des éléments à la corbeille (30 jours avant effacement) : `{ trashed: [{ id, path }], failed: [{ path, error }] }`.
+    fn trash_put(&self, _who: &Principal, _paths: Vec<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("corbeille non disponible sur cette station")) }
+    }
+    /// Corbeille du membre, les plus récents d'abord : `{ items: [{ id, path, name, type, size, mime, at, expires }], retention_days }`.
+    fn trash_list(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("corbeille non disponible sur cette station")) }
+    }
+    /// Remet des éléments de la corbeille à leur place : `{ restored: [{ id, path }], failed: [{ id, error }] }` (`path` : chemin réel).
+    fn trash_restore(&self, _who: &Principal, _ids: Vec<i64>) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("corbeille non disponible sur cette station")) }
+    }
+    /// Efface définitivement des éléments de la corbeille (`None` : tous) : `{ removed, freed }`.
+    fn trash_empty(&self, _who: &Principal, _ids: Option<Vec<i64>>) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("corbeille non disponible sur cette station")) }
+    }
+    /// Qui voit ce fichier ? `{ path, public, link, invite, friends: [{ hex, name }], from }`.
+    fn ucloud_audience(&self, _who: &Principal, _path: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("fichiers non disponibles sur cette station")) }
+    }
+    /// Fichiers modifiés le plus récemment (`limit` ≤ 60) : `{ dav, items }`, mêmes entrées que la liste d'un dossier.
+    fn ucloud_recent(&self, _who: &Principal, _limit: usize) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("fichiers non disponibles sur cette station")) }
+    }
     /// Sources WebDAV externes du compte (sans mot de passe), avec la reprise en cours ou le dernier bilan.
     fn pull_list(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("reprise depuis un autre serveur WebDAV non disponible sur cette station")) }
@@ -243,6 +267,11 @@ pub(super) fn routes<B: UcloudApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/ucloud/plants/atlas", get(plants_atlas::<B>))
         .route("/api/v1/ucloud/list", get(ucloud_list::<B>))
         .route("/api/v1/ucloud/photos", get(ucloud_photos::<B>))
+        .route("/api/v1/ucloud/recent", get(ucloud_recent::<B>))
+        .route("/api/v1/ucloud/audience", get(ucloud_audience::<B>))
+        .route("/api/v1/ucloud/trash", get(trash_list::<B>).post(trash_put::<B>))
+        .route("/api/v1/ucloud/trash/restore", post(trash_restore::<B>))
+        .route("/api/v1/ucloud/trash/empty", post(trash_empty::<B>))
         .route("/api/v1/ucloud/have", post(library_have::<B>))
         .route("/api/v1/ucloud/import-meta", post(import_meta::<B>))
         .route("/api/v1/ucloud/memories", get(library_memories::<B>))
@@ -305,6 +334,62 @@ struct ListQuery {
 
 async fn ucloud_list<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Query(q): Query<ListQuery>) -> Response {
     reply(st.backend.ucloud_list(&p, q.path.unwrap_or_else(|| "/".into())).await)
+}
+
+/// Éléments au plus par appel à la corbeille (mise, restauration, vidage).
+const TRASH_MAX: usize = 500;
+
+#[derive(Deserialize)]
+struct TrashBody {
+    paths: Vec<String>,
+}
+
+async fn trash_put<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<TrashBody>) -> Response {
+    if b.paths.is_empty() || b.paths.len() > TRASH_MAX || b.paths.iter().any(|x| x.len() > 1024) {
+        return reply(Err(ApiError::bad_request("1 à 500 éléments à mettre à la corbeille")));
+    }
+    reply(st.backend.trash_put(&p, b.paths).await)
+}
+
+async fn trash_list<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
+    reply(st.backend.trash_list(&p).await)
+}
+
+#[derive(Deserialize)]
+struct TrashIds {
+    ids: Option<Vec<i64>>,
+}
+
+async fn trash_restore<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<TrashIds>) -> Response {
+    match b.ids {
+        Some(ids) if !ids.is_empty() && ids.len() <= TRASH_MAX => reply(st.backend.trash_restore(&p, ids).await),
+        _ => reply(Err(ApiError::bad_request("1 à 500 éléments à restaurer"))),
+    }
+}
+
+async fn trash_empty<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<TrashIds>) -> Response {
+    if b.ids.as_ref().is_some_and(|ids| ids.is_empty() || ids.len() > TRASH_MAX) {
+        return reply(Err(ApiError::bad_request("1 à 500 éléments à effacer, ou aucun choix pour tout vider")));
+    }
+    reply(st.backend.trash_empty(&p, b.ids).await)
+}
+
+#[derive(Deserialize)]
+struct AudienceQuery {
+    path: String,
+}
+
+async fn ucloud_audience<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Query(q): Query<AudienceQuery>) -> Response {
+    reply(st.backend.ucloud_audience(&p, q.path).await)
+}
+
+#[derive(Deserialize)]
+struct RecentQuery {
+    limit: Option<usize>,
+}
+
+async fn ucloud_recent<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Query(q): Query<RecentQuery>) -> Response {
+    reply(st.backend.ucloud_recent(&p, q.limit.unwrap_or(24).clamp(1, 60)).await)
 }
 
 async fn media_list<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {

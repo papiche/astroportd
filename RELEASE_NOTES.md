@@ -1,3 +1,36 @@
+## 3.7.0 — Fichiers refait : corbeille avec « Annuler », « Qui voit ce fichier ? », une barre qui suit la sélection
+
+**Fichiers › Dossiers, refonte de l'explorateur** (`m-files.js`, `m-files-ops.js`, `m-files-trash.js` ; l'écran quitte la coque)
+- **Une barre qui suit ce qu'on fait.** Sans sélection, seulement **＋ Ajouter** ; dès qu'un élément est coché, une barre de
+  sélection (compte, Tout sélectionner, **Partager…**, Déplacer…, Renommer, Supprimer), en bas de l'écran au téléphone. Maj+clic
+  pour une plage, appui long au doigt, cases de 48 px.
+- **« Partager… »** réunit les portes qui étaient trois boutons : lien sécurisé privé, envoyer à des proches, publier (et publier
+  en commun pour un fichier seul), chacune disant qui verra.
+- **« Qui voit ce fichier ? »** : une pastille (🌍 public, 🔗 lien, ✉ invitation, 👥 proches, 📥 reçu) sur chaque fichier sorti de
+  l'espace du membre, et une fenêtre qui le dit en clair. Route `GET /api/v1/ucloud/audience?path=` ; la liste porte `seen`,
+  `from` et `thumb` pour chaque fichier, `quota` et `trash` pour le dossier.
+- **Liste ou grille** avec miniatures, **tri** (nom, récents, anciens, taille) et filtre du dossier, retenus. **Récents** en tête
+  de la racine (`GET /api/v1/ucloud/recent`), jauge d'espace en bas, dossiers de la station présentés par ce qu'ils contiennent.
+- **Ouvrir sans télécharger** : musique, texte et PDF (dans un onglet) en plus des photos et vidéos.
+- **Gestes rapides** : glisser un élément sur un dossier ou le chemin pour le déplacer, Ctrl+V pour déposer une capture, clavier
+  (`/`, Ctrl+A, Suppr, F2, Échap, Retour arrière). Mise à jour sur place : un geste ne recharge plus l'écran.
+- **Téléversements** : Annuler en cours d'envoi, Réessayer ce qui a échoué ; « ＋ Nouveau dossier ici » dans « Déplacer vers… ».
+- **Partager depuis le téléphone** : tout type de fichier, et « Ranger dans mes fichiers » (dossier À ranger) avant le blog.
+
+**Corbeille** (`astro_dav::trash`)
+- « Supprimer » range dans une corbeille de 30 jours ; le message propose **Annuler**. Écran Corbeille : restaurer (nom libre à
+  côté si la place est prise, dossier recréé), supprimer définitivement, vider. Purge des éléments de plus de 30 jours la nuit de
+  20h12. Les suppressions de Photos et des Doublons y passent aussi. Le `DELETE` WebDAV reste définitif (clients de synchro).
+- Rien n'est recopié : les lignes passent sous le propriétaire `corbeille:<clé>` (invisibles de toutes les vues, blobs gardés),
+  table `ucloud_trash` (état local). La corbeille compte dans le quota ; elle est effacée avec le compte. Les visages d'une photo
+  mise à la corbeille sont retirés, et réanalysés à la restauration. Routes `POST /api/v1/ucloud/trash`, `GET …/trash`,
+  `POST …/trash/restore`, `POST …/trash/empty`.
+- Limite : un lien sécurisé ou une invitation déjà créés pour un fichier mis à la corbeille restent valables jusqu'à leur
+  expiration (ils portent leur propre copie, comme avant pour une suppression).
+
+Tests : `tests/browser/smoke_files.py` (nouveau), test de bout en bout de la corbeille dans `tests/ui_e2e.rs`, tests de
+`astro_dav::trash`. Budget des écrans à la demande relevé (1208 Ko bruts, 464 Ko gzip).
+
 ## 3.6.5 — UPlanet rejointe par parrainage qui démarre, sources WebDAV à parcourir, tâches abandonnées expliquées
 
 **UPlanet rejointes par parrainage**

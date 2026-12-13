@@ -466,6 +466,17 @@ pub(super) async fn nightly(p: &Parts<'_>, memory: &Option<Arc<Memory>>, backup:
                         Box::pin(async move { astro_dav::share::purge_expired(&dav.db, &*dav.blobs, i64::try_from(now).unwrap_or(0)).await.map(|n| format!("{n} lien(s) d'invité expiré(s) supprimé(s)")).map_err(|e| e.to_string()) })
                     })
                 };
+                let purge_trash: astroportd::solar_cron::Hook = {
+                    let dav = dav.clone();
+                    Arc::new(move |now| {
+                        let dav = dav.clone();
+                        Box::pin(async move {
+                            let out = astro_dav::trash::purge_expired(&dav, i64::try_from(now).unwrap_or(0)).await.map_err(|e| e.to_string())?;
+                            // Le manifeste de chaque membre ne contient pas sa corbeille : rien à republier.
+                            Ok(format!("{} élément(s) de corbeille de plus de {} jours effacé(s) ({} octets)", out.removed, astro_dav::trash::RETENTION_DAYS, out.freed))
+                        })
+                    })
+                };
                 let backup_night: astroportd::solar_cron::Hook = {
                     let backup = backup.clone();
                     Arc::new(move |_| {
@@ -505,6 +516,7 @@ pub(super) async fn nightly(p: &Parts<'_>, memory: &Option<Arc<Memory>>, backup:
                     // ẐEN seulement : la configuration d'ORIGIN est signée par une clé que tout le monde peut calculer.
                     coop_plane: (uplanet_name != astroportd::init::ORIGIN_UPLANETNAME).then(|| uplanet_name.to_string()),
                     purge_shares: Some(purge_shares),
+                    purge_trash: Some(purge_trash),
                     dream,
                     backup: Some(backup_night),
                     integrity: Some(integrity_night),

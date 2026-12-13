@@ -50,6 +50,7 @@ async fn nightly(dir: &std::path::Path, db: Arc<Db>, sink: Arc<Sink>, dream: Hoo
         split: SplitConfig::default(),
         coop_plane: None,
         purge_shares: Some(shares),
+        purge_trash: None,
         dream: Some(dream),
         backup: None,
         integrity: None,

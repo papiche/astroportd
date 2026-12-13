@@ -318,6 +318,73 @@ async fn db_insert(db: &Db, owner: &str, path: &str, mime: &str, t: i64, cid: Op
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_trash_keeps_files_thirty_days_and_gives_them_back() {
+    let b = bench("trash", None).await;
+    let (alice, bob) = (basic("alice@example.org", &ALICE), basic("bob@example.org", &BOB));
+    put(&b.app, &alice, "/Docs/contrat.pdf", b"%PDF-1.4 secret").await;
+    put(&b.app, &alice, "/Docs/Sous/note.txt", b"une note").await;
+    put(&b.app, &alice, "/Public/affiche.txt", b"tout le monde").await;
+    // Un lien magique sur la note : elle est « vue » par un lien.
+    assert_eq!(b.post("/api/v1/ucloud/share", &alice, json!({ "paths": ["/Docs/Sous/note.txt"] })).await.0, StatusCode::OK);
+
+    // Liste enrichie : quota, corbeille, qui voit chaque fichier.
+    let (_, root) = b.get("/api/v1/ucloud/list?path=/", &alice).await;
+    assert_eq!((root["quota"]["used"].as_u64(), root["trash"].as_u64()), (Some(15 + 8 + 13), Some(0)), "{root}");
+    assert!(root["quota"]["total"].as_u64().unwrap() > 0);
+    let public = root["entries"].as_array().unwrap().iter().find(|e| e["name"] == "Public").unwrap();
+    assert_eq!(public["seen"], json!(["public"]));
+    let (_, sous) = b.get("/api/v1/ucloud/list?path=/Docs/Sous", &alice).await;
+    assert_eq!((&sous["entries"][0]["seen"], &sous["entries"][0]["thumb"], &sous["entries"][0]["from"]), (&json!(["link"]), &json!(false), &Value::Null));
+    let (s, who) = b.get("/api/v1/ucloud/audience?path=/Docs/Sous/note.txt", &alice).await;
+    assert_eq!((s, who["public"].as_bool(), who["link"].is_i64(), who["invite"].is_null(), who["friends"].as_array().map(Vec::len)), (StatusCode::OK, Some(false), true, true, Some(0)), "{who}");
+    assert_eq!(b.get("/api/v1/ucloud/audience?path=/Docs/Sous/note.txt", &bob).await.0, StatusCode::NOT_FOUND, "rien chez Bob");
+    let (_, recent) = b.get("/api/v1/ucloud/recent?limit=2", &alice).await;
+    assert_eq!(recent["items"].as_array().map(Vec::len), Some(2), "{recent}");
+
+    // Mise à la corbeille : refus explicites pour la racine et les dossiers réservés, le reste part.
+    let (s, v) = b.post("/api/v1/ucloud/trash", &alice, json!({ "paths": ["/Docs", "/", "/_", "/Absent"] })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let id = v["trashed"][0]["id"].as_i64().unwrap();
+    assert_eq!(v["trashed"], json!([{ "id": id, "path": "/Docs" }]));
+    assert_eq!(v["failed"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect::<Vec<_>>(), ["/", "/_", "/Absent"]);
+    assert!(v["failed"].as_array().unwrap().iter().all(|f| f["error"].as_str().is_some_and(|e| !e.is_empty())));
+    let (_, root) = b.get("/api/v1/ucloud/list?path=/", &alice).await;
+    assert_eq!(root["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Public"]);
+    assert_eq!((root["quota"]["used"].as_u64(), root["trash"].as_u64()), (Some(36), Some(1)), "la corbeille compte dans le quota");
+    assert_eq!(call(&b.app, Method::GET, "/dav/Docs/contrat.pdf", Some(&alice), &[], vec![]).await.0, StatusCode::NOT_FOUND);
+    let (_, recent) = b.get("/api/v1/ucloud/recent", &alice).await;
+    assert_eq!(recent["items"].as_array().unwrap().iter().map(|e| e["path"].as_str().unwrap()).collect::<Vec<_>>(), ["/Public/affiche.txt"]);
+    let (_, bin) = b.get("/api/v1/ucloud/trash", &alice).await;
+    assert_eq!(bin["retention_days"], 30);
+    let item = &bin["items"][0];
+    assert_eq!((item["id"].as_i64(), item["path"].as_str(), item["name"].as_str(), item["type"].as_str(), item["size"].as_u64()), (Some(id), Some("/Docs"), Some("Docs"), Some("dir"), Some(23)));
+    assert_eq!(item["expires"].as_i64().unwrap() - item["at"].as_i64().unwrap(), 30 * 86_400);
+    assert_eq!(b.get("/api/v1/ucloud/trash", &bob).await.1["items"], json!([]), "la corbeille d'Alice n'est pas à Bob");
+
+    // Bob ne peut ni restaurer ni vider l'élément d'Alice.
+    let (_, v) = b.post("/api/v1/ucloud/trash/restore", &bob, json!({ "ids": [id] })).await;
+    assert_eq!((v["restored"].as_array().map(Vec::len), v["failed"][0]["id"].as_i64()), (Some(0), Some(id)));
+    assert_eq!(b.post("/api/v1/ucloud/trash/empty", &bob, json!({ "ids": [id] })).await.1["removed"], 0);
+
+    // Un nouveau /Docs a pris la place : la restauration choisit « Docs (2) », et les fichiers se relisent.
+    put(&b.app, &alice, "/Docs/autre.txt", b"x").await;
+    let (_, v) = b.post("/api/v1/ucloud/trash/restore", &alice, json!({ "ids": [id] })).await;
+    assert_eq!(v["restored"], json!([{ "id": id, "path": "/Docs (2)" }]), "{v}");
+    let (s, _, bytes) = call(&b.app, Method::GET, "/dav/Docs%20(2)/contrat.pdf", Some(&alice), &[], vec![]).await;
+    assert_eq!((s, bytes.as_slice()), (StatusCode::OK, &b"%PDF-1.4 secret"[..]));
+    assert_eq!(b.get("/api/v1/ucloud/list?path=/", &alice).await.1["trash"], 0);
+
+    // Vider pour de bon : le fichier n'est plus lisible, la place est rendue.
+    let (_, v) = b.post("/api/v1/ucloud/trash", &alice, json!({ "paths": ["/Docs (2)/contrat.pdf"] })).await;
+    assert_eq!(v["trashed"][0]["path"], "/Docs (2)/contrat.pdf");
+    let (s, v) = b.post("/api/v1/ucloud/trash/empty", &alice, json!({})).await;
+    assert_eq!((s, v["removed"].as_u64(), v["freed"].as_u64()), (StatusCode::OK, Some(1), Some(15)), "{v}");
+    assert_eq!(b.get("/api/v1/ucloud/list?path=/", &alice).await.1["quota"]["used"], 8 + 13 + 1);
+    let left: i64 = b.db.readers().read(|c| Ok(c.query_row("SELECT COUNT(*) FROM ucloud_entries WHERE owner_hex LIKE 'corbeille:%'", [], |r| r.get(0))?)).await.unwrap();
+    assert_eq!(left, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_magic_link_is_created_with_its_key_in_the_fragment_and_a_qr_code() {
     let b = bench("share", None).await;
     let alice = basic("alice@example.org", &ALICE);

@@ -4,8 +4,6 @@ export default {
 "Autres": "Other",
 "Ce que vos fichiers occupent, par nature. Le détail est dans Fichiers ; le dossier Public est lisible par tous.": "What your files take up, by type. Details are in Files; the Public folder is readable by everyone.",
 "{0} utilisés": "{0} used",
-"{0} utilisés sur {1}": "{0} used of {1}",
-"Espace utilisé": "Space used",
 "Privé": "Private",
 "Ouvrir mes fichiers": "Open my files",
 "Partagé": "Shared",

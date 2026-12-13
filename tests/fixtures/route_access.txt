@@ -60,7 +60,6 @@ GET /api/v1/me/blog anon=401 member=200
 GET /api/v1/me/blog/friends anon=401 member=200
 GET /api/v1/me/circles anon=401 member=200
 GET /api/v1/me/find anon=401 member=400
-GET /api/v1/me/search anon=401 member=400
 GET /api/v1/me/footprint anon=401 member=200
 GET /api/v1/me/links anon=401 member=200
 GET /api/v1/me/meet anon=401 member=200
@@ -70,6 +69,7 @@ GET /api/v1/me/reading anon=401 member=501
 GET /api/v1/me/reading/offers anon=401 member=501
 GET /api/v1/me/rooms anon=401 member=200
 GET /api/v1/me/rooms/messages anon=401 member=400
+GET /api/v1/me/search anon=401 member=400
 GET /api/v1/me/ventilation anon=401 member=501
 GET /api/v1/me/ventilation/people anon=401 member=501
 GET /api/v1/me/wallets anon=401 member=200
@@ -113,6 +113,7 @@ GET /api/v1/station/uplanet/{name}/island anon=401 member=403
 GET /api/v1/station/wallet-offers anon=401 member=403
 GET /api/v1/station/welcome anon=401 member=403
 GET /api/v1/stations anon=200 member=200
+GET /api/v1/ucloud/audience anon=401 member=400
 GET /api/v1/ucloud/duplicates anon=401 member=200
 GET /api/v1/ucloud/exchanges anon=401 member=400
 GET /api/v1/ucloud/list anon=401 member=200
@@ -132,9 +133,11 @@ GET /api/v1/ucloud/photos anon=401 member=200
 GET /api/v1/ucloud/plant anon=401 member=400
 GET /api/v1/ucloud/plants anon=401 member=200
 GET /api/v1/ucloud/plants/atlas anon=401 member=200
+GET /api/v1/ucloud/recent anon=401 member=200
 GET /api/v1/ucloud/search anon=401 member=200
 GET /api/v1/ucloud/text anon=401 member=400
 GET /api/v1/ucloud/timeline anon=401 member=200
+GET /api/v1/ucloud/trash anon=401 member=200
 GET /api/v1/ucloud/trips anon=401 member=200
 GET /api/v1/wallet-offer/{token} anon=410 member=410
 GET /api/v1/welcome/{token} anon=404 member=404
@@ -247,11 +250,11 @@ POST /api/v1/organize/undo anon=401 member=422
 POST /api/v1/presence anon=401 member=501
 POST /api/v1/public/move anon=401 member=422
 POST /api/v1/pull anon=401 member=400
+POST /api/v1/pull/browse anon=401 member=501
+POST /api/v1/pull/folders anon=401 member=422
 POST /api/v1/pull/remove anon=401 member=422
 POST /api/v1/pull/run anon=401 member=422
 POST /api/v1/pull/stop anon=401 member=501
-POST /api/v1/pull/browse anon=401 member=501
-POST /api/v1/pull/folders anon=401 member=422
 POST /api/v1/push/subscribe anon=401 member=501
 POST /api/v1/register anon=400 member=400
 POST /api/v1/restore anon=400 member=400
@@ -324,6 +327,9 @@ POST /api/v1/ucloud/plant/fiche anon=401 member=422
 POST /api/v1/ucloud/rotate anon=401 member=422
 POST /api/v1/ucloud/send anon=401 member=422
 POST /api/v1/ucloud/share anon=422 member=422
+POST /api/v1/ucloud/trash anon=401 member=422
+POST /api/v1/ucloud/trash/empty anon=401 member=200
+POST /api/v1/ucloud/trash/restore anon=401 member=400
 POST /api/v1/wallet-account/{op} anon=401 member=401
 POST /api/v1/wallet-offer/{token}/accept anon=401 member=401
 POST /api/v1/welcome/{token} anon=404 member=404

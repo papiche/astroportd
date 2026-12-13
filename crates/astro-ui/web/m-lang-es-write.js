@@ -63,7 +63,6 @@ export default {
 "Commenter": "Comentar",
 "Sur son blog": "En su blog",
 "Vos amis réciproques n’ont encore rien écrit. Leurs articles, publics ou réservés pour vous, arriveront ici.": "Sus amigos recíprocos aún no han escrito nada. Sus artículos, públicos o reservados para usted, llegarán aquí.",
-"Dossier": "Carpeta",
 "Partage": "Compartido",
 "Rangé dans {0}": "Guardado en {0}",
 "Seul vous le voyez : chiffré dans votre uCloud, rien n’est publié.": "Solo usted lo ve: cifrado en su uCloud, nada se publica.",

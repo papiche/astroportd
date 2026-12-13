@@ -5,16 +5,18 @@
 const V = 'astroport-v1', SHELL = ['/', '/ui/app.css', '/ui/app.js', '/ui/icon.svg', '/ui/manifest.webmanifest'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => Promise.all(SHELL.map(u => fetch(new Request(u, { cache: 'reload', headers: { Accept: 'text/html,*/*' } })).then(r => (r.ok ? c.put(u, r) : 0))))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())));
-// « Partager » depuis le téléphone (share_target du manifeste) : le texte, le lien et les images sont déposés dans un cache éphémère,
-// relu puis effacé par l'écran Mon blog (#/write?shared=1). Rien ne part vers la station avant que le membre publie.
+// « Partager » depuis le téléphone (share_target du manifeste) : le texte, le lien et les fichiers sont déposés dans un cache éphémère,
+// relu puis effacé par Fichiers (#/cloud?m=inbox : « Ranger dans mes fichiers » ou « En faire une note ») ou, sans fichier, par
+// Mon blog (#/write?shared=1). Rien ne part vers la station avant le geste du membre.
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'POST' || u.origin !== location.origin || u.pathname !== '/ui/share') return;
   e.respondWith((async () => {
     try {
-      const f = await e.request.formData(), c = await caches.open('astro-share'), files = f.getAll('files').filter(x => x && x.size && x.size < 40e6).slice(0, 10);
-      await Promise.all(files.map((x, i) => c.put('/ui/share/file/' + i, new Response(x, { headers: { 'Content-Type': x.type || 'image/jpeg', 'X-Name': encodeURIComponent(x.name || 'image.jpg') } }))));
+      const f = await e.request.formData(), c = await caches.open('astro-share'), files = f.getAll('files').filter(x => x && x.size && x.size < 200e6).slice(0, 20);
+      await Promise.all(files.map((x, i) => c.put('/ui/share/file/' + i, new Response(x, { headers: { 'Content-Type': x.type || 'application/octet-stream', 'X-Name': encodeURIComponent(x.name || 'fichier') } }))));
       await c.put('/ui/share/meta', new Response(JSON.stringify({ title: f.get('title') || '', text: f.get('text') || '', url: f.get('url') || '', files: files.length })));
+      if (files.length) return Response.redirect('/#/cloud?m=inbox', 303);
     } catch { /* on ouvre l'éditeur quand même */ }
     return Response.redirect('/#/write?shared=1', 303);
   })());

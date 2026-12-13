@@ -188,6 +188,8 @@ pub struct Nightly<P: Publisher> {
     pub coop_plane: Option<String>,
     /// Purge des liens d'invités expirés.
     pub purge_shares: Option<Hook>,
+    /// Vidage des éléments de la corbeille du uCloud plus vieux que 30 jours (`astro_dav::trash`).
+    pub purge_trash: Option<Hook>,
     /// Balayage RÊVE.
     pub dream: Option<Hook>,
     /// Sauvegarde privée chez les amis (envoi du jour).
@@ -337,13 +339,17 @@ impl<P: Publisher> Nightly<P> {
         Ok(format!("{} ({} o), {removed} ancien(s) retiré(s)", dest.display(), size))
     }
 
-    /// Réclamations de plus de 7 jours et liens d'invités expirés.
+    /// Réclamations de plus de 7 jours, liens d'invités expirés, corbeille du uCloud au-delà de 30 jours.
     async fn purge(&self, now: u64) -> Result<String, String> {
         let cutoff = int(now.saturating_sub(CLAIM_RETENTION_SECS));
         let claimed = self.db.writer().execute("DELETE FROM claimed WHERE at < ?1", vec![cutoff]).await.map_err(|e| format!("claimed : {e}"))?.changes;
         let shares = match &self.purge_shares {
             Some(h) => h(now).await.map_err(|e| format!("liens d'invités : {e}"))?,
             None => "liens d'invités : sans objet".into(),
+        };
+        let trash = match &self.purge_trash {
+            Some(h) => h(now).await.map_err(|e| format!("corbeille : {e}"))?,
+            None => "corbeille : sans objet".into(),
         };
         // NIP-40 : les événements expirés ne sont plus servis ; la nuit les retire de la base (leurs tags suivent).
         let expired = self.db.writer().execute("DELETE FROM nostr_events WHERE expires_at IS NOT NULL AND expires_at <= ?1", vec![int(now)]).await.map_err(|e| format!("événements expirés : {e}"))?.changes;
@@ -360,7 +366,7 @@ impl<P: Publisher> Nightly<P> {
             ])
             .await
             .map_err(|e| format!("journal CardDAV : {e}"))?;
-        Ok(format!("{claimed} réclamation(s) purgée(s) ; {expired} événement(s) expiré(s) ; {strangers} note(s) hors du cercle ; journal CardDAV purgé ; {shares}"))
+        Ok(format!("{claimed} réclamation(s) purgée(s) ; {expired} événement(s) expiré(s) ; {strangers} note(s) hors du cercle ; journal CardDAV purgé ; {shares} ; {trash}"))
     }
 
     /// Vigie « vie privée » de `/Public` (voir [`crate::privacy_watch`]) : prévient chaque membre concerné, ne modifie rien.

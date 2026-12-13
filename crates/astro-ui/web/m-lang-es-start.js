@@ -4,8 +4,6 @@ export default {
 "Autres": "Otros",
 "Ce que vos fichiers occupent, par nature. Le détail est dans Fichiers ; le dossier Public est lisible par tous.": "Lo que ocupan sus archivos, por tipo. El detalle está en Archivos; la carpeta Public es legible por todos.",
 "{0} utilisés": "{0} usados",
-"{0} utilisés sur {1}": "{0} usados de {1}",
-"Espace utilisé": "Espacio usado",
 "Privé": "Privado",
 "Ouvrir mes fichiers": "Abrir mis archivos",
 "Partagé": "Compartido",

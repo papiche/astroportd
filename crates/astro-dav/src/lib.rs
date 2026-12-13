@@ -22,6 +22,7 @@ pub mod server;
 pub mod share;
 pub mod jpeg_scale;
 pub mod thumb;
+pub mod trash;
 pub mod vcard;
 pub mod vfs;
 pub mod xml;

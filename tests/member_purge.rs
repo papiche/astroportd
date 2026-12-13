@@ -84,6 +84,9 @@ async fn a_deleted_member_leaves_nothing_but_the_blobs_others_still_use_and_neve
 
     let before = db.readers().read({ let a = alice.clone(); move |c| Ok(member_purge::loss(c, &a)?) }).await.unwrap();
     assert_eq!((before.files, before.bytes, before.events), (2, 200, 3), "ce qui sera perdu est dit avant");
+    // Sa photo est dans sa corbeille (propriétaire `corbeille:<hex>`) : la suppression l'emporte aussi.
+    let a = alice.clone();
+    astro_dav::vfs::vfs_tx(&db, move |tx| astro_dav::trash::trash_tx(tx, &a, "/Photos/a.jpg", 500)).await.unwrap();
 
     // 2. Adieu Nostr : profil vidé + une suppression qui vise ses trois événements.
     let farewell = member_purge::farewell(&db, &alice, &secret, 1_000).await.unwrap();
@@ -103,6 +106,9 @@ async fn a_deleted_member_leaves_nothing_but_the_blobs_others_still_use_and_neve
     for (what, sql) in [
         ("uCloud", "SELECT COUNT(*) FROM ucloud_entries WHERE owner_hex = ?1"),
         ("trousseau", "SELECT COUNT(*) FROM ucloud_keyring WHERE owner_hex = ?1"),
+        ("corbeille", "SELECT COUNT(*) FROM ucloud_entries WHERE owner_hex = 'corbeille:' || ?1"),
+        ("clés de la corbeille", "SELECT COUNT(*) FROM ucloud_keyring WHERE owner_hex = 'corbeille:' || ?1"),
+        ("éléments de la corbeille", "SELECT COUNT(*) FROM ucloud_trash WHERE owner_hex = ?1"),
         ("texte lu", "SELECT COUNT(*) FROM search_text WHERE owner_hex = ?1"),
         ("état de la recherche", "SELECT COUNT(*) FROM search_index WHERE owner_hex = ?1"),
         ("images regardées", "SELECT COUNT(*) FROM search_frames WHERE owner_hex = ?1"),

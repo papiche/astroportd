@@ -1,247 +1,315 @@
 'use strict';
-// Gestion de fichiers dans le navigateur, comme sur un drive en ligne : téléverser (avec jauge), glisser-déposer, nouveau dossier,
-// renommer, déplacer, supprimer. Tout passe par les verbes WebDAV du serveur (PUT, MKCOL, MOVE, DELETE) : rien à ajouter côté station,
-// et un déplacement ne change que des chemins (aucun fichier n'est recopié ni re-chiffré).
+// Fichiers (uCloud) : l'explorateur du membre. Une barre qui suit la sélection (rien de coché : « ＋ Ajouter » seul), liste ou
+// grille avec miniatures, tri et filtre retenus, « Qui voit ce fichier ? » sur chaque ligne, corbeille avec « Annuler », raccourcis
+// clavier, glisser-déposer (depuis l'ordinateur ou d'un dossier à l'autre), coller une capture, jauge d'espace. Les opérations
+// WebDAV sont dans m-files-ops.js, la corbeille dans m-files-trash.js. Mise à jour sur place : un geste ne recharge pas l'écran.
 
 // Dossiers fonctionnels du VFS (tiroir système « _ » : coffre, contacts, agenda ; partages et sauvegardes d'amis) et fichiers cachés :
 // ni renommés, ni déplacés, ni remplis à la main. Copie de `vfs::RESERVED_ROOTS` (astro-dav), vérifiée par un test.
 const RESERVED = ['_', 'Partages', 'Sauvegardes'];
 const segs = p => p.split('/').filter(Boolean);
 const locked = p => segs(p).some((s, i) => (i === 0 && RESERVED.includes(s)) || s.startsWith('.'));
-const lastName = p => segs(p).pop() || '';
-const parent = p => '/' + segs(p).slice(0, -1).join('/');
-const join = (d, n) => (d === '/' ? '' : d) + '/' + n;
-const badName = n => !n || n === '.' || n === '..' || n.includes('/') || n.startsWith('.') || n.length > 255;
-const WHY = { 403: 'Dossier protégé', 404: 'Introuvable', 409: 'Dossier de destination introuvable', 412: 'Un élément porte déjà ce nom', 413: 'Fichier trop volumineux', 423: 'Élément verrouillé', 507: 'Espace insuffisant' };
-// « photo.jpg » pris → « photo (2).jpg » : un dépôt n'écrase jamais un fichier existant.
-const unique = (name, taken) => {
-  if (!taken.has(name)) return name;
-  const i = name.lastIndexOf('.'), base = i > 0 ? name.slice(0, i) : name, tail = i > 0 ? name.slice(i) : '';
-  for (let n = 2; ; n++) if (!taken.has(`${base} (${n})${tail}`)) return `${base} (${n})${tail}`;
-};
+const ICON = { dir: '📁', image: '🖼', video: '🎬', audio: '🎵', text: '📝', pdf: '📕', file: '📄' };
+// Ce qui a quitté l'espace du membre, du plus large au plus restreint (`seen` de l'API) ; rien = privé.
+const SEEN = [['public', '🌍', 'Public'], ['link', '🔗', 'Lien'], ['invite', '✉', 'Invitation'], ['friend', '👥', 'Proches']];
+const SORTS = [['name', 'Nom (A → Z)'], ['new', 'Plus récents'], ['old', 'Plus anciens'], ['big', 'Plus gros']];
+const store = { get: (k, d) => { try { return localStorage.getItem(k) || d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* préférence non retenue */ } } };
 
-let K, dav = '/dav', reload = () => {}, panel = null, queue = [], running = 0, total = 0, done = 0, failed = [];
-const dest = p => location.origin + dav + K.enc(p);
-
-async function mv(from, to) {
-  const r = await K.req(dav + K.enc(from), { method: 'MOVE', headers: { Destination: dest(to), Overwrite: 'F' } });
-  if (!r.ok) throw new Error(K.t(WHY[r.status] || `Erreur ${r.status}`));
-}
-async function mkcol(p) {
-  const r = await K.req(dav + K.enc(p), { method: 'MKCOL' });
-  if (!r.ok && r.status !== 405) throw new Error(K.t(WHY[r.status] || `Erreur ${r.status}`)); // 405 : le dossier existe déjà
-}
-async function rm(p) {
-  const r = await K.req(dav + K.enc(p), { method: 'DELETE' });
-  if (!r.ok) throw new Error(K.t(WHY[r.status] || `Erreur ${r.status}`));
-}
-async function names(dir) { return new Set((await K.api('/api/v1/ucloud/list?path=' + encodeURIComponent(dir))).entries.map(e => e.name)); }
-
-// ── Téléversement : XMLHttpRequest, seul moyen d'avoir la progression de l'envoi sur tous les navigateurs mobiles.
-async function put(file, to, onProgress) {
-  const url = new URL(dav + K.enc(to), location.origin).href, auth = await K.auth('PUT', url);
-  return new Promise((ok, ko) => {
-    const x = new XMLHttpRequest();
-    x.open('PUT', url);
-    if (auth) x.setRequestHeader('Authorization', auth);
-    x.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
-    x.upload.onprogress = e => e.lengthComputable && onProgress(e.loaded / e.total);
-    x.onload = () => (x.status < 300 ? ok() : ko(new Error(K.t(WHY[x.status] || `Erreur ${x.status}`))));
-    x.onerror = () => ko(new Error(K.t('Connexion interrompue')));
-    x.send(file);
-  });
-}
-function showPanel() {
-  const { h } = K;
-  if (panel?.isConnected) return panel;
-  panel = h('div', { class: 'fm-up', role: 'status', 'aria-live': 'polite' });
-  document.body.append(panel);
-  return panel;
-}
-function paint(lines) {
-  const { h, t } = K, p = showPanel(), over = running === 0 && !queue.length;
-  p.replaceChildren(h('strong', {}, over ? t('Téléversement terminé') : t('Téléversement : {0} / {1}', done, total)),
-    ...(over ? [h('button', { class: 'ghost x', 'aria-label': t('Fermer'), onclick: () => { p.remove(); failed = []; } }, '×')] : []),
-    ...lines.map(l => h('div', { class: 'fm-line' }, h('span', {}, l.name), h('progress', { max: 1, value: l.value }))),
-    ...failed.map(f => h('p', { class: 'err' }, `${f.name} : ${f.why}`)));
-}
-const live = new Set();
-async function pump() {
-  while (running < 3 && queue.length) {
-    const job = queue.shift(), line = { name: lastName(job.to), value: 0 };
-    running++; live.add(line);
-    put(job.file, job.to, v => { line.value = v; paint([...live]); })
-      .catch(e => failed.push({ name: line.name, why: e.message }))
-      .finally(() => { running--; done++; live.delete(line); paint([...live]); if (queue.length) pump(); else if (!running) finish(); });
-    paint([...live]);
-  }
-}
-function finish() {
-  K.toast(failed.length ? K.t('{0} fichier(s) non envoyé(s)', failed.length) : K.t('Fichiers envoyés'), !failed.length);
-  if (location.hash.startsWith('#/cloud')) reload();
-  total = done = 0;
-}
-// `list` : [{ file, rel }] où `rel` est le chemin relatif au dossier cible (« Album/été/a.jpg » pour un dossier déposé).
-async function upload(target, list) {
-  const { t, toast } = K;
-  if (locked(target)) return toast(t('Ce dossier est géré par la station : on n\'y dépose rien à la main.'));
-  if (!list.length) return;
-  try {
-    await K.api('/api/v1/me'); // rouvre la connexion si elle a expiré, avant de lancer les envois
-    const taken = await names(target), top = new Map(); // premier niveau rendu unique (fichier ou dossier), jamais d'écrasement
-    const base = target === '/' ? '' : target, dirs = new Set(), jobs = [];
-    for (const { file, rel } of list) {
-      const parts = rel.split('/');
-      if (badName(parts[0]) && parts[0].startsWith('.')) { failed.push({ name: rel, why: t('Fichier caché ignoré') }); continue; }
-      if (!top.has(parts[0])) { const u = unique(parts[0], taken); taken.add(u); top.set(parts[0], u); }
-      parts[0] = top.get(parts[0]);
-      for (let i = 1; i < parts.length; i++) dirs.add(base + '/' + parts.slice(0, i).join('/'));
-      jobs.push({ file, to: base + '/' + parts.join('/') });
-    }
-    for (const d of [...dirs].sort((a, b) => a.length - b.length)) await mkcol(d);
-    total += jobs.length; queue.push(...jobs);
-    if (!jobs.length) return paint([...live]);
-    pump();
-  } catch (e) { toast(e.message); }
-}
-// Dossier déposé : on parcourt l'arborescence fournie par le navigateur (les entrées doivent être lues avant tout `await`).
-async function walk(en, rel, out) {
-  if (en.isFile) return out.push({ file: await new Promise((ok, ko) => en.file(ok, ko)), rel: rel + en.name });
-  const rd = en.createReader();
-  for (let b; (b = await new Promise((ok, ko) => rd.readEntries(ok, ko))).length;) for (const c of b) await walk(c, rel + en.name + '/', out);
-}
-async function fromDrop(dt) {
-  const ens = [...dt.items].filter(i => i.kind === 'file').map(i => i.webkitGetAsEntry?.() || i.getAsFile()), out = [];
-  for (const en of ens) { if (en instanceof File) out.push({ file: en, rel: en.name }); else if (en) await walk(en, '', out); }
-  return out;
-}
-
-// ── Choix du dossier de destination (arborescence navigable).
-function chooser(srcs) {
-  const { h, t, toast } = K;
-  const dlg = h('dialog', { class: 'fm-dlg', 'aria-label': t('Déplacer vers…') }), list = h('ul', { class: 'files' }), cur = h('p', { class: 'muted' });
-  const go = h('button', {}, t('Déplacer ici'));
-  let at = '/';
-  const inside = d => srcs.some(s => d === s || d.startsWith(s + '/'));
-  const draw = async d => {
-    at = d; cur.textContent = d;
-    go.disabled = locked(d) || inside(d) || srcs.every(s => parent(s) === d);
-    try {
-      const r = await K.api('/api/v1/ucloud/list?path=' + encodeURIComponent(d));
-      list.replaceChildren(...(d === '/' ? [] : [h('li', {}, h('button', { class: 'link', onclick: () => draw(parent(d)) }, '↑ ' + t('Dossier parent')))]),
-        ...r.entries.filter(x => x.type === 'dir' && !locked(x.path) && !inside(x.path)).map(x => h('li', {}, h('span', { 'aria-hidden': 'true' }, '📁'), h('button', { class: 'link', onclick: () => draw(x.path) }, x.name))));
-      if (!list.children.length) list.append(h('li', { class: 'muted' }, t('Aucun sous-dossier')));
-    } catch (e) { toast(e.message); }
-  };
-  go.onclick = async () => {
-    go.disabled = true;
-    const bad = [];
-    for (const s of srcs) { try { await mv(s, join(at, lastName(s))); } catch (e) { bad.push(`${lastName(s)} : ${e.message}`); } }
-    dlg.close();
-    toast(bad.length ? bad[0] : t('Déplacé'), !bad.length);
-    reload();
-  };
-  dlg.append(h('h2', {}, t('Déplacer {0} élément(s) vers…', srcs.length)), cur, list, h('menu', {}, h('button', { class: 'ghost', onclick: () => dlg.close() }, t('Annuler')), go));
-  dlg.onclose = () => dlg.remove();
-  document.body.append(dlg); dlg.showModal(); draw('/');
-}
-
-export default function files(root, toolbox, ctx) {
-  K = toolbox; dav = ctx.dav; reload = ctx.reload;
-  const { h, t, toast } = K, path = ctx.path;
+export default async function files(root, K, q) {
+  const { h, t } = K;
   if (!document.querySelector('link[href="/ui/m-files.css"]')) document.head.append(h('link', { rel: 'stylesheet', href: '/ui/m-files.css' }));
-  const bar = root.children[1], rows = () => [...root.querySelectorAll('li[data-path]')];
-  const fail = e => toast(e.message);
-  const open = !locked(path);
-  // Fichiers rangés par la médiathèque (dépôt `media-add`) : une fiche `<nom>.media.json` voisine désigne le film (ou morceau), son
-  // affiche, ses images et ses sous-titres par leur NOM. Les renommer, déplacer, supprimer ou « publier en commun » d'ici casserait
-  // la fiche (ou la remplacerait par une fiche libre) : ils se gèrent dans la médiathèque, comme ce qui est géré par la station.
-  const stems = rows().map(li => lastName(li.dataset.path)).filter(n => n.endsWith('.media.json')).map(n => n.slice(0, -11));
-  const managed = p => { const n = lastName(p); return stems.some(st => n.startsWith(st + '.') && (n.slice(st.length + 1) === 'media.json' || /^(poster|backdrop|still|cover|logo)\.jpg$/.test(n.slice(st.length + 1)) || /\.vtt$/.test(n) || !n.slice(st.length + 1).includes('.'))); };
-  const fixed = p => locked(p) || managed(p);
-
-  // Barre d'outils : ＋ Ajouter (menu), puis les actions groupées sur la sélection.
-  const pick = (attrs, then) => { const i = h('input', { type: 'file', hidden: true, ...attrs, onchange: () => { then([...i.files]); i.value = ''; } }); return i; };
-  const send = fs => upload(path, fs.map(file => ({ file, rel: (file.webkitRelativePath || file.name) })));
-  const inFiles = pick({ multiple: true }, send), inDir = pick({ webkitdirectory: true }, send), inCam = pick({ accept: 'image/*,video/*', capture: 'environment' }, send);
-  const nameIn = h('input', { 'aria-label': t('Nom du dossier'), placeholder: t('Nom du nouveau dossier'), onkeydown: ev => ev.key === 'Enter' && makeDir() });
-  const makeDir = async () => {
-    const n = nameIn.value.trim();
-    if (badName(n)) return toast(t('Nom invalide : ni « / », ni point au début.'));
-    try { if ((await names(path)).has(n)) return toast(t('Un élément porte déjà ce nom')); await mkcol(join(path, n)); reload(); } catch (e) { fail(e); }
-  };
-  const menu = h('div', { class: 'card fm-menu', hidden: true },
-    h('div', { class: 'bar' },
-      h('button', { onclick: () => inFiles.click() }, '⬆ ' + t('Téléverser des fichiers')),
-      h('button', { class: 'ghost', onclick: () => inDir.click() }, t('Un dossier')),
-      h('button', { class: 'ghost', onclick: () => inCam.click() }, t('Prendre une photo'))),
-    h('div', { class: 'bar' }, nameIn, h('button', { class: 'ghost', onclick: makeDir }, '＋ ' + t('Nouveau dossier'))),
-    inFiles, inDir, inCam);
-  const sel = () => [...root.querySelectorAll('li input:checked')].map(i => i.closest('li').dataset.path);
-  const mvSel = h('button', { class: 'ghost', disabled: true, onclick: () => chooser(sel()) }, t('Déplacer…'));
-  const delSel = K.sure(t('Supprimer'), async () => { await delAll(sel()); }, t('Définitif : la suppression ne peut pas être annulée.'));
-  const delBtn = delSel.querySelector('button'); delBtn.disabled = true;
-  // Changer la sélection désarme « Supprimer » : on ne supprime que ce qui était coché au moment de confirmer.
-  const sync = () => { const s = sel(), ok = s.length && !s.some(fixed); mvSel.disabled = delBtn.disabled = !ok; if (delBtn.dataset.armed) delBtn._disarm(); };
-  root.addEventListener('change', sync);
-  if (open) {
-    const add = h('button', { 'aria-expanded': 'false', onclick: () => { menu.hidden = !menu.hidden; add.setAttribute('aria-expanded', String(!menu.hidden)); } }, '＋ ' + t('Ajouter'));
-    bar.querySelector('.sp')?.after(add, mvSel, delSel);
-    bar.after(menu);
+  const path = q.get('p') || '/', mode = q.get('m');
+  const go = (p, m) => { location.hash = '#/cloud?' + new URLSearchParams({ p, ...(m && { m }) }); };
+  if (mode === 'sources' || mode === 'organize') {
+    const tabs = h('div', { class: 'bar' }, h('button', { class: 'ghost', onclick: () => go(path) }, '← ', t('Dossiers')),
+      h('button', { class: mode === 'sources' ? '' : 'ghost', onclick: () => go(path, 'sources') }, t('Sources')),
+      h('button', { class: mode === 'organize' ? '' : 'ghost', onclick: () => go(path, 'organize') }, t('Ranger')));
+    return (await K.mod(mode === 'sources' ? 'm-sources.js' : 'm-organize.js')).default(root, K, tabs);
   }
-  const delAll = async ps => {
-    const bad = [];
-    for (const p of ps) { try { await rm(p); } catch (e) { bad.push(`${lastName(p)} : ${e.message}`); } }
-    toast(bad.length ? bad[0] : t('Supprimé'), !bad.length);
-    reload();
+  const [O, r0] = await Promise.all([K.mod('m-files-ops.js'), K.api('/api/v1/ucloud/list?path=' + encodeURIComponent(path))]);
+  if (mode === 'trash') return (await K.mod('m-files-trash.js')).default(root, K, go);
+  if (mode === 'inbox') return O.inbox(root, K, go);
+  let r = r0;
+  K.dav(r.dav);
+  const open = !locked(path), sel = new Set();
+  let view = store.get('fm-view', 'list'), sort = store.get('fm-sort', 'name'), filter = '', anchor = null, shown = [];
+  const refresh = async () => {
+    try { r = await K.api('/api/v1/ucloud/list?path=' + encodeURIComponent(path)); } catch (e) { return K.toast(e.message); }
+    const alive = new Set(r.entries.map(x => x.path));
+    for (const p of [...sel]) if (!alive.has(p)) sel.delete(p);
+    draw();
+  };
+  O.bind(K, { dav: r.dav || K.davRoot(), locked, refresh });
+
+  // Fichiers rangés par la médiathèque : une fiche `<nom>.media.json` voisine désigne le film, son affiche, ses images et ses
+  // sous-titres par leur NOM. Les renommer, déplacer ou supprimer d'ici casserait la fiche : ils se gèrent dans la médiathèque.
+  const managed = p => {
+    const n = segs(p).pop() || '', stems = r.entries.map(x => x.name).filter(m => m.endsWith('.media.json')).map(m => m.slice(0, -11));
+    return stems.some(st => n.startsWith(st + '.') && (n.slice(st.length + 1) === 'media.json' || /^(poster|backdrop|still|cover|logo)\.jpg$/.test(n.slice(st.length + 1)) || /\.vtt$/.test(n) || !n.slice(st.length + 1).includes('.')));
+  };
+  const fixed = p => locked(p) || managed(p);
+  const kind = x => (x.type === 'dir' ? 'dir' : K.kind(x.mime));
+  // Le tiroir système et les dossiers remplis par la station se présentent par ce qu'ils contiennent.
+  const label = x => (path === '/' && x.name === '_' ? t('Coffre, contacts et agenda') : x.name);
+  const note = x => (path !== '/' ? '' : x.name === 'Partages' ? t('reçus de vos proches') : x.name === 'Sauvegardes' ? t('confiées par vos amis') : '');
+
+  // ── Ouvrir : dossier, visionneuse (photo, vidéo, musique, texte, PDF), sinon téléchargement.
+  const viewable = x => x.type === 'file' && ['image', 'video', 'audio', 'text', 'pdf'].includes(kind(x));
+  const act = x => {
+    if (x.type === 'dir') return go(x.path);
+    if (viewable(x)) { const list = shown.filter(viewable); return K.open(list, list.indexOf(x)); }
+    K.blob(x.path).then(u => h('a', { href: u, download: x.name }).click(), e => K.toast(e.message));
   };
 
-  // Actions sur chaque ligne : ⋯ → Renommer, Déplacer, Supprimer (rien sur les dossiers réservés ni dans un dossier réservé).
-  const rename = li => {
-    const p = li.dataset.path, old = lastName(p), btn = li.querySelector('button.link'), dot = old.lastIndexOf('.');
+  // ── Sélection : case, clic sur la ligne quand une sélection existe, Maj+clic pour une plage, appui long au doigt.
+  const pick = (x, ev) => {
+    if (ev?.shiftKey && anchor) {
+      const a = shown.findIndex(y => y.path === anchor), b = shown.findIndex(y => y.path === x.path);
+      if (a >= 0 && b >= 0) { for (let i = Math.min(a, b); i <= Math.max(a, b); i++) sel.add(shown[i].path); return paintSel(); }
+    }
+    if (sel.has(x.path)) sel.delete(x.path); else sel.add(x.path);
+    anchor = x.path; paintSel();
+  };
+  const press = (el, x) => {
+    let timer = 0, x0 = 0, y0 = 0;
+    el.addEventListener('pointerdown', ev => { if (ev.pointerType !== 'touch') return; x0 = ev.clientX; y0 = ev.clientY; timer = setTimeout(() => { timer = 0; el._long = true; navigator.vibrate?.(20); pick(x); }, 500); });
+    el.addEventListener('pointermove', ev => { if (timer && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 10) { clearTimeout(timer); timer = 0; } });
+    el.addEventListener('pointerup', () => { clearTimeout(timer); timer = 0; });
+    el.addEventListener('contextmenu', ev => { if (el._long || timer) ev.preventDefault(); });
+    el.addEventListener('click', ev => {
+      if (el._long) { el._long = false; ev.preventDefault(); ev.stopPropagation(); return; }
+      if (ev.target.closest('button, a, input, label, .fm-act')) return;
+      if (sel.size || ev.shiftKey || ev.ctrlKey || ev.metaKey) pick(x, ev);
+    }, true);
+  };
+
+  // ── Une ligne (liste) ou une tuile (grille).
+  const badges = x => (x.seen || []).length || x.from
+    ? h('button', { class: 'fm-seen', title: t('Qui voit ce fichier ?'), 'aria-label': t('Qui voit {0} ?', x.name), onclick: () => who(x) },
+      ...SEEN.filter(([k]) => x.seen?.includes(k)).map(([, i, l]) => h('span', { title: t(l) }, i)), x.from ? h('span', { title: t('Reçu de {0}', x.from) }, '📥') : null)
+    : null;
+  const thumb = (x, big) => {
+    const k = kind(x), ic = h('span', { class: 'fm-ic' + (big ? ' big' : ''), 'aria-hidden': 'true' }, ICON[k] || ICON.file);
+    if (k !== 'image' || (!x.thumb && !big)) return ic;
+    const img = h('img', { alt: '', decoding: 'async', class: 'fm-th' + (big ? ' big' : '') });
+    const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); K.blob(x.path, !!x.thumb).then(u => { img.src = u; ic.replaceWith(img); }, () => {}); } }, { rootMargin: '200px' });
+    io.observe(ic); return ic;
+  };
+  const box = x => h('label', { class: 'fm-check' }, h('input', { type: 'checkbox', checked: sel.has(x.path), 'aria-label': t('Sélectionner {0}', x.name), onclick: ev => pick(x, ev) }));
+  const more = x => fixed(x.path)
+    ? h('span', { class: 'muted fm-lock', title: locked(x.path) ? t('Géré par la station') : t('Géré par la médiathèque') }, '🔒')
+    : h('button', { class: 'ghost fm-more', 'aria-label': t('Actions pour {0}', x.name), 'aria-haspopup': 'true', onclick: ev => rowMenu(x, ev.currentTarget) }, '⋯');
+  const row = x => {
+    const li = h('li', { 'data-path': x.path, 'data-dir': x.type === 'dir' ? 1 : null, class: sel.has(x.path) ? 'sel' : '', draggable: fixed(x.path) ? null : 'true' },
+      box(x), thumb(x), h('span', { class: 'fm-name' }, h('button', { class: 'link', onclick: () => act(x) }, label(x)), note(x) ? h('small', { class: 'muted' }, ' · ', note(x)) : null),
+      badges(x), h('span', { class: 'muted fm-size' }, x.type === 'dir' ? '' : K.bytes(x.size)), h('span', { class: 'muted fm-date' }, K.when(x.mtime)), more(x));
+    press(li, x); return li;
+  };
+  const tile = x => {
+    const d = h('div', { class: 'fm-tile' + (sel.has(x.path) ? ' sel' : ''), 'data-path': x.path, 'data-dir': x.type === 'dir' ? 1 : null, draggable: fixed(x.path) ? null : 'true' },
+      box(x), h('button', { class: 'fm-face', onclick: () => act(x), 'aria-label': label(x) }, thumb(x, true)),
+      h('span', { class: 'fm-cap' }, label(x)), badges(x), more(x));
+    press(d, x); return d;
+  };
+
+  // ── Barre du haut : chemin, filtre, affichage, tri, Ajouter ; elle devient la barre de sélection quand on coche.
+  const crumbs = h('nav', { class: 'crumbs', 'aria-label': t('Chemin') }, h('a', { href: '#/cloud', 'data-drop': '/' }, t('Fichiers')));
+  segs(path).forEach((n, i) => { const p = '/' + segs(path).slice(0, i + 1).join('/'); crumbs.append(' / ', h('a', { href: '#/cloud?p=' + encodeURIComponent(p), 'data-drop': p }, i === 0 && n === '_' ? t('Coffre, contacts et agenda') : n)); });
+  const find = h('input', { type: 'search', class: 'fm-filter', placeholder: t('Filtrer ce dossier'), 'aria-label': t('Filtrer ce dossier'), oninput: () => { filter = find.value.trim().toLowerCase(); draw(); } });
+  const viewBtn = h('button', { class: 'ghost fm-view', onclick: () => { view = view === 'grid' ? 'list' : 'grid'; store.set('fm-view', view); draw(); } });
+  const sortSel = h('select', { class: 'fm-sort', 'aria-label': t('Trier'), onchange: () => { sort = sortSel.value; store.set('fm-sort', sort); draw(); } }, SORTS.map(([v, l]) => h('option', { value: v, selected: v === sort }, t(l))));
+  const add = open ? O.addMenu(path) : null;
+  const addBtn = add && h('button', { class: 'primary', 'aria-expanded': 'false', onclick: () => { add.menu.hidden = !add.menu.hidden; addBtn.setAttribute('aria-expanded', String(!add.menu.hidden)); } }, '＋ ' + t('Ajouter'));
+  const top = h('div', { class: 'bar fbar' }, crumbs, h('span', { class: 'sp' }), find, sortSel, viewBtn, addBtn);
+  const count = h('strong', { 'aria-live': 'polite' });
+  const one = () => r.entries.find(x => x.path === [...sel][0]);
+  const delBtn = h('button', { class: 'ghost danger', onclick: () => trash([...sel]) }, '🗑 ' + t('Supprimer'));
+  const mvBtn = h('button', { class: 'ghost', onclick: () => O.chooser([...sel]) }, t('Déplacer…'));
+  const renBtn = h('button', { class: 'ghost', onclick: () => rename(one()) }, t('Renommer'));
+  const selBar = h('div', { class: 'fm-selbar', role: 'toolbar', 'aria-label': t('Sélection'), hidden: true },
+    h('button', { class: 'ghost', 'aria-label': t('Tout désélectionner'), title: t('Tout désélectionner') + ' (Échap)', onclick: () => { sel.clear(); paintSel(); } }, '✕'), count,
+    h('button', { class: 'ghost', onclick: () => { shown.forEach(x => sel.add(x.path)); paintSel(); } }, t('Tout sélectionner')), h('span', { class: 'sp' }),
+    h('button', { onclick: () => shareMenu([...sel]) }, t('Partager…')), mvBtn, renBtn, delBtn);
+  const paintSel = () => {
+    for (const el of root.querySelectorAll('[data-path]')) { const on = sel.has(el.dataset.path); el.classList.toggle('sel', on); const c = el.querySelector('.fm-check input'); if (c) c.checked = on; }
+    const ps = [...sel], frozen = ps.some(fixed) || !open;
+    selBar.hidden = !ps.length; top.hidden = !!ps.length;
+    count.textContent = t('{0} sélectionné(s)', ps.length);
+    mvBtn.hidden = delBtn.hidden = frozen; renBtn.hidden = frozen || ps.length !== 1;
+  };
+
+  // ── Le dossier, en liste ou en grille, trié et filtré.
+  const listBox = h('div', { class: 'fm-list' });
+  const order = { name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }), new: (a, b) => b.mtime - a.mtime, old: (a, b) => a.mtime - b.mtime, big: (a, b) => (b.size || 0) - (a.size || 0) };
+  const empty = () => h('div', { class: 'card fm-empty' }, h('p', { class: 'fm-ic big', 'aria-hidden': 'true' }, '📂'),
+    h('p', {}, filter ? t('Rien ne correspond à « {0} » dans ce dossier.', filter) : open ? t('Ce dossier est vide. Déposez des fichiers ici, ou :') : t('Dossier vide.')),
+    !filter && add ? h('p', { class: 'bar' }, h('button', { onclick: add.files }, '⬆ ' + t('Téléverser des fichiers')), h('button', { class: 'ghost', onclick: add.folder }, '＋ ' + t('Nouveau dossier'))) : null);
+  function draw() {
+    shown = r.entries.filter(x => !filter || label(x).toLowerCase().includes(filter)).sort((a, b) => (a.type !== 'dir') - (b.type !== 'dir') || order[sort](a, b));
+    viewBtn.textContent = view === 'grid' ? '☰' : '▦';
+    viewBtn.title = view === 'grid' ? t('Afficher en liste') : t('Afficher en grille'); viewBtn.setAttribute('aria-label', viewBtn.title);
+    find.hidden = r.entries.length < 13 && !filter;
+    listBox.replaceChildren(!shown.length ? empty() : view === 'grid' ? h('div', { class: 'fm-grid' }, shown.map(tile)) : h('ul', { class: 'files' }, shown.map(row)));
+    paintSel(); foot();
+  }
+
+  // ── Renommer sur place (Entrée valide, Échap annule ; l'extension n'est pas sélectionnée).
+  function rename(x) {
+    if (!x || fixed(x.path)) return;
+    const el = root.querySelector(`[data-path="${CSS.escape(x.path)}"]`), btn = el?.querySelector('.fm-name button, .fm-cap');
+    if (!btn) return;
+    const old = x.name, dot = old.lastIndexOf('.');
     const back = () => inp.replaceWith(btn);
     const ok = async () => {
       const n = inp.value.trim();
       if (n === old) return back();
-      if (badName(n)) return toast(t('Nom invalide : ni « / », ni point au début.'));
-      try { await mv(p, join(parent(p), n)); reload(); } catch (e) { fail(e); }
+      if (O.badName(n)) return K.toast(t('Nom invalide : ni « / », ni point au début.'));
+      try { await O.mv(x.path, O.join(O.parent(x.path), n)); sel.delete(x.path); refresh(); } catch (e) { K.toast(e.message); }
     };
-    const inp = h('input', { value: old, 'aria-label': t('Nouveau nom'), onkeydown: ev => { if (ev.key === 'Enter') ok(); else if (ev.key === 'Escape') back(); } });
-    btn.replaceWith(inp); inp.focus(); inp.setSelectionRange(0, dot > 0 && li.dataset.dir == null ? dot : old.length);
-  };
-  for (const li of rows()) {
-    const p = li.dataset.path;
-    if (fixed(p)) { const why = locked(p) ? t('Géré par la station') : t('Géré par la médiathèque'); li.append(h('span', { class: 'muted', title: why, 'aria-label': why }, '🔒')); continue; }
-    const more = h('button', { class: 'ghost fm-more', 'aria-label': t('Actions pour {0}', lastName(p)), 'aria-expanded': 'false', onclick: () => {
-      const box = li.querySelector('.fm-act');
-      if (box) { box.remove(); more.setAttribute('aria-expanded', 'false'); return; }
-      more.setAttribute('aria-expanded', 'true');
-      const pubBtn = li.dataset.dir ? '' : h('button', { class: 'ghost', onclick: async ev => {
-        ev.target.disabled = true;
-        const n = lastName(p), ext = (n.split('.').pop() || '').toLowerCase();
-        const kind = ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext) ? 'photo' : ['mp3', 'flac', 'ogg', 'wav', 'm4a'].includes(ext) ? 'music' : ['mp4', 'webm', 'mkv', 'mov'].includes(ext) ? 'video' : 'document';
-        const title = n.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || n;
-        try { await K.api('/api/v1/ucloud/media/remix', { method: 'POST', body: { title, kind, spdx: 'CC-BY-SA-4.0', allow_remix: true, remix_min_bps: 4000, pricing: { mode: 'hat', suggested_deci_zen: 10 }, file_path: p } }); toast(t('Publié dans votre médiathèque (CC-BY-SA)'), 1); }
-        catch (e) { toast(e.message, 0); ev.target.disabled = false; }
-      } }, '✦ ' + t('Publier en commun'));
-      li.append(h('div', { class: 'fm-act' }, h('button', { class: 'ghost', onclick: () => rename(li) }, t('Renommer')), h('button', { class: 'ghost', onclick: () => chooser([p]) }, t('Déplacer…')), pubBtn,
-        K.sure(t('Supprimer'), () => delAll([p]), t('Définitif : la suppression ne peut pas être annulée.'))));
-    } }, '⋯');
-    li.append(more);
+    const inp = h('input', { value: old, class: 'fm-ren', 'aria-label': t('Nouveau nom'), onkeydown: ev => { ev.stopPropagation(); if (ev.key === 'Enter') ok(); else if (ev.key === 'Escape') back(); }, onblur: () => setTimeout(() => inp.isConnected && back(), 150) });
+    btn.replaceWith(inp); inp.focus(); inp.setSelectionRange(0, dot > 0 && x.type !== 'dir' ? dot : old.length);
   }
 
-  // Glisser-déposer : sur la liste (dossier courant) ou sur un sous-dossier. Les fichiers du dessus seuls déclenchent la zone de dépôt.
-  const files = ev => ev.dataTransfer?.types?.includes('Files');
-  const target = ev => ev.target.closest?.('li[data-dir]');
+  // ── Corbeille : « Supprimer » y range pour 30 jours ; le message propose « Annuler ».
+  async function trash(paths) {
+    paths = paths.filter(p => !fixed(p));
+    if (!paths.length) return;
+    try { await K.trash(paths, refresh); sel.clear(); refresh(); } catch (e) { K.toast(e.message); }
+  }
+
+  // ── Menu ⋯ d'une ligne.
+  function rowMenu(x, from) {
+    const old = root.querySelector('.fm-act'); old?.remove();
+    if (old?._for === x.path) return;
+    const away = ev => { if (!m.contains(ev.target) && !from.contains(ev.target)) { m.remove(); from.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', away, true); } };
+    const close = () => { m.remove(); document.removeEventListener('click', away, true); from.setAttribute('aria-expanded', 'false'); from.focus(); };
+    const item = (l, f) => h('button', { class: 'ghost', role: 'menuitem', onclick: () => { close(); f(); } }, l);
+    const m = h('div', { class: 'fm-act card', role: 'menu', onkeydown: ev => { if (ev.key === 'Escape') close(); } },
+      item('👁 ' + t('Qui voit ce fichier ?'), () => who(x)), item(t('Partager…'), () => shareMenu([x.path])),
+      item(t('Renommer'), () => rename(x)), item(t('Déplacer…'), () => O.chooser([x.path])),
+      x.type === 'file' ? item(t('Télécharger'), () => K.blob(x.path).then(u => h('a', { href: u, download: x.name }).click(), e => K.toast(e.message))) : null,
+      item('🗑 ' + t('Supprimer'), () => trash([x.path])));
+    m._for = x.path; from.setAttribute('aria-expanded', 'true');
+    from.closest('[data-path]').append(m); m.querySelector('button').focus();
+    setTimeout(() => document.addEventListener('click', away, true)); // un clic ailleurs referme le menu
+  }
+
+  // ── « Partager… » : une seule porte, trois façons, chacune dit qui verra.
+  function shareMenu(paths) {
+    const one = paths.length === 1 ? r.entries.find(x => x.path === paths[0]) : null, out = path === '/Public' || path.startsWith('/Public/');
+    const dlg = h('dialog', { class: 'fm-dlg fm-share', 'aria-labelledby': 'fm-sh-t' }), pubBox = h('div', { class: 'card', hidden: true });
+    const opt = (ic, title, why, f) => h('button', { class: 'fm-opt', onclick: f }, h('span', { class: 'fm-ic', 'aria-hidden': 'true' }, ic), h('span', {}, h('strong', {}, title), h('small', { class: 'muted' }, why)));
+    dlg.append(h('button', { class: 'x', 'aria-label': t('Fermer'), onclick: () => dlg.close() }, '×'), h('h2', { id: 'fm-sh-t' }, t('Partager {0} élément(s)', paths.length)),
+      opt('🔗', t('Lien sécurisé privé'), t('Un lien à copier, valable 3 jours : seul qui l\'a peut ouvrir.'), () => { dlg.close(); K.share(paths); }),
+      opt('👥', t('Envoyer à des proches'), t('Une copie chez les proches que vous choisissez.'), () => { dlg.close(); K.mod('m-send.js').then(m => m.default(paths, K)); }),
+      opt('🌍', out ? t('Retirer de Public') : t('Publier'), out ? t('Ne plus être lisible par tout le monde.') : t('Lisible par tout le monde, sans mot de passe, sur votre site.'), () => { pubBox.hidden = false; K.mod('m-publish.js').then(m => m.default(pubBox, paths, K, path, () => { dlg.close(); refresh(); })); }),
+      one?.type === 'file' ? opt('✦', t('Publier en commun'), t('Dans votre médiathèque, sous licence libre CC-BY-SA.'), async () => {
+        dlg.close();
+        const n = one.name, k = kind(one), title = n.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || n;
+        const what = k === 'image' ? 'photo' : k === 'audio' ? 'music' : k === 'video' ? 'video' : 'document';
+        try { await K.api('/api/v1/ucloud/media/remix', { method: 'POST', body: { title, kind: what, spdx: 'CC-BY-SA-4.0', allow_remix: true, remix_min_bps: 4000, pricing: { mode: 'hat', suggested_deci_zen: 10 }, file_path: one.path } }); K.toast(t('Publié dans votre médiathèque (CC-BY-SA)'), 1); } catch (e) { K.toast(e.message); }
+      }) : null, pubBox);
+    dlg.onclose = () => dlg.remove(); document.body.append(dlg); dlg.showModal();
+  }
+
+  // ── « Qui voit ce fichier ? » : ce qui a quitté l'espace du membre, dit en clair.
+  async function who(x) {
+    const dlg = h('dialog', { class: 'fm-dlg fm-who', 'aria-labelledby': 'fm-who-t' }), body = h('div', {}, h('p', { class: 'muted' }, t('Chargement…')));
+    dlg.append(h('button', { class: 'x', 'aria-label': t('Fermer'), onclick: () => dlg.close() }, '×'), h('h2', { id: 'fm-who-t' }, t('Qui voit « {0} » ?', label(x))), body);
+    dlg.onclose = () => dlg.remove(); document.body.append(dlg); dlg.showModal();
+    try {
+      const a = await K.api('/api/v1/ucloud/audience?path=' + encodeURIComponent(x.path)), lines = [];
+      const line = (ic, txt) => h('li', {}, h('span', { 'aria-hidden': 'true' }, ic), ' ', txt);
+      lines.push(line('🔒', t('Vous, chiffré sur votre station.')));
+      if (a.from) lines.push(line('📥', t('Reçu de {0} : cette personne a aussi le fichier.', a.from)));
+      if (a.public) lines.push(line('🌍', t('Tout le monde : il est dans votre dossier Public, lisible sans mot de passe.')));
+      if (a.link) lines.push(line('🔗', t('Qui a reçu le lien sécurisé privé créé le {0}, jusqu\'à son expiration.', K.when(a.link))));
+      if (a.invite) lines.push(line('✉', t('La personne invitée le {0}, avec ce fichier joint.', K.when(a.invite))));
+      if (a.friends?.length) lines.push(line('👥', t('Envoyé à {0} : chacun en garde une copie.', a.friends.map(f => f.name || f.hex.slice(0, 8)).join(', '))));
+      const alone = lines.length === 1;
+      body.replaceChildren(h('ul', { class: 'fm-who-l' }, lines),
+        h('p', { class: alone ? 'ok' : 'muted' }, alone ? t('Ce fichier n\'a jamais quitté votre espace : vous seul pouvez le voir.') : t('Une copie déjà remise ne se reprend pas ; un lien expire seul ; Public se retire.')),
+        h('menu', {}, a.public ? h('button', { class: 'ghost', onclick: () => { dlg.close(); shareMenu([x.path]); } }, t('Retirer de Public')) : null, h('button', { onclick: () => { dlg.close(); shareMenu([x.path]); } }, t('Partager…'))));
+    } catch (e) { body.replaceChildren(h('p', { class: 'err' }, e.message)); }
+  }
+
+  // ── Bas de page : jauge d'espace (corbeille comprise), corbeille, outils.
+  const footBox = h('div', { class: 'fm-foot' });
+  function foot() {
+    const qu = r.quota, pct = qu?.total ? Math.min(100, Math.round(qu.used * 100 / qu.total)) : null;
+    footBox.replaceChildren(
+      ...(qu ? [h('div', { class: 'fm-quota' + (pct >= 90 ? ' warn' : '') }, h('progress', { max: 100, value: pct ?? 0, 'aria-label': t('Espace utilisé') }), h('small', { class: 'muted' }, t('{0} utilisés sur {1}', K.bytes(qu.used), K.bytes(qu.total))))] : []),
+      h('p', { class: 'fm-tools' }, h('a', { href: '#/cloud?m=trash' }, '🗑 ' + (r.trash ? t('Corbeille ({0})', r.trash) : t('Corbeille'))),
+        h('a', { href: '#/cloud?m=sources' }, t('Importer d\'un autre cloud')), h('a', { href: '#/cloud?m=organize' }, t('Ranger automatiquement')),
+        h('a', { href: '#/move' }, t('Déménager de Google ou Apple'))));
+  }
+
+  // ── Accueil de Fichiers (racine) : récents, reçus, favoris ; et ce que dit le dossier ouvert.
+  const intro = path === '/' ? h('p', { class: 'muted fm-intro' }, '🔒 ', t('Tout ici est chiffré et privé, sauf ce que vous partagez.'))
+    : path === '/Public' || path.startsWith('/Public/') ? h('p', { class: 'degraded fm-intro' }, '🌍 ', t('Ce dossier est public : tout le monde peut le lire, sans mot de passe.'))
+      : /^\/Partages(\/|$)/.test(path) ? h('p', { class: 'muted fm-intro' }, '📥 ', t('Fichiers reçus de vos proches : cette copie est à vous.')) : null;
+  const recent = h('section', { class: 'fm-recent', hidden: true });
+  if (path === '/') K.api('/api/v1/ucloud/recent?limit=12').then(x => {
+    if (!x.items?.length) return;
+    recent.hidden = false;
+    recent.replaceChildren(h('h2', {}, t('Récents'), ' ', h('a', { class: 'muted fm-all', href: '#/favoris' }, '⭐ ' + t('Favoris'))),
+      h('div', { class: 'fm-strip' }, x.items.map(it => h('button', { class: 'fm-rc', title: it.path, onclick: () => (viewable(it) ? K.open(x.items.filter(viewable), x.items.filter(viewable).indexOf(it)) : go(O.parent(it.path))) }, thumb(it, true), h('span', {}, it.name)))));
+  }, () => {});
+
+  // ── Glisser-déposer : fichiers de l'ordinateur (dépôt) ou éléments de la liste (déplacement) sur un dossier ou le chemin.
+  const IN = 'application/x-astro-paths', isIn = ev => ev.dataTransfer?.types?.includes(IN), isFiles = ev => ev.dataTransfer?.types?.includes('Files');
+  const target = ev => ev.target.closest?.('[data-dir], [data-drop]');
+  const dest = el => el?.dataset.drop || el?.dataset.path;
   let hot = null;
   const light = el => { if (hot !== el) { hot?.classList.remove('fm-drop'); hot = el; hot?.classList.add('fm-drop'); } };
-  root.addEventListener('dragover', ev => { if (!files(ev)) return; ev.preventDefault(); light(target(ev) || root); });
-  root.addEventListener('dragleave', ev => { if (!ev.relatedTarget || !root.contains(ev.relatedTarget)) light(null); });
-  root.addEventListener('drop', async ev => {
-    if (!files(ev)) return;
-    ev.preventDefault();
-    const to = target(ev)?.dataset.path || path;
-    light(null);
-    try { upload(to, await fromDrop(ev.dataTransfer)); } catch (e) { fail(e); }
+  const on = (type, f) => { root.addEventListener(type, f); };
+  on('dragstart', ev => {
+    const el = ev.target.closest?.('[data-path][draggable]'); if (!el) return;
+    const p = el.dataset.path, ps = sel.has(p) ? [...sel] : [p];
+    ev.dataTransfer.setData(IN, JSON.stringify(ps)); ev.dataTransfer.effectAllowed = 'move';
   });
+  on('dragover', ev => {
+    if (isIn(ev)) { const el = target(ev); if (el && !locked(dest(el))) { ev.preventDefault(); light(el); } else light(null); return; }
+    if (!isFiles(ev) || !open) return; ev.preventDefault(); light(target(ev) || listBox);
+  });
+  on('dragleave', ev => { if (!ev.relatedTarget || !root.contains(ev.relatedTarget)) light(null); });
+  on('drop', async ev => {
+    const el = target(ev), to = dest(el); light(null);
+    if (isIn(ev)) {
+      ev.preventDefault();
+      const ps = JSON.parse(ev.dataTransfer.getData(IN) || '[]').filter(p => p !== to && !(to + '/').startsWith(p + '/'));
+      if (to && ps.length && !locked(to)) { await O.moveAll(ps, to); sel.clear(); refresh(); }
+      return;
+    }
+    if (!isFiles(ev)) return;
+    ev.preventDefault();
+    try { O.upload(to || path, await O.fromDrop(ev.dataTransfer)); } catch (e) { K.toast(e.message); }
+  });
+
+  // ── Clavier : / filtre, Ctrl+A tout, Échap, Suppr → corbeille, F2 renommer, Retour arrière → dossier parent. Coller : déposer.
+  const typing = e => e.target.closest?.('input:not([type=checkbox]), textarea, select, [contenteditable]') || document.querySelector('dialog[open]');
+  const key = ev => {
+    if (!root.isConnected) return;
+    if (ev.key === 'Escape' && sel.size && !document.querySelector('dialog[open]')) { sel.clear(); paintSel(); return; }
+    if (typing(ev) || ev.altKey) return;
+    const mod = ev.ctrlKey || ev.metaKey;
+    if (ev.key === '/' && !mod) { ev.preventDefault(); find.hidden = false; find.focus(); }
+    else if (mod && ev.key.toLowerCase() === 'a') { ev.preventDefault(); shown.forEach(x => sel.add(x.path)); paintSel(); }
+    else if ((ev.key === 'Delete' || (ev.key === 'Backspace' && mod)) && sel.size) { ev.preventDefault(); trash([...sel]); }
+    else if (ev.key === 'F2' && sel.size === 1) { ev.preventDefault(); rename(one()); }
+    else if (ev.key === 'Backspace' && !mod && path !== '/') { ev.preventDefault(); go(O.parent(path)); }
+  };
+  const paste = ev => {
+    if (!root.isConnected || !open || typing(ev)) return;
+    const fs = [...(ev.clipboardData?.files || [])];
+    if (!fs.length) return;
+    ev.preventDefault();
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
+    O.upload(path, fs.map((f, i) => ({ file: f, rel: f.name && f.name !== 'image.png' ? f.name : `${t('Capture')} ${stamp}${i ? '-' + i : ''}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}` })));
+  };
+  document.addEventListener('keydown', key); document.addEventListener('paste', paste);
+  K.cleanup(() => { document.removeEventListener('keydown', key); document.removeEventListener('paste', paste); });
+
+  root.replaceChildren(top, selBar, ...(add ? [add.menu] : []), ...(intro ? [intro] : []), recent, listBox, footBox);
+  draw();
 }

@@ -77,12 +77,17 @@ Pour comprendre le « pourquoi » (constellations, Ẑen, sauvegarde), lisez le 
 
    ![Fichiers : « Ajouter », puis « Téléverser des fichiers »](img/pas/pas-deposer-fichiers-1.webp)
 
-2. Pour ranger, tapez un nom dans **Nom du nouveau dossier**, puis **＋ Nouveau dossier**.
-3. Sur chaque fichier ou dossier, le bouton **⋯ (1)** ouvre **Renommer**, **Déplacer…** et **Supprimer**.
+   Vous pouvez aussi glisser des fichiers dans la page, ou coller une capture d'écran (**Ctrl+V**). Depuis un téléphone, le bouton **Partager** de n'importe quelle application propose Astroport : choisissez **Ranger dans mes fichiers**.
+2. Pour ranger, tapez un nom dans **Nom du nouveau dossier**, puis **＋ Nouveau dossier**. Pour déplacer, glissez un fichier sur un dossier (ou sur le chemin en haut).
+3. Sur chaque fichier ou dossier, le bouton **⋯ (1)** ouvre **Qui voit ce fichier ?**, **Partager…**, **Renommer**, **Déplacer…**, **Télécharger** et **Supprimer**. Cochez plusieurs éléments : une barre apparaît avec les mêmes gestes pour toute la sélection.
 
    ![Le bouton « ⋯ » d'un dossier](img/pas/pas-deposer-fichiers-2.webp)
 
-**Ce que vous devez voir.** Les fichiers apparaissent dans la liste, avec leur nom ; une photo peut ensuite être analysée (visages, texte) si votre station le propose.
+4. **Supprimé par erreur ?** Touchez **Annuler** dans le message qui s'affiche. Plus tard, ouvrez **🗑 Corbeille** en bas de la page et touchez **Restaurer (1)** : le fichier revient à sa place. La corbeille garde tout 30 jours, puis l'efface pour de bon.
+
+   ![La corbeille : « Restaurer »](img/pas/pas-deposer-fichiers-3.webp)
+
+**Ce que vous devez voir.** Les fichiers apparaissent dans la liste, avec leur nom (▦ les montre en grille, avec les miniatures) ; une photo peut ensuite être analysée (visages, texte) si votre station le propose. Un fichier qui a quitté votre espace porte une pastille : 🌍 public, 🔗 lien, 👥 proches. Touchez-la pour savoir qui le voit.
 **Si ça ne marche pas.** Un envoi très gros ou une connexion qui coupe : recommencez avec moins de fichiers à la fois. Pour envoyer automatiquement les photos d'un téléphone, voir le [mode d'emploi 11](#m11).
 
 <a id="m3"></a>
@@ -137,15 +142,19 @@ Pour comprendre le « pourquoi » (constellations, Ẑen, sauvegarde), lisez le 
 **Pour qui.** Tout membre.
 **Il faut.** Un ou plusieurs fichiers dans votre espace ([mode d'emploi 2](#m2)).
 
-1. Dans **Fichiers › Dossiers**, cochez la case de chaque fichier à envoyer **(1)**, puis touchez **Partager la sélection (2)**. (Dans la visionneuse d'une photo, le bouton **Partager** envoie la photo ouverte.)
+1. Dans **Fichiers › Dossiers**, cochez la case de chaque fichier à envoyer **(1)**, puis touchez **Partager… (2)** dans la barre de sélection. (Dans la visionneuse d'une photo, le bouton **Partager** envoie la photo ouverte.)
 
-   ![Fichiers : un fichier coché, puis « Partager la sélection »](img/pas/pas-partager-lien-1.webp)
+   ![Fichiers : un fichier coché, puis « Partager… »](img/pas/pas-partager-lien-1.webp)
 
-2. Le **lien magique** s'affiche **(1)**. Touchez **Copier**, ou faites scanner le QR à la personne à côté de vous.
+2. Choisissez **Lien sécurisé privé (1)**. Les autres façons de partager y sont aussi : **Envoyer à des proches** (une copie chez eux) et **Publier** (lisible par tout le monde).
 
-   ![Le lien magique, valable 72 heures, et son QR](img/pas/pas-partager-lien-2.webp)
+   ![« Partager… » : lien sécurisé privé, proches, public](img/pas/pas-partager-lien-2.webp)
 
-3. Envoyez le lien par le moyen de votre choix (message, email). La personne l'ouvre dans son navigateur et télécharge le fichier : elle n'a rien à installer.
+3. Le **lien magique** s'affiche **(1)**. Touchez **Copier**, ou faites scanner le QR à la personne à côté de vous.
+
+   ![Le lien magique, valable 72 heures, et son QR](img/pas/pas-partager-lien-3.webp)
+
+4. Envoyez le lien par le moyen de votre choix (message, email). La personne l'ouvre dans son navigateur et télécharge le fichier : elle n'a rien à installer.
 
 **Ce que vous devez voir.** Un lien qui contient un `#` suivi d'une longue clé, et la date de fin de validité (72 heures après la création).
 **Si ça ne marche pas.**

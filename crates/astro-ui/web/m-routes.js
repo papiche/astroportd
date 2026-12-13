@@ -1,7 +1,7 @@
 'use strict';
 // Table des routes : l'unique source de vérité de la navigation (onglet actif, sous-onglets, retour, titre).
 // Deux espaces : « me » (tout membre) et « station » (Capitaine). Une route « both » prend l'espace où l'on se trouvait.
-// Un écran dont `file` est null est encore dans app.js (uCloud).
+// Chaque écran est un module chargé à la demande (`file`).
 
 // Barre principale de chaque espace : [id, icône, libellé, route d'entrée].
 export const TABS = {
@@ -15,7 +15,7 @@ const R = [
   ['/bro', 'm-bro.js', 'me', 'home', null, '/', 'Assistant'],
   // Ce qu'est Astroport, ses crédits et comment contribuer : ouvert par le titre de l'en-tête.
   ['/about', 'm-about.js', 'me', 'home', null, '/', 'À propos'],
-  ['/cloud', null, 'me', 'files', 'Dossiers', null, 'Fichiers'],
+  ['/cloud', 'm-files.js', 'me', 'files', 'Dossiers', null, 'Fichiers'],
   ['/library', 'm-library.js', 'me', 'files', 'Photos', null, 'Photos'],
   ['/media', 'm-media.js', 'me', 'files', 'Médiathèque', null, 'Médiathèque'],
   // Plantes : seulement si la coopérative a une clé Pl@ntNet ou si le membre a déjà des fiches (`me.plants`).

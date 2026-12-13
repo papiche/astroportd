@@ -35,7 +35,8 @@ const bytes = n => { if (n == null) return '—'; const u = ['o', 'Ko', 'Mo', 'G
 const when = t => (t ? new Date(t * 1000).toLocaleString('fr', { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 const span = s => { s = Math.floor(s); const d = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? t('{0} j {1} h', d, hh) : hh ? `${hh} h ${m} min` : `${m} min`; };
 const enc = p => p.split('/').map(encodeURIComponent).join('/');
-const toast = (msg, ok) => { const t = h('div', { class: 'toast' + (ok ? ' ok' : '') }, msg), box = $('#toasts'); box.append(t); while (box.children.length > 4) box.firstChild.remove(); setTimeout(() => t.remove(), 4500); };
+// `act` : [libellé, geste] — un bouton dans le message (« Annuler » d'une mise à la corbeille), qui reste alors 9 s.
+const toast = (msg, ok, act) => { const t = h('div', { class: 'toast' + (ok ? ' ok' : '') }, msg, act && h('button', { class: 'ghost', onclick: () => { t.remove(); act[1](); } }, act[0])), box = $('#toasts'); box.append(t); while (box.children.length > 4) box.firstChild.remove(); setTimeout(() => t.remove(), act ? 9000 : 4500); };
 const lastName = p => p.slice(p.lastIndexOf('/') + 1);
 const ext = () => window.nostr && !window.nostr.astro; // l'extension du navigateur, pas notre signataire distant
 async function authHeader(method, url) {
@@ -118,7 +119,8 @@ return blobs.get(k);
 }
 const seen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { seen.unobserve(e.target); e.target._go(); } }), { rootMargin: '200px' });
 const lazy = (el, go) => { el._go = go; seen.observe(el); return el; };
-const kindOf = m => (m || '').startsWith('image/') ? 'image' : (m || '').startsWith('video/') ? 'video' : 'file';
+// Nature d'un fichier d'après son type MIME : ce que la visionneuse sait montrer (image, vidéo, musique, texte, PDF), sinon « file ».
+const kindOf = m => { m ||= ''; return m.startsWith('image/') ? 'image' : m.startsWith('video/') ? 'video' : m.startsWith('audio/') ? 'audio' : m === 'application/pdf' ? 'pdf' : /^text\/|\/(json|xml)\b/.test(m) ? 'text' : 'file'; };
 const viewer = $('#view');
 let items = [], at = 0;
 async function show(i) {
@@ -126,14 +128,20 @@ if (!items.length) { viewer.close(); return; }
 at = (i + items.length) % items.length;
 const it = items[at], box = $('#view-b');
 box.replaceChildren(h('p', { class: 'muted' }, 'Déchiffrement…'));
-const isImg = kindOf(it.mime) === 'image';
+const k = kindOf(it.mime) === 'text' && it.size > 5e6 ? 'file' : kindOf(it.mime), isImg = k === 'image', name = lastName(it.path); // un très gros texte se télécharge
 $('#view-p').hidden = $('#view-n').hidden = items.length < 2;
 $('#view-t').replaceChildren(h('span', {}, `${at + 1} / ${items.length} · ${lastName(it.path)} · ${when(it.taken_at || it.mtime)} `),
 h('button', { class: 'ghost', onclick: () => share([it.path]) }, 'Partager'));
 photos().then(m => { if (items[at] === it) $('#view-t').append(...m.actions(it, isImg)); });
 try {
-const u = await blobUrl(it.path);
-if (items[at] === it) box.replaceChildren(kindOf(it.mime) === 'video' ? h('video', { src: u, controls: true, autoplay: true, onloadedmetadata: e => { if (it.at_ms) e.target.currentTime = it.at_ms / 1000; } }) : h('img', { src: u, alt: lastName(it.path) }));
+// Texte : lu tel quel (200 000 caractères au plus), jamais interprété. PDF : la page n'accepte pas de cadre (CSP) ; il s'ouvre
+// dans un onglet, ou se télécharge. Le reste se télécharge.
+const el = k === 'text' ? h('pre', { class: 'view-txt' }, (await (await req(dav + enc(it.path))).text()).slice(0, 200000))
+  : await blobUrl(it.path).then(u => k === 'video' ? h('video', { src: u, controls: true, autoplay: true, onloadedmetadata: e => { if (it.at_ms) e.target.currentTime = it.at_ms / 1000; } })
+    : k === 'audio' ? h('div', { class: 'view-doc' }, h('p', { class: 'view-ic' }, '🎵'), h('audio', { src: u, controls: true, autoplay: true }))
+      : k === 'image' ? h('img', { src: u, alt: name })
+        : h('div', { class: 'view-doc' }, h('p', { class: 'view-ic' }, k === 'pdf' ? '📕' : '📄'), h('p', {}, name), h('p', { class: 'bar' }, k === 'pdf' ? h('a', { class: 'btn', href: u, target: '_blank', rel: 'noopener' }, t('Ouvrir le PDF')) : null, h('a', { class: 'btn ghost', href: u, download: name }, t('Télécharger')))));
+if (items[at] === it) box.replaceChildren(el);
 } catch (e) { box.replaceChildren(h('p', { class: 'err' }, e.message)); }
 }
 function open(list, i) { items = list; viewer.showModal(); show(i); }
@@ -152,41 +160,13 @@ for (const b of picker.all) { if (!b.isConnected) { picker.all.delete(b); contin
 picker.change();
 }
 function togglePick(path) { if (picker.set.has(path)) picker.set.delete(path); else picker.set.add(path); mark(); }
-const photos = async () => (await mod('m-photos.js')).default({ api, toast, t, h, blobs, del, picker, mark, viewer, cur: () => ({ items, at }), show });
+const photos = async () => (await mod('m-photos.js')).default({ api, toast, t, h, blobs, del, trash, picker, mark, viewer, cur: () => ({ items, at }), show });
 $('#share-x').onclick = () => $('#share').close();
 const share = async paths => (await mod('m-share.js')).default({ api, toast, t, h, $, when, b64 })(paths);
 let cleanups = [];
 const every = (ms, fn) => { const t = setInterval(fn, ms); cleanups.push(() => clearInterval(t)); };
 const pill = s => h('span', { class: 'pill ' + s }, t({ ok: 'OK', degraded: 'Dégradé', down: 'Panne', disabled: 'Inactif', warn: 'À regarder', info: 'Info', run: 'En cours' }[s] || s));
 const table = (cap, head, rows) => h('table', {}, h('caption', { class: 'muted' }, cap), h('thead', {}, h('tr', {}, head.map(x => h('th', { scope: 'col' }, x)))), h('tbody', {}, rows.map(r => h('tr', {}, r.map(c => h('td', {}, Array.isArray(c) ? c.flat(Infinity) : c))))));
-async function viewCloud(root, q) {
-const path = q.get('p') || '/', mode = q.get('m'), sources = mode === 'sources', organize = mode === 'organize';
-const go = (p, m) => { location.hash = '#/cloud?' + new URLSearchParams({ p, ...(m && { m }) }); };
-const tabs = h('div', { class: 'bar' },
-sources || organize ? h('button', { class: 'ghost', onclick: () => go(path) }, '← ', 'Dossiers') : null,
-h('button', { class: sources ? '' : 'ghost', onclick: () => go(path, 'sources') }, 'Sources'),
-h('button', { class: organize ? '' : 'ghost', onclick: () => go(path, 'organize') }, 'Ranger'));
-if (sources) return (await mod('m-sources.js')).default(root, K, tabs);
-if (organize) return (await mod('m-organize.js')).default(root, K, tabs);
-const r = await api('/api/v1/ucloud/list?path=' + encodeURIComponent(path));
-dav = r.dav || dav;
-const sel = new Set(), btn = h('button', { disabled: true, onclick: () => share([...sel]) }, 'Partager la sélection'), send = h('button', { disabled: true, class: 'ghost', onclick: () => mod('m-send.js').then(m => m.default([...sel], K)) }, 'Envoyer à des proches'), pubBox = h('div', { class: 'card', hidden: true }), pub = h('button', { disabled: true, class: 'ghost', onclick: () => { pubBox.hidden = false; mod('m-publish.js').then(m => m.default(pubBox, [...sel], K, path, () => go(path))); } }, path.startsWith('/Public') ? 'Retirer de Public' : 'Publier');
-const parts = path.split('/').filter(Boolean), crumbs = h('span', { class: 'crumbs' }, h('a', { href: '#/cloud' }, t('Fichiers')));
-parts.forEach((n, i) => crumbs.append(' / ', h('a', { href: '#/cloud?p=' + encodeURIComponent('/' + parts.slice(0, i + 1).join('/')) }, n)));
-const media = r.entries.filter(x => x.type === 'file' && kindOf(x.mime) !== 'file');
-const li = x => {
-const dir = x.type === 'dir', k = kindOf(x.mime);
-const act = dir ? () => go(x.path) : k !== 'file' ? () => open(media, media.indexOf(x)) : async () => { const u = await blobUrl(x.path); h('a', { href: u, download: x.name }).click(); };
-return h('li', { 'data-path': x.path, 'data-dir': dir ? 1 : null },
-h('input', { type: 'checkbox', 'aria-label': 'Sélectionner ' + x.name, onchange: ev => { ev.target.checked ? sel.add(x.path) : sel.delete(x.path); btn.disabled = send.disabled = pub.disabled = !sel.size; } }),
-h('span', { 'aria-hidden': 'true' }, dir ? '📁' : k === 'image' ? '🖼' : k === 'video' ? '🎬' : '📄'),
-h('button', { class: 'link', onclick: act }, x.name), h('span', { class: 'muted' }, dir ? '' : bytes(x.size)), h('span', { class: 'muted' }, when(x.mtime)));
-};
-root.replaceChildren(tabs, h('div', { class: 'bar fbar' }, crumbs, h('span', { class: 'sp' }), pub, send, btn), pubBox,
-r.entries.length ? h('ul', { class: 'files' }, r.entries.map(li)) : h('p', { class: 'muted' }, 'Dossier vide.'));
-// Téléverser, créer, renommer, déplacer, supprimer, glisser-déposer : m-files.js, chargé avec la liste.
-mod('m-files.js').then(m => m.default(root, K, { path, dav, reload: route }), e => toast(e.message));
-}
 // Tuiles de photos ajoutées à `grid` ; `list` est la liste que la visionneuse parcourt (flèches, Début, Fin).
 function tiles(grid, list, its) {
 for (const it of its) {
@@ -289,7 +269,16 @@ const sure = (label, run, why, attrs) => {
 // Bulle d'aide « ? » et titre de carte qui la porte : partagés par tous les écrans (une seule apparence, un seul comportement).
 const tip = (...x) => h('details', { class: 'tip' }, h('summary', { 'aria-label': t('Aide'), title: t('Aide') }, '?'), h('div', { class: 'tip-body' }, x.map(p => h('p', {}, p))));
 const head = (title, ...x) => h('div', { class: 'ac-head' }, h('h2', {}, title), x.length ? tip(...x) : null);
-const K = { look: LOOK, zen, amount, coin, cur, tip, head, req, auth: authHeader, sure, mod, t, lang, setLang, login: (u, p) => store.set('basic', btoa(`${u}:${p}`)), h, api, toast, when, bytes, span, pill, table, open, blob: blobUrl, tiles, every, enc, del, picker, mark, photos, dav: v => { if (v) dav = v; }, davRoot: () => dav, cleanup: f => cleanups.push(f), me: () => me, listen: f => { listeners.add(f); cleanups.push(() => listeners.delete(f)); }, chatUnread: n => badge(n), badge: () => refreshBadge(), feed, listeners };
+// Corbeille : « Supprimer » y range pour 30 jours ; le message propose « Annuler » (restauration immédiate), puis `after()`.
+async function trash(paths, after = () => {}) {
+const r = await api('/api/v1/ucloud/trash', { method: 'POST', body: { paths } }), ids = r.trashed.map(x => x.id);
+for (const x of r.trashed) { blobs.delete('t:' + x.path); blobs.delete('o:' + x.path); }
+const undo = async () => { try { const b = await api('/api/v1/ucloud/trash/restore', { method: 'POST', body: { ids } }); toast(t('{0} élément(s) restauré(s)', b.restored.length), 1); after(); } catch (e) { toast(e.message); } };
+if (r.failed.length) toast(`${lastName(r.failed[0].path)} : ${r.failed[0].error}`);
+else if (ids.length) toast(t('{0} élément(s) mis à la corbeille', ids.length), 1, [t('Annuler'), undo]);
+return r;
+}
+const K = { look: LOOK, trash, share: p => share(p), kind: kindOf, zen, amount, coin, cur, tip, head, req, auth: authHeader, sure, mod, t, lang, setLang, login: (u, p) => store.set('basic', btoa(`${u}:${p}`)), h, api, toast, when, bytes, span, pill, table, open, blob: blobUrl, tiles, every, enc, del, picker, mark, photos, dav: v => { if (v) dav = v; }, davRoot: () => dav, cleanup: f => cleanups.push(f), me: () => me, listen: f => { listeners.add(f); cleanups.push(() => listeners.delete(f)); }, chatUnread: n => badge(n), badge: () => refreshBadge(), feed, listeners };
 const lazyView = f => async (root, q) => (await mod(f)).default(root, K, q);
 let me = null, shell = null;
 async function route() {
@@ -307,7 +296,7 @@ if (res.redirect) { location.replace('#' + res.redirect + (qs ? '?' + qs : ''));
 if (res.route.path === '/bro' && !me.ai) { toast(t('Déclarez une IA dans Moi › Appareils pour utiliser l\'assistant')); location.hash = '#/devices?card=ai'; return; }
 if (res.route.space !== 'both') store.set('space', res.space);
 (shell ??= (await mod('m-shell.js')).default(K, me)).update(res);
-await (res.route.file ? lazyView(res.route.file)(main, new URLSearchParams(qs || '')) : viewCloud(main, new URLSearchParams(qs || '')));
+await lazyView(res.route.file)(main, new URLSearchParams(qs || ''));
 $('#out').hidden = false;
 startLive(); refreshBadge();
 } catch (e) { main.replaceChildren(h('p', { class: 'err', role: 'alert' }, e.message)); }

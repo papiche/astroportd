@@ -75,10 +75,10 @@ export default async function library(root, K, qs) {
       del.onclick = async () => {
         const sel = chosen(), paths = sel.map(b => b.dataset.path);
         const groupsAll = groups.filter(([g]) => g.items.every(it => paths.includes(it.path))).length;
-        if (!confirm(t('Supprimer définitivement {0} fichier(s) ?', paths.length) + (groupsAll ? '\n' + t('Attention : dans {0} groupe(s), toutes les copies sont cochées.', groupsAll) : ''))) return;
-        del.disabled = true; let done = 0;
-        try { for (const p of paths) { const r2 = await K.del(p); if (!r2.ok && r2.status !== 404) throw new Error(`${name(p)} : ${r2.status}`); done++; } K.toast(t('{0} fichier(s) supprimé(s)', done), 1); }
-        catch (e) { K.toast(e.message); }
+        // Toutes les copies d'un groupe cochées : on le demande (la corbeille les garde 30 jours, « Annuler » les remet).
+        if (groupsAll && !confirm(t('Attention : dans {0} groupe(s), toutes les copies sont cochées.', groupsAll))) return;
+        del.disabled = true;
+        try { await K.trash(paths, () => dupBtn.click()); } catch (e) { K.toast(e.message); }
         dupBtn.click();
       };
       dupBox.replaceChildren(h('div', { class: 'bar dup-bar' }, total, h('button', { class: 'ghost', onclick: () => setAll(() => true) }, t('Tout sélectionner')),

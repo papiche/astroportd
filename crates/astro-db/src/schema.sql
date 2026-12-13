@@ -633,6 +633,22 @@ CREATE TABLE IF NOT EXISTS ucloud_sharing (
   PRIMARY KEY (owner_hex, cid, kind)
 ) STRICT, WITHOUT ROWID;
 
+-- Corbeille du uCloud (état LOCAL, non rejouable : après un `replay`, la corbeille est perdue comme le serait une suppression).
+-- Un élément mis à la corbeille depuis l'interface garde ses lignes dans `ucloud_entries`, sous le propriétaire
+-- `corbeille:<hex>` et le chemin `/<id><chemin d'origine>` (`astro_dav::trash`) ; cette table dit d'où il vient et quand.
+-- `size` : octets de clair de toute la sous-arborescence. Vidée à 20h12 au-delà de 30 jours.
+CREATE TABLE IF NOT EXISTS ucloud_trash (
+  id        INTEGER PRIMARY KEY,
+  owner_hex TEXT NOT NULL,
+  path      TEXT NOT NULL,             -- chemin d'origine
+  type      TEXT NOT NULL CHECK (type IN ('file','dir')),
+  size      INTEGER NOT NULL,
+  mime      TEXT,
+  at        INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS ucloud_trash_owner ON ucloud_trash(owner_hex, at);
+CREATE INDEX IF NOT EXISTS ucloud_trash_at ON ucloud_trash(at);
+
 -- Sauvegarde privée chez un ami (état LOCAL, une ligne par couple propriétaire/hébergeur, tenue par chaque station concernée).
 -- `status` : décision de l'hébergeur, qui fixe aussi le volume (`quota_bytes`) ; `enabled` : choix du propriétaire.
 CREATE TABLE IF NOT EXISTS backup_pacts (
