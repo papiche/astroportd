@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Carnet</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="alternate" type="application/atom+xml" title="Flux" href="feed.xml">
+  <script src="carnet.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Aller au contenu</a>
+  <header class="top">
+    <div class="banner" id="banner"></div>
+    <div class="who wrap">
+      <img id="picture" class="picture" alt="" hidden>
+      <div>
+        <h1 id="name">Carnet</h1>
+        <p id="about" class="about"></p>
+      </div>
+    </div>
+    <nav class="menu wrap" aria-label="Menu">
+      <a href="#/">Articles</a>
+      <a href="#/notes">Notes</a>
+      <a href="#/fichiers">Fichiers</a>
+      <a id="feed" href="feed.xml">S'abonner</a>
+    </nav>
+  </header>
+  <main id="main" class="wrap" aria-live="polite">
+    <p class="muted">Chargement…</p>
+  </main>
+  <footer class="foot wrap">
+    <p>Modèle « Carnet » · <a id="join" href="#">Créer mon MULTIPASS</a></p>
+    <p class="muted">Aucun cookie, aucun pisteur : ce site ne vous suit pas.</p>
+  </footer>
+</body>
+</html>

@@ -326,6 +326,115 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
         let written = site.install_example(&who.hex, force).await.map_err(|e| if e.contains("existe déjà") { ApiError::conflict(e) } else { ApiError::internal(e) })?;
         Ok(json!({ "written": written }))
     }
+    async fn site_templates(&self, who: &Principal, op: &'static str, body: Value) -> Result<Value, ApiError> {
+        use crate::site_templates as st;
+        let site = self.site.as_ref().ok_or_else(|| ApiError::unavailable("site public non activé sur cette station"))?;
+        let db = &self.services.db;
+        let cid = || body["cid"].as_str().filter(|c| c.starts_with("bafkrei") && c.len() == 59).map(str::to_owned).ok_or_else(|| ApiError::bad_request("cid : CID d'un modèle attendu (bafkrei…)"));
+        // Fichiers d'un modèle publié : lus dans le dossier de l'auteur s'il est hébergé ici, sinon à son adresse ; vérifiés un à un.
+        let files_of = |p: st::Published| async move {
+            if let Some(folder) = &p.folder {
+                if let Some(local) = site.read_template_folder(&p.author, folder).await.ok().and_then(|f| st::matching(&p.manifest, f)) {
+                    return Ok(local);
+                }
+            }
+            st::fetch_files(&p.manifest, &p.url).await
+        };
+        match op {
+            "list" => {
+                let mut builtin = Vec::new();
+                for (m, _) in st::builtins() {
+                    let mut v = m.summary();
+                    v["source"] = json!("astroport");
+                    builtin.push(v);
+                }
+                let mut gallery = Vec::new();
+                for (p, likes, liked) in st::gallery(db, &who.hex).await {
+                    let name = match &self.invites {
+                        Some(inv) => inv.display_name(&p.author).await,
+                        None => format!("{}…", &p.author[..8.min(p.author.len())]),
+                    };
+                    let mut v = p.manifest.summary();
+                    v["source"] = json!("nostr");
+                    v["author_hex"] = json!(p.author);
+                    v["author_name"] = json!(name);
+                    v["mine"] = json!(p.author == who.hex);
+                    v["demo"] = json!(p.url);
+                    v["likes"] = json!(likes);
+                    v["liked"] = json!(liked);
+                    v["created"] = json!(p.created);
+                    gallery.push(v);
+                }
+                let limits = json!({ "file_kib": st::MAX_FILE / 1024, "files": st::MAX_FILES, "total_mib": st::MAX_TOTAL >> 20 });
+                Ok(json!({ "installed": site.installed_template(&who.hex).await, "builtin": builtin, "gallery": gallery, "folders": site.template_folders(&who.hex).await, "limits": limits }))
+            }
+            "install" => {
+                let cid = cid()?;
+                let (m, files) = match st::builtin(&cid) {
+                    Some((m, f)) => (m.clone(), f.clone()),
+                    None => {
+                        let p = st::find(db, &cid).await.ok_or_else(|| ApiError::not_found("modèle inconnu de cette station"))?;
+                        let m = p.manifest.clone();
+                        (m, files_of(p).await.map_err(ApiError::bad_request)?)
+                    }
+                };
+                let done = site.install_template(&who.hex, &m, &files).await.map_err(ApiError::bad_request)?;
+                self.services.activity.publish_to(astro_core::Audience::Owner(who.hex.clone()), "system", "site", format!("modèle de site « {} » installé", m.name), None);
+                Ok(done)
+            }
+            "remove" => site.remove_template(&who.hex).await.map_err(ApiError::bad_request),
+            "propose" => {
+                let svc = self.account_service()?;
+                let email = who.email.as_deref().ok_or_else(|| ApiError::bad_request("ce compte n'a pas d'adresse : pas de site public"))?;
+                let folder = body["folder"].as_str().ok_or_else(|| ApiError::bad_request("folder : dossier du modèle dans Public attendu"))?;
+                let folder = astro_dav::vfs::normalize_path(folder).map_err(|_| ApiError::bad_request("dossier invalide"))?;
+                let rel = folder.strip_prefix("/Public/").ok_or_else(|| ApiError::bad_request("le modèle doit être rangé dans un dossier de Public"))?.to_owned();
+                if !rel.split('/').all(|s| !s.is_empty() && s.len() <= 60 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))) {
+                    return Err(ApiError::bad_request("nom de dossier : lettres sans accent, chiffres, - et _ seulement (il devient une adresse web)"));
+                }
+                let origin = svc.public_origin(body["origin"].as_str()).ok_or_else(|| ApiError::bad_request("adresse publique de la station inconnue (https:// requis) : les autres stations ne pourraient pas lire le modèle"))?;
+                let files = site.read_template_folder(&who.hex, &folder).await.map_err(ApiError::bad_request)?;
+                let (m, _) = st::build(files).map_err(ApiError::bad_request)?;
+                let url = format!("{origin}/site/{}/{rel}/", crate::public_site::name_of(email));
+                let d = rel.rsplit('/').next().unwrap_or(&rel);
+                let ev = svc.publish_site_template(&who.hex, &st::event(&m, d, &url, &folder)).await.map_err(account_error)?;
+                Ok(json!({ "cid": m.cid, "name": m.name, "url": url, "event": ev }))
+            }
+            "like" => {
+                let p = st::find(db, &cid()?).await.ok_or_else(|| ApiError::not_found("modèle inconnu de cette station"))?;
+                let ev = json!({ "kind": 7, "content": st::LIKE, "tags": [["a", p.address()], ["e", p.id], ["p", p.author], ["k", astro_nostr_proto::kind::SITE_TEMPLATE.to_string()]] });
+                self.account_service()?.publish_site_template(&who.hex, &ev).await.map_err(account_error)?;
+                Ok(json!({ "liked": true }))
+            }
+            "preview" => {
+                use base64::Engine as _;
+                let cid = cid()?;
+                let (m, data) = match st::builtin(&cid) {
+                    Some((m, files)) => (m.clone(), m.preview.as_ref().and_then(|p| files.iter().find(|f| &f.path == p)).map(|f| f.bytes.clone())),
+                    None => {
+                        let p = st::find(db, &cid).await.ok_or_else(|| ApiError::not_found("modèle inconnu de cette station"))?;
+                        let entry = p.manifest.preview.as_ref().and_then(|x| p.manifest.entry(x)).cloned();
+                        let local = match &p.folder {
+                            Some(folder) => site.read_template_folder(&p.author, folder).await.ok().and_then(|f| st::matching(&p.manifest, f)),
+                            None => None,
+                        };
+                        let bytes = match (entry, local) {
+                            (Some(e), Some(files)) => files.into_iter().find(|f| f.path == e.path).map(|f| f.bytes),
+                            (Some(e), None) => Some(st::fetch_file(&p.manifest, &e, &p.url).await.map_err(ApiError::bad_request)?.bytes),
+                            (None, _) => None,
+                        };
+                        (p.manifest, bytes)
+                    }
+                };
+                let path = m.preview.clone().unwrap_or_default();
+                Ok(match data {
+                    Some(b) => json!({ "mime": st::mime_of(&path), "data": base64::engine::general_purpose::STANDARD.encode(b) }),
+                    None => json!({ "mime": null, "data": null }),
+                })
+            }
+            _ => Err(ApiError::bad_request("opération inconnue")),
+        }
+    }
     async fn account_image(&self, who: &Principal, body: Value) -> Result<Value, ApiError> {
         use base64::Engine as _;
         let svc = self.account_service()?;

@@ -86,11 +86,11 @@ impl Default for CrawlConfig {
     fn default() -> Self {
         Self {
             relays: Vec::new(),
-            kinds: vec![0, 1, 3, 5, 1063, 10_002, 30_023, 30_800, 30_850, 30_851, 30_852, 30_856],
-            n2_kinds: vec![0, 3, 5, 10_002, 30_800, 30_852],
+            kinds: vec![0, 1, 3, 5, 1063, 10_002, 30_023, 30_800, 30_850, 30_851, 30_852, 30_856, 30_857],
+            n2_kinds: vec![0, 3, 5, 10_002, 30_800, 30_852, 30_857],
             hosted_kinds: vec![31_903],
-            mesh_kinds: vec![0, 3, 10_002, 30_800],
-            public_kinds: vec![0, 1, 3, 10_002, 30_023, 30_800, 30_850],
+            mesh_kinds: vec![0, 3, 10_002, 30_800, 30_857],
+            public_kinds: vec![0, 1, 3, 10_002, 30_023, 30_800, 30_850, 30_857],
             page_size: 500,
             max_pages: 20,
             overlap_secs: 3600,

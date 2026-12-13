@@ -1,3 +1,12 @@
+## 3.9.0 — Des modèles pour le site de chaque membre
+
+- **Un modèle pour mon site** (Moi › Compte › Ce que je publie) : le site `/Public` d'un membre change d'allure en un geste. Ses articles, notes et fichiers s'y affichent tout seuls, la bulle « 🙋 Un coup de main ? » aussi. « Revenir à mon blog » le retire. Rien n'est effacé : ce qui occupait la place part dans « Retirés de Public ».
+- **Deux modèles livrés** : *Carnet* (blog lisible sur téléphone, thème sombre automatique) et *Page simple* (l'ancien site d'exemple).
+- **Galerie de la constellation** : un membre qui code range son modèle dans un dossier de Public et le propose ; la station le publie à son nom (kind 30857). Les autres stations le reçoivent par la synchro ; leurs membres l'installent, le voient « en vrai » chez son auteur et l'aiment (kind 7 `❤`).
+- **Un modèle est un CID IPFS** : la station calcule le CID de chaque fichier (un bloc IPFS, 256 Kio au plus : même CID qu'`ipfs add --cid-version=1 --raw-leaves`) et celui du manifeste, qui désigne le modèle. Chaque fichier reçu est vérifié avant l'installation ; un modèle modifié après sa publication est refusé.
+- **`blog.json`** : le blog d'un membre en JSON (profil, articles, notes, fichiers, bulle), lisible de toute origine, sans rien de réservé ; `blog/<slug>.json` pour le texte d'un article, déjà nettoyé.
+- **Guide du codeur** : `site-templates/LISEZMOI.md`.
+
 ## 3.8.0 — Accueillir les visiteurs : « 🙋 Un coup de main ? »
 
 **Accueil en direct des visiteurs** (`src/hello.rs`, `web/hello.js`, `web/m-hello.js` ; conception `docs/design/ACCUEIL.md`, lot 1)

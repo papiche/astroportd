@@ -12,6 +12,7 @@
 //! | `/notes/`, `/notes/page/<n>` | les notes |
 //! | `/files/` | les fichiers publics |
 //! | `/feed.xml`, `/sitemap.xml`, `/robots.txt` | flux Atom, plan du site |
+//! | `/blog.json`, `/blog/<slug>.json` | le blog en JSON, pour les **modèles de site** (`site_templates`) : profil, articles, notes, fichiers, bulle |
 //!
 //! Un vrai fichier ou dossier de `/Public` au même chemin passe toujours avant (le membre garde la main sur son site). Le texte du membre
 //! est échappé partout ; le HTML brut du Markdown est rendu comme du texte ; seuls les liens `http(s)`, `mailto` et relatifs, et les images
@@ -205,6 +206,8 @@ pub struct Ctx<'a> {
     pub theme: &'a str,
     /// Pages vues ces 30 derniers jours (compteur sans cookie ni identifiant de visiteur), montré en pied de page ; `None` : rien.
     pub visits: Option<i64>,
+    /// Origine de l'application qui sert la bulle d'accueil, quand le membre l'a ouverte (annoncée dans `blog.json`).
+    pub hello: Option<&'a str>,
 }
 
 /// Réponse d'une page du blog.
@@ -424,6 +427,40 @@ fn rfc3339(ts: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", s / 3600, s % 3600 / 60, s % 60)
 }
 
+/// Type MIME des pages JSON (lisibles de toute origine : un modèle de site tourne dans une origine opaque).
+pub const JSON: &str = "application/json; charset=utf-8";
+/// Notes données par `blog.json`.
+const JSON_NOTES: usize = 50;
+
+/// Un article en JSON ; `full` : avec son texte (Markdown et HTML déjà nettoyé).
+fn article_json(ctx: &Ctx<'_>, a: &Article, full: bool) -> Value {
+    let b = ctx.base;
+    let mut v = serde_json::json!({ "slug": a.slug, "title": a.title, "summary": a.summary, "image": a.image, "published": a.published, "updated": a.updated, "tags": a.tags, "minutes": reading_minutes(&a.content), "url": format!("{b}/blog/{}", seg(&a.slug)), "json": format!("{b}/blog/{}.json", seg(&a.slug)) });
+    if full {
+        v["markdown"] = Value::String(a.content.clone());
+        v["html"] = Value::String(markdown(&a.content));
+    }
+    v
+}
+
+/// Le blog en JSON (`/blog.json`) : tout ce qu'un modèle de site affiche, sans jamais rien de réservé (mêmes articles et notes
+/// que les pages du blog). Format décrit dans `site-templates/LISEZMOI.md` ; un champ ajouté ne casse aucun modèle.
+pub fn blog_json(ctx: &Ctx<'_>, arts: &[Article], ns: &[Note], fs: &[Entry]) -> Value {
+    let (b, p) = (ctx.base, ctx.profile);
+    let app = if ctx.app.is_empty() { ctx.origin } else { ctx.app };
+    let text = |k: &str| p[k].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let link = |k: &str| text(k).filter(|u| u.starts_with("https://") || u.starts_with('/'));
+    serde_json::json!({
+        "format": "astroport-blog/1",
+        "profile": { "name": name(ctx), "about": text("about"), "picture": link("picture"), "banner": link("banner"), "website": link("website") },
+        "links": { "site": format!("{b}/"), "feed": format!("{b}/feed.xml"), "files": format!("{b}/files/"), "app": format!("{app}/"), "register": format!("{app}/register") },
+        "articles": arts.iter().map(|a| article_json(ctx, a, false)).collect::<Vec<_>>(),
+        "notes": ns.iter().map(|n| serde_json::json!({ "id": n.id, "created": n.created, "text": n.content, "html": note_html(&n.content) })).collect::<Vec<_>>(),
+        "files": fs.iter().map(|e| { let n = vfs::name_of(&e.path); serde_json::json!({ "name": n, "dir": e.kind == EntryKind::Dir, "size": e.size, "mime": e.mime, "url": format!("{b}/{}{}", seg(n), if e.kind == EntryKind::Dir { "/" } else { "" }) }) }).collect::<Vec<_>>(),
+        "hello": ctx.hello.map(|o| serde_json::json!({ "src": format!("{o}/ui/hello.js"), "for": ctx.hex })),
+    })
+}
+
 /// Minutes de lecture (220 mots par minute, au moins une).
 pub fn reading_minutes(md: &str) -> usize {
     md.split_whitespace().count().div_ceil(220).max(1)
@@ -438,6 +475,16 @@ pub async fn route(db: &astro_db::Db, hex: &str, rel: &str, ctx: &Ctx<'_>, files
             let (arts, (ns, _), fs, fr) = (articles(db, hex).await, notes(db, hex, 5, 0).await, files.await, friends(db, hex).await);
             let rp = replies(db, ns.iter().map(|n| n.id.clone()).collect()).await;
             Page::Html(home(&Ctx { replies: &rp, friends: &fr, ..*ctx }, &arts, &ns, &fs))
+        }
+        ["blog.json"] => {
+            let (arts, (ns, _), fs) = (articles(db, hex).await, notes(db, hex, JSON_NOTES, 0).await, files.await);
+            Page::Text(JSON, blog_json(ctx, &arts, &ns, &fs).to_string())
+        }
+        ["blog", file] if file.ends_with(".json") => {
+            let slug = file.strip_suffix(".json")?;
+            let arts = articles(db, hex).await;
+            let a = arts.iter().find(|a| a.slug == slug)?;
+            Page::Text(JSON, article_json(ctx, a, true).to_string())
         }
         ["blog"] => Page::Html(list(ctx, &articles(db, hex).await, ListOf::All, 1)?),
         ["blog", "page", n] => Page::Html(list(ctx, &articles(db, hex).await, ListOf::All, page_n(n)?)?),
@@ -1080,7 +1127,7 @@ mod tests {
 
     fn ctx(p: &Value) -> Ctx<'_> {
         static NONE: std::sync::LazyLock<std::collections::HashMap<String, Vec<Reply>>> = std::sync::LazyLock::new(Default::default);
-        Ctx { hex: "ab", peer: "/site/{}/", app: "", replies: &NONE, friends: &[], notice: "", files_at: "", base: "/site/x", origin: "https://st.example", profile: p, theme: "aurore", visits: None }
+        Ctx { hex: "ab", peer: "/site/{}/", app: "", replies: &NONE, friends: &[], notice: "", files_at: "", base: "/site/x", origin: "https://st.example", profile: p, theme: "aurore", visits: None, hello: None }
     }
 
     #[test]

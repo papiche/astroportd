@@ -447,3 +447,117 @@ async fn without_an_index_the_site_is_a_blog_made_of_the_members_articles_and_no
     assert!(get(&r, &format!("{b}/")).await.2.contains("Ma page"));
     assert!(get(&r, &format!("{b}/notes/")).await.2.contains("Four allumé"));
 }
+
+#[tokio::test]
+async fn blog_json_gives_a_site_template_everything_public_and_nothing_reserved() {
+    let r = rig("blogjson").await;
+    let b = format!("/site/{}", r.name);
+    publish(&r, 5, 0, vec![], &serde_json::json!({ "name": "Alice", "about": "Boulangère", "picture": "https://exemple.org/a.jpg" }).to_string()).await;
+    publish(&r, 1_790_000_000, 30023, vec![t(&["d", "le-levain"]), t(&["title", "Le levain"]), t(&["published_at", "1790000000"])], "Farine et **eau**. <script>alert(1)</script>").await;
+    publish(&r, 1_790_000_050, 30023, vec![t(&["d", "secret"]), t(&["title", "Réservé"]), t(&["-"])], "Pour mes amis").await;
+    publish(&r, 1_792_000_000, 1, vec![], "Four allumé").await;
+    put(&r, "/Public", "tarifs.pdf", "application/pdf", "%PDF").await;
+    // Même avec un index.html à soi (un modèle installé), le blog reste lisible en JSON.
+    put(&r, "/Public", "index.html", "text/html", "<h1>Mon modèle</h1>").await;
+
+    let (s, h, body) = get(&r, &format!("{b}/blog.json")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(h[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*", "lisible depuis le bac à sable du modèle (origine opaque)");
+    assert!(h[header::CONTENT_TYPE].to_str().unwrap().starts_with("application/json"));
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["format"], "astroport-blog/1");
+    assert_eq!(v["profile"]["name"], "Alice");
+    assert_eq!(v["articles"].as_array().unwrap().len(), 1, "un article réservé (NIP-70) n'y est jamais");
+    assert_eq!(v["articles"][0]["url"], format!("{b}/blog/le-levain"));
+    assert!(v["articles"][0].get("html").is_none(), "la liste reste légère : le texte est dans blog/<slug>.json");
+    assert_eq!(v["notes"][0]["text"], "Four allumé");
+    assert!(v["files"].as_array().unwrap().iter().any(|f| f["name"] == "tarifs.pdf"));
+    assert!(v["hello"].is_null(), "pas de bulle tant que le membre ne l'a pas ouverte");
+
+    let (s, h, one) = get(&r, &format!("{b}/blog/le-levain.json")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(h[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    let a: serde_json::Value = serde_json::from_str(&one).unwrap();
+    assert!(a["html"].as_str().unwrap().contains("<strong>eau</strong>") && !a["html"].as_str().unwrap().contains("<script>"), "HTML déjà nettoyé par la station");
+    assert_eq!(get(&r, &format!("{b}/blog/secret.json")).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_template_is_installed_verified_by_its_cid_and_what_it_replaces_is_set_aside() {
+    use astroportd::site_templates::{self as st, File};
+    let r = rig("template").await;
+    let b = format!("/site/{}", r.name);
+    // Le membre avait sa propre page : elle sera rangée, pas effacée.
+    put(&r, "/Public", "index.html", "text/html", "<h1>Ma vieille page</h1>").await;
+    let carnet = st::builtins().iter().find(|(m, _)| m.name == "Carnet").unwrap();
+    let done = r.site.install_template(&r.hex, &carnet.0, &carnet.1).await.unwrap();
+    assert_eq!(done["cid"], carnet.0.cid.as_str());
+    assert_eq!(done["moved"].as_array().unwrap().len(), 1, "l'ancienne page d'accueil est mise de côté");
+    let (s, _, home) = get(&r, &format!("{b}/")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(home.contains("carnet.js"), "le modèle est la page d'accueil");
+    assert_eq!(get(&r, &format!("{b}/carnet.js")).await.0, StatusCode::OK);
+    assert_eq!(r.site.installed_template(&r.hex).await["name"], "Carnet");
+
+    // Un autre modèle remplace le premier : les fichiers du Carnet partent aussi dans « Retirés de Public ».
+    let simple = st::builtins().iter().find(|(m, _)| m.name == "Page simple").unwrap();
+    let done = r.site.install_template(&r.hex, &simple.0, &simple.1).await.unwrap();
+    assert!(done["moved"].as_array().unwrap().iter().any(|p| p.as_str().unwrap().ends_with("/carnet.js")));
+    assert_eq!(get(&r, &format!("{b}/carnet.js")).await.0, StatusCode::NOT_FOUND);
+
+    // Un fichier qui n'est pas celui de son CID est refusé, et rien ne change.
+    let mut bad = simple.1.clone();
+    bad.iter_mut().find(|f| f.path == "index.html").unwrap().bytes = b"<h1>pirate</h1>".to_vec();
+    assert!(r.site.install_template(&r.hex, &simple.0, &bad).await.is_err());
+    assert!(!get(&r, &format!("{b}/")).await.2.contains("pirate"));
+
+    // Revenir au blog : le modèle est rangé, l'accueil redevient le blog.
+    r.site.remove_template(&r.hex).await.unwrap();
+    assert!(r.site.installed_template(&r.hex).await.is_null());
+    assert!(!get(&r, &format!("{b}/")).await.2.contains("Bonjour"));
+
+    // Un modèle rangé dans un dossier de Public se relit tel quel : même CID que le modèle livré.
+    for f in &carnet.1 {
+        let full = format!("/Public/modeles/carnet/{}", f.path);
+        let (dir, name) = full.rsplit_once('/').unwrap();
+        ingest::replace(&r.dav, &r.hex, dir, name, st::mime_of(&f.path), Cursor::new(f.bytes.clone())).await.unwrap();
+    }
+    assert_eq!(r.site.template_folders(&r.hex).await, vec!["/Public/modeles/carnet".to_owned()]);
+    let read: Vec<File> = r.site.read_template_folder(&r.hex, "/Public/modeles/carnet").await.unwrap();
+    assert_eq!(st::build(read).unwrap().0.cid, carnet.0.cid);
+}
+
+#[tokio::test]
+async fn a_proposed_template_reaches_the_gallery_counts_its_likes_and_is_refused_once_changed() {
+    use astroportd::site_templates as st;
+    let r = rig("gallery").await;
+    let carnet = st::builtins().iter().find(|(m, _)| m.name == "Carnet").unwrap();
+    for f in &carnet.1 {
+        let full = format!("/Public/modeles/carnet/{}", f.path);
+        let (dir, name) = full.rsplit_once('/').unwrap();
+        ingest::replace(&r.dav, &r.hex, dir, name, st::mime_of(&f.path), Cursor::new(f.bytes.clone())).await.unwrap();
+    }
+    let (m, _) = st::build(r.site.read_template_folder(&r.hex, "/Public/modeles/carnet").await.unwrap()).unwrap();
+    let ev = st::event(&m, "carnet", "https://st.exemple/site/alice/modeles/carnet/", "/Public/modeles/carnet");
+    let tags: Vec<Vec<String>> = serde_json::from_value(ev["tags"].clone()).unwrap();
+    publish(&r, 1_790_000_000, astro_nostr_proto::kind::SITE_TEMPLATE, tags, ev["content"].as_str().unwrap()).await;
+
+    let g = st::gallery(&r.db, &r.hex).await;
+    assert_eq!(g.len(), 1);
+    assert_eq!((g[0].1, g[0].2), (0, false));
+    let p = st::find(&r.db, &m.cid).await.unwrap();
+    assert_eq!(p.manifest.cid, m.cid);
+    // Un « J'aime » (kind 7, ❤, adresse du modèle) ; un « +1 » ne compte pas (il paierait).
+    publish(&r, 1_790_000_100, 7, vec![t(&["a", &p.address()]), t(&["e", &p.id])], st::LIKE).await;
+    publish(&r, 1_790_000_200, 7, vec![t(&["a", &p.address()])], "+").await;
+    let g = st::gallery(&r.db, &r.hex).await;
+    assert_eq!((g[0].1, g[0].2), (1, true));
+
+    // Les fichiers de l'auteur, lus sur place, sont ceux du manifeste…
+    let local = r.site.read_template_folder(&r.hex, p.folder.as_deref().unwrap()).await.unwrap();
+    assert!(st::matching(&p.manifest, local).is_some());
+    // … jusqu'à ce qu'il les modifie : le modèle publié n'est plus installable tel quel (il faut le reproposer).
+    put(&r, "/Public/modeles/carnet", "style.css", "text/css", "body{color:red}").await;
+    let local = r.site.read_template_folder(&r.hex, "/Public/modeles/carnet").await.unwrap();
+    assert!(st::matching(&p.manifest, local).is_none());
+}

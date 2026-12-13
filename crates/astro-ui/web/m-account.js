@@ -108,6 +108,8 @@ export default async function account(root, K) {
         site.visits.top.length ? h('ul', { class: 'muted' }, site.visits.top.map(x => h('li', {}, `${x.path} : ${x.hits}`))) : null)] : null,
       h('dt', {}, 'WebDAV'), h('dd', {}, code(a.dav.url), ' ', t('dossier'), ' ', code('/Public'))),
     h('p', {}, h('a', { class: 'btn', href: '#/write' }, '✍️ ' + t('Écrire sur mon blog'))));
+  // Modèles de site (m-account-site.js) : chargés seulement quand « Ce que je publie » est ouvert.
+  const tplBox = site && h('section', { class: 'card wide st-box' }, h('p', { class: 'muted' }, t('Chargement…')));
 
   // ── Mes images publiques : avatar, bandeau et images envoyées depuis un client Nostr. Publiques et en clair, elles entament le quota. ──
   const pics = h('section', { class: 'card', hidden: true }, h('h2', {}, t('Mes images publiques')));
@@ -145,6 +147,6 @@ export default async function account(root, K) {
   const hero = h('div', { class: 'hero' }, pic ? h('img', { class: 'avatar', src: pic, alt: '' }) : h('div', { class: 'avatar', 'aria-hidden': 'true' }, [...title][0].toUpperCase()),
     h('div', { class: 'who' }, h('h2', {}, title), a.email && a.email !== title ? h('div', { class: 'sub' }, a.email) : null, h('span', { class: 'pill' }, ROLE[a.role] || a.role), a.guest ? h('span', { class: 'pill' }, 'Invité') : null));
   // Ce que je publie (site, images publiques, autres comptes) : utile, mais pas tous les jours ; replié sous les cartes du quotidien.
-  const pub = h('details', { class: 'card wide fold ac-pub' }, h('summary', {}, t('Ce que je publie'), ' ', h('small', { class: 'muted' }, t('site public, images, autres comptes'))), h('div', { class: 'grid' }, [sitebox, pics, planes].filter(Boolean)));
+  const pub = h('details', { class: 'card wide fold ac-pub', ontoggle: ev => { if (ev.target.open && tplBox && !tplBox.dataset.on) { tplBox.dataset.on = '1'; K.mod('m-account-site.js').then(m => m.templates(K, tplBox), e => K.toast(e.message)); } } }, h('summary', {}, t('Ce que je publie'), ' ', h('small', { class: 'muted' }, t('site public, modèles, images, autres comptes'))), h('div', { class: 'grid' }, [sitebox, tplBox, pics, planes].filter(Boolean)));
   root.replaceChildren(...[hero, guest, h('div', { class: 'grid' }, profile, prefs, space, pub)].filter(Boolean));
 }

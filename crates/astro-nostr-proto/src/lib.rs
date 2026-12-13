@@ -78,6 +78,9 @@ pub mod kind {
     /// Étape du carnet de route d'un Ğ1Billet traçant : note, photo, lien de blog et position **arrondie**, publics ; signée par la
     /// clé de la coopérative, `d` = `<adresse du billet>:<date>`. La position exacte n'y est jamais (elle est chiffrée pour l'émetteur).
     pub const BILLET_STEP: u32 = 30856;
+    /// Modèle de site proposé par un membre (`astroportd::site_templates`) : `d` = nom du dossier, `content` = manifeste dont le tag
+    /// `cid` est l'empreinte IPFS, `url` = où lire ses fichiers. Public.
+    pub const SITE_TEMPLATE: u32 = 30857;
     /// Paramètres applicatifs utilisateur (un `d` par usage).
     pub const APP_PARAMS: u32 = 31903;
 }

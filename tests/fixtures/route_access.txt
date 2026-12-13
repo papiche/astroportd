@@ -10,6 +10,7 @@ GET /api/v1/account anon=401 member=200
 GET /api/v1/account/images anon=401 member=200
 GET /api/v1/account/oc anon=401 member=200
 GET /api/v1/account/site anon=401 member=200
+GET /api/v1/account/site/templates anon=401 member=200
 GET /api/v1/activity anon=401 member=200
 GET /api/v1/agents anon=401 member=200
 GET /api/v1/agents/requests anon=401 member=200
@@ -155,6 +156,11 @@ POST /api/v1/account/position anon=401 member=200
 POST /api/v1/account/profile anon=401 member=200
 POST /api/v1/account/sign anon=401 member=400
 POST /api/v1/account/site/example anon=401 member=200
+POST /api/v1/account/site/templates/install anon=401 member=400
+POST /api/v1/account/site/templates/like anon=401 member=400
+POST /api/v1/account/site/templates/preview anon=401 member=400
+POST /api/v1/account/site/templates/propose anon=401 member=400
+POST /api/v1/account/site/templates/remove anon=401 member=400
 POST /api/v1/account/token anon=401 member=200
 POST /api/v1/account/token/show anon=401 member=200
 POST /api/v1/account/unlock anon=400 member=400

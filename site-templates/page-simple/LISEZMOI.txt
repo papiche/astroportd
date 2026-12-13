@@ -1,0 +1,8 @@
+Votre dossier /Public est votre site web.
+
+- Tout fichier qui s'y trouve est PUBLIC : lisible par n'importe qui, sans mot de passe.
+- Déplacez-y un fichier pour le publier, sortez-le pour le retirer.
+- index.html est la page d'accueil ; style.css, vos images et d'autres pages HTML s'y ajoutent librement (liens relatifs : <a href="page2.html">).
+- Sans index.html, la station affiche une page par défaut (votre profil et la liste des fichiers).
+- Vos fichiers restent chiffrés sur la station ; elle ne les déchiffre que pour ce dossier.
+- Les scripts d'une page tournent isolés de la station : ils n'ont accès ni à votre session ni à vos autres fichiers.

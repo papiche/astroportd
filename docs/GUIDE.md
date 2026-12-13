@@ -970,6 +970,18 @@ Tout ce qui est dans le dossier **`/Public`** d'un membre est servi **en clair, 
 
 - **Vie privée** : une photo publiée part **sans l'endroit où elle a été prise ni l'appareil qui l'a faite** ; votre original, lui, reste complet dans votre uCloud. Chaque nuit, la station vous prévient si un fichier sensible (mot de passe, contacts, papiers) traîne dans `/Public`.
 
+### Un modèle pour mon site
+
+Votre site peut changer d'allure sans une ligne de code. Dans **Moi › Compte › Ce que je publie › Un modèle pour mon site**, choisissez un modèle et touchez **Installer** : vos articles, vos notes et vos fichiers s'y affichent tout seuls, et la bulle « 🙋 Un coup de main ? » aussi si vous l'avez ouverte. **Revenir à mon blog** le retire.
+
+- **D'où viennent les modèles** : ceux livrés avec Astroport (par exemple *Carnet*), et ceux que des membres de la constellation proposent. Ces derniers portent leurs « J'aime » et un lien **Voir en vrai** (le modèle chez son auteur).
+- **Rien n'est perdu** : ce qui occupait les mêmes places dans Public, et le modèle précédent, partent dans **Retirés de Public**.
+- **Rien n'est truqué** : chaque modèle porte une empreinte (un CID IPFS). La station vérifie chaque fichier contre elle avant de l'installer ; un modèle modifié après sa publication est refusé.
+
+**Vous codez ?** Rangez votre modèle dans un dossier de Public (`/Public/modeles/<nom>/`) avec un fichier `modele.json`, essayez-le à son adresse, puis **Proposer à la galerie**. Tout est décrit dans le guide du codeur, [`site-templates/LISEZMOI.md`](https://github.com/papiche/astroportd/blob/main/site-templates/LISEZMOI.md) : fichiers, limites, flux `blog.json`, empreinte.
+
+> **Détails techniques.** `src/site_templates.rs`. Un modèle : dossier statique + `modele.json` ; 256 Kio par fichier (un bloc IPFS : le CID calculé est celui d'`ipfs add --cid-version=1 --raw-leaves`), 60 fichiers, 6 Mio. Manifeste `astroport-site-template/1` (fichiers : chemin, CID, taille) dont le CID désigne le modèle. Livrés : `site-templates/<nom>/`, embarqués (`rust-embed`). Proposés : kind **30857** (`d`, `cid`, `url`, `folder`, `content` = manifeste), public, répliqué par le crawl ; « J'aime » = kind 7 `❤` avec `a` = `30857:<auteur>:<d>`, comptés localement (les kind 7 ne sont pas répliqués : un `+N` paierait). Installation : fichiers lus chez l'auteur s'il est hébergé ici, sinon à `url` (`{cid}` remplacé par le CID du fichier pour une passerelle IPFS), chacun vérifié ; anciens fichiers déplacés dans `/Retirés de Public/` ; `kv` `site-template`. Flux du blog : `GET /site/<nom>/blog.json` et `/blog/<slug>.json` (`Access-Control-Allow-Origin: *`, rien de réservé). API : `GET /api/v1/account/site/templates`, `POST …/templates/install|remove|propose|like|preview`.
+
 > **À savoir.** C'est la version HTTP : l'adresse DNSLink n'affiche pas ce site : c'est l'adresse `<nom>.<zone>` (ou `/site/<nom>/`) qui le sert. La publication sur IPFS et l'IPNS du MULTIPASS n'est **pas** prévue.
 
 > **Détails techniques.** Chaque membre a un **site web** : tout ce qui se trouve dans le dossier **`/Public`** de son uCloud est servi **en clair, sans mot de passe**. C'est le geste de publication, et il est simple : **déplacer un fichier dans `/Public` le publie, l'en sortir le retire**. On peut aussi y construire un vrai site (pages HTML, CSS, images, sous-dossiers) depuis n'importe quel client WebDAV (celui de la section « Mon compte », avec le même identifiant).

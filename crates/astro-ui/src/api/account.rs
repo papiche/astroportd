@@ -40,6 +40,12 @@ pub trait AccountApi: Auth {
     fn account_site_example(&self, _who: &Principal, _force: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("site public non disponible sur cette station")) }
     }
+    /// Modèles de site (`astroportd::site_templates`) : `list` (modèles livrés, galerie Nostr avec ses « J'aime », modèle installé,
+    /// dossiers de Public que le membre peut proposer), `install` (`{cid}`), `remove`, `propose` (`{folder}` : signe et publie le
+    /// kind 30857), `like` (`{cid}`), `preview` (`{cid}` : image d'aperçu vérifiée, en base64).
+    fn site_templates(&self, _who: &Principal, _op: &'static str, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("modèles de site non disponibles sur cette station")) }
+    }
     /// Reçoit l'image de profil du compte : `{ kind: "picture" | "banner", data: base64, origin? }`.
     fn account_image(&self, _who: &Principal, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("images de profil non disponibles sur cette station")) }
@@ -204,6 +210,12 @@ pub(super) fn routes<B: AccountApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/account/images/{cid}", axum::routing::delete(public_image_delete::<B>))
         .route("/api/v1/account/site", get(account_site::<B>))
         .route("/api/v1/account/site/example", post(account_site_example::<B>))
+        .route("/api/v1/account/site/templates", get(site_templates_list::<B>))
+        .route("/api/v1/account/site/templates/install", post(site_templates_op::<B, 0>))
+        .route("/api/v1/account/site/templates/remove", post(site_templates_op::<B, 1>))
+        .route("/api/v1/account/site/templates/propose", post(site_templates_op::<B, 2>))
+        .route("/api/v1/account/site/templates/like", post(site_templates_op::<B, 3>))
+        .route("/api/v1/account/site/templates/preview", post(site_templates_op::<B, 4>))
         .route("/api/v1/account/token", post(account_token_rotate::<B>))
         .route("/api/v1/account/token/show", post(account_token_show::<B>))
         .route("/api/v1/account/unlock", post(account_unlock::<B>).options(cors_preflight))
@@ -384,6 +396,21 @@ struct SiteExampleBody {
 
 async fn account_site_example<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, body: Option<Json<SiteExampleBody>>) -> Response {
     reply(st.backend.account_site_example(&p, body.map(|b| b.0.force).unwrap_or(false)).await)
+}
+
+async fn site_templates_list<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
+    reply(st.backend.site_templates(&p, "list", Value::Null).await)
+}
+
+async fn site_templates_op<B: AccountApi, const OP: u8>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<Value>) -> Response {
+    let op = match OP {
+        0 => "install",
+        1 => "remove",
+        2 => "propose",
+        3 => "like",
+        _ => "preview",
+    };
+    reply(st.backend.site_templates(&p, op, body).await)
 }
 
 async fn account_image<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<Value>) -> Response {

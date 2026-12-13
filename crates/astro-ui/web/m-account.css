@@ -74,3 +74,17 @@
 .ai-caps .ai-no, .ai-caps .ai-unk { color: var(--muted); }
 details .ai-caps { display: block; }
 details .ai-caps li { white-space: normal; padding: .15rem 0; }
+
+/* Modèles de site (m-account-site.js) */
+.st-box { grid-column: 1 / -1; }
+.st-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1rem; margin: 1rem 0; }
+.st-card { border: 1px solid var(--line); border-radius: 12px; padding: .75rem; display: flex; flex-direction: column; gap: .25rem; }
+.st-card.here { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.st-card h3 { margin: .25rem 0 0; font-size: 1.05rem; }
+.st-card p { margin: 0; }
+.st-card .row { margin-top: auto; padding-top: .5rem; flex-wrap: wrap; gap: .5rem; }
+.st-shot { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 8px; background: var(--panel2); }
+.st-meta { font-size: .85rem; }
+.st-propose { border-top: 1px solid var(--line); padding-top: .75rem; }
+.st-propose select { min-height: 48px; max-width: 100%; }
+.st-box button, .st-box .btn { min-height: 48px; }

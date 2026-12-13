@@ -1,0 +1,41 @@
+/* Modèle « Carnet » : lisible d'abord, sur téléphone comme sur ordinateur ; sombre quand l'appareil l'est. */
+:root {
+  --fond: #f6f3ee; --carte: #ffffff; --texte: #1f2a2c; --doux: #5f6b6d; --accent: #2f5d62; --trait: #e2ddd5;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --fond: #151a1b; --carte: #1f2628; --texte: #ecefee; --doux: #a7b1b2; --accent: #7fb7bd; --trait: #2d3638; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fond); color: var(--texte); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--accent); }
+img { max-width: 100%; height: auto; }
+.wrap { max-width: 46rem; margin: 0 auto; padding: 0 1rem; }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 1rem; top: 1rem; background: var(--carte); padding: .5rem 1rem; z-index: 9; }
+.banner { height: 3.5rem; background: var(--accent) center / cover no-repeat; }
+.has-banner .banner { height: 9rem; }
+.who { display: flex; gap: 1rem; align-items: flex-end; margin-top: 1.25rem; }
+.has-pic .who { margin-top: -2.5rem; }
+.picture { width: 5.5rem; height: 5.5rem; border-radius: 50%; object-fit: cover; border: 4px solid var(--fond); background: var(--carte); }
+.who h1 { margin: 0; font-size: 1.6rem; line-height: 1.2; }
+.about { margin: .25rem 0 0; color: var(--doux); }
+.menu { display: flex; flex-wrap: wrap; gap: .25rem; margin: 1rem auto; border-bottom: 1px solid var(--trait); }
+.menu a { display: inline-flex; align-items: center; min-height: 48px; padding: 0 .9rem; text-decoration: none; color: var(--doux); border-bottom: 3px solid transparent; }
+.menu a[aria-current] { color: var(--texte); border-color: var(--accent); font-weight: 600; }
+.card { background: var(--carte); border: 1px solid var(--trait); border-radius: 12px; padding: 1rem 1.25rem; margin: 0 0 1rem; }
+.card h2 { margin: .25rem 0; font-size: 1.25rem; line-height: 1.3; }
+.card h2 a { color: var(--texte); text-decoration: none; }
+.card h2 a:hover { text-decoration: underline; }
+.cover { display: block; width: 100%; max-height: 18rem; object-fit: cover; border-radius: 8px; margin: 0 0 .75rem; }
+.muted { color: var(--doux); font-size: .92rem; }
+.tags span { display: inline-block; margin: 0 .4rem .2rem 0; color: var(--accent); font-size: .9rem; }
+.read h1 { font-size: 1.9rem; line-height: 1.2; margin: .5rem 0; }
+.prose { overflow-wrap: anywhere; }
+.prose img { border-radius: 8px; }
+.prose pre { overflow-x: auto; background: var(--carte); padding: .75rem; border-radius: 8px; }
+.prose blockquote { margin: 1rem 0; padding-left: 1rem; border-left: 3px solid var(--trait); color: var(--doux); }
+.note .prose p:first-child { margin-top: 0; }
+.files { list-style: none; padding: 0; }
+.files li { display: flex; justify-content: space-between; align-items: center; min-height: 48px; border-bottom: 1px solid var(--trait); }
+.foot { margin: 3rem auto 2rem; text-align: center; }

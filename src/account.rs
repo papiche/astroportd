@@ -335,6 +335,31 @@ impl AccountService {
         serde_json::to_value(&event).map_err(internal)
     }
 
+    /// Adresse publique (`https://…`) de la station : celle de sa configuration, sinon `origin`, l'adresse vue par le navigateur.
+    #[must_use]
+    pub fn public_origin(&self, origin: Option<&str>) -> Option<String> {
+        self.public_base.clone().filter(|b| b.starts_with("https://")).map(|b| b.trim_end_matches('/').to_owned()).or_else(|| origin.filter(|o| o.starts_with("https://") && !o[8..].contains(['/', ' ', '?', '#'])).map(str::to_owned))
+    }
+
+    /// Signe **et publie** pour le compte un événement des modèles de site (`site_templates`) : la proposition d'un modèle (kind
+    /// 30857, son manifeste doit correspondre à son tag `cid`) ou un « J'aime » de modèle (kind 7, contenu `❤`, adresse `30857:…`).
+    pub async fn publish_site_template(&self, hex: &str, ev: &Value) -> Result<Value, AccountError> {
+        let tags: Vec<Vec<String>> = serde_json::from_value(ev["tags"].clone()).unwrap_or_default();
+        let has = |name: &str, ok: &dyn Fn(&str) -> bool| tags.iter().any(|t| t.first().map(String::as_str) == Some(name) && t.get(1).is_some_and(|v| ok(v)));
+        let fine = match ev["kind"].as_u64() {
+            Some(k) if k == u64::from(kind::SITE_TEMPLATE) => crate::site_templates::published(String::new(), hex.to_owned(), 0, ev["content"].as_str().unwrap_or_default(), &ev["tags"].to_string()).is_some(),
+            Some(7) => ev["content"] == crate::site_templates::LIKE && has("a", &|a| a.starts_with(&format!("{}:", kind::SITE_TEMPLATE))),
+            _ => false,
+        };
+        if !fine {
+            return Err(AccountError::Invalid("modèle de site : proposition (30857) ou « J'aime » d'un modèle seulement".into()));
+        }
+        let v = self.sign(hex, ev).await?;
+        let event: astro_nostr_proto::Event = serde_json::from_value(v.clone()).map_err(internal)?;
+        (self.publish)(event).await.map_err(|e| AccountError::Internal(format!("publication : {e}")))?;
+        Ok(v)
+    }
+
     /// Publication des événements signés de la station (relai local puis relais de la constellation).
     pub fn publisher(&self) -> PublishFn {
         self.publish.clone()
@@ -372,7 +397,7 @@ impl AccountService {
         }
         let raw = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|_| AccountError::Invalid("image : base64 attendu".into()))?;
         let jpeg = crate::profile_image::normalize(&raw, kind).map_err(AccountError::Invalid)?;
-        let base = self.public_base.clone().filter(|b| b.starts_with("https://")).or_else(|| origin.filter(|o| o.starts_with("https://") && !o[8..].contains(['/', ' ', '?', '#'])).map(str::to_owned)).ok_or_else(|| AccountError::Invalid("adresse publique de la station inconnue (https:// requis)".into()))?;
+        let base = self.public_origin(origin).ok_or_else(|| AccountError::Invalid("adresse publique de la station inconnue (https:// requis)".into()))?;
         let images = self.images.as_ref().ok_or_else(|| AccountError::Invalid("images de profil non disponibles sur cette station".into()))?;
         // Blob public (CID brut, en clair, sans EXIF puisque réencodé) : toute station amie peut le servir et le rapatrier.
         let cid = images.put(hex, jpeg).await.map_err(AccountError::Invalid)?;

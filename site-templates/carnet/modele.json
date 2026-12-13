@@ -1,0 +1,8 @@
+{
+  "name": "Carnet",
+  "description": "Un blog clair et lisible sur téléphone : bandeau, présentation, articles, notes et fichiers, tirés de votre MULTIPASS. Thème sombre automatique.",
+  "license": "AGPL-3.0",
+  "version": "1.0",
+  "author": "Astroport",
+  "preview": "apercu.svg"
+}

@@ -105,6 +105,46 @@ STATE = dict(faces=make_faces(), posts=[], deleted=[], chat=[])
 # (`live`, côté visiteur, et `watch`, côté accompagnant) : guidage, gestes, poignée de main.
 # Lot 5 : `bot` (BRO pendant l'attente, réglé par le Capitaine), salles `elsewhere` (visiteur d'une station voisine).
 HELLO = dict(open=False, available=True, site=False, owner_here=False, rooms={}, notes=[], bot=False)
+
+# Modèles de site (src/site_templates.rs) : les vrais modèles livrés de site-templates/, leurs vrais CID (IPFS, raw, sha2-256).
+def _cid(data):
+    import base64, hashlib
+    return 'b' + base64.b32encode(bytes([1, 0x55, 0x12, 0x20]) + hashlib.sha256(data).digest()).decode().lower().rstrip('=')
+def _builtin_templates():
+    import pathlib
+    root, out = pathlib.Path(__file__).resolve().parents[2] / 'site-templates', []
+    for d in sorted(p for p in root.iterdir() if p.is_dir()):
+        meta, files = json.loads((d / 'modele.json').read_text()), sorted(f for f in d.rglob('*') if f.is_file())
+        manifest = json.dumps(dict(name=meta['name'], files=[[str(f.relative_to(d)), _cid(f.read_bytes())] for f in files])).encode()
+        out.append(dict(cid=_cid(manifest), name=meta['name'], description=meta.get('description', ''), license=meta['license'], version=meta.get('version', ''), author=meta.get('author', ''),
+                        preview=meta.get('preview'), files=len(files), size=sum(f.stat().st_size for f in files), source='astroport', _shot=(d / meta['preview']).read_bytes()))
+    return out
+TPL = dict(installed=None, builtin=_builtin_templates(), folders=['/Public/modeles/vitrine'], gallery=[])
+TPL['gallery'].append(dict(TPL['builtin'][-1], cid=_cid(b'vitrine'), name='Vitrine', description='Une page d’artisan : vos produits en grand, vos articles en dessous, la bulle pour répondre aux clients.', author='Léa', author_name='Léa', author_hex='c1' * 32,
+                           source='nostr', mine=False, demo='https://station.exemple.org/site/lea/modeles/vitrine/', likes=3, liked=False, created=1_790_000_000, version='0.3'))
+def tpl_list():
+    clean = lambda m: {k: v for k, v in m.items() if not k.startswith('_')}
+    return dict(installed=TPL['installed'], builtin=[clean(m) for m in TPL['builtin']], gallery=[clean(m) for m in TPL['gallery']], folders=TPL['folders'], limits=dict(file_kib=256, files=60, total_mib=6))
+def tpl_post(h, p, body):
+    import base64
+    find = lambda: next((m for m in TPL['builtin'] + TPL['gallery'] if m['cid'] == body.get('cid')), None)
+    op = p.rsplit('/', 1)[1]
+    if op == 'preview':
+        m = find(); return h.send(200, dict(mime='image/svg+xml', data=base64.b64encode(m['_shot']).decode()) if m else dict(mime=None, data=None))
+    if op == 'install':
+        m = find()
+        if not m: return h.send(404, dict(error='modèle inconnu de cette station'))
+        moved = [] if TPL['installed'] else ['/Retirés de Public/modèle remplacé le 13 décembre 2026 (1)/index.html']
+        TPL['installed'] = dict(cid=m['cid'], name=m['name'], version=m['version'], paths=['index.html'], at=1)
+        return h.send(200, dict(cid=m['cid'], name=m['name'], installed=['index.html'], moved=moved))
+    if op == 'remove':
+        name, TPL['installed'] = (TPL['installed'] or {}).get('name'), None; return h.send(200, dict(removed=name, moved=[]))
+    if op == 'like':
+        m = find(); m['liked'] = True; m['likes'] += 1; return h.send(200, dict(liked=True))
+    if op == 'propose':
+        m = dict(TPL['gallery'][0], cid=_cid(body['folder'].encode()), name='Vitrine', author_name='Alice', mine=True, likes=0, liked=False)
+        TPL['gallery'].insert(0, m); return h.send(200, dict(cid=m['cid'], name=m['name'], url=m['demo']))
+    return h.send(400, dict(error='opération inconnue'))
 def hello_room_view(r):
     return dict(room=r['room'], topic=r['topic'], page=r['page'], lang='fr', site=bool(r.get('owner')), since=r['since'], until=r['since'] + 3600, msgs=r['msgs'], here=r['here'], guide=r['guide'], elsewhere=bool(r.get('elsewhere')))
 def hello_state(r):
@@ -590,6 +630,7 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/me/ai': return self.send(200, dict(AI_VIEW, declared=STATE.get('ai', True)))
         if p == '/api/v1/station/ai': return self.send(200, STATION_AI)
         if p == '/api/v1/station/coop': return self.send(200, COOP)
+        if p == '/api/v1/account/site/templates': return self.send(200, tpl_list())
         if p == '/api/v1/account/site': return self.send(200, dict(name='alice', files=0, has_index=True, visits=0, host_url=None, path_url='/site/alice/'))
         if p == '/api/v1/presence': return self.send(200, dict(reachable=True, friends=[]))
         if p == '/api/v1/faces': return self.send(200, dict(enabled=False, unknown=0, suggestions=[]))
@@ -822,6 +863,7 @@ class H(BaseHTTPRequestHandler):
         n = int(self.headers.get('Content-Length', 0)); body = json.loads(self.rfile.read(n) or b'{}'); p = self.path
         STATE['posts'].append((p, body))
         if p.startswith('/api/v1/hello') and hello_post(self, p, body) != 'no': return
+        if p.startswith('/api/v1/account/site/templates/'): return tpl_post(self, p, body)
         for base, scope in (('/api/v1/me/ventilation', 'member'), ('/api/v1/station/hosting/ventilation', 'hosting')):
             if p == base: return self.send(*vent_set(scope, body))
             if p == base + '/trigger': return self.send(*vent_trigger(scope, body))

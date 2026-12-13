@@ -250,13 +250,13 @@ impl<B: BlobStore> Site<B> {
     /// synchro de la constellation a déjà apportés (articles, notes, réponses). Ses fichiers publics, eux, restent chez lui.
     async fn backup(&self, hex: &str, base: &str, rest: &str, headers: &HeaderMap, down: bool, files_at: &str) -> Response {
         let Some(rel) = clean(rest) else { return secure(not_found()) };
-        if rel == "files" || rel.split('/').next().is_some_and(|s| s.contains('.') && !matches!(s, "feed.xml" | "sitemap.xml" | "robots.txt")) {
+        if rel == "files" || rel.split('/').next().is_some_and(|s| s.contains('.') && !matches!(s, "feed.xml" | "sitemap.xml" | "robots.txt" | "blog.json")) {
             return secure(not_found());
         }
         let (profile, origin, (peer, app)) = (self.profile(hex).await, origin_of(headers), self.links(base).await);
         let none = std::collections::HashMap::new();
         let notice = if down { "Copie de secours : la station de ce blog est injoignable, une station amie le sert. Les fichiers partagés reviendront avec elle." } else { "" };
-        let ctx = crate::public_blog::Ctx { hex, peer: &peer, app: &app, replies: &none, friends: &[], notice, files_at, base, origin: &origin, profile: &profile, theme: "aurore", visits: None };
+        let ctx = crate::public_blog::Ctx { hex, peer: &peer, app: &app, replies: &none, friends: &[], notice, files_at, base, origin: &origin, profile: &profile, theme: "aurore", visits: None, hello: None };
         match crate::public_blog::route(&self.dav.db, hex, &rel, &ctx, async { Vec::new() }).await {
             Some(page) => {
                 let mut r = blog_response(page, false, None);
@@ -351,8 +351,8 @@ impl<B: BlobStore> Site<B> {
         let entries: Vec<Entry> = self.children(hex, path).await.into_iter().filter(|e| !vfs::name_of(&e.path).starts_with('.')).collect();
         let (profile, origin, theme, (peer, app)) = (self.profile(hex).await, origin_of(headers), self.theme(hex).await, self.links(base).await);
         let none = std::collections::HashMap::new();
-        let ctx = crate::public_blog::Ctx { hex, peer: &peer, app: &app, replies: &none, friends: &[], notice: "", files_at: "", base, origin: &origin, profile: &profile, theme: &theme, visits: self.month_visits(hex).await };
         let bubble = self.bubble(hex, &app, &origin).await;
+        let ctx = crate::public_blog::Ctx { hex, peer: &peer, app: &app, replies: &none, friends: &[], notice: "", files_at: "", base, origin: &origin, profile: &profile, theme: &theme, visits: self.month_visits(hex).await, hello: bubble.as_deref() };
         blog_response(crate::public_blog::Page::Html(crate::public_blog::files_page(&ctx, rel, &entries)), head, bubble.as_deref().map(|o| (o, hex)))
     }
 
@@ -428,10 +428,10 @@ impl<B: BlobStore> Site<B> {
     async fn blog(&self, hex: &str, base: &str, rel: &str, headers: &HeaderMap, head: bool) -> Option<Response> {
         let (profile, origin, theme, (peer, app)) = (self.profile(hex).await, origin_of(headers), self.theme(hex).await, self.links(base).await);
         let none = std::collections::HashMap::new();
-        let ctx = crate::public_blog::Ctx { hex, peer: &peer, app: &app, replies: &none, friends: &[], notice: "", files_at: "", base, origin: &origin, profile: &profile, theme: &theme, visits: self.month_visits(hex).await };
+        let bubble = self.bubble(hex, &app, &origin).await;
+        let ctx = crate::public_blog::Ctx { hex, peer: &peer, app: &app, replies: &none, friends: &[], notice: "", files_at: "", base, origin: &origin, profile: &profile, theme: &theme, visits: self.month_visits(hex).await, hello: bubble.as_deref() };
         let files = async { self.children(hex, DIR).await.into_iter().filter(|e| !vfs::name_of(&e.path).starts_with('.')).collect::<Vec<_>>() };
         let page = crate::public_blog::route(&self.dav.db, hex, rel, &ctx, files).await?;
-        let bubble = self.bubble(hex, &app, &origin).await;
         Some(blog_response(page, head, bubble.as_deref().map(|o| (o, hex))))
     }
 
@@ -550,6 +550,167 @@ impl<B: BlobStore> Site<B> {
             written.push(format!("{DIR}/{name}"));
         }
         Ok(written)
+    }
+
+    /// Lit le contenu d'un fichier de l'uCloud (déchiffré), `max` octets au plus ; `None` s'il manque ou dépasse.
+    async fn read_bytes(&self, hex: &str, path: &str, max: usize) -> Option<Vec<u8>> {
+        let r = get_owner(&self.dav, hex, path, &HeaderMap::new(), false).await;
+        if !r.status().is_success() {
+            return None;
+        }
+        axum::body::to_bytes(r.into_body(), max).await.ok().map(|b| b.to_vec())
+    }
+
+    /// Fichiers d'un dossier de modèle de site (`folder`, dans `/Public`), sous-dossiers compris, chemins relatifs. Les fichiers cachés
+    /// sont ignorés ; un fichier trop gros ou d'un type refusé arrête tout, avec son nom.
+    pub async fn read_template_folder(&self, hex: &str, folder: &str) -> Result<Vec<crate::site_templates::File>, String> {
+        use crate::site_templates::{File, MAX_FILE, MAX_FILES, valid_path};
+        let folder = vfs::normalize_path(folder).map_err(|_| "dossier invalide".to_owned())?;
+        if !folder.starts_with("/Public/") {
+            return Err("le modèle doit être rangé dans un dossier de Public".into());
+        }
+        let mut out = Vec::new();
+        let mut todo = vec![folder.clone()];
+        while let Some(dir) = todo.pop() {
+            for e in self.children(hex, &dir).await {
+                if vfs::name_of(&e.path).starts_with('.') {
+                    continue;
+                }
+                if e.kind == EntryKind::Dir {
+                    todo.push(e.path.clone());
+                    continue;
+                }
+                let rel = e.path.strip_prefix(&format!("{folder}/")).unwrap_or(&e.path).to_owned();
+                if !valid_path(&rel) {
+                    return Err(format!("{rel} : nom ou type de fichier refusé dans un modèle (voir site-templates/LISEZMOI.md)"));
+                }
+                if usize::try_from(e.size).unwrap_or(usize::MAX) > MAX_FILE {
+                    return Err(format!("{rel} : plus de {} Kio (un seul bloc IPFS par fichier)", MAX_FILE / 1024));
+                }
+                let bytes = self.read_bytes(hex, &e.path, MAX_FILE).await.ok_or_else(|| format!("{rel} : illisible"))?;
+                out.push(File { path: rel, bytes });
+                if out.len() > MAX_FILES {
+                    return Err(format!("{MAX_FILES} fichiers au plus par modèle"));
+                }
+            }
+        }
+        if out.is_empty() {
+            return Err("dossier vide ou introuvable".into());
+        }
+        Ok(out)
+    }
+
+    /// Dossiers de `/Public` (trois niveaux) qui contiennent un `modele.json` : ceux que le membre peut proposer.
+    pub async fn template_folders(&self, hex: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut todo = vec![(DIR.to_owned(), 0)];
+        while let Some((dir, depth)) = todo.pop() {
+            for e in self.children(hex, &dir).await {
+                if e.kind == EntryKind::Dir && depth < 3 && !vfs::name_of(&e.path).starts_with('.') {
+                    todo.push((e.path.clone(), depth + 1));
+                } else if dir != DIR && vfs::name_of(&e.path) == crate::site_templates::META {
+                    found.push(dir.clone());
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+
+    /// Modèle installé (`kv` site-template) : `{ cid, name, paths, at }`, ou `null`.
+    pub async fn installed_template(&self, hex: &str) -> Value {
+        let h = hex.to_owned();
+        self.dav
+            .db
+            .readers()
+            .read(move |c| Ok(rusqlite::OptionalExtension::optional(c.query_row("SELECT value FROM kv WHERE scope = 'site-template' AND key = ?1", [&h], |r| r.get::<_, String>(0)))?))
+            .await
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or(Value::Null)
+    }
+
+    /// Déplace hors de Public les fichiers `paths` (relatifs à `/Public`) qui existent, dans `/Retirés de Public/<dossier>/` : rien
+    /// n'est effacé. Rend les chemins déplacés.
+    async fn set_aside(&self, hex: &str, paths: &[String], into: &str) -> Vec<String> {
+        let now = i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())).unwrap_or(0);
+        let mut moved = Vec::new();
+        for rel in paths {
+            let from = format!("{DIR}/{rel}");
+            if self.entry(hex, &from).await.is_none_or(|e| e.kind != EntryKind::File) {
+                continue;
+            }
+            let to = format!("/Retirés de Public/{into}/{rel}");
+            let (h, f, t) = (hex.to_owned(), from.clone(), to.clone());
+            if vfs::vfs_tx(&self.dav.db, move |tx| {
+                vfs::mkdir_p_tx(tx, &h, &vfs::parent_of(&t), now)?;
+                vfs::move_tx(tx, &h, &f, &t, true, now).map(|_| ())
+            })
+            .await
+            .is_ok()
+            {
+                moved.push(to);
+            }
+        }
+        moved
+    }
+
+    /// Installe un modèle de site **déjà vérifié** (chaque fichier contre son CID) : les fichiers du modèle précédent et ceux qui
+    /// occupent les mêmes chemins passent dans `/Retirés de Public/modèle <date>/`, puis les fichiers sont écrits dans `/Public`.
+    pub async fn install_template(&self, hex: &str, m: &crate::site_templates::Manifest, files: &[crate::site_templates::File]) -> Result<Value, String> {
+        for f in files {
+            crate::site_templates::check_file(m, f)?;
+        }
+        if files.len() != m.files.len() {
+            return Err("modèle incomplet : fichiers manquants".into());
+        }
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let now = i64::try_from(at).unwrap_or(0);
+        let mut old: Vec<String> = self.installed_template(hex).await["paths"].as_array().map(|a| a.iter().filter_map(|p| p.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+        old.extend(files.iter().map(|f| f.path.clone()));
+        old.sort();
+        old.dedup();
+        let stamp = crate::public_blog::fr_date(now);
+        let moved = self.set_aside(hex, &old, &format!("modèle remplacé le {stamp} ({})", at % 100_000)).await;
+        let h = hex.to_owned();
+        vfs::vfs_tx(&self.dav.db, move |tx| vfs::mkdir_p_tx(tx, &h, DIR, now)).await.map_err(|e| e.to_string())?;
+        for f in files {
+            let full = format!("{DIR}/{}", f.path);
+            let (dir, name) = (vfs::parent_of(&full), vfs::name_of(&full).to_owned());
+            let (h, d) = (hex.to_owned(), dir.clone());
+            vfs::vfs_tx(&self.dav.db, move |tx| vfs::mkdir_p_tx(tx, &h, &d, now)).await.map_err(|e| e.to_string())?;
+            let mime = crate::site_templates::mime_of(&f.path);
+            astro_dav::ingest::replace(&self.dav, hex, &dir, &name, mime, Cursor::new(f.bytes.clone())).await.map_err(|e| format!("{} : {e}", f.path))?;
+        }
+        let paths: Vec<&str> = m.files.iter().map(|f| f.path.as_str()).collect();
+        let record = json!({ "cid": m.cid, "name": m.name, "version": m.version, "paths": paths, "at": now }).to_string();
+        let h = hex.to_owned();
+        self.dav
+            .db
+            .writer()
+            .execute("INSERT INTO kv(scope, key, value, updated_at) VALUES ('site-template', ?1, ?2, ?3) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at", vec![h.into(), record.into(), now.into()])
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(p) = &self.dav.publisher {
+            p.notify(hex);
+        }
+        Ok(json!({ "cid": m.cid, "name": m.name, "installed": paths, "moved": moved }))
+    }
+
+    /// Retire le modèle installé : ses fichiers passent dans `/Retirés de Public/`, et le blog revient comme page d'accueil.
+    pub async fn remove_template(&self, hex: &str) -> Result<Value, String> {
+        let cur = self.installed_template(hex).await;
+        let paths: Vec<String> = cur["paths"].as_array().map(|a| a.iter().filter_map(|p| p.as_str().map(str::to_owned)).collect()).ok_or_else(|| "aucun modèle installé".to_owned())?;
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let now = i64::try_from(at).unwrap_or(0);
+        let moved = self.set_aside(hex, &paths, &format!("modèle retiré le {} ({})", crate::public_blog::fr_date(now), at % 100_000)).await;
+        let h = hex.to_owned();
+        self.dav.db.writer().execute("DELETE FROM kv WHERE scope = 'site-template' AND key = ?1", vec![h.into()]).await.map_err(|e| e.to_string())?;
+        if let Some(p) = &self.dav.publisher {
+            p.notify(hex);
+        }
+        Ok(json!({ "removed": cur["name"], "moved": moved }))
     }
 
     /// Publie (`publish`) ou retire du public des fichiers et dossiers : un **déplacement** vers `/Public` (le nom est gardé) ou hors de
@@ -710,6 +871,11 @@ fn blog_response(page: crate::public_blog::Page, head: bool, bubble: Option<(&st
         }
     }
     let mut r = secure((StatusCode::OK, [(header::CONTENT_TYPE, ctype)], if head { String::new() } else { body }).into_response());
+    // Le blog en JSON est lu par les modèles de site, dont les pages tournent dans une origine opaque (bac à sable) : il est lisible de
+    // toute origine, sans cookie. Il ne contient que ce que les pages publiques montrent déjà.
+    if ctype == crate::public_blog::JSON {
+        r.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    }
     let csp = match bubble {
         Some((o, _)) => HeaderValue::from_str(&crate::public_blog::csp_with_bubble(o)).unwrap_or_else(|_| HeaderValue::from_static(crate::public_blog::CSP)),
         None => HeaderValue::from_static(crate::public_blog::CSP),

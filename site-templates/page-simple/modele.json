@@ -1,0 +1,8 @@
+{
+  "name": "Page simple",
+  "description": "Une page d'accueil à écrire soi-même, avec sa feuille de style : le point de départ pour apprendre le HTML.",
+  "license": "AGPL-3.0",
+  "version": "1.0",
+  "author": "Astroport",
+  "preview": "apercu.svg"
+}
