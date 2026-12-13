@@ -77,6 +77,7 @@ pub(super) fn wire<B: astro_dav::BlobStore>(mut ui: StationUi<B>, db: &Arc<Db>, 
     let (b1, b2, b3, b4, b5, b6) = (backup.clone(), backup.clone(), backup.clone(), backup.clone(), backup.clone(), backup.clone());
     let for_replicas = backup.clone();
     let b7 = backup.clone();
+    let b8 = backup.clone();
     ui = ui.with_attachment_replication(Arc::new(move |owner: String, cid: String, size: u64, expires_at: i64| {
         let b = for_replicas.clone();
         Box::pin(async move {
@@ -103,6 +104,10 @@ pub(super) fn wire<B: astro_dav::BlobStore>(mut ui: StationUi<B>, db: &Arc<Db>, 
         rescue_answer: Arc::new(move |me: String, owner: String, accept: bool| {
             let b = b5.clone();
             Box::pin(async move { b.rescue_answer(&me, &owner, accept).await })
+        }),
+        pass_reset: Arc::new(move |me: Option<String>, body: serde_json::Value| {
+            let b = b8.clone();
+            Box::pin(async move { b.pass_reset(me.as_deref(), &body, astroportd::private_backup::now()).await })
         }),
         media_copies: Arc::new(move |owner: String| {
             let b = b7.clone();

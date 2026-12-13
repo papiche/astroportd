@@ -14,7 +14,7 @@ Votre Capitaine vous a ouvert un espace à vous : vos photos, vos contacts, votr
 
 C'est le code de votre compte, comme celui d'une carte bancaire. Ne le donnez à personne.
 
-- **Oublié ?** Dites-le à votre Capitaine : il peut vous donner un code de secours. Rien n'est perdu.
+- **Oublié ?** Sous la fenêtre de connexion, touchez *PASS oublié ?*, scannez votre carte de secours, puis appelez un ami gardien (ou votre Capitaine) : il confirme que c'est vous, et vous choisissez un nouveau code. Rien n'est perdu. Sans la carte, parlez-en à votre Capitaine.
 - Trop de codes faux verrouillent le compte un moment : demandez au Capitaine de le déverrouiller.
 
 ## 3. Votre clé de secours

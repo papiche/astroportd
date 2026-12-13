@@ -1105,6 +1105,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
             .with_station(Some(publisher.clone()), services_peer.clone())
             .with_home(home, Some(publish_fn(&event_publisher)))
             .with_accounts_dir(station.nostr_dir.clone())
+            .with_uplanet(Some(uplanet_name.clone()))
             .with_notify(notify.clone())
             // Secours par les gardiens : la clé NODE demande et reçoit ; le gardien voit le domaine (sinon le nom de machine).
             .with_rescue(station.node_secret.as_ref().map(|s| **s), Some(public_domain(&a).cloned().unwrap_or_else(astroportd::init::hostname)), Some(crawl_nudge.clone()));

@@ -172,6 +172,7 @@ POST /api/v1/agents/revoke anon=401 member=422
 POST /api/v1/agents/stop anon=401 member=422
 POST /api/v1/attachments anon=401 member=501
 POST /api/v1/backup anon=401 member=422
+POST /api/v1/backup/pass-reset anon=401 member=400
 POST /api/v1/backup/rescue anon=401 member=422
 POST /api/v1/backup/respond anon=401 member=422
 POST /api/v1/billet/delete anon=401 member=501
@@ -276,6 +277,7 @@ POST /api/v1/organize/preview anon=401 member=501
 POST /api/v1/organize/run anon=401 member=501
 POST /api/v1/organize/stop anon=401 member=501
 POST /api/v1/organize/undo anon=401 member=422
+POST /api/v1/pass-reset anon=400 member=400
 POST /api/v1/presence anon=401 member=501
 POST /api/v1/public/move anon=401 member=422
 POST /api/v1/pull anon=401 member=400

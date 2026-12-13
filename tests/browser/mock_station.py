@@ -546,6 +546,7 @@ class H(BaseHTTPRequestHandler):
             if q.startswith('eve'): return self.send(200, dict(where='elsewhere', url='https://eteinte.invalid', station='eteinte.invalid'))
             return self.send(200, dict(where='unknown'))
         if p == '/restore': return self.send(200, (WEB / 'restore.html').read_bytes(), 'text/html')
+        if p == '/pass': return self.send(200, (WEB / 'pass.html').read_bytes(), 'text/html')  # PASS oublié : smoke_pass.py
         if p == '/claim': return self.send(200, (WEB / 'claim.html').read_bytes(), 'text/html')
         if p.startswith('/wallet/'): return self.send(200, (WEB / 'wallet.html').read_bytes(), 'text/html')
         if p == '/api/v1/station/wallet-offers': return self.send(200, dict(offers=WALLETS['offers'], wallets=WALLETS['wallets'], planes=[dict(plane=x['plane'], look=x['look'], here=True) for x in PAYERS]))
@@ -1203,6 +1204,8 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, READING)
         if p.startswith('/api/v1/station/admin/'): k = p.rsplit('/', 1)[1]; return self.send(200, ADMIN[k]) if k in ADMIN else self.send(404, dict(error='non simulé'))
         if p == '/api/v1/register': return self.send(200, dict(email='lea-x7k2p9@uplanet.local', token='JT', pass_='123456', salt='S', pepper='P', nsec='nsec1x', npub='npub1x', hex='cd' * 32, g1pub='G', nostrns='/ipns/k', constellation='ORIGIN', lang='fr', guest=True, card=CARD, card_svg=QR, **{'pass': '123456'}))
+        if p == '/api/v1/pass-reset': return self.send(*pass_reset(body))  # PASS oublié (page publique) : smoke_pass.py
+        if p == '/api/v1/backup/pass-reset': return self.send(200, STATE.get('backup') or {})  # réponse du gardien / annulation : la vue est relue
         if p == '/api/v1/restore/ask': return self.send(200, STATE.get('rescue') or dict(status='none'))  # secours par les gardiens : rien à attendre, sauf scénario (smoke_guardians.py)
         if p == '/api/v1/restore': return self.send(200, dict(email='alice@example.org', token='JT2', hex='ab' * 32, constellation='ORIGIN', restoring=True, **{'pass': '654321'}))
         if p == '/api/v1/invites': return self.send(200, dict(token=TOKEN, count=3, label=body.get('label'), expires_at=1791000000, url='https://s.example/i/' + TOKEN, qr_svg=QR))
@@ -1236,6 +1239,27 @@ class H(BaseHTTPRequestHandler):
             STATE['faces'] = [f for f in STATE['faces'] if f['id'] not in body['ids']]; return self.send(200, dict(forgotten=len(body['ids'])))
         self.send(404, dict(error='simulé : ' + p))
 
+
+# PASS oublié (`private_backup::pass_reset`) : la carte d'Alice est reconnue, Léa (gardienne) et le Capitaine peuvent confirmer.
+# STATE['pass'] : None = rien demandé, 'waiting' après « Demander », 'approved' quand le test le décide ; STATE['pass_done'] = nouveau code.
+PASS_CARD = 'astro-share:v1|alice@example.org|' + 'ab' * 32 + '|isolated|' + '0' * 64 + '|1|AAAA|00'
+def pass_reset(body):
+    if not str(body.get('card', '')).startswith('astro-share:v1|alice@example.org|'): return 400, dict(error="cette carte ne correspond à aucun compte de cette station")
+    st, at = STATE.get('pass'), 1790000000
+    state = lambda who: ('confirmed' if st == 'approved' else 'asked') if STATE.get('pass_to') == who else 'available'
+    view = lambda: dict(status=st or 'none', need=1, asks_left=3 if not st else 2, expires_at=at + 1800 if st else None, set_before=at + 2400 if st == 'approved' else None, got=1 if st == 'approved' else 0,
+                        validators=[dict(id='v1', name='Léa', role='guardian', online=True, state=state('v1')), dict(id='v2', name=None, role='captain', online=False, state=state('v2'))])
+    op = body.get('op')
+    if op in ('check', 'status'): return 200, view()
+    if op == 'ask':
+        if body.get('to') not in ('v1', 'v2'): return 400, dict(error='personne inconnue')
+        STATE['pass'], STATE['pass_to'] = 'waiting', body['to']; st = 'waiting'; return 200, view()
+    if op == 'set':
+        if st != 'approved': return 403, dict(error='personne n’a encore confirmé')
+        p = str(body.get('pass', ''))
+        if not (p.isdigit() and 4 <= len(p) <= 6) or len(set(p)) == 1: return 400, dict(error='code trop simple : évitez les chiffres répétés ou qui se suivent')
+        STATE['pass_done'] = p; STATE['pass'] = None; return 200, dict(done=True, email='alice@example.org')
+    return 400, dict(error='opération inconnue')
 
 def start(port=0):
     """Démarre la station simulée (port libre par défaut) ; rend `(serveur, port)`."""

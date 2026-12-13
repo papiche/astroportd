@@ -1,0 +1,772 @@
+//! **PASS oublié** : « Scannez votre carte et appelez un ami. »
+//!
+//! Un membre qui a oublié son code PASS le renouvelle **sur sa propre station**, sans changer aucune clé :
+//!
+//! 1. il scanne sa carte de secours imprimée (part **P1**) sur la page publique `/pass` ;
+//! 2. la station réunit P1 et la part **P2** qu'elle garde dans le dossier du compte, et vérifie que les deux redonnent bien la clé
+//!    publique du compte ([`astro_lifecycle::multipass::card_hex`]) ; une carte qui ne correspond pas n'ouvre rien ;
+//! 3. il choisit qui confirmera son identité : un **gardien** (ami qui héberge sa sauvegarde et à qui sa part P3 a été confiée
+//!    **avant** la demande) ou le **Capitaine** de la station. Personne d'autre : ni un ami sans mandat, ni un ami ajouté pendant la
+//!    procédure, ni un Capitaine quelconque, ni le demandeur lui-même ;
+//! 4. le validateur reçoit une demande privée (« appelez-la avant de confirmer ») : sur cette station elle est rangée en base, ailleurs
+//!    elle part de la clé NODE (message NIP-59 `pass-reset-request`, lié à un identifiant de demande et au compte). Il confirme ou
+//!    refuse d'un geste ; sa réponse (`pass-reset-approved` / `pass-reset-denied`), signée de **sa** clé, ne porte **aucune part** :
+//!    P2 est déjà sur la station, P3 reste chez lui, et le nouveau PASS ne lui est jamais montré ;
+//! 5. dans les 10 minutes qui suivent la confirmation, le membre choisit son nouveau PASS. La station l'écrit à la place de l'ancien
+//!    (les UPlanet dérivées, dont le `.pass` est un lien vers celui-ci, suivent), fait **monter** la génération du jeton (toutes les
+//!    anciennes connexions tombent), lève un éventuel verrouillage du PASS, et prévient le titulaire.
+//!
+//! Aucune clé ne change : mêmes clés Nostr, portefeuilles Ğ1, espace IPNS, SALT/PEPPER, amis, fichiers et trousseau uCloud.
+//!
+//! **Le Capitaine** qui oublie son propre PASS ne peut pas se confirmer lui-même : il lui faut **deux gardiens distincts**.
+//!
+//! Bornes : demande valable 30 minutes, confirmation utilisable 10 minutes et une seule fois, 3 demandes par jour et par compte,
+//! 3 demandes par jour reçues par un gardien pour un même compte, vérifications complètes de carte bornées par minute. Une session
+//! encore ouverte peut annuler la demande (Moi › Sauvegarde). Un refus (« ce n'est pas elle ») alerte le Capitaine. La carte P1
+//! n'est jamais gardée ni journalisée : seule son empreinte sert à reconnaître la même carte d'une interrogation à l'autre.
+
+use astro_core::Audience;
+use astro_dav::BlobStore;
+use astro_facecloud::Outbox;
+use astro_lifecycle::share::{self, SecretShare};
+use astro_nostr_proto::kind;
+use rusqlite::OptionalExtension;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use super::{PrivateBackup, SHARE_HELD, SHARE_SENT, is_hex64, now, tag};
+use astro_crypto::nip59::Rumor;
+
+/// Côté station du membre : la demande en cours, `kv(pass_reset, <compte>)` ([`PassReset`] en JSON).
+pub(super) const PASS_OUT: &str = "pass_reset";
+/// Côté validateur : demande à confirmer, `kv(pass_reset_in, "<validateur>:<compte>")`.
+pub(super) const PASS_IN: &str = "pass_reset_in";
+/// Côté station du membre : dates d'ouverture des demandes d'un compte (débit sur 24 h).
+const PASS_ASKS: &str = "pass_reset_asks";
+/// Côté gardien distant : dates des demandes reçues pour un compte (débit sur 24 h).
+const PASS_ASKED: &str = "pass_reset_asked";
+/// Une demande vaut 30 minutes.
+pub const PASS_REQUEST_SECS: i64 = 30 * 60;
+/// Une confirmation s'utilise dans les 10 minutes, une seule fois.
+pub const PASS_APPROVAL_SECS: i64 = 10 * 60;
+/// Demandes ouvertes au plus par compte et par jour (et reçues au plus par un gardien pour un compte).
+const PASS_MAX_ASKS: usize = 3;
+/// Vérifications complètes de carte (dérivation de clé) au plus par minute, toute la station : la page publique ne peut pas
+/// servir à faire tourner le processeur.
+const PASS_CHECKS_PER_MIN: usize = 20;
+/// Origine d'une demande rangée en base (validateur hébergé sur cette même station).
+const LOCAL: &str = "local";
+
+/// Demande « PASS oublié » suivie par la station du membre.
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+struct PassReset {
+    /// Identifiant de la demande (32 hexadécimaux aléatoires) : une réponse ne vaut que pour lui.
+    id: String,
+    /// Ouverture.
+    at: i64,
+    /// Empreinte de la carte P1 vérifiée (jamais la carte).
+    card: String,
+    /// Confirmations nécessaires : 1, ou 2 gardiens distincts pour le Capitaine.
+    need: usize,
+    /// Validateurs sollicités.
+    to: Vec<String>,
+    /// Confirmations reçues : `(validateur, date)`.
+    ok: Vec<(String, i64)>,
+    /// Validateurs qui n'ont pas reconnu la demande.
+    denied: Vec<String>,
+}
+
+/// Validateur possible d'un compte.
+struct Validator {
+    hex: String,
+    captain: bool,
+    here: bool,
+    recent: bool,
+}
+
+/// Empreinte courte (16 octets de SHA-256) : carte, identifiant opaque d'un validateur.
+fn digest(parts: &[&str]) -> String {
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update(p.as_bytes());
+        h.update([0]);
+    }
+    hex::encode(&h.finalize()[..16])
+}
+
+/// Un PASS de 4 à 6 chiffres, qui ne soit ni une répétition (`0000`) ni une suite (`123456`, `9876`).
+fn check_pass(pass: &str) -> Result<(), String> {
+    let d = pass.as_bytes();
+    if !(4..=6).contains(&d.len()) || !d.iter().all(u8::is_ascii_digit) {
+        return Err("code PASS : 4 à 6 chiffres".into());
+    }
+    let steps: Vec<i16> = d.windows(2).map(|w| i16::from(w[1]) - i16::from(w[0])).collect();
+    if steps.iter().all(|s| *s == steps[0]) && matches!(steps[0], -1..=1) {
+        return Err("code PASS trop facile à deviner (chiffres répétés ou qui se suivent) : choisissez-en un autre".into());
+    }
+    Ok(())
+}
+
+/// Écrit le nouveau PASS **à la place** de l'ancien fichier (renommage par-dessus) : les liens des UPlanet dérivées, qui visent ce
+/// chemin, voient aussitôt le nouveau code. Le fichier reste en 0600 ; jamais de compte sans PASS.
+fn write_pass(dir: &std::path::Path, pass: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let path = dir.join(".pass");
+    let target = std::fs::canonicalize(&path).unwrap_or(path);
+    let tmp = target.with_file_name(format!(".pass.nouveau-{}", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let written = options.open(&tmp).and_then(|mut f| f.write_all(format!("{pass}\n").as_bytes()).and_then(|()| f.sync_all()));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::rename(&tmp, &target)
+}
+
+impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
+    /// Toutes les opérations « PASS oublié » : `op` = `check`, `ask`, `status`, `set` (publiques, la carte P1 est le justificatif),
+    /// `answer` et `cancel` (compte authentifié `me` : un validateur qui répond, le titulaire qui annule).
+    ///
+    /// # Errors
+    /// Message pour l'utilisateur : carte non reconnue, validateur non autorisé, débit dépassé, demande expirée…
+    pub async fn pass_reset(&self, me: Option<&str>, body: &Value, at: i64) -> Result<Value, String> {
+        let text = |k: &str| body[k].as_str().unwrap_or("").trim().to_owned();
+        match body["op"].as_str().unwrap_or("") {
+            "check" | "status" => {
+                let (owner, _, _) = self.pass_card(&text("card"), at).await?;
+                Ok(self.pass_view(&owner, at).await)
+            }
+            "ask" => self.pass_ask(&text("card"), &text("to"), at).await,
+            "set" => self.pass_set(&text("card"), &text("pass"), at).await,
+            "answer" => {
+                let me = me.ok_or("connexion requise")?;
+                let owner = text("owner").to_ascii_lowercase();
+                if !is_hex64(&owner) {
+                    return Err("compte : 64 caractères hexadécimaux attendus".into());
+                }
+                self.pass_answer(me, &owner, body["accept"].as_bool().unwrap_or(false), at).await
+            }
+            "cancel" => {
+                let me = me.ok_or("connexion requise")?;
+                self.pass_cancel(me).await;
+                self.status(me).await
+            }
+            _ => Err("opération inconnue : check, ask, status, set, answer ou cancel".into()),
+        }
+    }
+
+    /// Vérifie une carte P1 : compte hébergé ici sous cet email, P1 + P2 (gardée par la station) redonnent sa clé publique.
+    /// Rend `(compte, email, empreinte de la carte)`. Une carte déjà vérifiée pour la demande en cours ne repasse pas par la
+    /// dérivation (coûteuse) : son empreinte suffit.
+    async fn pass_card(&self, card: &str, at: i64) -> Result<(String, String, String), String> {
+        const UNKNOWN: &str = "carte de secours non reconnue pour un compte de cette station : scannez le QR imprimé à la création du compte";
+        let p1 = SecretShare::parse(card).map_err(|_| "carte de secours illisible : scannez le QR imprimé, ou collez sa ligne".to_owned())?;
+        if p1.index != 1 {
+            return Err("c'est la carte imprimée (part 1) qu'il faut ici".into());
+        }
+        let h = p1.hex.clone();
+        let email: Option<String> = self
+            .db
+            .readers()
+            .read(move |c| Ok(c.query_row("SELECT email FROM identities WHERE hex = ?1 AND hosted = 1 AND role IN ('multipass', 'captain')", [h], |r| r.get::<_, Option<String>>(0)).optional()?.flatten()))
+            .await
+            .map_err(|e| e.to_string())?;
+        let Some(email) = email.filter(|e| e.eq_ignore_ascii_case(&p1.email)) else { return Err(UNKNOWN.into()) };
+        let fp = digest(&["pass-card", &p1.to_text()]);
+        if self.pass_session(&p1.hex).await.is_some_and(|s| s.card == fp && at - s.at < PASS_REQUEST_SECS + PASS_APPROVAL_SECS) {
+            return Ok((p1.hex, email, fp));
+        }
+        {
+            let mut checks = self.pass_checks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            checks.retain(|t| at - t < 60);
+            if checks.len() >= PASS_CHECKS_PER_MIN {
+                return Err("trop de vérifications de cartes sur cette station en ce moment : réessayez dans une minute".into());
+            }
+            checks.push(at);
+        }
+        let dir = self.accounts_dir.as_ref().ok_or("cette station ne garde pas les parts de secours de ses comptes")?.join(&email);
+        let uplanet = self.uplanet.clone().unwrap_or_default();
+        let (hex, p1_text) = (p1.hex.clone(), p1.to_text());
+        let checked = tokio::task::spawn_blocking(move || -> Result<(), String> {
+            let p2 = share::read_share(&dir, 2).ok_or("cette station ne garde pas la part de secours de ce compte : demandez de l'aide à votre Capitaine")?;
+            let p1 = SecretShare::parse(&p1_text).map_err(|_| UNKNOWN.to_owned())?;
+            let card = share::combine(&[p1, p2]).map_err(|_| UNKNOWN.to_owned())?;
+            match astro_lifecycle::multipass::card_hex(&card, &uplanet) {
+                Ok(derived) if derived == hex && card.hex == hex => Ok(()),
+                _ => Err(UNKNOWN.to_owned()),
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        checked?;
+        Ok((p1.hex, email, fp))
+    }
+
+    /// Qui peut confirmer pour `owner` : ses gardiens (accord accepté et part P3 confiée avant `before`), puis le Capitaine de la
+    /// station, sauf si c'est lui qui demande. Rend aussi le nombre de confirmations nécessaires.
+    async fn pass_validators(&self, owner: &str, before: i64, at: i64) -> (Vec<Validator>, usize) {
+        let (o, today) = (owner.to_owned(), at / 86_400);
+        let rows: (Vec<(String, bool, bool)>, Option<String>, bool) = self
+            .db
+            .readers()
+            .read(move |c| {
+                let mut stmt = c.prepare(
+                    "SELECT p.host_hex, EXISTS (SELECT 1 FROM identities i WHERE i.hex = p.host_hex AND i.hosted = 1), \
+                            EXISTS (SELECT 1 FROM guardian_presence g WHERE g.hex = p.host_hex AND g.day >= ?3 - 1) \
+                     FROM backup_pacts p JOIN kv k ON k.scope = ?4 AND k.key = p.owner_hex || ':' || p.host_hex \
+                     WHERE p.owner_hex = ?1 AND p.status = 'accepted' AND p.host_hex <> ?1 AND COALESCE(p.decided_at, p.asked_at) <= ?2 \
+                     ORDER BY COALESCE(p.decided_at, p.asked_at)",
+                )?;
+                let guardians = stmt.query_map(rusqlite::params![o, before, today, SHARE_SENT], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, bool>(2)?)))?.collect::<Result<Vec<_>, _>>()?;
+                let captain = c.query_row("SELECT hex FROM identities WHERE role = 'captain' AND hosted = 1 ORDER BY hex LIMIT 1", [], |r| r.get::<_, String>(0)).optional()?;
+                let is_captain = c.query_row("SELECT 1 FROM identities WHERE hex = ?1 AND role = 'captain'", [&o], |r| r.get::<_, i64>(0)).optional()?.is_some();
+                Ok((guardians, captain, is_captain))
+            })
+            .await
+            .unwrap_or_default();
+        let (guardians, captain, owner_is_captain) = rows;
+        let mut out: Vec<Validator> = guardians.into_iter().map(|(hex, here, recent)| Validator { hex, captain: false, here, recent: here || recent }).collect();
+        if let Some(c) = captain.filter(|c| !owner_is_captain && c != owner) {
+            out.retain(|v| v.hex != c);
+            out.push(Validator { hex: c, captain: true, here: true, recent: true });
+        }
+        (out, if owner_is_captain { 2 } else { 1 })
+    }
+
+    async fn pass_session(&self, owner: &str) -> Option<PassReset> {
+        let (v, _) = self.kv_get(PASS_OUT, owner).await?;
+        serde_json::from_str(&v).ok()
+    }
+
+    /// Confirmations encore utilisables (10 minutes), d'auteurs distincts.
+    fn pass_valid(s: &PassReset, at: i64) -> usize {
+        let mut who: Vec<&str> = s.ok.iter().filter(|(_, t)| at - t < PASS_APPROVAL_SECS).map(|(h, _)| h.as_str()).collect();
+        who.sort_unstable();
+        who.dedup();
+        who.len()
+    }
+
+    /// État pour la page publique : les validateurs possibles (nom public seulement, identifiant opaque), ce que chacun a fait, et
+    /// où en est la demande. Ni adresse ni clé.
+    async fn pass_view(&self, owner: &str, at: i64) -> Value {
+        let session = self.pass_session(owner).await.filter(|s| at - s.at < PASS_REQUEST_SECS + PASS_APPROVAL_SECS);
+        let before = session.as_ref().map_or(at, |s| s.at);
+        let (validators, need) = self.pass_validators(owner, before, at).await;
+        let mut list = Vec::new();
+        for v in &validators {
+            let state = match &session {
+                Some(s) if s.ok.iter().any(|(h, _)| *h == v.hex) => "confirmed",
+                Some(s) if s.denied.contains(&v.hex) => "denied",
+                Some(s) if s.to.contains(&v.hex) => "asked",
+                _ => "available",
+            };
+            list.push(json!({ "id": digest(&["pass-validator", owner, &v.hex]), "name": self.public_name(&v.hex).await, "role": if v.captain { "captain" } else { "guardian" }, "online": v.recent, "state": state }));
+        }
+        let asks: Vec<i64> = self.kv_get(PASS_ASKS, owner).await.and_then(|(v, _)| serde_json::from_str(&v).ok()).unwrap_or_default();
+        let asks_left = PASS_MAX_ASKS.saturating_sub(asks.iter().filter(|t| at - **t < 86_400).count());
+        let status = match &session {
+            None => "none",
+            Some(s) if Self::pass_valid(s, at) >= s.need => "approved",
+            Some(s) if at - s.at >= PASS_REQUEST_SECS => "expired",
+            Some(_) => "waiting",
+        };
+        json!({
+            "status": status, "need": need, "validators": list, "asks_left": asks_left,
+            "got": session.as_ref().map_or(0, |s| Self::pass_valid(s, at)),
+            "expires_at": session.as_ref().map(|s| s.at + PASS_REQUEST_SECS),
+            "set_before": session.as_ref().and_then(|s| s.ok.iter().map(|(_, t)| *t).max()).map(|t| t + PASS_APPROVAL_SECS),
+        })
+    }
+
+    /// Le membre demande à un validateur de confirmer (`to` : identifiant opaque donné par [`Self::pass_view`]).
+    async fn pass_ask(&self, card: &str, to: &str, at: i64) -> Result<Value, String> {
+        let (owner, _, fp) = self.pass_card(card, at).await?;
+        let mut session = self.pass_session(&owner).await.filter(|s| at - s.at < PASS_REQUEST_SECS && Self::pass_valid(s, at) < s.need);
+        let before = session.as_ref().map_or(at, |s| s.at);
+        let (validators, need) = self.pass_validators(&owner, before, at).await;
+        let Some(v) = validators.into_iter().find(|v| digest(&["pass-validator", &owner, &v.hex]) == to) else {
+            return Err("cette personne ne peut pas confirmer pour vous : choisissez un de vos gardiens, ou le Capitaine".into());
+        };
+        if session.as_ref().is_some_and(|s| s.to.contains(&v.hex)) {
+            return Err("cette personne est déjà prévenue : appelez-la pour qu'elle confirme".into());
+        }
+        let fresh = session.is_none();
+        if fresh {
+            let mut asks: Vec<i64> = self.kv_get(PASS_ASKS, &owner).await.and_then(|(v, _)| serde_json::from_str(&v).ok()).unwrap_or_default();
+            asks.retain(|t| at - t < 86_400);
+            if asks.len() >= PASS_MAX_ASKS {
+                return Err("trois demandes par jour au plus : réessayez demain, ou appelez directement votre Capitaine".into());
+            }
+            asks.push(at);
+            self.kv_put(PASS_ASKS, &owner, &json!(asks).to_string(), at).await;
+            let mut raw = [0u8; 16];
+            getrandom::fill(&mut raw).map_err(|e| format!("aléa du système indisponible : {e}"))?;
+            session = Some(PassReset { id: hex::encode(raw), at, card: fp.clone(), need, ..PassReset::default() });
+        }
+        let Some(mut s) = session else { return Err("demande introuvable".into()) };
+        s.card = fp;
+        let label = self.label_of(&owner).await;
+        if v.here {
+            let req = json!({ "from": LOCAL, "id": s.id, "at": at, "station": self.label.clone().unwrap_or_default(), "captain": v.captain });
+            self.kv_put(PASS_IN, &format!("{}:{owner}", v.hex), &req.to_string(), at).await;
+            self.tell(&v.hex, format!("🆘 {label} a oublié son code PASS et vous demande de confirmer son identité. Appelez-la (ou voyez-la) avant de répondre : Moi › Sauvegarde.")).await;
+        } else {
+            let (node_hex, node_secret) = self.node.clone().ok_or("cette station ne peut pas joindre ce gardien (clé NODE absente) : choisissez le Capitaine")?;
+            let mut tags = vec![vec!["op".to_owned(), "pass-reset-request".to_owned()], vec!["owner".into(), owner.clone()], vec!["id".into(), s.id.clone()]];
+            if let Some(l) = &self.label {
+                tags.push(vec!["station".into(), l.clone()]);
+            }
+            self.send_with(&node_secret, &node_hex, &v.hex, kind::CHAT, tags, "PASS oublié").await.map_err(|e| format!("la station de ce gardien est injoignable pour l'instant ({e}) : réessayez, ou choisissez quelqu'un d'autre"))?;
+        }
+        s.to.push(v.hex.clone());
+        self.kv_put(PASS_OUT, &owner, &json!(s).to_string(), at).await;
+        if fresh {
+            // Une session encore ouverte (téléphone…) voit la demande et peut l'annuler.
+            self.tell(&owner, "🔐 Votre carte de secours vient d'être utilisée pour demander un nouveau code PASS. Si ce n'est pas vous, annulez tout de suite : Moi › Sauvegarde.".to_owned()).await;
+            self.activity.publish_to(Audience::Captain, "system", "pass", format!("PASS oublié : {label} demande à renouveler son code PASS (confirmation par {}).", if v.captain { "vous" } else { "un de ses gardiens" }), None);
+        }
+        Ok(self.pass_view(&owner, at).await)
+    }
+
+    /// Le validateur `me` répond à la demande de `owner` (après l'avoir appelé).
+    async fn pass_answer(&self, me: &str, owner: &str, accept: bool, at: i64) -> Result<Value, String> {
+        let key = format!("{me}:{owner}");
+        let req: Value = self.kv_get(PASS_IN, &key).await.and_then(|(v, _)| serde_json::from_str(&v).ok()).ok_or("aucune demande en attente pour ce compte")?;
+        if at - req["at"].as_i64().unwrap_or(0) >= PASS_REQUEST_SECS {
+            self.kv_del(PASS_IN, &key).await;
+            return Err("cette demande a expiré (30 minutes) : votre ami doit en refaire une".into());
+        }
+        let (from, id) = (req["from"].as_str().unwrap_or("").to_owned(), req["id"].as_str().unwrap_or("").to_owned());
+        self.kv_del(PASS_IN, &key).await;
+        if from == LOCAL {
+            self.pass_apply(owner, me, &id, accept, at).await;
+        } else if is_hex64(&from) {
+            let op = if accept { "pass-reset-approved" } else { "pass-reset-denied" };
+            let tags = vec![vec!["op".to_owned(), op.to_owned()], vec!["owner".into(), owner.to_owned()], vec!["id".into(), id]];
+            self.send_to(me, &from, kind::CHAT, tags, "").await.map_err(|e| format!("réponse non transmise ({e}) : la station de votre ami est injoignable, il devra refaire sa demande"))?;
+        }
+        if !accept {
+            let (who, me_label) = (self.label_of(owner).await, self.label_of(me).await);
+            self.activity.publish_to(Audience::Captain, "alert", "pass", format!("🆘 {me_label} n'a pas reconnu une demande de nouveau code PASS pour le compte de {who} (station « {} ») : tentative d'usurpation possible.", req["station"].as_str().unwrap_or("?")), None);
+        }
+        self.status(me).await
+    }
+
+    /// Station du membre : la réponse de `from` à la demande `id` de `owner`. N'est retenue que d'un validateur sollicité, pour la
+    /// demande en cours, avant son expiration.
+    async fn pass_apply(&self, owner: &str, from: &str, id: &str, accept: bool, at: i64) {
+        let Some(mut s) = self.pass_session(owner).await else { return };
+        if s.id != id || at - s.at >= PASS_REQUEST_SECS || !s.to.iter().any(|h| h == from) || s.ok.iter().any(|(h, _)| h == from) || s.denied.iter().any(|h| h == from) {
+            return;
+        }
+        if accept {
+            s.ok.push((from.to_owned(), at));
+        } else {
+            s.denied.push(from.to_owned());
+            let who = self.label_of(owner).await;
+            self.activity.publish_to(Audience::Captain, "alert", "pass", format!("🆘 Un validateur n'a pas reconnu la demande de nouveau code PASS de {who} : tentative d'usurpation possible."), None);
+            self.tell(owner, "⛔ Une personne sollicitée n'a pas reconnu votre demande de nouveau code PASS. Si ce n'était pas vous, prévenez votre Capitaine.".to_owned()).await;
+        }
+        self.kv_put(PASS_OUT, owner, &json!(s).to_string(), at).await;
+    }
+
+    /// Nouveau PASS, après confirmation : écrit à la place de l'ancien, anciennes connexions coupées, titulaire prévenu.
+    async fn pass_set(&self, card: &str, pass: &str, at: i64) -> Result<Value, String> {
+        check_pass(pass)?;
+        let _one = self.pass_gate.lock().await;
+        let (owner, email, _) = self.pass_card(card, at).await?;
+        let s = self.pass_session(&owner).await.ok_or("aucune demande en cours : demandez d'abord une confirmation")?;
+        if Self::pass_valid(&s, at) < s.need {
+            return Err(if s.need > 1 { "il faut la confirmation de deux gardiens différents, données depuis moins de 10 minutes".into() } else { "pas encore de confirmation valable (elle se donne après un appel, et sert 10 minutes)".into() });
+        }
+        // Consommée d'abord, dans la même transaction que la coupure des connexions : une confirmation ne sert qu'une fois.
+        let (o, by) = (owner.clone(), s.ok.iter().map(|(h, _)| h.clone()).collect::<Vec<_>>());
+        let bump = astro_dav::auth::bump_token_epoch(&owner);
+        let audit = json!({ "hex": owner, "by": by, "id": s.id }).to_string();
+        let consumed = self
+            .db
+            .writer()
+            .transaction(move |tx| {
+                let gone = tx.execute("DELETE FROM kv WHERE scope = ?1 AND key = ?2", rusqlite::params![PASS_OUT, o])?;
+                if gone == 0 {
+                    return Ok(false);
+                }
+                tx.execute(&bump.sql, rusqlite::params_from_iter(bump.params.iter()))?;
+                tx.execute("DELETE FROM kv WHERE scope = 'pass_guard' AND key = ?1", [&o])?;
+                tx.execute("INSERT INTO journal(stream, at, data) VALUES ('audit.pass_reset', ?1, ?2)", rusqlite::params![at, audit])?;
+                Ok(true)
+            })
+            .await
+            .map_err(|e| format!("station indisponible : {e}"))?;
+        if !consumed {
+            return Err("cette confirmation a déjà servi : demandez-en une nouvelle".into());
+        }
+        let dir = self.accounts_dir.as_ref().ok_or("dossier des comptes inconnu")?.join(&email);
+        let p = pass.to_owned();
+        let written = tokio::task::spawn_blocking(move || write_pass(&dir, &p)).await.map_err(|e| e.to_string())?;
+        if let Err(e) = written {
+            self.activity.publish_to(Audience::Captain, "alert", "pass", format!("PASS oublié : nouveau code de {email} non enregistré ({e})"), None);
+            return Err("le nouveau code PASS n'a pas pu être enregistré : prévenez votre Capitaine".into());
+        }
+        // Les autres validateurs sollicités n'ont plus rien à faire.
+        for v in s.to.iter().filter(|h| !s.ok.iter().any(|(o, _)| o == *h)) {
+            self.pass_close(&owner, v, &s.id).await;
+        }
+        let mut names = Vec::new();
+        for (h, _) in &s.ok {
+            names.push(self.label_of(h).await);
+        }
+        self.tell(&owner, format!("🔐 Votre code PASS a été changé grâce à votre carte de secours, confirmé par {}. Vos autres connexions ont été fermées. Si ce n'est pas vous, prévenez votre Capitaine tout de suite.", names.join(" et "))).await;
+        self.activity.publish_to(Audience::Captain, "system", "pass", format!("PASS oublié : {} a un nouveau code PASS (confirmé par {}).", self.label_of(&owner).await, names.join(" et ")), None);
+        Ok(json!({ "done": true, "email": email }))
+    }
+
+    /// Retire la demande chez un validateur qui n'a plus à répondre.
+    async fn pass_close(&self, owner: &str, validator: &str, id: &str) {
+        let key = format!("{validator}:{owner}");
+        if self.kv_get(PASS_IN, &key).await.and_then(|(v, _)| serde_json::from_str::<Value>(&v).ok()).is_some_and(|r| r["from"] == LOCAL) {
+            self.kv_del(PASS_IN, &key).await;
+        } else if let Some((node_hex, node_secret)) = self.node.clone() {
+            let tags = vec![vec!["op".to_owned(), "pass-reset-cancelled".to_owned()], vec!["owner".into(), owner.to_owned()], vec!["id".into(), id.to_owned()]];
+            let _ = self.send_with(&node_secret, &node_hex, validator, kind::CHAT, tags, "").await;
+        }
+    }
+
+    /// Le titulaire, encore connecté, annule une demande qu'il n'a pas faite (ou plus besoin).
+    async fn pass_cancel(&self, owner: &str) {
+        let Some(s) = self.pass_session(owner).await else { return };
+        for v in &s.to {
+            self.pass_close(owner, v, &s.id).await;
+        }
+        self.kv_del(PASS_OUT, owner).await;
+        let label = self.label_of(owner).await;
+        self.activity.publish_to(Audience::Captain, "system", "pass", format!("PASS oublié : {label} a annulé une demande de nouveau code PASS faite avec sa carte de secours."), None);
+    }
+
+    /// Côté validateur distant : une demande (ou son retrait) arrive d'une station NODE. Rien n'est retenu si `me` ne garde pas déjà
+    /// une part P3 de ce compte : seul un gardien désigné avant la demande peut confirmer.
+    pub(super) async fn pass_in(&self, me: &str, from: &str, op: &str, rumor: &Rumor, at: i64) {
+        let Some(owner) = tag(&rumor.tags, "owner").filter(|h| is_hex64(h)).map(str::to_ascii_lowercase) else { return };
+        let Some(id) = tag(&rumor.tags, "id").filter(|i| i.len() == 32 && i.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_owned) else { return };
+        let key = format!("{me}:{owner}");
+        if op == "pass-reset-cancelled" {
+            if self.kv_get(PASS_IN, &key).await.and_then(|(v, _)| serde_json::from_str::<Value>(&v).ok()).is_some_and(|r| r["from"] == from && r["id"] == id.as_str()) {
+                self.kv_del(PASS_IN, &key).await;
+            }
+            return;
+        }
+        if self.kv_get(SHARE_HELD, &key).await.is_none() {
+            return;
+        }
+        let mut asked: Vec<i64> = self.kv_get(PASS_ASKED, &key).await.and_then(|(v, _)| serde_json::from_str(&v).ok()).unwrap_or_default();
+        asked.retain(|t| at - t < 86_400);
+        if asked.len() >= PASS_MAX_ASKS {
+            return;
+        }
+        asked.push(at);
+        self.kv_put(PASS_ASKED, &key, &json!(asked).to_string(), at).await;
+        let station: String = tag(&rumor.tags, "station").unwrap_or("une autre station").chars().filter(|c| !c.is_control()).take(80).collect();
+        self.kv_put(PASS_IN, &key, &json!({ "from": from, "id": id, "at": at, "station": station, "captain": false }).to_string(), at).await;
+        let label = self.label_of(&owner).await;
+        self.tell(me, format!("🆘 {label} a oublié son code PASS et vous demande de confirmer son identité (station « {station} »). Appelez-la avant de répondre : Moi › Sauvegarde.")).await;
+    }
+
+    /// Station du membre : réponse d'un validateur distant, reçue sur la clé NODE.
+    pub(super) async fn pass_reply(&self, from: &str, op: &str, rumor: &Rumor) {
+        let Some(owner) = tag(&rumor.tags, "owner").filter(|h| is_hex64(h)).map(str::to_ascii_lowercase) else { return };
+        let Some(id) = tag(&rumor.tags, "id") else { return };
+        self.pass_apply(&owner, from, id, op == "pass-reset-approved", now()).await;
+    }
+
+    /// Pour l'écran Moi › Sauvegarde : la demande en cours du compte (qu'il peut annuler) et celles qu'il doit confirmer.
+    pub(super) async fn pass_status(&self, me: &str, at: i64) -> (Value, Vec<Value>) {
+        let mine = match self.pass_session(me).await.filter(|s| at - s.at < PASS_REQUEST_SECS + PASS_APPROVAL_SECS) {
+            Some(s) => {
+                let mut asked = Vec::new();
+                for h in &s.to {
+                    asked.push(self.label_of(h).await);
+                }
+                json!({ "at": s.at, "expires_at": s.at + PASS_REQUEST_SECS, "asked": asked, "confirmed": Self::pass_valid(&s, at), "need": s.need })
+            }
+            None => Value::Null,
+        };
+        let prefix = format!("{me}:");
+        let rows: Vec<(String, String)> = self
+            .db
+            .readers()
+            .read(move |c| {
+                let mut stmt = c.prepare("SELECT key, value FROM kv WHERE scope = ?1 AND substr(key, 1, length(?2)) = ?2")?;
+                Ok(stmt.query_map(rusqlite::params![PASS_IN, prefix], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?)
+            })
+            .await
+            .unwrap_or_default();
+        let mut confirm = Vec::new();
+        for (key, value) in rows {
+            let Some(owner) = key.split_once(':').map(|(_, o)| o.to_owned()) else { continue };
+            let Ok(req) = serde_json::from_str::<Value>(&value) else { continue };
+            if at - req["at"].as_i64().unwrap_or(0) >= PASS_REQUEST_SECS {
+                continue;
+            }
+            confirm.push(json!({ "owner": owner, "label": self.label_of(&owner).await, "station": req["station"], "at": req["at"], "captain": req["captain"] }));
+        }
+        (mine, confirm)
+    }
+
+    /// Ménage : demandes et compteurs de plus de deux jours.
+    pub(super) async fn pass_gc(&self, at: i64) {
+        let _ = self
+            .db
+            .writer()
+            .execute("DELETE FROM kv WHERE scope IN (?1, ?2, ?3, ?4) AND updated_at < ?5", vec![PASS_OUT.to_owned().into(), PASS_IN.to_owned().into(), PASS_ASKS.to_owned().into(), PASS_ASKED.to_owned().into(), (at - 2 * 86_400).into()])
+            .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{ALICE, BOB, CAROL, NODE_NEW, Node, accept_pact, hex, inject, node, pump, rescue_rumor};
+    use super::*;
+    use astro_crypto::nip59;
+
+    #[test]
+    fn a_pass_is_four_to_six_digits_and_not_trivial() {
+        for ok in ["4821", "73916", "250814"] {
+            assert!(check_pass(ok).is_ok(), "{ok}");
+        }
+        for bad in ["123", "1234567", "12a4", "0000", "999999", "1234", "456789", "9876", "654321", ""] {
+            assert!(check_pass(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// Carte « raw » d'essai dont la clé publique est **vraiment** dérivée des secrets (la station la recalcule).
+    fn real_card(email: &str) -> (String, Vec<SecretShare>) {
+        let mut card = astro_lifecycle::multipass::SecretCard::parse(&format!("astro-secret:v1|{email}|Sel123|Poivre456|raw||{}", "00".repeat(32))).unwrap();
+        card.hex = astro_lifecycle::multipass::card_hex(&card, "").unwrap();
+        let shares = share::split_card(&card).unwrap();
+        (card.hex.clone(), shares)
+    }
+
+    /// Station de test où Alice (clé réellement dérivée) est hébergée, ses parts rangées, Bob hébergé, Carol ailleurs.
+    async fn station(tag: &str, captain: bool) -> (Node, String, Vec<SecretShare>) {
+        let mut n = node(tag, &[(&BOB, "bob@example.org")], &[(&CAROL, "carol@example.org")], "12D3KooWPass", None, None).await;
+        n.backup = n.backup.with_rescue(Some(NODE_NEW), Some("station du village".into()), None);
+        let (alice, shares) = real_card("alice@example.org");
+        let role = if captain { "captain" } else { "multipass" };
+        n.db.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, ?2, 'alice@example.org', 1)", vec![alice.clone().into(), role.to_owned().into()]).await.unwrap();
+        let dir = n.dir.join("nostr").join("alice@example.org");
+        std::fs::create_dir_all(&dir).unwrap();
+        share::write_shares(&dir, &shares).unwrap();
+        std::fs::write(dir.join(".pass"), "482193\n").unwrap();
+        std::fs::write(dir.join(".secret.nostr"), "NSEC=nsec1test\n").unwrap();
+        (n, alice, shares)
+    }
+
+    /// `host` garde la part P3 d'`owner` depuis avant toute demande.
+    async fn guardian(n: &Node, owner: &str, host: &[u8; 32]) {
+        n.db.writer().execute("INSERT OR REPLACE INTO backup_pacts(owner_hex, host_hex, status, quota_bytes, enabled, asked_at, decided_at) VALUES (?1, ?2, 'accepted', 1000, 1, 1, 1)", vec![owner.to_owned().into(), hex(host).into()]).await.unwrap();
+        n.backup.kv_put(SHARE_SENT, &format!("{owner}:{}", hex(host)), "fp", 1).await;
+    }
+
+    async fn call(n: &Node, me: Option<&str>, body: Value) -> Result<Value, String> {
+        n.backup.pass_reset(me, &body, now()).await
+    }
+
+    fn id_of(view: &Value, role: &str) -> String {
+        view["validators"].as_array().unwrap().iter().find(|v| v["role"] == role).unwrap()["id"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn a_member_who_forgot_her_pass_gets_a_new_one_after_her_guardian_confirms_and_nothing_else_changes() {
+        let (n, alice, shares) = station("pass-local", false).await;
+        let bob = hex(&BOB);
+        guardian(&n, &alice, &BOB).await;
+        n.db.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'captain', 'cap@example.org', 1)", vec!["cd".repeat(32).into()]).await.unwrap();
+        let (p1, p3) = (shares[0].to_text(), shares[2].to_text());
+        let dir = n.dir.join("nostr").join("alice@example.org");
+        // Une UPlanet dérivée : son `.pass` est un lien vers celui d'ORIGIN.
+        let derived = n.dir.join("zen1");
+        std::fs::create_dir_all(&derived).unwrap();
+        std::os::unix::fs::symlink(std::fs::canonicalize(dir.join(".pass")).unwrap(), derived.join(".pass")).unwrap();
+
+        // Ni une autre part, ni n'importe quoi : seule la carte imprimée.
+        assert!(call(&n, None, json!({ "op": "check", "card": p3 })).await.is_err());
+        assert!(call(&n, None, json!({ "op": "check", "card": "astro-share:v1|x" })).await.is_err());
+        let view = call(&n, None, json!({ "op": "check", "card": p1 })).await.unwrap();
+        assert_eq!((view["status"].as_str(), view["need"].as_u64()), (Some("none"), Some(1)));
+        assert_eq!(view["validators"].as_array().unwrap().len(), 2, "Bob (gardien) et le Capitaine");
+        assert!(!view.to_string().contains("example.org") && !view.to_string().contains(&bob), "ni adresse ni clé sur la page publique");
+
+        // Avant toute confirmation, pas de nouveau PASS.
+        assert!(call(&n, None, json!({ "op": "set", "card": p1, "pass": "730518" })).await.is_err());
+        let asked = call(&n, None, json!({ "op": "ask", "card": p1, "to": id_of(&view, "guardian") })).await.unwrap();
+        assert_eq!(asked["status"], "waiting");
+        assert!(call(&n, None, json!({ "op": "ask", "card": p1, "to": id_of(&view, "guardian") })).await.is_err(), "déjà prévenu");
+        assert!(n.outbox.0.lock().unwrap().is_empty(), "Bob est sur cette station : rien ne part sur le réseau");
+        // Bob voit la demande ; Carol (qui ne garde rien) ne peut pas répondre à sa place.
+        let (_, confirm) = n.backup.pass_status(&bob, now()).await;
+        assert_eq!(confirm.len(), 1);
+        assert!(call(&n, Some(&hex(&CAROL)), json!({ "op": "answer", "owner": alice, "accept": true })).await.is_err());
+        // Alice, connectée sur son téléphone, voit la demande en cours.
+        assert!(!n.backup.pass_status(&alice, now()).await.0.is_null());
+
+        call(&n, Some(&bob), json!({ "op": "answer", "owner": alice, "accept": true })).await.unwrap();
+        assert_eq!(call(&n, None, json!({ "op": "status", "card": p1 })).await.unwrap()["status"], "approved");
+        assert!(call(&n, None, json!({ "op": "set", "card": p1, "pass": "1234" })).await.is_err(), "PASS trop facile");
+        let token_before = astro_dav::auth::token_epoch(&n.db, &alice).await;
+        n.db.writer().execute("INSERT INTO kv(scope, key, value, updated_at) VALUES ('pass_guard', ?1, '{\"fails\":5}', 1)", vec![alice.clone().into()]).await.unwrap();
+        let done = call(&n, None, json!({ "op": "set", "card": p1, "pass": "730518" })).await.unwrap();
+        assert_eq!(done["email"], "alice@example.org");
+
+        // Le PASS a changé, ici et dans l'UPlanet dérivée ; rien d'autre.
+        assert_eq!(std::fs::read_to_string(dir.join(".pass")).unwrap(), "730518\n");
+        assert_eq!(std::fs::read_to_string(derived.join(".pass")).unwrap(), "730518\n", "le lien suit");
+        assert_eq!(std::fs::read_to_string(dir.join(".secret.nostr")).unwrap(), "NSEC=nsec1test\n");
+        assert_eq!(share::read_share(&dir, 2).unwrap().to_text(), shares[1].to_text(), "les parts ne changent pas");
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(dir.join(".pass")).unwrap().permissions()) & 0o777, 0o600);
+        assert_eq!(astro_dav::auth::token_epoch(&n.db, &alice).await, token_before + 1, "anciennes connexions coupées");
+        assert!(n.backup.kv_get("pass_guard", &alice).await.is_none(), "verrouillage levé");
+        // Rejeu : la confirmation a servi.
+        assert!(call(&n, None, json!({ "op": "set", "card": p1, "pass": "604172" })).await.is_err());
+        assert_eq!(std::fs::read_to_string(dir.join(".pass")).unwrap(), "730518\n");
+        let _ = std::fs::remove_dir_all(&n.dir);
+    }
+
+    #[tokio::test]
+    async fn only_a_guardian_named_before_the_request_or_the_captain_may_confirm() {
+        let (n, alice, shares) = station("pass-who", false).await;
+        let p1 = shares[0].to_text();
+        // Pas de gardien, pas de Capitaine : personne.
+        let view = call(&n, None, json!({ "op": "check", "card": p1 })).await.unwrap();
+        assert!(view["validators"].as_array().unwrap().is_empty());
+        assert!(call(&n, None, json!({ "op": "ask", "card": p1, "to": "00".repeat(16) })).await.is_err());
+        // Un ami réciproque sans mandat (accord sans part confiée) ne compte pas.
+        n.db.writer().execute("INSERT INTO backup_pacts(owner_hex, host_hex, status, quota_bytes, enabled, asked_at) VALUES (?1, ?2, 'accepted', 1, 1, 1)", vec![alice.clone().into(), hex(&BOB).into()]).await.unwrap();
+        assert!(call(&n, None, json!({ "op": "check", "card": p1 })).await.unwrap()["validators"].as_array().unwrap().is_empty());
+        // Un Capitaine arrive : il peut confirmer pour un membre.
+        n.db.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'captain', 'cap@example.org', 1)", vec!["cd".repeat(32).into()]).await.unwrap();
+        let view = call(&n, None, json!({ "op": "check", "card": p1 })).await.unwrap();
+        call(&n, None, json!({ "op": "ask", "card": p1, "to": id_of(&view, "captain") })).await.unwrap();
+        // Un gardien désigné PENDANT la demande n'est pas proposé.
+        n.db.writer().execute("UPDATE backup_pacts SET decided_at = ?1 WHERE host_hex = ?2", vec![(now() + 5).into(), hex(&BOB).into()]).await.unwrap();
+        n.backup.kv_put(SHARE_SENT, &format!("{alice}:{}", hex(&BOB)), "fp", now()).await;
+        let view = call(&n, None, json!({ "op": "check", "card": p1 })).await.unwrap();
+        assert!(view["validators"].as_array().unwrap().iter().all(|v| v["role"] == "captain"), "nouveau gardien écarté : {view}");
+        // Le Capitaine confirme depuis son espace.
+        call(&n, Some(&"cd".repeat(32)), json!({ "op": "answer", "owner": alice, "accept": true })).await.unwrap();
+        assert_eq!(call(&n, None, json!({ "op": "status", "card": p1 })).await.unwrap()["status"], "approved");
+        let _ = std::fs::remove_dir_all(&n.dir);
+    }
+
+    #[tokio::test]
+    async fn a_captain_needs_two_distinct_guardians_and_cannot_confirm_for_himself() {
+        let (n, alice, shares) = station("pass-captain", true).await;
+        let p1 = shares[0].to_text();
+        guardian(&n, &alice, &BOB).await;
+        let view = call(&n, None, json!({ "op": "check", "card": p1 })).await.unwrap();
+        assert_eq!(view["need"], 2);
+        assert!(view["validators"].as_array().unwrap().iter().all(|v| v["role"] == "guardian"), "le Capitaine ne se confirme pas lui-même");
+        call(&n, None, json!({ "op": "ask", "card": p1, "to": id_of(&view, "guardian") })).await.unwrap();
+        call(&n, Some(&hex(&BOB)), json!({ "op": "answer", "owner": alice, "accept": true })).await.unwrap();
+        // Une seule confirmation : insuffisant ; la même deux fois ne compte qu'une fois.
+        assert_eq!(call(&n, None, json!({ "op": "status", "card": p1 })).await.unwrap()["status"], "waiting");
+        let id = n.backup.pass_session(&alice).await.unwrap().id;
+        n.backup.pass_apply(&alice, &hex(&BOB), &id, true, now()).await;
+        assert!(call(&n, None, json!({ "op": "set", "card": p1, "pass": "730518" })).await.is_err());
+        let _ = std::fs::remove_dir_all(&n.dir);
+    }
+
+    #[tokio::test]
+    async fn expired_requests_and_late_or_foreign_answers_do_nothing_and_the_owner_can_cancel() {
+        let (n, alice, shares) = station("pass-expire", false).await;
+        let p1 = shares[0].to_text();
+        guardian(&n, &alice, &BOB).await;
+        let view = call(&n, None, json!({ "op": "check", "card": p1 })).await.unwrap();
+        call(&n, None, json!({ "op": "ask", "card": p1, "to": id_of(&view, "guardian") })).await.unwrap();
+        let s = n.backup.pass_session(&alice).await.unwrap();
+        // Mauvais identifiant de demande, validateur non sollicité : ignorés.
+        n.backup.pass_apply(&alice, &hex(&BOB), &"ff".repeat(16), true, now()).await;
+        n.backup.pass_apply(&alice, &hex(&CAROL), &s.id, true, now()).await;
+        assert_eq!(call(&n, None, json!({ "op": "status", "card": p1 })).await.unwrap()["status"], "waiting");
+        // Réponse après 30 minutes : refusée.
+        n.backup.pass_apply(&alice, &hex(&BOB), &s.id, true, now() + PASS_REQUEST_SECS).await;
+        assert_eq!(n.backup.pass_session(&alice).await.unwrap().ok.len(), 0);
+        // Confirmation donnée, mais PASS choisi après 10 minutes : refusé.
+        n.backup.pass_apply(&alice, &hex(&BOB), &s.id, true, now()).await;
+        assert!(n.backup.pass_reset(None, &json!({ "op": "set", "card": p1, "pass": "730518" }), now() + PASS_APPROVAL_SECS + 1).await.is_err());
+        // Le titulaire, connecté, annule : la demande disparaît chez Bob aussi.
+        call(&n, Some(&alice), json!({ "op": "cancel" })).await.unwrap();
+        assert!(n.backup.pass_session(&alice).await.is_none());
+        assert!(n.backup.pass_status(&hex(&BOB), now()).await.1.is_empty());
+        assert!(call(&n, None, json!({ "op": "set", "card": p1, "pass": "730518" })).await.is_err());
+        // Trois demandes par jour au plus.
+        for _ in 0..2 {
+            call(&n, None, json!({ "op": "ask", "card": p1, "to": id_of(&view, "guardian") })).await.unwrap();
+            call(&n, Some(&alice), json!({ "op": "cancel" })).await.unwrap();
+        }
+        assert!(call(&n, None, json!({ "op": "ask", "card": p1, "to": id_of(&view, "guardian") })).await.is_err());
+        let _ = std::fs::remove_dir_all(&n.dir);
+    }
+
+    #[tokio::test]
+    async fn a_guardian_on_another_station_confirms_without_any_share_leaving_and_a_refusal_warns_the_captain() {
+        let (n, alice, shares) = station("pass-remote", false).await;
+        let (carol, node_hex, p1) = (hex(&CAROL), hex(&NODE_NEW), shares[0].to_text());
+        guardian(&n, &alice, &CAROL).await;
+        let host = node("pass-remote-h", &[(&CAROL, "carol@example.org")], &[], "12D3KooWPassHost", None, None).await;
+        accept_pact(&host.db, &ALICE, &CAROL).await;
+        host.backup.kv_put(SHARE_HELD, &format!("{carol}:{alice}"), &shares[2].to_text(), now()).await;
+
+        let view = call(&n, None, json!({ "op": "check", "card": p1 })).await.unwrap();
+        call(&n, None, json!({ "op": "ask", "card": p1, "to": id_of(&view, "guardian") })).await.unwrap();
+        let sent = n.outbox.0.lock().unwrap().clone();
+        let opened = nip59::unwrap(&CAROL, &sent[0].1).unwrap();
+        assert_eq!((opened.sender.as_str(), tag(&opened.rumor.tags, "op")), (node_hex.as_str(), Some("pass-reset-request")));
+        assert!(!opened.rumor.content.contains("astro-share") && !opened.rumor.tags.iter().flatten().any(|t| t.contains("astro-share")), "la carte ne quitte pas la station");
+
+        // Chez Carol : la demande attend. Une demande pour un compte dont elle ne garde rien reste muette.
+        pump(&n, &host).await;
+        host.backup.poll_once(now()).await;
+        assert_eq!(host.backup.pass_status(&carol, now()).await.1.len(), 1);
+        let forged = rescue_rumor(&NODE_NEW, &carol, vec![vec!["op".into(), "pass-reset-request".into()], vec!["owner".into(), "ee".repeat(32)], vec!["id".into(), "ab".repeat(16)]], "");
+        inject(&host, forged).await;
+        host.backup.poll_once(now()).await;
+        assert_eq!(host.backup.pass_status(&carol, now()).await.1.len(), 1);
+
+        // Un inconnu ne peut pas confirmer à la place de Carol.
+        let id = n.backup.pass_session(&alice).await.unwrap().id;
+        inject(&n, rescue_rumor(&BOB, &node_hex, vec![vec!["op".into(), "pass-reset-approved".into()], vec!["owner".into(), alice.clone()], vec!["id".into(), id.clone()]], "")).await;
+        n.backup.poll_once(now()).await;
+        assert_eq!(call(&n, None, json!({ "op": "status", "card": p1 })).await.unwrap()["status"], "waiting");
+
+        // Carol confirme : sa réponse ne porte aucune part.
+        host.backup.pass_reset(Some(&carol), &json!({ "op": "answer", "owner": alice, "accept": true }), now()).await.unwrap();
+        let reply = host.outbox.0.lock().unwrap()[0].clone();
+        assert_eq!(reply.0, node_hex);
+        let r = nip59::unwrap(&NODE_NEW, &reply.1).unwrap().rumor;
+        assert_eq!((tag(&r.tags, "op"), r.content.as_str()), (Some("pass-reset-approved"), ""));
+        pump(&host, &n).await;
+        n.backup.poll_once(now()).await;
+        assert_eq!(call(&n, None, json!({ "op": "status", "card": p1 })).await.unwrap()["status"], "approved");
+        call(&n, None, json!({ "op": "set", "card": p1, "pass": "730518" })).await.unwrap();
+
+        // Une autre fois, Carol ne reconnaît pas l'appel : refus, Capitaine de Carol alerté, aucun PASS possible.
+        let view = call(&n, None, json!({ "op": "check", "card": p1 })).await.unwrap();
+        call(&n, None, json!({ "op": "ask", "card": p1, "to": id_of(&view, "guardian") })).await.unwrap();
+        pump(&n, &host).await;
+        host.backup.poll_once(now()).await;
+        host.backup.pass_reset(Some(&carol), &json!({ "op": "answer", "owner": alice, "accept": false }), now()).await.unwrap();
+        let (log, _) = host.backup.activity.subscribe(0);
+        assert!(log.iter().any(|a| a.message.contains("usurpation") && a.audience == Audience::Captain));
+        pump(&host, &n).await;
+        n.backup.poll_once(now()).await;
+        assert!(call(&n, None, json!({ "op": "set", "card": p1, "pass": "604172" })).await.is_err());
+        for d in [n.dir, host.dir] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+}

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#0b5fff">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<title>J'ai oublié mon code PASS</title>
+<link rel="icon" href="/ui/icon.svg" type="image/svg+xml">
+<script src="/ui/look.js"></script>
+<link rel="stylesheet" href="/ui/app.css">
+<link rel="stylesheet" href="/ui/register.css">
+</head>
+<body>
+<a class="skip" href="#main" data-t="skip">Aller au contenu</a>
+<main id="main">
+  <h1 data-t="title">🔐 J’ai oublié mon code PASS</h1>
+  <p class="lead" data-t="lead">Scannez votre <strong>carte de secours</strong> (le QR imprimé à la création de votre compte), puis <strong>appelez un ami</strong> : la personne de confiance que vous choisissez confirme que c’est bien vous, et vous choisissez un nouveau code PASS. Vos clés, vos amis et vos fichiers ne changent pas.</p>
+
+  <form id="f" autocomplete="off">
+    <label for="card" data-t="label">Votre carte de secours</label>
+    <textarea id="card" name="card" rows="3" required spellcheck="false" autocapitalize="off" autocorrect="off" maxlength="700" placeholder="astro-share:v1|…"></textarea>
+    <p class="row">
+      <button id="scan" type="button" hidden data-t="scan">Scanner le QR avec la caméra</button>
+      <button id="check" class="primary" data-t="check">Vérifier ma carte</button>
+    </p>
+    <video id="cam" playsinline muted hidden></video>
+  </form>
+
+  <section id="who" hidden aria-labelledby="who-t">
+    <h2 id="who-t" tabindex="-1" data-t="who">Qui peut confirmer que c’est vous ?</h2>
+    <p class="muted" data-t="whohelp">Choisissez une personne, puis appelez-la (ou allez la voir) : elle confirme depuis son espace, sans rien recopier. Elle ne voit jamais votre nouveau code.</p>
+    <ul id="list"></ul>
+    <p id="need2" class="muted" hidden data-t="need2">Vous êtes Capitaine : deux gardiens différents doivent confirmer.</p>
+    <p id="nobody" class="warn" hidden data-t="nobody">Personne ne peut encore confirmer pour vous : aucun gardien n’a été désigné, et cette station n’a pas de Capitaine. Demandez de l’aide à la personne qui vous a inscrit.</p>
+    <p id="rs" class="muted" role="status" aria-live="polite"></p>
+  </section>
+
+  <form id="np" hidden autocomplete="off" aria-labelledby="np-t">
+    <h2 id="np-t" tabindex="-1" data-t="np">Choisissez votre nouveau code PASS</h2>
+    <label for="p1" data-t="p1">Nouveau code PASS (4 à 6 chiffres)</label>
+    <input id="p1" type="password" inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6" autocomplete="new-password" required>
+    <label for="p2" data-t="p2">Encore une fois</label>
+    <input id="p2" type="password" inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6" autocomplete="new-password" required>
+    <p class="row"><button id="save" class="primary" data-t="save">Enregistrer mon nouveau code</button></p>
+  </form>
+
+  <p id="err" class="err" role="alert"></p>
+
+  <section id="done" hidden aria-labelledby="done-t">
+    <h2 id="done-t" tabindex="-1" data-t="done">C’est fait : votre code PASS est changé</h2>
+    <p data-t="after">Connectez-vous avec votre adresse et votre nouveau code. Vos autres connexions (téléphone, ordinateur) ont été fermées : reconnectez-les avec le nouveau code.</p>
+    <p class="row"><a id="open" href="/" data-t="open">Me connecter</a></p>
+  </section>
+  <p class="muted small" data-t="lost">Carte perdue ? Parlez-en à votre Capitaine : sans la carte, ce parcours n’est pas possible.</p>
+</main>
+<script src="/ui/pass.js"></script>
+</body>
+</html>

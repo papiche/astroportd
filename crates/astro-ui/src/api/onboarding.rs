@@ -139,6 +139,11 @@ pub trait OnboardApi: Auth {
     fn restore_ask(&self, _card: String, _send: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("secours par les gardiens non disponible sur cette station")) }
     }
+    /// PASS oublié (public : la carte imprimée P1 est le justificatif) : `{ op: check|status|ask|set, card, to?, pass? }`.
+    /// La station vérifie P1 avec la part qu'elle garde, fait confirmer par un gardien ou le Capitaine, puis enregistre le nouveau PASS.
+    fn pass_reset(&self, _ip: Option<std::net::IpAddr>, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("renouvellement du PASS non disponible sur cette station")) }
+    }
     /// Accueil en direct (public) : `{ open, helpers, names, notes }` — y a-t-il quelqu'un ? `owner` : la clé du membre dont c'est le site.
     fn hello_status(&self, _owner: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Ok(json!({ "open": false, "helpers": 0, "names": [], "notes": false })) }
@@ -244,6 +249,7 @@ pub(super) fn routes<B: OnboardApi>() -> Router<Arc<UiState<B>>> {
         .route("/12345/", get(station_card::<B>))
         .route("/api/v1/restore", post(restore::<B>))
         .route("/api/v1/restore/ask", post(restore_ask::<B>))
+        .route("/api/v1/pass-reset", post(pass_reset::<B>))
         .route("/api/v1/invites", get(invites::<B>).post(invite_create::<B>))
         .route("/api/v1/invites/{token}", axum::routing::delete(invite_revoke::<B>))
         .route("/api/v1/invite/{token}", get(invite_preview::<B>))
@@ -434,6 +440,18 @@ async fn restore_ask<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, req: axum
     let Ok(bytes) = axum::body::to_bytes(req.into_body(), 2048).await else { return reply(Err(ApiError::bad_request("requête trop grande"))) };
     let Ok(body) = serde_json::from_slice::<RestoreAskBody>(&bytes) else { return reply(Err(ApiError::bad_request("JSON attendu : { \"card\": \"astro-share:v1|…\", \"send\": true }"))) };
     reply(st.backend.restore_ask(body.card, body.send).await)
+}
+
+/// PASS oublié depuis la carte imprimée (public). Seules les opérations de la carte passent ici ; répondre ou annuler demande une
+/// connexion (`/api/v1/backup/pass-reset`). Réponse jamais mise en cache.
+async fn pass_reset<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, req: axum::extract::Request) -> Response {
+    let ip = req.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip());
+    let Ok(bytes) = axum::body::to_bytes(req.into_body(), 2048).await else { return reply(Err(ApiError::bad_request("requête trop grande"))) };
+    let Ok(body) = serde_json::from_slice::<Value>(&bytes) else { return reply(Err(ApiError::bad_request("JSON attendu : { \"op\": \"check\", \"card\": \"astro-share:v1|…\" }"))) };
+    if !matches!(body["op"].as_str(), Some("check" | "status" | "ask" | "set")) {
+        return reply(Err(ApiError::bad_request("opération attendue : check, status, ask ou set")));
+    }
+    reply(st.backend.pass_reset(ip, body).await)
 }
 
 /// Ajoute au jeton d'une invitation son adresse `/i/<jeton>` et le QR de cette adresse.

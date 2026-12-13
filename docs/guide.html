@@ -74,7 +74,7 @@ details.tech[open] summary{color:var(--acc)}
 <a class="skip" href="#contenu">Aller au contenu</a>
 <header class="top">
 <p class="crumbs"><a href="index.html">Accueil</a></p>
-<p><span class="badge">Préversion 3.9.0</span> <span class="badge">AGPL-3.0</span></p>
+<p><span class="badge">Préversion 3.10.0</span> <span class="badge">AGPL-3.0</span></p>
 <h1>Guide du Capitaine</h1>
 <p class="lead">Vous ouvrez une station pour votre famille, votre association ou votre village. La partie 1 vous mène, en neuf étapes, jusqu'à une station qui tourne. Les suivantes se lisent selon vos besoins : ce que vous offrez à vos membres, où va l'argent, comment vous relier aux autres Capitaines.</p>
 <p class="lead2">Chaque étape se fait au <strong>terminal</strong> ou, quand c'est possible, au <strong>navigateur</strong>. Les détails techniques sont repliés : dépliez-les quand vous en avez besoin.</p>
@@ -1021,8 +1021,8 @@ astroportd serve ... --ai-index friends    # prête la lecture aux Capitaines am
 <tbody>
 <tr>
 <td>PASS oublié, station en marche</td>
-<td>station + Capitaine</td>
-<td>Il demande un code de secours au Capitaine (cockpit : <em>Débloquer</em>, ou <em>Ma station › Membres</em> : <em>Jeton</em>). Rien n'est perdu.</td>
+<td>carte + station, puis une personne de confiance</td>
+<td>1. Sous la fenêtre de connexion, il touche <em>PASS oublié ?</em> (<code>/pass</code>). 2. Il scanne sa carte imprimée : la station la vérifie avec sa propre part, sans la garder. 3. Il choisit qui confirme : un <strong>gardien désigné avant la demande</strong>, ou le <strong>Capitaine</strong> de sa station (un Capitaine qui a oublié son PASS a besoin de <strong>deux gardiens</strong> et ne se confirme jamais lui-même). Il l'appelle ; la personne confirme d'un geste dans <em>Moi › Sauvegarde</em>, sans rien recevoir de sa clé. 4. Il choisit son nouveau code : ses autres connexions sont fermées, ses clés, amis, fichiers et comptes dans les autres UPlanet de la station ne changent pas. Demande valable 30 min, confirmation 10 min, usage unique, 3 demandes par jour ; la carte seule ne suffit jamais. Si une session est encore ouverte, <em>Moi › Sauvegarde</em> montre la demande et propose <em>Ce n'est pas moi : annuler</em> ; un refus prévient le Capitaine. Sans carte : le Capitaine (cockpit : <em>Débloquer</em>, ou <em>Ma station › Membres</em> : <em>Jeton</em>).</td>
 </tr>
 <tr>
 <td>Carte imprimée perdue</td>

@@ -233,6 +233,24 @@ pub fn recover(nostr_root: &Path, card: &SecretCard, uplanet_name: &str, lang: &
     create_inner(nostr_root, &card.email, uplanet_name, lang, &card.salt, &card.pepper, card.formula, Some(&card.hex))
 }
 
+/// Clé Nostr publique (64 hex) que donnent les secrets d'une carte dans l'UPlanet `uplanet_name`, **sans rien écrire** : de quoi
+/// vérifier qu'une carte (ou deux parts réunies) correspond bien à un compte hébergé, avant d'agir en son nom (PASS oublié).
+///
+/// # Errors
+/// Carte d'une autre UPlanet, secrets hors limites, dérivation impossible.
+pub fn card_hex(card: &SecretCard, uplanet_name: &str) -> Result<String, MultipassError> {
+    if card.formula == KeyFormula::Isolated && astro_core::formula::uplanet_salt(uplanet_name).map_err(|e| MultipassError::Derive(e.to_string()))? != card.uplanet {
+        return Err(MultipassError::OtherUplanet);
+    }
+    let valid = |s: &str| !s.is_empty() && s.len() <= SECRET_MAX && s.bytes().all(|b| b.is_ascii_alphanumeric());
+    if !valid(&card.salt) || !valid(&card.pepper) {
+        return Err(MultipassError::BadSecrets);
+    }
+    let cred = card.formula.credentials(&FormulaInput { salt: &card.salt, pepper: &card.pepper, uplanet_name, coop_suffix: None }).map_err(|e| MultipassError::Derive(e.to_string()))?;
+    let keys = cred.seed().map_err(|e| MultipassError::Derive(e.to_string()))?.nostr_keys().map_err(|e| MultipassError::Derive(e.to_string()))?;
+    Ok(keys.pubkey_hex())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn create_inner(nostr_root: &Path, email: &str, uplanet_name: &str, lang: &str, salt: &str, pepper: &str, formula: KeyFormula, expected_hex: Option<&str>) -> Result<Created, MultipassError> {
     let email = normalize_email(email)?;

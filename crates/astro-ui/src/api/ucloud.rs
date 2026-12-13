@@ -242,6 +242,11 @@ pub trait UcloudApi: Auth {
     fn backup_rescue(&self, _who: &Principal, _owner: String, _accept: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("sauvegarde privée non disponible sur cette station")) }
     }
+    /// PASS oublié, côté compte connecté : `{ op: answer, owner, accept }` (gardien ou Capitaine qui confirme après avoir appelé),
+    /// ou `{ op: cancel }` (le titulaire annule une demande faite avec sa carte).
+    fn backup_pass_reset(&self, _who: &Principal, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("sauvegarde privée non disponible sur cette station")) }
+    }
     /// Réplication des données du compte : où et par qui. `{ crawl, routes, mine, peers }`.
     fn replication(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("réplication non mesurée sur cette station")) }
@@ -325,6 +330,7 @@ pub(super) fn routes<B: UcloudApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/backup", get(backup_status::<B>).post(backup_set::<B>))
         .route("/api/v1/backup/respond", post(backup_respond::<B>))
         .route("/api/v1/backup/rescue", post(backup_rescue::<B>))
+        .route("/api/v1/backup/pass-reset", post(backup_pass_reset::<B>))
 }
 
 #[derive(Deserialize)]
@@ -1005,6 +1011,14 @@ async fn upload_image<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p)
         Err(e) => return any_origin(reply(Err(ApiError::bad_request(e)))),
     };
     any_origin(reply(st.backend.upload_image(&p, part.data, host_of(&headers)).await))
+}
+
+/// PASS oublié : réponse d'un validateur, ou annulation par le titulaire.
+async fn backup_pass_reset<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<Value>) -> Response {
+    if !matches!(body["op"].as_str(), Some("answer" | "cancel")) {
+        return reply(Err(ApiError::bad_request("opération attendue : answer ou cancel")));
+    }
+    reply(st.backend.backup_pass_reset(&p, body).await)
 }
 
 /// Réponse du gardien à une demande de secours.

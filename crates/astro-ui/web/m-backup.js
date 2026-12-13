@@ -65,10 +65,30 @@ export default async function backupPage(root, K) {
     }
   }
 
+  // PASS oublié : un ami dont je garde la part (ou, Capitaine, un membre de ma station) me demande de confirmer que c'est lui.
+  for (const p of bk?.pass_confirm || []) {
+    const ok = h('input', { type: 'checkbox' }), answer = accept => post('/api/v1/backup/pass-reset', { op: 'answer', owner: p.owner, accept });
+    const yes = h('button', { disabled: true, onclick: () => answer(true) }, t('Confirmer que c\'est {0}', p.label));
+    ok.onchange = () => { yes.disabled = !ok.checked; };
+    alerts.push(h('section', { class: 'card wide warn', role: 'alert' },
+      h('p', {}, h('strong', {}, t('🔐 {0} a oublié son code PASS', p.label)), ' ', t('et vous demande de confirmer son identité.')),
+      h('p', {}, t('Appelez {0} ou rendez-lui visite avant de confirmer. Vous ne verrez pas son nouveau code. Si ce n\'est pas sa voix, refusez : le Capitaine sera prévenu.', p.label)),
+      h('p', {}, h('label', {}, ok, ' ', t('J\'ai parlé à {0} et je l\'ai reconnu(e)', p.label))),
+      h('p', {}, yes, ' ', h('button', { class: 'ghost danger', onclick: () => answer(false) }, t('Ce n\'est pas {0}', p.label)))));
+  }
+  // Ma carte de secours vient de servir à demander un nouveau PASS : si ce n'est pas moi, j'annule d'ici.
+  if (bk?.pass_reset) alerts.push(h('section', { class: 'card wide warn', role: 'alert' },
+    h('p', {}, h('strong', {}, t('🔐 Une demande de nouveau code PASS est en cours.')), ' ', t('Votre carte de secours vient d\'être utilisée ; confirmation demandée à {0}.', bk.pass_reset.asked.join(', '))),
+    h('p', {}, K.sure(t('Ce n\'est pas moi : annuler'), () => post('/api/v1/backup/pass-reset', { op: 'cancel' }), t('Annuler la demande ? Si c\'était vous, vous pourrez la refaire.')))));
+
   // ── Si je perds tout : la procédure de la clé de secours (3 morceaux, 2 suffisent), dite sans cryptographie ──
   const rescue = h('section', { class: 'card', id: 'bk-rescue' }, head(t('Si je perds tout'), t('Votre clé est découpée en 3 morceaux ; 2 suffisent pour tout retrouver : la carte de secours imprimée chez vous, la station, et l\'ami qui garde votre sauvegarde.')),
     a.guest ? h('p', { class: 'warn' }, h('strong', {}, t('Compte invité. ')), t('Gardez votre clé de secours et votre code PASS.')) : null,
-    h('details', { class: 'fold' }, h('summary', {}, t('J\'ai oublié mon code PASS')), h('p', {}, t('Votre station marche toujours : demandez à son Capitaine un code de secours. Rien n\'est perdu.'))),
+    h('details', { class: 'fold' }, h('summary', {}, t('J\'ai oublié mon code PASS')), h('ol', {},
+      h('li', {}, t('Sous la fenêtre de connexion, touchez « PASS oublié ? » (adresse /pass).')),
+      h('li', {}, t('Scannez votre carte de secours imprimée.')),
+      h('li', {}, t('Choisissez qui confirmera : un ami qui garde votre sauvegarde, ou le Capitaine. Appelez-le : il confirme d\'un geste dans Moi › Sauvegarde.')),
+      h('li', {}, t('Choisissez votre nouveau code PASS. Vos clés, vos amis et vos fichiers ne changent pas.')))),
     h('details', { class: 'fold' }, h('summary', {}, t('Ma station est détruite, ou je déménage')), h('ol', {},
       h('li', {}, t('Sur une autre station de la même constellation, ouvrez la page « Rétablir mon compte » (adresse /restore).')),
       h('li', {}, t('Scannez votre carte de secours imprimée.')),

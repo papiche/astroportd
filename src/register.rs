@@ -495,22 +495,28 @@ impl Registrar {
             .db
             .writer()
             .transaction(move |tx| {
-                astro_db::apply_statements(tx, &[Projector::mark_hosted(&hex, "multipass")])?;
-                tx.execute("DELETE FROM kv WHERE scope = 'token_epoch' AND key = ?1", [&hex])?;
+                astro_db::apply_statements(tx, &[Projector::mark_hosted(&hex, "multipass"), astro_dav::auth::bump_token_epoch(&hex)])?;
+                // La génération du jeton **monte** : un compte qui revient sur une station qu'il avait quittée ne fait jamais revivre
+                // un ancien jeton (le remettre à 0 redonnerait le premier).
+                let epoch: i64 = tx.query_row("SELECT CAST(value AS INTEGER) FROM kv WHERE scope = 'token_epoch' AND key = ?1", [&hex], |r| r.get(0))?;
                 tx.execute("UPDATE identities SET email = ?2, key_formula = ?3 WHERE hex = ?1", rusqlite::params![hex, email, formula])?;
                 tx.execute("INSERT OR REPLACE INTO kv(scope, key, value, updated_at) VALUES ('restore', ?1, 'pending', ?2)", rusqlite::params![hex, i64::try_from(at).unwrap_or(0)])?;
-                Ok(())
+                Ok(epoch)
             })
             .await
             .map_err(|e| e.to_string());
-        if let Err(e) = stored {
-            let _ = std::fs::remove_dir_all(&account.dir);
-            return Err(if e.contains("UNIQUE") { RegisterError::Conflict(format!("{} a déjà un MULTIPASS", account.email)) } else { RegisterError::Internal(e) });
-        }
+        let epoch = match stored {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&account.dir);
+                return Err(if e.contains("UNIQUE") { RegisterError::Conflict(format!("{} a déjà un MULTIPASS", account.email)) } else { RegisterError::Internal(e) });
+            }
+        };
         if let Some(bus) = &self.activity {
             bus.publish_to(astro_core::Audience::Captain, "system", "register", format!("MULTIPASS {} rétabli depuis sa carte secrète (restauration en cours, {})", account.email, self.constellation()), None);
         }
-        let token = (self.token_of)(&account.hex);
+        // Jeton de la génération en vigueur (même calcul que `astro_dav::auth::account_token`).
+        let token = (self.token_of)(&format!("{}#{epoch}", account.hex));
         let card = shares.iter().find(|s| s.index == 1).map(share::SecretShare::to_text).unwrap_or_default();
         Ok(Registered { account, token, constellation: self.constellation(), guest: false, card, derived: false })
     }

@@ -58,16 +58,20 @@ pub async fn account_token(db: &Db, station_secret: &[u8], owner_hex: &str) -> S
     }
 }
 
+/// Instruction qui fait **monter** la génération du jeton de `owner_hex` (jamais redescendre ni repartir de 0) : tout jeton déjà
+/// remis cesse de fonctionner. À joindre à une transaction quand le changement doit aller avec d'autres écritures.
+pub fn bump_token_epoch(owner_hex: &str) -> astro_db::Statement {
+    astro_db::Statement::new(
+        "INSERT INTO kv(scope, key, value, updated_at) VALUES ('token_epoch', ?1, '1', strftime('%s','now')) \
+         ON CONFLICT(scope, key) DO UPDATE SET value = CAST(value AS INTEGER) + 1, updated_at = excluded.updated_at",
+        vec![owner_hex.to_owned().into()],
+    )
+}
+
 /// Change le jeton d'un compte : l'ancien cesse de fonctionner tout de suite. Rend le nouveau.
 pub async fn rotate_token(db: &Db, station_secret: &[u8], owner_hex: &str) -> Result<String, astro_db::DbError> {
-    let owner = owner_hex.to_owned();
-    db.writer()
-        .execute(
-            "INSERT INTO kv(scope, key, value, updated_at) VALUES ('token_epoch', ?1, '1', strftime('%s','now')) \
-             ON CONFLICT(scope, key) DO UPDATE SET value = CAST(value AS INTEGER) + 1, updated_at = excluded.updated_at",
-            vec![owner.into()],
-        )
-        .await?;
+    let bump = bump_token_epoch(owner_hex);
+    db.writer().execute(bump.sql, bump.params).await?;
     Ok(account_token(db, station_secret, owner_hex).await)
 }
 

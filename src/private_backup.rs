@@ -59,8 +59,10 @@ use crate::sharing::Sharing;
 use crate::upload_worker::Notify;
 
 mod compact;
+mod pass_reset;
 mod repair;
 mod rs;
+pub use pass_reset::{PASS_APPROVAL_SECS, PASS_REQUEST_SECS};
 pub use repair::{REPAIR_AFTER, RepairStats, Sample};
 pub use rs::{BIG_BLOB, BIG_BLOB_COPIES, FileCopies, Probe, RS_TARGET_PERMILLE, choose_k};
 
@@ -255,12 +257,18 @@ pub struct PrivateBackup<O: Outbox, B: BlobStore> {
     probe: Option<Probe>,
     /// Contrôle de possession des fragments (lecture d'une plage chez la station du gardien), pour la réparation nocturne.
     sample: Option<Sample>,
+    /// `UPLANETNAME` de la station : vérifier qu'une carte de secours redonne bien la clé d'un compte (PASS oublié).
+    uplanet: Option<String>,
+    /// Dates des dernières vérifications complètes de carte (PASS oublié), pour en borner le débit.
+    pass_checks: std::sync::Mutex<Vec<i64>>,
+    /// Un seul nouveau PASS enregistré à la fois : une confirmation ne sert qu'une fois.
+    pass_gate: tokio::sync::Mutex<()>,
 }
 
 impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
     /// `sharing` fournit la liste des proches réciproques ; `station_peer` est indiqué à l'hébergeur pour rapatrier les blobs.
     pub fn new(db: Arc<Db>, keys: Arc<dyn KeySource>, outbox: Arc<O>, blobs: Arc<B>, sharing: Arc<Sharing<O>>, activity: ActivityBus) -> Self {
-        Self { db, keys, outbox, blobs, sharing, publisher: None, station_peer: None, home: None, publish: None, accounts_dir: None, activity, notify: None, prefetch: None, attachment_prefetch: None, node: None, label: None, crawl_nudge: None, probe: None, sample: None }
+        Self { db, keys, outbox, blobs, sharing, publisher: None, station_peer: None, home: None, publish: None, accounts_dir: None, activity, notify: None, prefetch: None, attachment_prefetch: None, node: None, label: None, crawl_nudge: None, probe: None, sample: None, uplanet: None, pass_checks: std::sync::Mutex::default(), pass_gate: tokio::sync::Mutex::new(()) }
     }
 
     /// Republie le manifeste de l'hébergeur après chaque rangement, et indique la station aux amis.
@@ -288,6 +296,12 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         self.node = node_secret.and_then(|s| astro_nostr_proto::pubkey_of(&s).ok().map(|h| (h, zeroize::Zeroizing::new(s))));
         self.label = label;
         self.crawl_nudge = crawl_nudge;
+        self
+    }
+
+    /// `UPLANETNAME` de la station, pour vérifier les cartes de secours (PASS oublié, [`pass_reset`]).
+    pub fn with_uplanet(mut self, uplanet_name: Option<String>) -> Self {
+        self.uplanet = uplanet_name;
         self
     }
 
@@ -494,7 +508,9 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         let files: Vec<Option<u32>> = guardians.iter().filter(|g| !g.2 && g.1).map(|g| g.3).collect();
         let (permille, next) = crate::guardians::estimate(&remote);
         let safety = json!({ "permille": permille, "next_permille": next, "files_permille": crate::guardians::estimate(&files).0 });
-        Ok(json!({ "mine": mine, "hosting": hosting_json, "friends": friends, "rescue_friends": rescue, "guardians": gjson, "safety": safety, "coded": self.coded_view(owner, at).await, "restore": self.restore_view(owner, at).await }))
+        // PASS oublié : ma demande en cours (que je peux annuler) et celles que je dois confirmer (gardien ou Capitaine).
+        let (pass_reset, pass_confirm) = self.pass_status(owner, at).await;
+        Ok(json!({ "mine": mine, "hosting": hosting_json, "friends": friends, "rescue_friends": rescue, "guardians": gjson, "safety": safety, "coded": self.coded_view(owner, at).await, "restore": self.restore_view(owner, at).await, "pass_reset": pass_reset, "pass_confirm": pass_confirm }))
     }
 
     /// Active la sauvegarde chez `host` (un proche réciproque : la demande lui est envoyée) ou la suspend (`host` absent).
@@ -925,6 +941,19 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             }
             Some(op @ ("rescued" | "rescue-denied")) if to_node => {
                 self.rescue_reply(&sender, op, &rumor).await;
+                self.claim(&wrap.id, at).await;
+                stats.control += 1;
+                return;
+            }
+            // PASS oublié : demande (ou retrait) chez un gardien, réponse du gardien à la station du membre.
+            Some(op @ ("pass-reset-request" | "pass-reset-cancelled")) if !to_node => {
+                self.pass_in(me, &sender, op, &rumor, at).await;
+                self.claim(&wrap.id, at).await;
+                stats.control += 1;
+                return;
+            }
+            Some(op @ ("pass-reset-approved" | "pass-reset-denied")) if to_node => {
+                self.pass_reply(&sender, op, &rumor).await;
                 self.claim(&wrap.id, at).await;
                 stats.control += 1;
                 return;
@@ -2328,6 +2357,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             self.serve_restores().await;
             self.send_shares(at).await;
             self.observe_presence(at).await;
+            self.pass_gc(at).await;
             tokio::select! {
                 () = tokio::time::sleep(every) => {}
                 changed = stop.changed() => {
@@ -2341,7 +2371,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Mutex;
 
     use astro_crypto::StaticKeySource;
@@ -2352,17 +2382,17 @@ mod tests {
 
     use super::*;
 
-    const ALICE: [u8; 32] = [0xA1; 32]; // propriétaire, hébergée ici
-    const BOB: [u8; 32] = [0xB2; 32]; // ami hébergé ici
-    const CAROL: [u8; 32] = [0xC3; 32]; // amie hébergée ailleurs
+    pub(super) const ALICE: [u8; 32] = [0xA1; 32]; // propriétaire, hébergée ici
+    pub(super) const BOB: [u8; 32] = [0xB2; 32]; // ami hébergé ici
+    pub(super) const CAROL: [u8; 32] = [0xC3; 32]; // amie hébergée ailleurs
 
-    fn hex(s: &[u8; 32]) -> String {
+    pub(super) fn hex(s: &[u8; 32]) -> String {
         pubkey_of(s).unwrap()
     }
 
     /// Boîte d'envoi de test : garde ce qui part ; `.1` = envois encore permis avant une coupure du relais (`None` : sans fin).
     #[derive(Default)]
-    struct Capture(Mutex<Vec<(String, Event)>>, Mutex<Option<usize>>);
+    pub(super) struct Capture(pub(super) Mutex<Vec<(String, Event)>>, Mutex<Option<usize>>);
 
     impl Outbox for Capture {
         async fn send(&self, to: &str, wrap: Event) -> Result<(), OutboxError> {
@@ -2591,7 +2621,7 @@ mod tests {
         shares
     }
 
-    async fn accept_pact(db: &Db, owner: &[u8; 32], host: &[u8; 32]) {
+    pub(super) async fn accept_pact(db: &Db, owner: &[u8; 32], host: &[u8; 32]) {
         db.writer().execute("INSERT OR REPLACE INTO backup_pacts(owner_hex, host_hex, status, quota_bytes, enabled, asked_at) VALUES (?1, ?2, 'accepted', 1000, 1, 1)", vec![hex(owner).into(), hex(host).into()]).await.unwrap();
     }
 
@@ -2670,17 +2700,17 @@ mod tests {
 
     // ───────────────── Secours par les gardiens : la part P3 revient seule ─────────────────
 
-    const NODE_NEW: [u8; 32] = [0x0D; 32]; // clé NODE de la station où Alice se rétablit
+    pub(super) const NODE_NEW: [u8; 32] = [0x0D; 32]; // clé NODE de la station où Alice se rétablit
     const DAVE: [u8; 32] = [0xD4; 32]; // un autre compte, dont Carol ne garde rien
 
-    fn rescue_rumor(from: &[u8; 32], to: &str, tags: Vec<Vec<String>>, content: &str) -> Event {
+    pub(super) fn rescue_rumor(from: &[u8; 32], to: &str, tags: Vec<Vec<String>>, content: &str) -> Event {
         let mut all = vec![vec!["p".to_owned(), to.to_owned()], vec!["t".into(), TAG.into()]];
         all.extend(tags);
         let r = Rumor { pubkey: hex(from), created_at: u64::try_from(now()).unwrap(), kind: kind::CHAT, tags: all, content: content.to_owned() };
         gift_wrap(from, to, &r, r.created_at).unwrap()
     }
 
-    async fn inject(n: &Node, wrap: Event) {
+    pub(super) async fn inject(n: &Node, wrap: Event) {
         n.db.writer().transaction(move |tx| insert_event(tx, &wrap).map(|_| ())).await.unwrap();
     }
 
@@ -2791,17 +2821,17 @@ mod tests {
 
     // ───────────────── Restauration de bout en bout : trois stations, une panne ─────────────────
 
-    struct Node {
-        dir: std::path::PathBuf,
-        db: Arc<Db>,
-        outbox: Arc<Capture>,
+    pub(super) struct Node {
+        pub(super) dir: std::path::PathBuf,
+        pub(super) db: Arc<Db>,
+        pub(super) outbox: Arc<Capture>,
         blobs: Arc<FsBlobStore>,
-        backup: PrivateBackup<Capture, FsBlobStore>,
+        pub(super) backup: PrivateBackup<Capture, FsBlobStore>,
     }
 
     /// Station de test : `hosted` (clé, email) y sont hébergés, `remote` sont des amis d'ailleurs. `from` : station dont le
     /// maillage rapatrie les blobs (copie entre dossiers, le CID étant le SHA-256 du blob chiffré).
-    async fn node(tag: &str, hosted: &[(&[u8; 32], &str)], remote: &[(&[u8; 32], &str)], peer: &str, home: Option<String>, from: Option<Arc<FsBlobStore>>) -> Node {
+    pub(super) async fn node(tag: &str, hosted: &[(&[u8; 32], &str)], remote: &[(&[u8; 32], &str)], peer: &str, home: Option<String>, from: Option<Arc<FsBlobStore>>) -> Node {
         let dir = std::env::temp_dir().join(format!("astroportd-restore-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -2852,7 +2882,7 @@ mod tests {
     }
 
     /// Les messages que `from` a envoyés arrivent chez `to` (un relais les lui sert).
-    async fn pump(from: &Node, to: &Node) -> usize {
+    pub(super) async fn pump(from: &Node, to: &Node) -> usize {
         let msgs: Vec<(String, Event)> = from.outbox.0.lock().unwrap().drain(..).collect();
         let n = msgs.len();
         for (_, wrap) in msgs {

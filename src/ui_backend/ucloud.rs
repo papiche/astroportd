@@ -788,6 +788,10 @@ impl<B: BlobStore> UcloudApi for UcloudBackend<B> {
         let b = self.backup.as_ref().ok_or_else(|| ApiError::unavailable("sauvegarde privée non activée"))?;
         (b.rescue_answer)(who.hex.clone(), owner, accept).await.map_err(ApiError::bad_request)
     }
+    async fn backup_pass_reset(&self, who: &Principal, body: Value) -> Result<Value, ApiError> {
+        let b = self.backup.as_ref().ok_or_else(|| ApiError::unavailable("sauvegarde privée non activée"))?;
+        (b.pass_reset)(Some(who.hex.clone()), body).await.map_err(ApiError::bad_request)
+    }
     async fn backup_set(&self, who: &Principal, enabled: bool, host: Option<String>) -> Result<Value, ApiError> {
         let b = self.backup.as_ref().ok_or_else(|| ApiError::unavailable("sauvegarde privée non activée"))?;
         (b.set)(who.hex.clone(), enabled, host).await.map_err(ApiError::bad_request)

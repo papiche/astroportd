@@ -388,6 +388,10 @@ impl<B: BlobStore> OnboardApi for OnboardBackend<B> {
         out["restoring"] = json!(true);
         Ok(out)
     }
+    async fn pass_reset(&self, _ip: Option<std::net::IpAddr>, body: Value) -> Result<Value, ApiError> {
+        let b = self.backup.as_ref().ok_or_else(|| ApiError::unavailable("renouvellement du PASS non disponible sur cette station"))?;
+        (b.pass_reset)(None, body).await.map_err(ApiError::bad_request)
+    }
     async fn restore_ask(&self, card: String, send: bool) -> Result<Value, ApiError> {
         let b = self.backup.as_ref().ok_or_else(|| ApiError::unavailable("secours par les gardiens non disponible sur cette station"))?;
         (b.rescue_ask)(card, send).await.map_err(ApiError::bad_request)

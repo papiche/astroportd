@@ -22,6 +22,9 @@ export function news({ faces, shares, backup, fp, agents }) {
   const list = [], sug = (faces?.suggestions || []).length, unk = faces?.unknown || 0, pv = fp?.privacy;
   // Un ami qui a perdu sa station attend ma confirmation : toujours en tête.
   for (const r of (backup?.hosting || []).filter(x => x.rescue).slice(0, 2)) list.push({ icon: '🆘', text: ['{0} a perdu sa station et vous demande de l\'aide', r.label], label: 'Répondre', href: '#/backup' });
+  // PASS oublié : un ami attend ma confirmation (30 minutes) ; ou ma propre carte de secours vient de servir.
+  for (const p of (backup?.pass_confirm || []).slice(0, 2)) list.push({ icon: '🔐', text: ['{0} a oublié son code PASS et vous demande de confirmer', p.label], label: 'Répondre', href: '#/backup' });
+  if (backup?.pass_reset) list.push({ icon: '🔐', text: ['Votre carte de secours sert à demander un nouveau code PASS'], label: 'Voir', href: '#/backup' });
   // Un agent attend une réponse (elle expire au bout de 30 minutes) : la plus récente, juste après l'appel à l'aide d'un ami.
   const ask = (agents?.requests || []).find(r => r.state === 'pending');
   // L'appelant : le nom donné à l'agent, et le programme qui parle s'il dit autre chose (« OpenClaw (Claude Code 2.1) »).

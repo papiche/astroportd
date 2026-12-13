@@ -26,6 +26,7 @@
 //! | `GET /api/v1/ucloud/exchanges?hex=` | fichiers échangés avec une personne et ses portes chez moi (fiche du carnet) |
 //! | `GET`/`POST /api/v1/backup` · `POST /api/v1/backup/respond` | sauvegarde privée chez un ami : réglage, demandes reçues, réponse de l'hébergeur |
 //! | `POST /api/v1/backup/rescue` · `POST /api/v1/restore/ask` | secours par les gardiens : réponse du gardien ; demande depuis la carte imprimée (public) |
+//! | `POST /api/v1/pass-reset` · `POST /api/v1/backup/pass-reset` | PASS oublié : carte imprimée + confirmation d'un gardien ou du Capitaine (public) ; réponse du validateur, annulation par le titulaire |
 //! | `GET /api/v1/station/energy` | énergie de la station préparée par le plugin système `energy` (consommation, production solaire), Capitaine |
 //! | `GET /api/v1/stations` | annuaire public des stations de la même UPlanet (balises 30850 : places, position UMAP, matériel), lisible depuis toute origine |
 //! | `POST /api/v1/ucloud/have` | parmi des SHA-256, ceux que le compte possède déjà (envoi sans doublon) |
@@ -787,6 +788,23 @@ mod tests {
         assert_eq!(named["name"], "Léa");
         let (s, v, _) = call(app(&bus), Method::GET, "/api/v1/faces", true, None).await;
         assert_eq!((s, v["error"].as_str()), (StatusCode::NOT_IMPLEMENTED, Some("FaceCloud non activé")));
+    }
+
+    #[tokio::test]
+    async fn the_forgotten_pass_page_only_carries_card_operations_and_answering_needs_an_account() {
+        let bus = ActivityBus::new();
+        // Public : seules les opérations de la carte passent ; répondre ou annuler à la place d'un compte, jamais.
+        for op in ["answer", "cancel", "", "drop"] {
+            let (s, ..) = call(app(&bus), Method::POST, "/api/v1/pass-reset", false, Some(json!({ "op": op, "owner": "ab".repeat(32), "accept": true }))).await;
+            assert_eq!(s, StatusCode::BAD_REQUEST, "{op}");
+        }
+        let (s, ..) = call(app(&bus), Method::POST, "/api/v1/pass-reset", false, Some(json!({ "op": "check", "card": "astro-share:v1|…" }))).await;
+        assert_eq!(s, StatusCode::NOT_IMPLEMENTED, "atteint le service (absent de ce faux)");
+        let (s, ..) = call(app(&bus), Method::POST, "/api/v1/pass-reset", false, Some(json!({ "op": "check", "card": "x".repeat(4000) }))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "requête bornée");
+        // Répondre (gardien, Capitaine) ou annuler (titulaire) : compte authentifié.
+        assert_eq!(call(app(&bus), Method::POST, "/api/v1/backup/pass-reset", false, Some(json!({ "op": "cancel" }))).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(call(app(&bus), Method::POST, "/api/v1/backup/pass-reset", true, Some(json!({ "op": "set", "pass": "730518" }))).await.0, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

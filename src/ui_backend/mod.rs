@@ -183,6 +183,8 @@ pub type BackupRespondFn = Arc<dyn Fn(String, String, bool, u64, u64) -> std::pi
 pub type RescueAskFn = Arc<dyn Fn(String, bool) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, String>> + Send>> + Send + Sync>;
 /// Secours, gardien : `(gardien, compte, c'est bien lui ?)`.
 pub type RescueAnswerFn = Arc<dyn Fn(String, String, bool) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, String>> + Send>> + Send + Sync>;
+/// PASS oublié : `(compte authentifié éventuel, corps { op, … })` ([`crate::private_backup::PrivateBackup::pass_reset`]).
+pub type PassResetFn = Arc<dyn Fn(Option<String>, Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, String>> + Send>> + Send + Sync>;
 /// Secours, nouvelle station : part P3 rendue pour un compte (`Some(part)`), ou fin de la demande (`None` : compte rétabli).
 pub type RescueShareFn = Arc<dyn Fn(String, bool) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> + Send + Sync>;
 
@@ -231,6 +233,8 @@ pub struct BackupFns {
     pub rescue_answer: RescueAnswerFn,
     /// Secours : part rendue (`false`), ou effacement après restauration (`true`).
     pub rescue_share: RescueShareFn,
+    /// PASS oublié : carte P1 + confirmation d'un gardien ou du Capitaine.
+    pub pass_reset: PassResetFn,
     /// Médiathèque : copies vérifiées des fichiers partagés, en une lecture.
     pub media_copies: FriendsFn,
 }
