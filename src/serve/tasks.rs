@@ -20,6 +20,8 @@ pub(super) struct Parts<'a> {
     pub notify: Option<Notify>,
     pub node_hex: String,
     pub node_secret: Option<[u8; 32]>,
+    /// Graine ed25519 du NODE (`secret.NODE.dunikey`) : celle qui signe ses virements Ğ1 (`node_secret` est sa clé Nostr).
+    pub node_g1_seed: Option<[u8; 32]>,
     pub node_publisher: Option<Arc<EventPublisher>>,
     /// Réveil du crawl (clés demandées par un autre module).
     pub crawl_nudge: Arc<tokio::sync::Notify>,
@@ -169,14 +171,26 @@ pub(super) fn crawl(p: &Parts<'_>, relay_client: &Arc<astroportd::p2p_relay::P2p
         // DID) depuis cette station. Il n'est suivi par personne : seul le Capitaine humain décide de le suivre.
         let captains_on_mesh = astroportd::swarm_cards::captain_keys(a.swarm_dir.clone().or_else(default_swarm_dir), services_peer.clone());
         let (hook_db, hook_bus, hook_client) = (db.clone(), activity.clone(), client.clone());
+        // Un pair qui disparaît n'est signalé qu'après des heures d'échecs continus, une fois, sous le nom de sa machine.
+        let alerts = std::sync::Mutex::new(astroportd::crawl_alerts::CrawlAlerts::default());
+        let cards_dir = a.swarm_dir.clone().or_else(default_swarm_dir);
         let hook: astro_sync::PassHook = Arc::new(move |r| {
             match &r.result {
                 Ok(s) => {
                     if s.inserted > 0 {
                         hook_bus.publish("relay", "crawl", format!("synchronisation N² : {} nouvel(s) événement(s) répliqué(s) ({} membres, {} relais)", s.inserted, s.keys, r.relays), None);
                     }
-                    if let Some((relay, key, why)) = s.errors.first() {
-                        hook_bus.publish_to(astro_core::Audience::Captain, "alert", "crawl", format!("synchronisation N² : {} échec(s), par exemple {relay} pour …{} : {why}", s.errors.len(), key.chars().take(8).collect::<String>()), None);
+                    let cards = if s.errors.is_empty() { Vec::new() } else { cards_dir.as_deref().map(astro_sync::read_peers).unwrap_or_default() };
+                    let notices = alerts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).observe(r.at, &s.errors, &cards);
+                    for notice in notices {
+                        match notice {
+                            astroportd::crawl_alerts::Notice::Alert(text) => {
+                                hook_bus.publish_to(astro_core::Audience::Captain, "alert", "crawl", text, None);
+                            }
+                            astroportd::crawl_alerts::Notice::Back(text) => {
+                                hook_bus.publish_to(astro_core::Audience::Captain, "system", "crawl", text, None);
+                            }
+                        }
                     }
                 }
                 Err(e) => {
@@ -406,7 +420,7 @@ pub(super) fn funds(p: &Parts<'_>, funds_chain: Option<Arc<RpcPool<SubxtConnecto
                     // ORIGIN est un bac à sable public : les virements « venus d'ailleurs » y sont détectés et signalés, jamais renvoyés.
                     funds_watch = funds_watch.without_trigger();
                     // Le NODE (identité de la machine, commune à tous les plans) ne reçoit pas de Ẑen : tout ce qu'il reçoit va à INTRUSION d'ORIGIN.
-                    if let Some(secret) = p.node_secret {
+                    if let Some(secret) = p.node_g1_seed {
                         let sweep = Arc::new(astroportd::node_sweep::NodeSweep::new(db.clone(), chain.clone(), guard_wallets, secret, activity.clone()));
                         background.push(tokio::spawn(sweep.run(stop_watch.clone())));
                     }

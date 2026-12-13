@@ -10,6 +10,7 @@ pub mod cascade_features;
 pub mod cascade_share;
 pub mod control;
 pub mod cosurf;
+pub mod crawl_alerts;
 pub mod account;
 pub mod address_book;
 pub mod agent_browser;

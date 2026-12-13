@@ -1154,6 +1154,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         notify: notify.clone(),
         node_hex: node_hex.clone(),
         node_secret: station.node_secret.as_ref().map(|s| **s),
+        node_g1_seed: station.p2p_seed,
         node_publisher: node_publisher.clone(),
         crawl_nudge: crawl_nudge.clone(),
         witness_pull: Arc::default(),

@@ -49,7 +49,7 @@ pub struct NodeSweep<C: Chain> {
 }
 
 impl<C: Chain> NodeSweep<C> {
-    /// `wallets` : ceux d'ORIGIN (son `INTRUSION`, le portefeuille connu du NODE) ; `node_secret` : graine de la clé Y-level.
+    /// `wallets` : ceux d'ORIGIN (son `INTRUSION`, le portefeuille connu du NODE) ; `node_secret` : graine ed25519 du NODE (`secret.NODE.dunikey`, celle de son compte Ğ1 — pas sa clé Nostr).
     pub fn new(db: Arc<Db>, chain: Arc<C>, wallets: Arc<Wallets>, node_secret: [u8; 32], activity: ActivityBus) -> Self {
         Self { db, chain, wallets, node_secret, activity }
     }

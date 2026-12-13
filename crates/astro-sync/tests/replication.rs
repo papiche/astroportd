@@ -29,7 +29,7 @@ impl RelayClient for Mesh {
 }
 
 fn peer(id: &str, name: &str, captain: &[u8; 32]) -> Peer {
-    Peer { node_id: id.into(), hostname: Some(name.into()), relay: None, captain_hex: Some(hex(captain)), node_hex: None, captain_email: Some(format!("{name}@example.org")) }
+    Peer { node_id: id.into(), hostname: Some(name.into()), relay: None, captain_hex: Some(hex(captain)), node_hex: None, captain_email: Some(format!("{name}@example.org")), version: None }
 }
 
 #[tokio::test]

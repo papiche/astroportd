@@ -30,6 +30,8 @@ pub struct Peer {
     pub node_hex: Option<String>,
     /// Adresse du Capitaine.
     pub captain_email: Option<String>,
+    /// Version du logiciel annoncée (`version`), pour dire au Capitaine qu'une station est à mettre à jour.
+    pub version: Option<String>,
 }
 
 fn text(v: &Value, key: &str) -> Option<String> {
@@ -47,6 +49,7 @@ impl Peer {
             captain_hex: hex("captainHEX"),
             node_hex: hex("NODEHEX"),
             captain_email: text(json, "captain"),
+            version: text(json, "version"),
         }
     }
 
