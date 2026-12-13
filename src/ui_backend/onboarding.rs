@@ -21,11 +21,17 @@ pub struct OnboardBackend<B: BlobStore> {
     pub(super) stations: Option<Arc<crate::beacon::Stations>>,
     /// Code d'installation d'une station sans Capitaine (page `/welcome`).
     pub(super) setup: Option<Arc<crate::first_run::SetupCode>>,
+    /// Accueil en direct des visiteurs.
+    pub(super) hello: Option<Arc<crate::hello::Hello>>,
 }
 
 impl_auth!(OnboardBackend);
 
 impl<B: BlobStore> OnboardBackend<B> {
+    fn hello_service(&self) -> Result<&Arc<crate::hello::Hello>, ApiError> {
+        self.hello.as_ref().ok_or_else(|| ApiError::unavailable("accueil en direct non disponible sur cette station"))
+    }
+
     fn invites_service(&self) -> Result<&Arc<crate::invites::Invites<B>>, ApiError> {
         self.invites.as_ref().ok_or_else(|| ApiError::unavailable("invitations non disponibles sur cette station"))
     }
@@ -60,6 +66,85 @@ impl<B: BlobStore> OnboardBackend<B> {
 }
 
 impl<B: BlobStore> OnboardApi for OnboardBackend<B> {
+    async fn hello_status(&self, owner: Option<String>) -> Result<Value, ApiError> {
+        Ok(match &self.hello {
+            Some(h) => h.status(owner.as_deref()).await,
+            None => json!({ "open": false, "helpers": 0, "names": [], "notes": false }),
+        })
+    }
+    async fn hello_knock(&self, ip: Option<std::net::IpAddr>, body: Value) -> Result<Value, ApiError> {
+        let s = |k: &str| body[k].as_str().unwrap_or("").to_owned();
+        self.hello_service()?.knock(ip, &s("topic"), &s("text"), &s("page"), &s("lang"), body["for"].as_str()).await.map_err(super::hello_err)
+    }
+    async fn hello_events(&self, room: String, token: String) -> Result<tokio::sync::mpsc::Receiver<(String, Arc<str>)>, ApiError> {
+        self.hello_service()?.events(&room, &token).map_err(super::hello_err)
+    }
+    async fn hello_say(&self, room: String, token: String, text: String) -> Result<Value, ApiError> {
+        self.hello_service()?.visitor_say(&room, &token, &text).map_err(super::hello_err)
+    }
+    async fn hello_leave(&self, room: String, token: String) -> Result<Value, ApiError> {
+        self.hello_service()?.visitor_leave(&room, &token).await.map_err(super::hello_err)
+    }
+    async fn hello_consent(&self, room: String, token: String, yes: bool) -> Result<Value, ApiError> {
+        self.hello_service()?.consent(&room, &token, yes).map_err(super::hello_err)
+    }
+    async fn hello_view(&self, room: String, token: String, body: Value) -> Result<Value, ApiError> {
+        self.hello_service()?.view(&room, &token, &body).map_err(super::hello_err)
+    }
+    async fn hello_signal(&self, room: String, token: String, body: Value) -> Result<Value, ApiError> {
+        self.hello_service()?.visitor_signal(&room, &token, &body).map_err(super::hello_err)
+    }
+    async fn hello_ice(&self, room: String, token: String) -> Result<Value, ApiError> {
+        self.hello_service()?.ice(&room, &token).map_err(super::hello_err)
+    }
+    async fn hello_befriend(&self, who: &Principal, token: String) -> Result<Value, ApiError> {
+        let invites = self.invites_service()?;
+        let (helper, name) = self.hello_service()?.befriend_target(&token, &who.hex).await.map_err(super::hello_err)?;
+        let warnings = invites.befriend(&who.hex, &helper).await;
+        Ok(json!({ "friend": helper, "name": name, "warnings": warnings }))
+    }
+    async fn hello_note(&self, ip: Option<std::net::IpAddr>, body: Value) -> Result<Value, ApiError> {
+        let s = |k: &str| body[k].as_str().unwrap_or("").to_owned();
+        self.hello_service()?.leave_note(ip, &s("for"), &s("text"), &s("contact"), &s("page")).await.map_err(super::hello_err)
+    }
+    async fn hello_watch(&self, who: &Principal, room: String) -> Result<tokio::sync::mpsc::Receiver<(String, Arc<str>)>, ApiError> {
+        self.hello_service()?.watch(&who.hex, &room).await.map_err(super::hello_err)
+    }
+    async fn hello_overview(&self, who: &Principal) -> Result<Value, ApiError> {
+        Ok(self.hello_service()?.overview(&who.hex).await)
+    }
+    async fn hello_available(&self, who: &Principal, on: bool) -> Result<Value, ApiError> {
+        self.hello_service()?.set_available(&who.hex, on).await.map_err(super::hello_err)
+    }
+    async fn hello_bot(&self, _who: &Principal, on: bool) -> Result<Value, ApiError> {
+        let hello = self.hello_service()?;
+        hello.set_bot(on).await.map_err(super::hello_err)?;
+        Ok(json!({ "bot": on }))
+    }
+    async fn hello_site(&self, who: &Principal, on: bool) -> Result<Value, ApiError> {
+        self.hello_service()?.set_site(&who.hex, on).await.map_err(super::hello_err)
+    }
+    async fn hello_take(&self, who: &Principal, room: String) -> Result<Value, ApiError> {
+        self.hello_service()?.take(&who.hex, &room).await.map_err(super::hello_err)
+    }
+    async fn hello_reply(&self, who: &Principal, room: String, text: String) -> Result<Value, ApiError> {
+        self.hello_service()?.helper_say(&who.hex, &room, &text).await.map_err(super::hello_err)
+    }
+    async fn hello_end(&self, who: &Principal, room: String) -> Result<Value, ApiError> {
+        self.hello_service()?.helper_end(&who.hex, &room).await.map_err(super::hello_err)
+    }
+    async fn hello_guide(&self, who: &Principal, room: String, on: bool) -> Result<Value, ApiError> {
+        self.hello_service()?.guide(&who.hex, &room, on).await.map_err(super::hello_err)
+    }
+    async fn hello_point(&self, who: &Principal, room: String, body: Value) -> Result<Value, ApiError> {
+        self.hello_service()?.point(&who.hex, &room, &body).await.map_err(super::hello_err)
+    }
+    async fn hello_helper_signal(&self, who: &Principal, room: String, body: Value) -> Result<Value, ApiError> {
+        self.hello_service()?.helper_signal(&who.hex, &room, &body).await.map_err(super::hello_err)
+    }
+    async fn hello_note_delete(&self, who: &Principal, id: String) -> Result<Value, ApiError> {
+        self.hello_service()?.delete_note(&who.hex, &id).await.map_err(super::hello_err)
+    }
     async fn wallet_offer_preview(&self, token: String) -> Result<Value, ApiError> {
         let w = self.wallets.as_ref().ok_or_else(|| ApiError::unavailable("portefeuilles offerts non disponibles sur cette station"))?;
         w.preview(&token).await.map_err(offer_error)

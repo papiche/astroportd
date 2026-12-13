@@ -1492,6 +1492,31 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         None => None,
     };
     let turn = stun_port.filter(|_| !a.no_turn).map(|p| (turn_secret, p));
+    // Accueil en direct des visiteurs : la visio passe par le même STUN/TURN, avec des identifiants bornés à chaque salle.
+    let hello_servers = a.ice_servers.iter().filter_map(|s| astroportd::visio_diag::IceServer::parse(s).ok()).map(|s| s.to_json()).collect();
+    let hello = Arc::new(astroportd::hello::Hello::new(db.clone(), activity.clone()).with_ice(stun_port, turn.map(|t| t.0), hello_servers));
+    drop(hello.spawn_reaper());
+    // Lot 5 : BRO premier répondant (IA du Capitaine, s'il l'active), « Garder le contact » avec un membre d'une station sœur,
+    // débordement vers les stations sœurs de confiance (service P2P `hello`) et outils MCP `accueil_*` des agents.
+    hello.set_auto(astroportd::hello::bro_first(db.clone(), member_ai.clone()));
+    {
+        let invites = invites.clone();
+        hello.set_befriend(Arc::new(move |a: String, b: String| {
+            let invites = invites.clone();
+            Box::pin(async move { invites.befriend(&a, &b).await }) as astroportd::hello::Fut<Vec<String>>
+        }));
+    }
+    agents.set_hello(hello.clone());
+    if let Some(h) = &p2p_handle {
+        match stations.swarm_id().await {
+            Ok(swarm) => {
+                let sisters = Arc::new(astroportd::hello_p2p::Sisters::new(db.clone(), swarm, h.peer_id().to_string()));
+                hello.set_link(Arc::new(astroportd::hello_p2p::P2pLink::new(h.clone(), sisters.clone())));
+                drop(astroportd::hello_p2p::serve(h, &hello, sisters));
+            }
+            Err(e) => eprintln!("accueil : pas de débordement vers les stations sœurs ({e})"),
+        }
+    }
     let web_push = Arc::new(astroportd::web_push::WebPush::new(db.clone()));
     let chat = {
         let (local_pub, mesh, hosted_db) = (publish_fn(&event_publisher), mesh_outbox.clone(), db.clone());
@@ -1589,7 +1614,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         background.push(tokio::spawn(r.clone().run(stop_watch.clone())));
     }
     let vent_invites = invites.clone();
-    let mut ui = StationUi::new(services.clone(), dav.clone(), memory, ollama, true).with_setup(setup_code).with_conf_path(conf_path.clone()).with_blobs_dir(a.blobs.clone()).with_ice(stun_port, turn.map(|t| t.0), a.ice_servers.clone()).with_presence(presence).with_chat(chat).with_floor_keys(floor_keys).with_people(people.clone()).with_agents(agents).with_cosurf(cosurf).with_ai(member_ai).with_reading(reading.clone()).with_seer(index_local.clone()).with_pull(pull).with_organize(organize).with_registrar(registrar.clone()).with_stations(stations.clone()).with_invites(invites).with_wallet_offers(wallet_offers).with_beacon_nudge(beacon_nudge.clone()).with_welcome(welcome).with_contacts(links.clone()).with_account(account_svc).with_book(address_book)
+    let mut ui = StationUi::new(services.clone(), dav.clone(), memory, ollama, true).with_setup(setup_code).with_conf_path(conf_path.clone()).with_blobs_dir(a.blobs.clone()).with_ice(stun_port, turn.map(|t| t.0), a.ice_servers.clone()).with_presence(presence).with_chat(chat).with_floor_keys(floor_keys).with_people(people.clone()).with_agents(agents).with_cosurf(cosurf).with_hello(hello).with_ai(member_ai).with_reading(reading.clone()).with_seer(index_local.clone()).with_pull(pull).with_organize(organize).with_registrar(registrar.clone()).with_stations(stations.clone()).with_invites(invites).with_wallet_offers(wallet_offers).with_beacon_nudge(beacon_nudge.clone()).with_welcome(welcome).with_contacts(links.clone()).with_account(account_svc).with_book(address_book)
         .with_admin(admin_fn.clone());
     ui = ui.with_feedback(Arc::new(astroportd::feedback::Feedback::new(db.clone(), uplanet_name.to_string(), activity.clone()))).with_oc(Arc::new(astroportd::oc_member::OcMember::new(db.clone(), uplanet_name.to_string())));
     if let Some(f) = thumbs_fn {

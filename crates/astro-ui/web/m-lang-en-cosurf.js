@@ -10,7 +10,6 @@ export default {
 "Vous regardez la page de {0}.": "You are watching {0}'s page.",
 "Ce que {0} peut faire": "What {0} can do",
 "{0} : {1}": "{0}: {1}",
-"Terminer": "End",
 "Navigation partagée terminée": "Shared browsing ended",
 "La page se ferme pour tout le monde.": "The page closes for everyone.",
 "Quitter": "Leave",

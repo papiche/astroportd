@@ -119,6 +119,8 @@ pub struct StationUi<B: BlobStore> {
     oc: Option<Arc<crate::oc_member::OcMember>>,
     /// Code d'installation d'une station sans Capitaine (page `/welcome`).
     setup: Option<Arc<crate::first_run::SetupCode>>,
+    /// Accueil en direct des visiteurs (`docs/design/ACCUEIL.md`).
+    hello: Option<Arc<crate::hello::Hello>>,
     /// `station.conf` (domaine réglé depuis le cockpit).
     conf_path: Option<std::path::PathBuf>,
     blobs_dir: Option<std::path::PathBuf>,
@@ -241,7 +243,7 @@ pub type ExchangesFn = Arc<dyn Fn(String, String) -> std::pin::Pin<Box<dyn std::
 impl<B: BlobStore> StationUi<B> {
     /// Assemble l'interface.
     pub fn new(services: Arc<StationServices>, dav: Arc<DavState<B>>, memory: Option<Arc<BroMemory>>, ollama: Option<Arc<OllamaClient>>, faces_enabled: bool) -> Self {
-        Self { services, dav, memory, ollama, faces_enabled, thumbs_fn: None, pending_fn: None, friends_fn: None, backup: None, media_friends: None, replicate_fn: None, send_fn: None, exchanges_fn: None, coop: None, constellation: None, member_history: None, charter: None, expenses: None, billet: None, zen_credit: None, island: None, ventilation: None, site: None, admin: None, account: None, contacts: None, invites: None, floor_keys: None, wallets: None, rooms: None, beacon_nudge: None, welcome: None, agents: None, cosurf: None, pull: None, organize: None, board: astro_facecloud::board::BoardCache::new(), registrar: None, stations: None, feedback: None, oc: None, setup: None, conf_path: None, blobs_dir: None, planes_home: None, unit_exe: None, ai: None, reading: None, seer: None, book: None, chat: None, people: None, ice: (None, None, Vec::new()), presence: None }
+        Self { services, dav, memory, ollama, faces_enabled, thumbs_fn: None, pending_fn: None, friends_fn: None, backup: None, media_friends: None, replicate_fn: None, send_fn: None, exchanges_fn: None, coop: None, constellation: None, member_history: None, charter: None, expenses: None, billet: None, zen_credit: None, island: None, ventilation: None, site: None, admin: None, account: None, contacts: None, invites: None, floor_keys: None, wallets: None, rooms: None, beacon_nudge: None, welcome: None, agents: None, cosurf: None, pull: None, organize: None, board: astro_facecloud::board::BoardCache::new(), registrar: None, stations: None, feedback: None, oc: None, setup: None, hello: None, conf_path: None, blobs_dir: None, planes_home: None, unit_exe: None, ai: None, reading: None, seer: None, book: None, chat: None, people: None, ice: (None, None, Vec::new()), presence: None }
     }
 
     /// Annuaire des clés d'une même personne dans plusieurs UPlanet.
@@ -343,6 +345,12 @@ impl<B: BlobStore> StationUi<B> {
     /// Registre des agents et serveur MCP avec demande d'accord.
     pub fn with_agents(mut self, agents: Arc<crate::agents::Agents>) -> Self {
         self.agents = Some(agents);
+        self
+    }
+
+    /// Active l'accueil en direct des visiteurs (« 🙋 Un coup de main ? »).
+    pub fn with_hello(mut self, hello: Arc<crate::hello::Hello>) -> Self {
+        self.hello = Some(hello);
         self
     }
 
@@ -530,7 +538,7 @@ impl<B: BlobStore> StationUi<B> {
             .coop(Arc::new(CoopBackend { services: self.services.clone(), dav: self.dav.clone(), coop: self.coop.clone(), constellation: self.constellation.clone(), member_history: self.member_history.clone(), charter: self.charter.clone(), billet: self.billet.clone(), zen_credit: self.zen_credit.clone(), island: self.island.clone(), ventilation: self.ventilation.clone(), stations: self.stations.clone(), oc: self.oc.clone(), expenses: self.expenses.clone() }))
             .social(Arc::new(SocialBackend { services: self.services.clone(), dav: self.dav.clone(), memory: self.memory.clone(), contacts: self.contacts.clone(), agents: self.agents.clone(), cosurf: self.cosurf.clone(), ai: self.ai.clone(), reading: self.reading.clone(), book: self.book.clone(), chat: self.chat.clone(), ice: self.ice.clone(), presence: self.presence.clone(), people: self.people.clone(), invites: self.invites.clone(), seer: self.seer.clone(), rooms: self.rooms.clone() }))
             .account(Arc::new(AccountBackend { services: self.services.clone(), dav: self.dav.clone(), billet: self.billet.clone(), site: self.site.clone(), account: self.account.clone(), registrar: self.registrar.clone(), feedback: self.feedback.clone(), ai: self.ai.clone(), people: self.people.clone(), wallets: self.wallets.clone(), invites: self.invites.clone(), floor_keys: self.floor_keys.clone() }))
-            .onboarding(Arc::new(OnboardBackend { services: self.services.clone(), dav: self.dav.clone(), backup: self.backup.clone(), invites: self.invites.clone(), wallets: self.wallets.clone(), rooms: self.rooms.clone(), welcome: self.welcome.clone(), registrar: self.registrar.clone(), stations: self.stations.clone(), setup: self.setup.clone() }))
+            .onboarding(Arc::new(OnboardBackend { services: self.services.clone(), dav: self.dav.clone(), backup: self.backup.clone(), invites: self.invites.clone(), wallets: self.wallets.clone(), rooms: self.rooms.clone(), welcome: self.welcome.clone(), registrar: self.registrar.clone(), stations: self.stations.clone(), setup: self.setup.clone(), hello: self.hello.clone() }))
             .station(Arc::new(StationBackend { services: self.services.clone(), dav: self.dav.clone(), ollama: self.ollama.clone(), faces_enabled: self.faces_enabled, admin: self.admin.clone(), conf_path: self.conf_path.clone(), blobs_dir: self.blobs_dir.clone(), probe: Mutex::new(None), planes_home: self.planes_home.clone(), unit_exe: self.unit_exe.clone(), ice: self.ice.clone(), beacon_nudge: self.beacon_nudge.clone() }))
             .build()
     }
@@ -573,6 +581,19 @@ fn agent_err(e: crate::agents::AgentError) -> ApiError {
         E::NotFound => ApiError::not_found("agent ou demande introuvable"),
         E::Limited(m) => ApiError::too_many(m),
         E::Unauthorized => ApiError { status: axum::http::StatusCode::UNAUTHORIZED, message: "jeton d'agent refusé".into(), code: Some("agent_token"), suggestion: None },
+        E::Internal(m) => db_err(m),
+    }
+}
+
+fn hello_err(e: crate::hello::HelloError) -> ApiError {
+    use crate::hello::HelloError as E;
+    match e {
+        E::Invalid(m) => ApiError::bad_request(m),
+        E::NotFound => ApiError::not_found("conversation introuvable ou terminée"),
+        E::Forbidden(m) => ApiError::forbidden(m),
+        E::Busy(m) => ApiError::too_many(m),
+        // 503 (et non 501 : la fonction existe) : personne pour l'instant, à réessayer.
+        E::Closed => ApiError { status: axum::http::StatusCode::SERVICE_UNAVAILABLE, message: "personne n'est disponible pour l'instant".into(), code: Some("nobody_available"), suggestion: None },
         E::Internal(m) => db_err(m),
     }
 }

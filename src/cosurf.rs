@@ -265,6 +265,12 @@ impl CoSurf {
         if list.is_empty() || list.len() > MAX_GUESTS {
             return Err(CoSurfError::Invalid(format!("de 1 à {MAX_GUESTS} amis à inviter")));
         }
+        // Entre amis réciproques seulement : le serveur le vérifie lui-même (l'écran ne propose qu'eux, mais on ne le croit pas).
+        for g in &list {
+            if !crate::friends::mutual(&self.db, owner, &g.hex).await {
+                return Err(CoSurfError::Invalid(format!("{} n'est pas encore votre ami réciproque : on navigue ensemble entre amis", g.label)));
+            }
+        }
         // « Prendre la main » : un seul invité à la fois, le premier.
         if level == Level::Drive {
             list[0].level = Level::Drive;
@@ -695,6 +701,23 @@ mod tests {
         (dir, c, launcher)
     }
 
+    /// `a` et `b` deviennent amis réciproques dans la base de `c` (chacun suit l'autre).
+    async fn befriend(c: &CoSurf, a: &[u8; 32], b: &[u8; 32]) {
+        for (x, y) in [(a, b), (b, a)] {
+            let (hx, hy) = (hex_of(x), hex_of(y));
+            c.db.writer().execute("INSERT OR IGNORE INTO social_graph(owner_hex, pubkey, level, updated_at) VALUES (?1, ?2, 1, 0)", vec![hx.into(), hy.clone().into()]).await.unwrap();
+            let ev = UnsignedEvent { created_at: 100, kind: 3, tags: vec![vec!["p".into(), hy]], content: String::new() }.sign(x).unwrap();
+            c.db.writer()
+                .transaction(move |tx| {
+                    astro_db::events::insert_event(tx, &ev)?;
+                    astro_db::apply_statements(tx, &astro_sync::Projector::plan(&ev).map_err(|e| astro_db::DbError::Corrupt(e.to_string()))?)?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+    }
+
     async fn first_frame(feed: &mut Feed) -> (String, String) {
         loop {
             let (k, d) = tokio::time::timeout(Duration::from_secs(5), feed.recv()).await.unwrap().unwrap();
@@ -707,8 +730,15 @@ mod tests {
     #[tokio::test]
     async fn only_public_sites_and_real_invitations_open_a_session() {
         let (dir, c, _) = rig("create", &[OWNER], true);
-        let (owner, friend) = (hex_of(&OWNER), hex_of(&FRIEND));
+        let (owner, friend, other) = (hex_of(&OWNER), hex_of(&FRIEND), hex_of(&OTHER));
         let one = [(friend.clone(), "Paul".to_owned())];
+        // Hostile : un compte qu'Alice suit sans qu'il la suive, ou une clé inconnue, n'est pas invitable (l'écran ne fait pas foi).
+        c.db.writer().execute("INSERT INTO social_graph(owner_hex, pubkey, level, updated_at) VALUES (?1, ?2, 1, 0)", vec![owner.clone().into(), other.clone().into()]).await.unwrap();
+        for stranger in [(other.clone(), "Léa".to_owned()), (hex::encode([77; 32]), "Inconnu".to_owned())] {
+            let e = c.create(&owner, "Alice", "impots.gouv.fr", std::slice::from_ref(&stranger), "drive").await.unwrap_err();
+            assert!(e.to_string().contains("ami réciproque"), "{e}");
+        }
+        befriend(&c, &OWNER, &FRIEND).await;
         for bad in ["http://localhost:12345", "http://192.168.1.1", "box.lan", "file:///etc/passwd", "javascript:alert(1)", ""] {
             assert!(matches!(c.create(&owner, "Alice", bad, &one, "point").await, Err(CoSurfError::Invalid(_))), "{bad}");
         }
@@ -729,6 +759,8 @@ mod tests {
     async fn each_guest_does_what_the_owner_allows_and_only_one_drives() {
         let (dir, c, launcher) = rig("levels", &[OWNER], true);
         let (owner, friend, other) = (hex_of(&OWNER), hex_of(&FRIEND), hex_of(&OTHER));
+        befriend(&c, &OWNER, &FRIEND).await;
+        befriend(&c, &OWNER, &OTHER).await;
         let v = c.create(&owner, "Alice", "example.org", &[(friend.clone(), "Paul".into()), (other.clone(), "Léa".into())], "watch").await.unwrap();
         let id = v["id"].as_str().unwrap().to_owned();
         let click = json!({ "type": "click", "x": 0.5, "y": 0.5 });
@@ -793,6 +825,7 @@ mod tests {
         nb.handle.dial(a_addr).await.unwrap();
         // A : la station d'Alice tient la session. B : la station de Paul (et d'un compte non invité).
         let (dir_a, a, _) = rig("remote-a", &[OWNER], true);
+        befriend(&a, &OWNER, &FRIEND).await;
         let a = Arc::new(a.with_p2p(na.handle.clone()));
         let _served = a.serve_remote().unwrap();
         let (dir_b, b, _) = rig("remote-b", &[FRIEND, OTHER], false);

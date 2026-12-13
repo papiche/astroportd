@@ -4,7 +4,8 @@
 // /api/v1/call/signal, reçues par le flux en direct) ; le son et l'image vont en direct, ou par le relais de la station de
 // l'hôte. Un seul appel à la fois. Groupe : l'hôte invite ; qui arrive annonce « join » et ceux qui sont là lui font une offre
 // (jamais deux offres croisées). Chaque côté rassemble ses adresses avant d'envoyer (2,5 s au plus).
-const RING_MS = 45000, ICE_MS = 2500, MAX_ROOM = 4;
+import { servers, offer as fullOffer, answer as fullAnswer } from './call-core.js';
+const RING_MS = 45000, MAX_ROOM = 4;
 let K, C = null; // l'appel : { id, host, mine, me, roster, video, ice, joined, since, stream, peers, pending, ui, card, timers }
 
 const rid = () => [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -17,15 +18,8 @@ const myHex = async () => (await K.api('/api/v1/me')).hex;
 async function iceServers(extra) {
   let r = { servers: [] };
   try { r = await K.api('/api/v1/call/ice'); } catch { /* sans station joignable : adresses directes seulement */ }
-  const at = `${location.hostname}:${r.stun_port}`;
-  return [...(r.stun_port ? [{ urls: `stun:${at}` }] : []), ...(r.stun_port && r.turn ? [{ urls: `turn:${at}?transport=udp`, username: r.turn.username, credential: r.turn.credential }] : []),
-    ...r.servers.map(u => (typeof u === 'string' ? { urls: u } : u)), ...(extra ? [extra] : [])];
+  return servers(r, location.hostname, extra);
 }
-const gathered = pc => new Promise(ok => {
-  if (pc.iceGatheringState === 'complete') return ok();
-  const t = setTimeout(ok, ICE_MS);
-  pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); ok(); } });
-});
 async function media(video) {
   // Hors https (station sans domaine ouverte depuis le réseau local), le navigateur n'offre ni caméra ni micro : on dit pourquoi.
   if (!window.isSecureContext || !navigator.mediaDevices) throw new Error(K.t('La visio demande une adresse sécurisée (https) : le Capitaine l\'active avec un nom de domaine (astroportd init --domain).'));
@@ -148,16 +142,13 @@ async function addPeer(hex, label) {
 }
 // Offre à une personne (l'hôte joint la liste des participants : la station de l'invité les admettra).
 async function offer(p, extra) {
-  await p.pc.setLocalDescription(await p.pc.createOffer());
-  await gathered(p.pc);
+  const sdp = await fullOffer(p.pc);
   if (C?.peers.get(p.hex) !== p) return;
-  await send(p.hex, { type: 'offer', call: C.id, sdp: p.pc.localDescription.sdp, video: C.video, turn_host: location.hostname, ...extra });
+  await send(p.hex, { type: 'offer', call: C.id, sdp, video: C.video, turn_host: location.hostname, ...extra });
 }
 async function answer(p, sdp) {
-  await p.pc.setRemoteDescription({ type: 'offer', sdp });
-  await p.pc.setLocalDescription(await p.pc.createAnswer());
-  await gathered(p.pc);
-  if (C?.peers.get(p.hex) === p) await send(p.hex, { type: 'answer', call: C.id, sdp: p.pc.localDescription.sdp });
+  const mine = await fullAnswer(p.pc, sdp);
+  if (C?.peers.get(p.hex) === p) await send(p.hex, { type: 'answer', call: C.id, sdp: mine });
 }
 // L'hôte invite : sonnerie de 45 s, puis « ne répond pas » (et « Appel manqué » chez lui).
 async function invite(hex, label) {

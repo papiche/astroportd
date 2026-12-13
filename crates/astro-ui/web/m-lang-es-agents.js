@@ -48,7 +48,6 @@ export default {
 "Un agent est un assistant (une IA, un robot) qui peut demander à agir pour vous. Il ne reçoit jamais votre mot de passe : vous décidez à chaque fois.": "Un agente es un asistente (una IA, un robot) que puede pedir actuar por usted. Nunca recibe su contraseña: usted decide cada vez.",
 "Récemment": "Recientemente",
 "à l'instant": "ahora mismo",
-"il y a {0} min": "hace {0} min",
 "rendue par l'agent": "devuelta por el agente",
 "reprise par vous": "recuperada por ti",
 "refusée": "rechazada",

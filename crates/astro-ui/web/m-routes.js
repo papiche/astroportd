@@ -31,6 +31,8 @@ const R = [
   ['/people/tri', 'm-people.js', 'me', 'people', null, '/people', 'Trier les visages'],
   ['/rencontre', 'm-pay.js', 'me', 'people', null, '/people', 'Se rencontrer'],
   ['/cosurf', 'm-cosurf.js', 'me', 'people', null, '/chat', 'Naviguer ensemble'],
+  // Accueillir les visiteurs de la station (« 🙋 Un coup de main ? », docs/design/ACCUEIL.md).
+  ['/accueil', 'm-hello.js', 'me', 'people', null, '/people', 'Accueillir'],
   ['/salon', 'c-room.js', 'me', 'people', null, '/chat', 'Salons des UPlanet'],
   // Moi : une seule rangée de sous-onglets, une page par question (qui suis-je, mon argent, ce que j'écris, ce que je branche,
   // ce qui me protège). Pas d'onglets dans les onglets.

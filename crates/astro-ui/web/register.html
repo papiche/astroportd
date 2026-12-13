@@ -46,7 +46,7 @@
     <p id="err" class="err" role="alert"></p>
   </form>
 
-  <section id="done" hidden aria-labelledby="done-t">
+  <section id="done" hidden data-hello-private aria-labelledby="done-t">
     <h2 id="done-t" tabindex="-1">Votre MULTIPASS est prêt</h2>
     <p class="login">Pour vous connecter, sur ordinateur comme sur téléphone, il vous suffit de deux choses :</p>
     <dl class="key2 login">
@@ -78,5 +78,7 @@
   <p class="muted small">Votre MULTIPASS appartient à l’UPlanet de cette station (<span id="const">…</span>). <a href="/stations">Trouver la station la plus proche de chez moi</a> · <a href="/">Retour à la connexion</a></p>
 </main>
 <script src="/ui/register.js"></script>
+<!-- « 🙋 Un coup de main ? » : un membre disponible répond en direct (docs/design/ACCUEIL.md). -->
+<script src="/ui/hello.js" defer data-topics="Quelle adresse e-mail mettre ?|Je n’ai pas d’e-mail|C’est quoi le code PASS ?|À quoi sert la carte de secours ?"></script>
 </body>
 </html>

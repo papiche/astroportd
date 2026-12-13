@@ -1,3 +1,40 @@
+## 3.8.0 — Accueillir les visiteurs : « 🙋 Un coup de main ? »
+
+**Accueil en direct des visiteurs** (`src/hello.rs`, `web/hello.js`, `web/m-hello.js` ; conception `docs/design/ACCUEIL.md`, lot 1)
+- Un visiteur **sans compte** qui bloque sur `/register` demande un coup de main ; un **membre volontaire** de la station
+  (**Proches › ⋯ › 🙋 Accueillir**, « Je suis disponible pour accueillir ») le prend et lui répond en direct.
+- La bulle n'apparaît **que si quelqu'un est disponible** (choix du membre **et** application ouverte), et nomme qui peut aider.
+  Sujets de la page en un toucher, attente annoncée, conversation qui suit le visiteur d'un rechargement à l'autre, « Terminer ».
+- Le visiteur voit le nom du profil de l'accompagnant, jamais son e-mail. Jeton de 256 bits gardé en empreinte, en en-tête et
+  jamais dans une adresse ; salles en mémoire (une heure, fermées après 10 min sans le visiteur) ; 3 demandes par adresse et
+  par 10 min, 20 en attente, 3 conversations par membre ; journal `audit.hello` sans le texte des messages.
+- Module autonome en Shadow DOM, compatible avec la CSP de la station.
+- **Guider sur la page**, avec l'accord du visiteur : l'accompagnant voit **où** il en est (page, champ, « rempli », « pas encore
+  valide »), **jamais ce qu'il tape** (la station écarte toute valeur). Fenêtre de guide : la même page chez l'accompagnant, le
+  champ du visiteur entouré ; un toucher dessine « Marie montre ici » chez le visiteur.
+- **Moments privés** : mot de passe, code à usage unique, ou écran du MULTIPASS créé (`data-hello-private`) : le guidage ne dit
+  plus que « privé » et l'écran partagé passe au noir.
+- **Montrer mon écran** et **📹 Visio**, de navigateur à navigateur ; le relais TURN de la station sert avec des identifiants
+  valables pour cette conversation seule. Cœur WebRTC `call-core.js` partagé avec la visio entre membres.
+- **Garder le contact** : son MULTIPASS créé, le visiteur devient, s'il le veut, l'ami de la personne qui l'a aidé (son premier
+  contact ; « Naviguer ensemble » lui est alors ouvert).
+- **Sur mon site** : chaque membre peut ouvrir la bulle de **son** site. Le blog `/Public` la porte aussitôt (dans son bac à sable,
+  CSP limitée à l'application). Pour un autre site, une ligne à copier dans *Accueillir*. Les visiteurs n'écrivent qu'à lui ;
+  absent, ils lui **laissent un mot**, lu dans *Accueillir*.
+- **Stations voisines** (`src/hello_p2p.rs`, service P2P `hello`) : personne n'accueille ici ? La demande passe aux stations de
+  confiance de la même UPlanet (Capitaines du cercle social) ; leur volontaire répond depuis chez lui, le visiteur reste sur sa
+  station. Chaque geste est vérifié par la station du visiteur ; une station n'offre que ses propres visiteurs.
+- **BRO pendant l'attente** (Capitaine, coupé par défaut) : après 20 s sans réponse, quelques mots de l'IA de la station, marqués
+  « réponse automatique », jusqu'à ce qu'un membre arrive (3 au plus par conversation).
+- **Agents** : outils MCP `accueil_liste`, `accueil_prendre`, `accueil_repondre`, `accueil_terminer` pour un membre disponible ;
+  réponses toujours marquées « réponse automatique », sans guidage, écran ni visio.
+
+**Naviguer ensemble : l'amitié réciproque est vérifiée par la station**
+- `CoSurf::create` refusait seulement côté écran les invités qui ne sont pas amis réciproques : la station le vérifie désormais
+  elle-même (test hostile : compte suivi sans retour, clé inconnue). L'hôte se présente par le nom de son profil plutôt que
+  par le début de son e-mail.
+- Règle unique `src/friends.rs` (`mutual`, `display_name`), reprise par la sauvegarde chez un ami et le relais d'appel.
+
 ## 3.7.0 — Fichiers refait : corbeille avec « Annuler », « Qui voit ce fichier ? », une barre qui suit la sélection
 
 **Fichiers › Dossiers, refonte de l'explorateur** (`m-files.js`, `m-files-ops.js`, `m-files-trash.js` ; l'écran quitte la coque)

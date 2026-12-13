@@ -162,7 +162,7 @@ async fn bench_planes(tag: &str, ollama: Option<&str>, tune: impl FnOnce(&mut Da
     local_fetch.allow_private = true;
     let wallets = Arc::new(astroportd::wallet_offer::WalletOffers::new(db.clone(), siblings, Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), None).with_fetch_limits(local_fetch.clone()).with_publisher(wallet_publish).with_history(Arc::new(|wallet, after| Box::pin(async move { Ok(json!({ "items": [{ "id": "t1", "at": 1_790_000_000, "dir": "in", "zen_cents": 500, "other": wallet, "after": after }], "next": null, "indexer": true })) }))));
     let rooms = Arc::new(astroportd::plane_room::Rooms::new(db.clone(), Arc::new(StaticKeySource::new().with(ALICE).with(BOB)), wallets.clone(), None).with_fetch_limits(local_fetch).with_alerts(bus.clone(), None));
-    let ui = StationUi::new(services, dav.clone(), memory, client, true).with_stations(Arc::new(astroportd::beacon::Stations::new(db.clone(), "ConstellationDeTest".into(), Some("12D3KooWTest".into())))).with_feedback(Arc::new(astroportd::feedback::Feedback::new(db.clone(), "ConstellationDeTest".into(), bus.clone()))).with_oc(Arc::new(astroportd::oc_member::OcMember::new(db.clone(), "ConstellationDeTest".into()))).with_site(site.clone()).with_planes_home(dir.join("home")).with_unit_exe(std::path::PathBuf::from("/usr/bin/astroportd")).with_agents(agents).with_ai(member_ai).with_registrar(registrar).with_wallet_offers(wallets).with_rooms(rooms.clone()).with_invites(invites.clone()).with_floor_keys(floor_keys).with_welcome(Arc::new(astroportd::welcome::Welcome::new(db.clone(), invites, Some(bus.clone())))).with_account(account_svc).with_book(address_book).with_chat(chat.clone()).with_people(people).with_contacts(links).with_coop(
+    let ui = StationUi::new(services, dav.clone(), memory, client, true).with_hello(Arc::new(astroportd::hello::Hello::new(db.clone(), bus.clone()))).with_stations(Arc::new(astroportd::beacon::Stations::new(db.clone(), "ConstellationDeTest".into(), Some("12D3KooWTest".into())))).with_feedback(Arc::new(astroportd::feedback::Feedback::new(db.clone(), "ConstellationDeTest".into(), bus.clone()))).with_oc(Arc::new(astroportd::oc_member::OcMember::new(db.clone(), "ConstellationDeTest".into()))).with_site(site.clone()).with_planes_home(dir.join("home")).with_unit_exe(std::path::PathBuf::from("/usr/bin/astroportd")).with_agents(agents).with_ai(member_ai).with_registrar(registrar).with_wallet_offers(wallets).with_rooms(rooms.clone()).with_invites(invites.clone()).with_floor_keys(floor_keys).with_welcome(Arc::new(astroportd::welcome::Welcome::new(db.clone(), invites, Some(bus.clone())))).with_account(account_svc).with_book(address_book).with_chat(chat.clone()).with_people(people).with_contacts(links).with_coop(
         Arc::new(|| Box::pin(async { Ok(json!({ "exists": false, "sections": [] })) })),
         Arc::new(|values| Box::pin(async move { Ok(json!({ "saved": values.keys().collect::<Vec<_>>() })) })),
     ).with_admin(Arc::new(|section, body| Box::pin(async move {
@@ -1226,7 +1226,7 @@ async fn an_agent_asks_over_mcp_and_the_member_decides_through_the_api() {
     }
     let bearer = Some(format!("Bearer {token}"));
     let (s, _, tools) = rpc(bearer.clone(), json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" })).await;
-    assert_eq!((s, tools["result"]["tools"].as_array().map(Vec::len)), (StatusCode::OK, Some(8)));
+    assert_eq!((s, tools["result"]["tools"].as_array().map(Vec::len)), (StatusCode::OK, Some(12)));
     let (s, _, none) = rpc(bearer.clone(), json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).await;
     assert_eq!((s, none), (StatusCode::ACCEPTED, Value::Null));
 
@@ -3165,4 +3165,132 @@ async fn levels_and_ventilation_of_a_neighbour_uplanet_go_through_its_desk_for_i
     assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
     assert_eq!(seen.lock().unwrap().len(), before, "aucun de ces refus n'a atteint un plan");
     let _ = std::fs::remove_dir_all(&zdir);
+}
+
+/// Accueil en direct (`docs/design/ACCUEIL.md`) : un visiteur sans compte, un membre volontaire, de bout en bout par HTTP.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_visitor_without_account_gets_a_hand_from_a_volunteer() {
+    let b = bench("hello", None).await;
+    let (alice, bob) = (basic("alice@example.org", &ALICE), basic("bob@example.org", &BOB));
+    let public = |uri: &str, body: Option<Value>, auth: Option<String>| {
+        let app = b.app.clone();
+        let uri = uri.to_owned();
+        async move {
+            let (m, bytes) = match body { Some(v) => (Method::POST, v.to_string().into_bytes()), None => (Method::GET, Vec::new()) };
+            let (s, _, out) = call(&app, m, &uri, auth.as_deref(), &[("content-type", "application/json")], bytes).await;
+            (s, serde_json::from_slice::<Value>(&out).unwrap_or(Value::Null))
+        }
+    };
+    // Personne n'accueille : pas de porte (la bulle ne s'affiche pas, la demande est refusée).
+    assert_eq!(public("/api/v1/hello/status", None, None).await.1["open"], false);
+    assert_eq!(public("/api/v1/hello/knock", Some(json!({ "topic": "PASS ?", "page": "/register" })), None).await.0, StatusCode::SERVICE_UNAVAILABLE);
+
+    // Alice se rend disponible et garde l'application ouverte.
+    assert_eq!(b.get("/api/v1/hello", "Basic nope").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(b.post("/api/v1/hello/available", &alice, json!({ "on": true })).await.1["available"], true);
+    let _open = b.bus.listen(&hex(&ALICE));
+    assert_eq!(public("/api/v1/hello/status", None, None).await.1["helpers"], 1);
+
+    let (s, k) = public("/api/v1/hello/knock", Some(json!({ "topic": "C'est quoi le PASS ?", "text": "Bonjour", "page": "/register", "lang": "fr" })), None).await;
+    assert_eq!(s, StatusCode::OK, "{k}");
+    let (room, token) = (k["room"].as_str().unwrap().to_owned(), k["token"].as_str().unwrap().to_owned());
+    let visitor = format!("Bearer {room}.{token}");
+
+    // Hostile : sans jeton, avec un autre jeton, ou un membre qui n'accueille pas.
+    assert_eq!(public("/api/v1/hello/say", Some(json!({ "text": "x" })), None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(public("/api/v1/hello/say", Some(json!({ "text": "x" })), Some(format!("Bearer {room}.{}", "0".repeat(64)))).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(b.post("/api/v1/hello/take", &bob, json!({ "room": room })).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(b.post("/api/v1/hello/reply", &alice, json!({ "room": room, "text": "pas encore prise" })).await.0, StatusCode::NOT_FOUND);
+
+    let o = b.get("/api/v1/hello", &alice).await.1;
+    assert_eq!((o["waiting"][0]["room"].as_str(), o["waiting"][0]["msgs"][0]["text"].as_str()), (Some(room.as_str()), Some("Bonjour")));
+    assert_eq!(b.post("/api/v1/hello/take", &alice, json!({ "room": room })).await.0, StatusCode::OK);
+    assert_eq!(b.post("/api/v1/hello/reply", &alice, json!({ "room": room, "text": "Le PASS est votre code de connexion." })).await.0, StatusCode::OK);
+    assert_eq!(public("/api/v1/hello/say", Some(json!({ "text": "Merci !" })), Some(visitor.clone())).await.0, StatusCode::OK);
+
+    // Le flux du visiteur : jeton en en-tête, réponse privée, l'état « joined » puis les messages.
+    let req = Request::builder().uri("/api/v1/hello/events").header(header::HOST, "station.test").header(header::AUTHORIZATION, &visitor).body(Body::empty()).unwrap();
+    let resp = b.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(resp.headers()[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/event-stream"));
+    assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-store");
+    let mut body = resp.into_body();
+    let mut seen = String::new();
+    while !seen.contains("Merci") {
+        let frame = tokio::time::timeout(Duration::from_secs(5), body.frame()).await.unwrap().unwrap().unwrap();
+        seen.push_str(&String::from_utf8_lossy(frame.data_ref().unwrap()));
+    }
+    assert!(seen.contains("\"state\":\"joined\"") && seen.contains("Le PASS est votre code de connexion."), "{seen}");
+
+    // Le visiteur s'en va : plus rien ne passe avec ce jeton.
+    assert_eq!(public("/api/v1/hello/leave", Some(json!({})), Some(visitor.clone())).await.0, StatusCode::OK);
+    assert_eq!(public("/api/v1/hello/say", Some(json!({ "text": "encore" })), Some(visitor)).await.0, StatusCode::NOT_FOUND);
+    assert!(b.get("/api/v1/hello", &alice).await.1["mine"].as_array().unwrap().is_empty());
+}
+
+/// Accueil en direct, barreaux ② et la boucle (`docs/design/ACCUEIL.md`) par HTTP : les routes du visiteur se lisent depuis un
+/// autre site (CORS sans cookie), mais une demande venue d'ailleurs ne va qu'à l'auteur du site ; le guidage attend l'accord du
+/// visiteur et ne transporte jamais une valeur ; « Garder le contact » rend le compte et l'accompagnant amis réciproques.
+#[tokio::test]
+async fn guiding_a_visitor_and_keeping_in_touch_over_http() {
+    let b = bench("hello-guide", None).await;
+    let (alice, bob) = (basic("alice@example.org", &ALICE), basic("bob@example.org", &BOB));
+    let send = |uri: &str, body: Value, auth: Option<String>, origin: Option<&str>| {
+        let (app, uri, origin) = (b.app.clone(), uri.to_owned(), origin.map(str::to_owned));
+        async move {
+            let mut h = vec![("content-type", "application/json")];
+            if let Some(o) = origin.as_deref() {
+                h.push(("origin", o));
+            }
+            let (s, hd, out) = call(&app, Method::POST, &uri, auth.as_deref(), &h, body.to_string().into_bytes()).await;
+            (s, hd, serde_json::from_slice::<Value>(&out).unwrap_or(Value::Null))
+        }
+    };
+    assert_eq!(b.post("/api/v1/hello/available", &alice, json!({ "on": true })).await.0, StatusCode::OK);
+    let _open = b.bus.listen(&hex(&ALICE));
+
+    // Pré-vérification CORS des routes du visiteur ; une demande venue d'un autre site, sans `for`, est refusée.
+    let (s, h, _) = call(&b.app, Method::OPTIONS, "/api/v1/hello/knock", None, &[("origin", "https://ailleurs.example"), ("access-control-request-method", "POST")], Vec::new()).await;
+    assert_eq!((s, h[header::ACCESS_CONTROL_ALLOW_ORIGIN].to_str().unwrap()), (StatusCode::NO_CONTENT, "*"));
+    let (s, h, _) = send("/api/v1/hello/knock", json!({ "topic": "Aide", "page": "/" }), None, Some("https://ailleurs.example")).await;
+    assert_eq!((s, h[header::ACCESS_CONTROL_ALLOW_ORIGIN].to_str().unwrap()), (StatusCode::FORBIDDEN, "*"));
+    // Le site d'Alice n'a pas de bulle : rien, même adressé à elle.
+    let (s, _, _) = send("/api/v1/hello/knock", json!({ "topic": "Aide", "page": "/", "for": hex(&ALICE) }), None, Some("null")).await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(send("/api/v1/hello/note", json!({ "for": hex(&ALICE), "text": "Bonjour" }), None, Some("null")).await.0, StatusCode::NOT_FOUND);
+
+    let (s, _, k) = send("/api/v1/hello/knock", json!({ "topic": "PASS ?", "page": "/register" }), None, Some("http://station.test")).await;
+    assert_eq!(s, StatusCode::OK, "{k}");
+    let (room, token) = (k["room"].as_str().unwrap().to_owned(), k["token"].as_str().unwrap().to_owned());
+    let visitor = Some(format!("Bearer {room}.{token}"));
+    assert_eq!(b.post("/api/v1/hello/take", &alice, json!({ "room": room })).await.0, StatusCode::OK);
+
+    // Guider : sans accord, ni état ni geste ; proposé puis accordé, l'état passe, sans la valeur tapée.
+    let view = json!({ "path": "/register", "el": "#email", "filled": true, "valid": false, "value": "secret@exemple.org" });
+    assert_eq!(send("/api/v1/hello/view", view.clone(), visitor.clone(), None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(b.post("/api/v1/hello/point", &alice, json!({ "room": room, "el": "#go" })).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(b.post("/api/v1/hello/guide", &bob, json!({ "room": room, "on": true })).await.0, StatusCode::NOT_FOUND, "pas son visiteur");
+    assert_eq!(b.post("/api/v1/hello/guide", &alice, json!({ "room": room, "on": true })).await.1["guide"], "asked");
+    assert_eq!(send("/api/v1/hello/consent", json!({ "on": true }), visitor.clone(), None).await.2["guide"], "on");
+    let req = Request::builder().uri(format!("/api/v1/hello/watch?room={room}")).header(header::HOST, "station.test").header(header::AUTHORIZATION, &alice).body(Body::empty()).unwrap();
+    let resp = b.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mut body = resp.into_body();
+    assert_eq!(send("/api/v1/hello/view", view, visitor.clone(), None).await.0, StatusCode::OK);
+    let mut seen = String::new();
+    while !seen.contains("event: view") {
+        let frame = tokio::time::timeout(Duration::from_secs(5), body.frame()).await.unwrap().unwrap().unwrap();
+        seen.push_str(&String::from_utf8_lossy(frame.data_ref().unwrap()));
+    }
+    assert!(seen.contains("#email") && !seen.contains("secret@"), "jamais une valeur : {seen}");
+    assert_eq!(b.post("/api/v1/hello/point", &alice, json!({ "room": room, "el": "#go" })).await.0, StatusCode::OK);
+    let (s, _, ice) = send("/api/v1/hello/signal", json!({ "type": "offer", "media": "screen" }), visitor.clone(), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "offre sans description : {ice}");
+
+    // « Garder le contact » : Bob (le compte que le visiteur vient de créer) devient l'ami réciproque d'Alice, une seule fois.
+    assert_eq!(b.post("/api/v1/hello/befriend", &bob, json!({ "token": "0".repeat(64) })).await.0, StatusCode::NOT_FOUND);
+    let (s, f) = b.post("/api/v1/hello/befriend", &bob, json!({ "token": token })).await;
+    assert_eq!((s, f["friend"].as_str()), (StatusCode::OK, Some(hex(&ALICE).as_str())), "{f}");
+    assert!(astroportd::friends::mutual(&b.db, &hex(&BOB), &hex(&ALICE)).await, "amis réciproques");
+    assert_eq!(send("/api/v1/hello/leave", json!({}), visitor, None).await.0, StatusCode::OK);
 }

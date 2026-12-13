@@ -14,6 +14,9 @@
 //!     `browser_ws_endpoint` (`ws://127.0.0.1:<port>/cdp/<jeton>`), à l'agent qui a fait la demande et à lui seul. À
 //!     l'échéance, sur « Reprendre la main » (`/api/v1/agents/stop`), sur `rendre_acces` ou si le navigateur s'arrête, la
 //!     station tue le navigateur et efface son profil. Conception : `docs/design/SESSION_AGENT.md`.
+//! - **Accueil des visiteurs** (`accueil_liste`, `accueil_prendre`, `accueil_repondre`, `accueil_terminer`) : l'agent d'un
+//!   membre déclaré disponible pour accueillir répond en son nom, toujours étiqueté « réponse automatique » pour le visiteur ;
+//!   jamais guidage, écran, visio ni navigation ensemble (`docs/design/ACCUEIL.md`). Tracé dans `audit.agent`.
 //! - **Ce que ce module ne fait pas** : ouvrir `/_/Coffre/agents.kdbx`. Aucun identifiant ne quitte la station.
 
 use std::collections::HashMap;
@@ -298,6 +301,8 @@ pub struct Agents {
     /// Programme qui parle avec le jeton de chaque agent (`<membre>:<agent>`), tel qu'il s'est présenté à `initialize`
     /// (`clientInfo` du protocole MCP) : déclaré par le programme lui-même, montré au membre comme tel.
     clients: Mutex<HashMap<String, String>>,
+    /// Accueil en direct des visiteurs (outils `accueil_*`), posé au démarrage.
+    hello: std::sync::OnceLock<Arc<crate::hello::Hello>>,
 }
 
 async fn audit_to(db: &Db, data: Value) {
@@ -308,7 +313,7 @@ impl Agents {
     /// Service de registre sur `db`, signant avec les clés de `keys` et publiant par `publish`.
     #[must_use]
     pub fn new(db: Arc<Db>, keys: Arc<dyn KeySource>, publish: PublishFn) -> Self {
-        Self { db, keys, publish, activity: None, requests: Arc::default(), asks: Mutex::new(HashMap::new()), sessions: Arc::default(), browser: None, p2p: None, clients: Mutex::new(HashMap::new()) }
+        Self { db, keys, publish, activity: None, requests: Arc::default(), asks: Mutex::new(HashMap::new()), sessions: Arc::default(), browser: None, p2p: None, clients: Mutex::new(HashMap::new()), hello: std::sync::OnceLock::new() }
     }
 
     /// Dit les demandes sur le bus d'activité du titulaire.
@@ -333,6 +338,35 @@ impl Agents {
     pub fn with_p2p(mut self, handle: P2pHandle, forwards: Arc<Forwards>) -> Self {
         self.p2p = Some((handle, forwards));
         self
+    }
+
+    /// Branche l'accueil en direct : l'agent d'un membre volontaire peut alors répondre aux visiteurs en son nom (outils
+    /// `accueil_*`, réponses étiquetées « réponse automatique » ; jamais guidage, écran, visio ni navigation ensemble).
+    pub fn set_hello(&self, hello: Arc<crate::hello::Hello>) {
+        let _ = self.hello.set(hello);
+    }
+
+    /// Un outil `accueil_*` : l'agent agit pour le membre `owner`, avec ses droits d'accompagnant (il doit s'être déclaré
+    /// disponible pour accueillir). Tout est tracé dans le journal d'audit des agents.
+    async fn hello_tool(&self, owner: &str, agent: &AgentRecord, tool: &str, args: &Value) -> Result<Value, AgentError> {
+        use crate::hello::HelloError;
+        let hello = self.hello.get().ok_or_else(|| AgentError::Invalid("l'accueil des visiteurs n'est pas ouvert sur cette station".into()))?;
+        let room = args.get("salle").and_then(Value::as_str).unwrap_or_default();
+        let r = match tool {
+            "accueil_liste" => Ok(hello.overview(owner).await),
+            "accueil_prendre" => hello.take(owner, room).await,
+            "accueil_repondre" => hello.helper_say_as(owner, room, args.get("texte").and_then(Value::as_str).unwrap_or_default(), true).await,
+            "accueil_terminer" => hello.helper_end(owner, room).await,
+            _ => Err(HelloError::NotFound),
+        };
+        if tool != "accueil_liste" {
+            self.audit(json!({ "event": tool, "hex": owner, "agent": agent.id, "room": room, "ok": r.is_ok() })).await;
+        }
+        r.map_err(|e| match e {
+            HelloError::NotFound => AgentError::NotFound,
+            HelloError::Internal(e) => AgentError::Internal(e),
+            e => AgentError::Invalid(e.to_string()),
+        })
     }
 
     fn here(&self) -> Option<String> {
@@ -864,7 +898,15 @@ impl Agents {
             { "name": "saisir", "description": "Navigateur prêté : tape un texte dans l'élément numéroté (champ), puis Entrée si entree vaut true.",
               "inputSchema": { "type": "object", "properties": { "id": { "type": "string" }, "element": { "type": "integer" }, "texte": { "type": "string" }, "entree": { "type": "boolean" } }, "required": ["id", "element", "texte"] } },
             { "name": "capture", "description": "Navigateur prêté : image de la page (JPEG).",
-              "inputSchema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] } }
+              "inputSchema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] } },
+            { "name": "accueil_liste", "description": "Accueil des visiteurs : demandes en attente et salles que le membre accompagne (le membre doit s'être déclaré disponible pour accueillir).",
+              "inputSchema": { "type": "object", "properties": {} } },
+            { "name": "accueil_prendre", "description": "Prend une demande d'accueil au nom du membre (salle rendue par accueil_liste).",
+              "inputSchema": { "type": "object", "properties": { "salle": { "type": "string" } }, "required": ["salle"] } },
+            { "name": "accueil_repondre", "description": "Écrit au visiteur dans une salle que le membre accompagne. Le visiteur voit « réponse automatique ». Ne demandez jamais de mot de passe ni de code.",
+              "inputSchema": { "type": "object", "properties": { "salle": { "type": "string" }, "texte": { "type": "string" } }, "required": ["salle", "texte"] } },
+            { "name": "accueil_terminer", "description": "Termine une salle que le membre accompagne.",
+              "inputSchema": { "type": "object", "properties": { "salle": { "type": "string" } }, "required": ["salle"] } }
         ])
     }
 
@@ -925,6 +967,7 @@ impl Agents {
                     Some("statut_acces") => as_text(self.status(&owner, &agent, &text("id"))),
                     Some("rendre_acces") => as_text(self.give_back(&owner, &agent, &text("id")).await),
                     Some(t @ ("naviguer" | "lire_page" | "cliquer" | "saisir" | "capture")) => self.browse_tool(&owner, &agent, t, &args).await,
+                    Some(t @ ("accueil_liste" | "accueil_prendre" | "accueil_repondre" | "accueil_terminer")) => as_text(self.hello_tool(&owner, &agent, t, &args).await),
                     _ => return Ok(fail(-32602, "outil inconnu")),
                 };
                 reply(match outcome {
@@ -1224,6 +1267,43 @@ mod tests {
         a.mcp(Some(token), &json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })).await.unwrap().unwrap()
     }
 
+    #[tokio::test]
+    async fn an_agent_welcomes_visitors_only_for_a_volunteer_and_says_it_is_automatic() {
+        let (dir, db, agents, _) = rig("hello").await;
+        let owner = hex_of(&ALICE);
+        let token = token_of(&agents.enroll(&owner, "Mon agent", "Agents", 120, false).await.unwrap());
+        let tool = |name: &'static str, args: Value| {
+            let (a, t) = (&agents, token.clone());
+            async move { call(a, &t, "tools/call", json!({ "name": name, "arguments": args })).await["result"].clone() }
+        };
+        assert_eq!(tool("accueil_liste", json!({})).await["isError"], true, "accueil absent de la station");
+        let bus = ActivityBus::new();
+        let hello = Arc::new(crate::hello::Hello::new(db.clone(), bus.clone()));
+        agents.set_hello(hello.clone());
+        hello.set_available(&owner, true).await.unwrap();
+        let _app = bus.listen(&owner);
+        let k = hello.knock(None, "Aide", "Bonjour", "/register", "fr", None).await.unwrap();
+        let (room, visitor) = (k["room"].as_str().unwrap().to_owned(), k["token"].as_str().unwrap().to_owned());
+        let listed = tool("accueil_liste", json!({})).await;
+        assert!(listed["content"][0]["text"].as_str().unwrap().contains(&room));
+        assert_eq!(tool("accueil_prendre", json!({ "salle": room })).await["isError"], false);
+        assert_eq!(tool("accueil_repondre", json!({ "salle": room, "texte": "Un instant, je regarde." })).await["isError"], false);
+        let mut feed = hello.events(&room, &visitor).unwrap();
+        let m = loop {
+            let (k, d) = feed.recv().await.unwrap();
+            let d: Value = serde_json::from_str(&d).unwrap();
+            if k == "msg" && d["from"] == "helper" {
+                break d;
+            }
+        };
+        assert_eq!((m["text"].as_str(), m["auto"].as_bool()), (Some("Un instant, je regarde."), Some(true)), "toujours dite automatique");
+        assert_eq!(tool("accueil_terminer", json!({ "salle": room })).await["isError"], false);
+        assert_eq!(tool("accueil_repondre", json!({ "salle": room, "texte": "encore" })).await["isError"], true);
+        let audit: String = db.readers().read(|c| Ok(c.query_row("SELECT group_concat(data, '|') FROM journal WHERE stream = 'audit.agent'", [], |r| r.get(0))?)).await.unwrap();
+        assert!(audit.contains("accueil_repondre") && !audit.contains("je regarde"), "tracé, sans le texte : {audit}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn only_a_bare_host_name_is_accepted() {
         assert_eq!(valid_host(" Example.ORG. ").unwrap(), "example.org");
@@ -1265,7 +1345,7 @@ mod tests {
         assert_eq!(init["result"]["serverInfo"]["name"], "astroportd");
         let tools = call(&agents, &token, "tools/list", json!({})).await;
         let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["demander_acces", "statut_acces", "rendre_acces", "naviguer", "lire_page", "cliquer", "saisir", "capture"]);
+        assert_eq!(names, ["demander_acces", "statut_acces", "rendre_acces", "naviguer", "lire_page", "cliquer", "saisir", "capture", "accueil_liste", "accueil_prendre", "accueil_repondre", "accueil_terminer"]);
         assert!(agents.mcp(Some(&token), &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).await.unwrap().is_none());
 
         let asked = call(&agents, &token, "tools/call", json!({ "name": "demander_acces", "arguments": { "site": "Example.org", "raison": "relever ma facture" } })).await;

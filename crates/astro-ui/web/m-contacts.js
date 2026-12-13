@@ -137,7 +137,7 @@ export default async function contacts(root, K, qs) {
   const syncBtn = h('button', { class: 'ghost', onclick: async () => { const sync = (await K.mod('m-sync.js')).default; K.cleanup(() => {}); await sync(root, K); root.prepend(h('p', {}, h('button', { class: 'ghost', onclick: () => contacts(root, K) }, '← ' + t('Retour au carnet')))); } }, t('Synchroniser et inviter'));
   // Deux actions en vue (se rencontrer, nouvelle fiche) ; le reste derrière « ⋯ Plus », qui se referme après un choix.
   const more = h('details', { class: 'ab-more' }, h('summary', { class: 'ck-btn ghost' }, '⋯ ' + t('Plus')),
-    h('div', { class: 'ab-menu', onclick: ev => { if (ev.target.closest('button, a')) more.open = false; } }, h('a', { href: '#/cercles' }, '⭕ ' + t('Mes cercles')), syncBtn, h('button', { class: 'ghost', onclick: () => file.click() }, t('Importer un .vcf')), dupBtn, selbtn));
+    h('div', { class: 'ab-menu', onclick: ev => { if (ev.target.closest('button, a')) more.open = false; } }, h('a', { href: '#/cercles' }, '⭕ ' + t('Mes cercles')), h('a', { href: '#/accueil' }, '🙋 ' + t('Accueillir')), syncBtn, h('button', { class: 'ghost', onclick: () => file.click() }, t('Importer un .vcf')), dupBtn, selbtn));
   tools.append(h('a', { class: 'ck-btn', href: '#/rencontre' }, '🤝 ' + t('Se rencontrer')), h('button', { onclick: create }, '＋ ' + t('Nouvelle fiche')), more, file);
   dupCount();
   q.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { s.q = q.value; load(); }, 200); };

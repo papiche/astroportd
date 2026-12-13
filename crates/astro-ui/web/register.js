@@ -85,6 +85,8 @@ $('#f').onsubmit = async ev => {
     if (r.status === 409 && j.code === 'email_elsewhere' && j.suggestion) { $('#email').value = j.suggestion; $('#email').focus(); }
     if (!r.ok) { $('#err').textContent =(j.error && r.status !== 429 ? j.error : msg[r.status]) || j.error || 'Échec de l’inscription.'; return; }
     card = j;
+    // « Garder le contact » avec la personne qui a aidé (hello.js) : seuls l'e-mail et le jeton de connexion web passent.
+    if (j.email && j.token) document.dispatchEvent(new CustomEvent('astro:registered', { detail: { email: j.email, token: j.token } }));
     const dl = $('#card');
     dl.replaceChildren();
     $('#k-email').textContent = j.email || '';

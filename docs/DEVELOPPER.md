@@ -287,6 +287,8 @@ Le titulaire retrouve tout dans *Fichiers › Médiathèque* (lecture en flux `/
 | Conversations et visio | `src/chat.rs`, `src/turn.rs`, `src/presence.rs` | [visio](GUIDE.md#visio) |
 | Coffre et agents (MCP), navigateur prêté | `src/agents.rs`, `src/agent_browser/` ([conception](design/SESSION_AGENT.md)) | [étape 8bis-b](GUIDE.md#etape-8bis-b) |
 | Naviguer ensemble (co-surfing) | `src/cosurf.rs`, `web/m-cosurf.js`, `web/m-screen.js` | [cosurf](GUIDE.md#cosurf) |
+| Accueillir les visiteurs (« 🙋 Un coup de main ? », guider, écran, visio, bulle du site d'un membre, stations voisines, BRO pendant l'attente) | `src/hello.rs`, `src/hello_p2p.rs` (stations sœurs, service P2P `hello`), `web/hello.js`, `web/hello-live.js`, `web/call-core.js`, `web/m-hello.js`, `src/public_site.rs` (`bubble`), outils MCP `accueil_*` de `src/agents.rs`, `docs/design/ACCUEIL.md` | [accueil](GUIDE.md#accueil) |
+| Amitié réciproque et nom affiché (règle unique) | `src/friends.rs` | |
 | Site public et vigie | `src/public_site.rs`, `src/privacy_watch.rs` | [étape 8bis-m](GUIDE.md#etape-8bis-m) |
 | Bibliothèque et recherche | `src/library.rs`, `src/search_*.rs` | — |
 | Ranger et reprendre | `src/organize.rs`, `src/webdav_pull.rs` | [étape 8bis-d](GUIDE.md#etape-8bis-d) |

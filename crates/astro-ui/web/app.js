@@ -195,6 +195,7 @@ live(ev => {
 if (ev.source === 'room:msg') { refreshBadge(); if (!location.hash.startsWith('#/salon')) toast(t('Nouveau message dans un salon'), 1); }
 if (ev.source === 'chat:msg') { if (/^[0-9a-f]{64}$/.test(ev.message)) lastPeer = ev.message; refreshBadge(); if (!location.hash.startsWith('#/chat')) toast(t('Nouveau message'), 1); }
 if (ev.kind === 'call') mod('m-call.js').then(m => m.signal(K, ev.data), e => toast(e.message)); // visio
+if (ev.kind === 'hello' && /^hello:(knock|msg)$/.test(ev.source) && !location.hash.startsWith('#/accueil')) toast(ev.message, 1, [t('Répondre'), () => { location.hash = '#/accueil'; }]); // accueil des visiteurs
 feed.push(ev); if (feed.length > 200) feed.shift();
 listeners.forEach(l => l(ev));
 if (ev.at * 1000 > started - 5000) { if (ev.kind === 'economy' || ev.kind === 'agent' || ev.kind === 'cosurf') toast(ev.message, 1); else if (ev.source === 'bro:upload') toast(ev.message, 1); }

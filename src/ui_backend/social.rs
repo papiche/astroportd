@@ -150,7 +150,9 @@ impl<B: BlobStore> SocialApi for SocialBackend<B> {
         Ok(self.cosurf_service()?.list(&who.hex))
     }
     async fn cosurf_create(&self, who: &Principal, url: String, guests: Vec<(String, String)>, level: String) -> Result<Value, ApiError> {
-        let label = who.email.as_deref().and_then(|e| e.split('@').next()).filter(|s| !s.is_empty()).map_or_else(|| format!("…{}", &who.hex[56..]), str::to_owned);
+        // Le nom du profil d'abord ; le début de l'e-mail ne sert qu'à défaut (les invités sont des amis réciproques).
+        let local = who.email.as_deref().and_then(|e| e.split('@').next());
+        let label = crate::friends::display_name(&self.services.db, &who.hex, local).await;
         self.cosurf_service()?.create(&who.hex, &label, &url, &guests, &level).await.map_err(super::cosurf_err)
     }
     async fn cosurf_view(&self, who: &Principal, id: String, station: Option<String>) -> Result<Value, ApiError> {

@@ -139,6 +139,98 @@ pub trait OnboardApi: Auth {
     fn restore_ask(&self, _card: String, _send: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("secours par les gardiens non disponible sur cette station")) }
     }
+    /// Accueil en direct (public) : `{ open, helpers, names, notes }` — y a-t-il quelqu'un ? `owner` : la clé du membre dont c'est le site.
+    fn hello_status(&self, _owner: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Ok(json!({ "open": false, "helpers": 0, "names": [], "notes": false })) }
+    }
+    /// Un visiteur demande de l'aide (public, borné par adresse) : `{ topic?, text?, page, lang, for? }` → `{ room, token, until }`.
+    fn hello_knock(&self, _ip: Option<std::net::IpAddr>, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Flux du visiteur (`state`, `msg`, `guide`, `point`, `rtc`), porteur du jeton de sa salle.
+    fn hello_events(&self, _room: String, _token: String) -> impl Future<Output = Result<tokio::sync::mpsc::Receiver<(String, Arc<str>)>, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Message du visiteur, porteur du jeton de sa salle.
+    fn hello_say(&self, _room: String, _token: String, _text: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Le visiteur s'en va.
+    fn hello_leave(&self, _room: String, _token: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Le visiteur accorde ou retire le guidage sur sa page.
+    fn hello_consent(&self, _room: String, _token: String, _yes: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Où en est le visiteur sur sa page (guidage accordé) : jamais une valeur tapée.
+    fn hello_view(&self, _room: String, _token: String, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Signal WebRTC du visiteur (visio, partage d'écran).
+    fn hello_signal(&self, _room: String, _token: String, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Serveurs de traversée du visiteur : identifiants du relais bornés à sa salle.
+    fn hello_ice(&self, _room: String, _token: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// « Garder le contact » : le compte authentifié (que le visiteur vient de créer) devient l'ami réciproque de son accompagnant.
+    fn hello_befriend(&self, _who: &Principal, _token: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Mot laissé à l'auteur d'un site (public, borné par adresse) : `{ for, text, contact?, page }`.
+    fn hello_note(&self, _ip: Option<std::net::IpAddr>, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Flux de l'accompagnant pour une salle qu'il a prise (`state`, `msg`, `guide`, `view`, `rtc`).
+    fn hello_watch(&self, _who: &Principal, _room: String) -> impl Future<Output = Result<tokio::sync::mpsc::Receiver<(String, Arc<str>)>, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Écran *Accueillir* du membre : `{ available, site, listening, name, named, waiting, mine, notes }`.
+    fn hello_overview(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Le membre choisit d'accueillir les visiteurs de la station, ou plus.
+    fn hello_available(&self, _who: &Principal, _on: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Le Capitaine active ou coupe la réponse automatique de BRO aux visiteurs qui attendent (IA de la station).
+    fn hello_bot(&self, _who: &Principal, _on: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Le membre ouvre ou ferme la bulle de son site public.
+    fn hello_site(&self, _who: &Principal, _on: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Le membre prend une demande en attente.
+    fn hello_take(&self, _who: &Principal, _room: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Réponse du membre qui accueille.
+    fn hello_reply(&self, _who: &Principal, _room: String, _text: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Le membre qui accueille termine la conversation.
+    fn hello_end(&self, _who: &Principal, _room: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// L'accompagnant propose (ou arrête) le guidage sur la page.
+    fn hello_guide(&self, _who: &Principal, _room: String, _on: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// L'accompagnant montre un endroit : `{ el }` (élément de la page) ou `{ x, y }` (écran partagé).
+    fn hello_point(&self, _who: &Principal, _room: String, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Signal WebRTC de l'accompagnant.
+    fn hello_helper_signal(&self, _who: &Principal, _room: String, _body: Value) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
+    /// Le membre efface un mot laissé sur son site.
+    fn hello_note_delete(&self, _who: &Principal, _id: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("accueil en direct non disponible sur cette station")) }
+    }
 }
 
 pub(super) fn routes<B: OnboardApi>() -> Router<Arc<UiState<B>>> {
@@ -168,6 +260,30 @@ pub(super) fn routes<B: OnboardApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/station/welcome/{token}/revoke", post(welcome_revoke::<B>))
         .route("/api/v1/welcome/{token}", get(welcome_preview::<B>).post(welcome_arrive::<B>))
         .route("/api/v1/join/{id}", get(join_take::<B>))
+        // Routes du visiteur : sans cookie (jeton en en-tête), lisibles depuis le site public d'un membre (origine opaque).
+        .route("/api/v1/hello/status", get(hello_status::<B>).options(cors_preflight))
+        .route("/api/v1/hello/knock", post(hello_knock::<B>).options(cors_preflight))
+        .route("/api/v1/hello/events", get(hello_events::<B>).options(cors_preflight))
+        .route("/api/v1/hello/say", post(hello_say::<B>).options(cors_preflight))
+        .route("/api/v1/hello/leave", post(hello_leave::<B>).options(cors_preflight))
+        .route("/api/v1/hello/consent", post(hello_consent::<B>).options(cors_preflight))
+        .route("/api/v1/hello/view", post(hello_view::<B>).options(cors_preflight))
+        .route("/api/v1/hello/signal", post(hello_signal::<B>).options(cors_preflight).layer(axum::extract::DefaultBodyLimit::max(HELLO_SIGNAL_BYTES)))
+        .route("/api/v1/hello/ice", get(hello_ice::<B>).options(cors_preflight))
+        .route("/api/v1/hello/note", post(hello_note::<B>).options(cors_preflight))
+        .route("/api/v1/hello/befriend", post(hello_befriend::<B>))
+        .route("/api/v1/hello", get(hello_overview::<B>))
+        .route("/api/v1/hello/watch", get(hello_watch::<B>))
+        .route("/api/v1/hello/available", post(hello_available::<B>))
+        .route("/api/v1/hello/site", post(hello_site::<B>))
+        .route("/api/v1/hello/bot", post(hello_bot::<B>))
+        .route("/api/v1/hello/take", post(hello_take::<B>))
+        .route("/api/v1/hello/reply", post(hello_reply::<B>))
+        .route("/api/v1/hello/end", post(hello_end::<B>))
+        .route("/api/v1/hello/guide", post(hello_guide::<B>))
+        .route("/api/v1/hello/point", post(hello_point::<B>))
+        .route("/api/v1/hello/helper-signal", post(hello_helper_signal::<B>).layer(axum::extract::DefaultBodyLimit::max(HELLO_SIGNAL_BYTES)))
+        .route("/api/v1/hello/notes/delete", post(hello_note_delete::<B>))
 }
 
 /// Adresse `/w/<jeton>` d'un lien d'accueil, et son QR si `qr` (une vingtaine de Ko : jamais pour toute une liste).
@@ -504,4 +620,222 @@ async fn nip96_info<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, headers: H
         }))
         .into_response(),
     ))
+}
+
+// ── Accueil en direct (`docs/design/ACCUEIL.md`) ──
+
+/// Octets au plus d'un signal WebRTC (description de session comprise).
+const HELLO_SIGNAL_BYTES: usize = 72 << 10;
+
+/// Jeton du visiteur : `Authorization: Bearer <salle>.<jeton>` (jamais dans l'adresse : il ne finit pas dans un journal).
+fn hello_visitor(headers: &HeaderMap) -> Result<(String, String), ApiError> {
+    let v = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
+    let (room, token) = v.split_once('.').ok_or_else(|| ApiError::denied("conversation introuvable ou terminée"))?;
+    if room.len() > 32 || token.len() > 128 {
+        return Err(ApiError::denied("conversation introuvable ou terminée"));
+    }
+    Ok((room.to_owned(), token.to_owned()))
+}
+
+/// La requête vient-elle d'une page de cette station ? (`Origin` absent, ou d'hôte égal à `Host`.) Les visiteurs de la
+/// station n'y frappent que depuis ses pages ; un autre site n'écrit qu'au membre qui l'a choisi (`for`).
+fn same_origin(headers: &HeaderMap) -> bool {
+    match headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        None => true,
+        Some(o) => o.split_once("://").is_some_and(|(_, host)| host == host_of(headers)),
+    }
+}
+
+/// Réponse lisible depuis le site public d'un membre (routes du visiteur, sans cookie).
+fn open_reply(r: Result<Value, ApiError>) -> Response {
+    any_origin(reply(r))
+}
+
+fn sse(rx: tokio::sync::mpsc::Receiver<(String, Arc<str>)>) -> Response {
+    let events = stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|(k, d)| (Ok::<_, Infallible>(Event::default().event(k).data(&*d)), rx)) });
+    private(Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)).text("ping")).into_response())
+}
+
+#[derive(Deserialize)]
+struct HelloText {
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct HelloRoom {
+    room: String,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    on: bool,
+}
+
+#[derive(Deserialize)]
+struct HelloOn {
+    on: bool,
+}
+
+#[derive(Deserialize)]
+struct HelloToken {
+    token: String,
+}
+
+#[derive(Deserialize)]
+struct HelloId {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct HelloFor {
+    #[serde(rename = "for")]
+    owner: Option<String>,
+    room: Option<String>,
+}
+
+async fn hello_status<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Query(q): Query<HelloFor>) -> Response {
+    open_reply(st.backend.hello_status(q.owner).await)
+}
+
+async fn read_small(req: axum::extract::Request, what: &str) -> Result<(Option<std::net::IpAddr>, HeaderMap, Value), ApiError> {
+    let (ip, headers) = (client_ip(&req), req.headers().clone());
+    let bytes = axum::body::to_bytes(req.into_body(), 8192).await.map_err(|_| ApiError::bad_request("requête trop grande"))?;
+    let body = serde_json::from_slice::<Value>(&bytes).map_err(|_| ApiError::bad_request(format!("JSON attendu : {what}")))?;
+    Ok((ip, headers, body))
+}
+
+async fn hello_knock<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, req: axum::extract::Request) -> Response {
+    let (ip, headers, body) = match read_small(req, "{ \"topic\", \"text\", \"page\", \"lang\", \"for\" }").await {
+        Ok(v) => v,
+        Err(e) => return open_reply(Err(e)),
+    };
+    if body["for"].as_str().is_none() && !same_origin(&headers) {
+        return open_reply(Err(ApiError::forbidden("depuis un autre site, on écrit à l'auteur du site")));
+    }
+    open_reply(st.backend.hello_knock(ip, body).await)
+}
+
+async fn hello_note<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, req: axum::extract::Request) -> Response {
+    match read_small(req, "{ \"for\", \"text\", \"contact\", \"page\" }").await {
+        Ok((ip, _, body)) => open_reply(st.backend.hello_note(ip, body).await),
+        Err(e) => open_reply(Err(e)),
+    }
+}
+
+async fn hello_events<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap) -> Response {
+    let rx = match hello_visitor(&headers) {
+        Ok((room, token)) => st.backend.hello_events(room, token).await,
+        Err(e) => Err(e),
+    };
+    match rx {
+        Ok(rx) => any_origin(sse(rx)),
+        Err(e) => open_reply(Err(e)),
+    }
+}
+
+async fn hello_say<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap, Json(b): Json<HelloText>) -> Response {
+    match hello_visitor(&headers) {
+        Ok((room, token)) => open_reply(st.backend.hello_say(room, token, b.text).await),
+        Err(e) => open_reply(Err(e)),
+    }
+}
+
+async fn hello_leave<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap) -> Response {
+    match hello_visitor(&headers) {
+        Ok((room, token)) => open_reply(st.backend.hello_leave(room, token).await),
+        Err(e) => open_reply(Err(e)),
+    }
+}
+
+async fn hello_consent<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap, Json(b): Json<HelloOn>) -> Response {
+    match hello_visitor(&headers) {
+        Ok((room, token)) => open_reply(st.backend.hello_consent(room, token, b.on).await),
+        Err(e) => open_reply(Err(e)),
+    }
+}
+
+async fn hello_view<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap, Json(b): Json<Value>) -> Response {
+    match hello_visitor(&headers) {
+        Ok((room, token)) => open_reply(st.backend.hello_view(room, token, b).await),
+        Err(e) => open_reply(Err(e)),
+    }
+}
+
+async fn hello_signal<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap, Json(b): Json<Value>) -> Response {
+    match hello_visitor(&headers) {
+        Ok((room, token)) => open_reply(st.backend.hello_signal(room, token, b).await),
+        Err(e) => open_reply(Err(e)),
+    }
+}
+
+async fn hello_ice<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap) -> Response {
+    match hello_visitor(&headers) {
+        Ok((room, token)) => open_reply(st.backend.hello_ice(room, token).await),
+        Err(e) => open_reply(Err(e)),
+    }
+}
+
+async fn hello_befriend<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<HelloToken>) -> Response {
+    reply(st.backend.hello_befriend(&p, b.token).await)
+}
+
+async fn hello_watch<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Query(q): Query<HelloFor>) -> Response {
+    match st.backend.hello_watch(&p, q.room.unwrap_or_default()).await {
+        Ok(rx) => sse(rx),
+        Err(e) => reply(Err(e)),
+    }
+}
+
+async fn hello_overview<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
+    reply(st.backend.hello_overview(&p).await)
+}
+
+async fn hello_available<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<HelloOn>) -> Response {
+    reply(st.backend.hello_available(&p, b.on).await)
+}
+
+async fn hello_bot<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Captain(p): Captain, Json(b): Json<HelloOn>) -> Response {
+    reply(st.backend.hello_bot(&p, b.on).await)
+}
+
+async fn hello_site<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<HelloOn>) -> Response {
+    reply(st.backend.hello_site(&p, b.on).await)
+}
+
+async fn hello_take<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<HelloRoom>) -> Response {
+    reply(st.backend.hello_take(&p, b.room).await)
+}
+
+async fn hello_reply<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<HelloRoom>) -> Response {
+    reply(st.backend.hello_reply(&p, b.room, b.text).await)
+}
+
+async fn hello_end<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<HelloRoom>) -> Response {
+    reply(st.backend.hello_end(&p, b.room).await)
+}
+
+async fn hello_guide<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<HelloRoom>) -> Response {
+    reply(st.backend.hello_guide(&p, b.room, b.on).await)
+}
+
+/// Corps `{ room, … }` d'un geste ou d'un signal de l'accompagnant : la salle, et le reste tel quel.
+fn room_and(mut b: Value) -> (String, Value) {
+    let room = b.get("room").and_then(Value::as_str).unwrap_or_default().to_owned();
+    if let Some(o) = b.as_object_mut() {
+        o.remove("room");
+    }
+    (room, b)
+}
+
+async fn hello_point<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<Value>) -> Response {
+    let (room, b) = room_and(b);
+    reply(st.backend.hello_point(&p, room, b).await)
+}
+
+async fn hello_helper_signal<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<Value>) -> Response {
+    let (room, b) = room_and(b);
+    reply(st.backend.hello_helper_signal(&p, room, b).await)
+}
+
+async fn hello_note_delete<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<HelloId>) -> Response {
+    reply(st.backend.hello_note_delete(&p, b.id).await)
 }

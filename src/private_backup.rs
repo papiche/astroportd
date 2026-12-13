@@ -408,16 +408,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
     }
 
     async fn mutual(&self, owner: &str, other: &str) -> bool {
-        let (o, s) = (owner.to_owned(), other.to_owned());
-        self.db
-            .readers()
-            .read(move |c| {
-                let follows = c.query_row("SELECT 1 FROM social_graph WHERE owner_hex = ?1 AND pubkey = ?2 AND level = 1", [&o, &s], |r| r.get::<_, i64>(0)).optional()?.is_some();
-                let back = c.query_row("SELECT 1 FROM nostr_events e JOIN nostr_tags t ON t.event_id = e.seq WHERE e.kind = 3 AND e.pubkey = ?1 AND t.name = 'p' AND t.value = ?2 LIMIT 1", [&s, &o], |r| r.get::<_, i64>(0)).optional()?.is_some();
-                Ok(follows && back)
-            })
-            .await
-            .unwrap_or(false)
+        crate::friends::mutual(&self.db, owner, other).await
     }
 
     /// Message de contrôle (kind 14) ou blob (kind 15) emballé pour `to`.

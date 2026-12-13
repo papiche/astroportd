@@ -259,7 +259,7 @@ impl<B: BlobStore> Site<B> {
         let ctx = crate::public_blog::Ctx { hex, peer: &peer, app: &app, replies: &none, friends: &[], notice, files_at, base, origin: &origin, profile: &profile, theme: "aurore", visits: None };
         match crate::public_blog::route(&self.dav.db, hex, &rel, &ctx, async { Vec::new() }).await {
             Some(page) => {
-                let mut r = blog_response(page, false);
+                let mut r = blog_response(page, false, None);
                 r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=30"));
                 r
             }
@@ -352,7 +352,8 @@ impl<B: BlobStore> Site<B> {
         let (profile, origin, theme, (peer, app)) = (self.profile(hex).await, origin_of(headers), self.theme(hex).await, self.links(base).await);
         let none = std::collections::HashMap::new();
         let ctx = crate::public_blog::Ctx { hex, peer: &peer, app: &app, replies: &none, friends: &[], notice: "", files_at: "", base, origin: &origin, profile: &profile, theme: &theme, visits: self.month_visits(hex).await };
-        blog_response(crate::public_blog::Page::Html(crate::public_blog::files_page(&ctx, rel, &entries)), head)
+        let bubble = self.bubble(hex, &app, &origin).await;
+        blog_response(crate::public_blog::Page::Html(crate::public_blog::files_page(&ctx, rel, &entries)), head, bubble.as_deref().map(|o| (o, hex)))
     }
 
     /// Thème du site choisi par le membre (`kv` site-theme), Aurore par défaut.
@@ -415,6 +416,14 @@ impl<B: BlobStore> Site<B> {
         Ok(format!("images/{file}"))
     }
 
+    /// Bulle « 🙋 Un coup de main ? » (`docs/design/ACCUEIL.md`) : si le membre l'a ouverte, l'origine de l'application qui sert
+    /// le module (celle de la station, ou celle du site quand l'application est à la même adresse).
+    async fn bubble(&self, hex: &str, app: &str, origin: &str) -> Option<String> {
+        let o = if app.is_empty() { origin } else { app }.trim_end_matches('/');
+        let ok = (o.starts_with("https://") || o.starts_with("http://")) && !o.contains(['"', '\'', '<', '>', ' ', ';']);
+        (ok && crate::hello::site_open(&self.dav.db, hex).await).then(|| o.to_owned())
+    }
+
     /// Page du blog au chemin `rel` (voir `public_blog`) ; `None` si ce n'en est pas une.
     async fn blog(&self, hex: &str, base: &str, rel: &str, headers: &HeaderMap, head: bool) -> Option<Response> {
         let (profile, origin, theme, (peer, app)) = (self.profile(hex).await, origin_of(headers), self.theme(hex).await, self.links(base).await);
@@ -422,7 +431,8 @@ impl<B: BlobStore> Site<B> {
         let ctx = crate::public_blog::Ctx { hex, peer: &peer, app: &app, replies: &none, friends: &[], notice: "", files_at: "", base, origin: &origin, profile: &profile, theme: &theme, visits: self.month_visits(hex).await };
         let files = async { self.children(hex, DIR).await.into_iter().filter(|e| !vfs::name_of(&e.path).starts_with('.')).collect::<Vec<_>>() };
         let page = crate::public_blog::route(&self.dav.db, hex, rel, &ctx, files).await?;
-        Some(blog_response(page, head))
+        let bubble = self.bubble(hex, &app, &origin).await;
+        Some(blog_response(page, head, bubble.as_deref().map(|o| (o, hex))))
     }
 
     /// Sert un fichier de `/Public` : une photo (JPEG, PNG, WebP, reconnue à ses octets) part **nettoyée** de sa position et de
@@ -683,14 +693,28 @@ fn not_found() -> Response {
     (StatusCode::NOT_FOUND, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], "<!doctype html><meta charset=utf-8><title>404</title><p>Page introuvable.</p>").into_response()
 }
 
-/// Réponse d'une page du blog : en-têtes du site public, avec la politique plus stricte du blog (aucun script).
-fn blog_response(page: crate::public_blog::Page, head: bool) -> Response {
-    let (ctype, body) = match page {
-        crate::public_blog::Page::Html(b) => ("text/html; charset=utf-8", b),
-        crate::public_blog::Page::Text(t, b) => (t, b),
+/// Réponse d'une page du blog : en-têtes du site public, avec la politique plus stricte du blog (aucun script). `bubble` :
+/// (origine de l'application, clé du membre) quand il a ouvert la bulle d'accueil — le module de l'application, et lui seul,
+/// peut alors s'exécuter, toujours dans le bac à sable (origine opaque : aucun accès aux cookies de la station).
+fn blog_response(page: crate::public_blog::Page, head: bool, bubble: Option<(&str, &str)>) -> Response {
+    let (ctype, mut body, html) = match page {
+        crate::public_blog::Page::Html(b) => ("text/html; charset=utf-8", b, true),
+        crate::public_blog::Page::Text(t, b) => (t, b, false),
     };
+    let bubble = bubble.filter(|_| html);
+    if let Some((o, hex)) = bubble {
+        let tag = format!("<script src=\"{o}/ui/hello.js\" defer data-for=\"{hex}\"></script>");
+        match body.rfind("</body>") {
+            Some(i) => body.insert_str(i, &tag),
+            None => body.push_str(&tag),
+        }
+    }
     let mut r = secure((StatusCode::OK, [(header::CONTENT_TYPE, ctype)], if head { String::new() } else { body }).into_response());
-    r.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(crate::public_blog::CSP));
+    let csp = match bubble {
+        Some((o, _)) => HeaderValue::from_str(&crate::public_blog::csp_with_bubble(o)).unwrap_or_else(|_| HeaderValue::from_static(crate::public_blog::CSP)),
+        None => HeaderValue::from_static(crate::public_blog::CSP),
+    };
+    r.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp);
     r
 }
 

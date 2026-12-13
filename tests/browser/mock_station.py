@@ -98,6 +98,124 @@ ASTRO = dict(name='Monnaie libre', currency='Âstro', symbol='Â', origin=False,
              logo='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
 ORIGIN_LOOK = dict(name='ORIGIN', currency='Zen', symbol='Ẑ', origin=True)
 STATE = dict(faces=make_faces(), posts=[], deleted=[], chat=[])
+
+# Accueil en direct (hello.js, hello-live.js, m-hello.js ; docs/design/ACCUEIL.md) : mêmes réponses que src/hello.rs.
+# `open` : un membre disponible a l'application ouverte (Marie) ; `available` : Alice a choisi d'accueillir ; `site` : Alice a
+# ouvert la bulle de son site ; `owner_here` : elle a l'application ouverte. Chaque salle garde ses événements en direct
+# (`live`, côté visiteur, et `watch`, côté accompagnant) : guidage, gestes, poignée de main.
+# Lot 5 : `bot` (BRO pendant l'attente, réglé par le Capitaine), salles `elsewhere` (visiteur d'une station voisine).
+HELLO = dict(open=False, available=True, site=False, owner_here=False, rooms={}, notes=[], bot=False)
+def hello_room_view(r):
+    return dict(room=r['room'], topic=r['topic'], page=r['page'], lang='fr', site=bool(r.get('owner')), since=r['since'], until=r['since'] + 3600, msgs=r['msgs'], here=r['here'], guide=r['guide'], elsewhere=bool(r.get('elsewhere')))
+def hello_state(r):
+    now = 'ended' if r['ended'] else 'joined' if r['helper'] else 'waiting'
+    return now, dict(room=r['room'], state=now, helper='Marie' if r['helper'] else None, until=r['since'] + 3600, reason=r['ended'] or None, guide=r['guide'])
+def hello_push(r, side, kind, data):
+    r['live' if side == 'v' else 'watch'].append((kind, data))
+def hello_stream(h, r, side):
+    import time
+    h.send_response(200); h.send_header('Content-Type', 'text/event-stream'); h.send_header('Cache-Control', 'no-store'); h.send_header('Access-Control-Allow-Origin', '*'); h.end_headers()
+    sent, state, pos = 0, None, len(r['live' if side == 'v' else 'watch'])
+    if side == 'v': r['here'] = True
+    try:
+        for _ in range(1200):
+            now, st = hello_state(r)
+            if now != state:
+                state = now; h.wfile.write(f'event: state\ndata: {json.dumps(st)}\n\n'.encode())
+            for m in r['msgs'][sent:]: h.wfile.write(f'event: msg\ndata: {json.dumps(m)}\n\n'.encode())
+            sent = len(r['msgs'])
+            q = r['live' if side == 'v' else 'watch']
+            for kind, d in q[pos:]: h.wfile.write(f'event: {kind}\ndata: {json.dumps(d)}\n\n'.encode())
+            pos = len(q); h.wfile.flush()
+            if now == 'ended': break
+            time.sleep(0.05)
+    except (BrokenPipeError, ConnectionResetError): pass
+    if side == 'v': r['here'] = False
+    return True
+def hello_get(h, p):
+    from urllib.parse import parse_qs
+    q = parse_qs(h.path.split('?', 1)[1]) if '?' in h.path else {}
+    if p == '/api/v1/hello/status':
+        if q.get('for'):
+            here = HELLO['site'] and HELLO['owner_here']
+            return h.send(200, dict(open=here, helpers=1 if here else 0, names=['Alice'] if here else [], notes=HELLO['site']), cors=True)
+        return h.send(200, dict(open=HELLO['open'], helpers=1 if HELLO['open'] else 0, names=['Marie'] if HELLO['open'] else [], notes=False), cors=True)
+    if p == '/api/v1/hello':
+        live = [r for r in HELLO['rooms'].values() if not r['ended']]
+        return h.send(200, dict(available=HELLO['available'], site=HELLO['site'], listening=True, name='Alice', named=True, notes=list(reversed(HELLO['notes'])), bot=HELLO['bot'], bot_ready=True, captain=True,
+                                waiting=[hello_room_view(r) for r in live if not r['helper'] and (HELLO['available'] or r.get('owner'))], mine=[hello_room_view(r) for r in live if r['helper']]))
+    if p == '/api/v1/hello/events':
+        r = hello_visitor(h)
+        return hello_stream(h, r, 'v') if r else h.send(404, dict(error='conversation introuvable ou terminée'), cors=True)
+    if p == '/api/v1/hello/watch':
+        r = HELLO['rooms'].get(q.get('room', [''])[0])
+        return hello_stream(h, r, 'h') if r and r['helper'] and not r['ended'] else h.send(404, dict(error='conversation introuvable ou terminée'))
+    if p == '/api/v1/hello/ice':
+        r = hello_visitor(h)
+        return h.send(200, dict(stun_port=None, turn=None, servers=[]), cors=True) if r else h.send(404, dict(error='conversation introuvable ou terminée'), cors=True)
+    return 'no'
+def hello_visitor(h):
+    a = h.headers.get('Authorization', '')
+    room, _, token = a.removeprefix('Bearer ').partition('.')
+    r = HELLO['rooms'].get(room)
+    return r if r and r['token'] == token and not r['ended'] else None
+VALUE_KEYS = ('value',)
+def hello_post(h, p, body):
+    import time
+    if p == '/api/v1/hello/knock':
+        owner = body.get('for')
+        here = (HELLO['site'] and HELLO['owner_here']) if owner else HELLO['open']
+        if not here: return h.send(503, dict(error="personne n'est disponible pour l'instant", code='nobody_available'), cors=True)
+        if not (body.get('topic') or body.get('text', '').strip()): return h.send(400, dict(error='dites en quelques mots ce qui vous bloque'), cors=True)
+        n = len(HELLO['rooms']) + 1; room = f'{n:016x}'
+        HELLO['rooms'][room] = dict(room=room, token=f'{n:064d}', topic=body.get('topic', ''), page=body.get('page', '/'), since=int(time.time()), owner=owner, guide='off', live=[], watch=[],
+                                    msgs=[dict(**{'from': 'visitor'}, text=body['text'].strip(), at=1)] if body.get('text', '').strip() else [], helper=None, ended=None, here=False)
+        return h.send(200, dict(room=room, token=f'{n:064d}', until=int(time.time()) + 3600), cors=True)
+    if p == '/api/v1/hello/note':
+        if not HELLO['site'] or not body.get('for'): return h.send(404, dict(error='conversation introuvable ou terminée'), cors=True)
+        if not body.get('text', '').strip(): return h.send(400, dict(error='message vide'), cors=True)
+        HELLO['notes'].append(dict(id=f'{len(HELLO["notes"]):012d}-aa', text=body['text'].strip(), contact=body.get('contact', '').strip(), page=body.get('page', '/'), at=int(time.time())))
+        return h.send(200, dict(ok=True), cors=True)
+    if p in ('/api/v1/hello/say', '/api/v1/hello/leave', '/api/v1/hello/consent', '/api/v1/hello/view', '/api/v1/hello/signal'):
+        r = hello_visitor(h)
+        if not r: return h.send(401 if not h.headers.get('Authorization') else 404, dict(error='conversation introuvable ou terminée'), cors=True)
+        if p.endswith('leave'): r['ended'] = 'left'; return h.send(200, dict(ended=True), cors=True)
+        if p.endswith('consent'):
+            r['guide'] = 'on' if body['on'] else 'off'
+            for side in 'vh': hello_push(r, side, 'guide', dict(guide=r['guide'], by='visitor'))
+            return h.send(200, dict(guide=r['guide']), cors=True)
+        if p.endswith('view'):
+            if r['guide'] != 'on': return h.send(403, dict(error="le visiteur n'a pas accepté d'être guidé"), cors=True)
+            hello_push(r, 'h', 'view', {k: v for k, v in body.items() if k not in VALUE_KEYS}); return h.send(200, dict(ok=True), cors=True)
+        if p.endswith('signal'): hello_push(r, 'h', 'rtc', body); return h.send(200, dict(ok=True), cors=True)
+        r['msgs'].append(dict(**{'from': 'visitor'}, text=body['text'].strip(), at=2)); return h.send(200, dict(ok=True), cors=True)
+    if p == '/api/v1/hello/befriend':
+        tok = body.get('token', '')
+        if not h.headers.get('Authorization', '').startswith('Basic ') or not any(r['token'] == tok and r['helper'] for r in HELLO['rooms'].values()):
+            return h.send(404, dict(error='conversation introuvable ou terminée'))
+        return h.send(200, dict(friend='aa' * 32, name='Marie', warnings=[]))
+    if p == '/api/v1/hello/available': HELLO['available'] = body['on']; return hello_get(h, '/api/v1/hello')
+    if p == '/api/v1/hello/site': HELLO['site'] = body['on']; return hello_get(h, '/api/v1/hello')
+    if p == '/api/v1/hello/bot': HELLO['bot'] = body['on']; return h.send(200, dict(bot=body['on']))
+    if p == '/api/v1/hello/notes/delete': HELLO['notes'] = [n for n in HELLO['notes'] if n['id'] != body.get('id')]; return hello_get(h, '/api/v1/hello')
+    r = HELLO['rooms'].get(body.get('room', ''))
+    if not r or r['ended']: return h.send(404, dict(error='conversation introuvable ou terminée'))
+    if p == '/api/v1/hello/take':
+        if r['helper']: return h.send(429, dict(error='un autre membre accueille déjà cette personne'))
+        r['helper'] = 'aa' * 32; return h.send(200, hello_room_view(r))
+    if p == '/api/v1/hello/reply':
+        r['msgs'].append(dict(**{'from': 'helper'}, name='Marie', text=body['text'].strip(), at=3)); return h.send(200, dict(ok=True))
+    if p == '/api/v1/hello/end': r['ended'] = 'closed'; return h.send(200, dict(ended=True))
+    if p == '/api/v1/hello/guide':
+        r['guide'] = ('on' if r['guide'] == 'on' else 'asked') if body.get('on') else 'off'
+        for side in 'vh': hello_push(r, side, 'guide', dict(guide=r['guide'], by='helper'))
+        return h.send(200, dict(guide=r['guide']))
+    if p == '/api/v1/hello/point':
+        if r['guide'] != 'on' and 'x' not in body: return h.send(403, dict(error="le visiteur n'a pas accepté d'être guidé"))
+        hello_push(r, 'v', 'point', dict({k: body[k] for k in ('el', 'x', 'y') if k in body}, name='Marie')); return h.send(200, dict(ok=True))
+    if p == '/api/v1/hello/helper-signal':
+        hello_push(r, 'v', 'rtc', {k: v for k, v in body.items() if k != 'room'}); return h.send(200, dict(ok=True))
+    return 'no'
 # Fichiers (m-files.js) : un petit uCloud, qui voit chaque fichier (`seen`, `from`), l'espace utilisé et une corbeille d'un élément.
 _f = lambda path, mime=None, size=0, **kw: dict(dict(name=path.rsplit('/', 1)[1], path=path, type='dir' if mime is None else 'file', mime=mime, size=size, mtime=1790000000, thumb=False, seen=[]), **kw)
 CLOUD = [_f('/Documents'), _f('/Partages'), _f('/Public'), _f('/notes.txt', 'text/plain', 120, seen=['friend', 'link']), _f('/vacances.jpg', 'image/jpeg', 2_400_000, thumb=True, mtime=1795000000),
@@ -357,13 +475,24 @@ class H(BaseHTTPRequestHandler):
         if body.get('allow_cloud'): return dict(reply='Votre facture d’octobre : 74,20 € d’électricité, à payer avant le 15.', where='cloud', via='MixRoute', source='station', model='deepseek-v4-flash', private=True, tools=['chercher'], tools_offered=True, tokens=900)
         if body.get('private'): return dict(refused='private', cloud='MixRoute', reply='Cette conversation contient vos données privées, et votre station n’a pas d’IA qui tourne chez vous : je ne les envoie pas sur Internet sans votre accord.')
         return dict(reply='Bonjour ! Je suis BRO.', where='cloud', via='MixRoute', source='station', model='deepseek-v4-flash', private=False, tools=[], tools_offered=False, tokens=40)
-    def send(self, code, body, ctype='application/json'):
+    def send(self, code, body, ctype='application/json', cors=False, csp=None):
         if not isinstance(body, bytes): body = json.dumps(body).encode()
-        self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+        self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(body)))
+        if cors: self.send_header('Access-Control-Allow-Origin', '*')
+        if csp: self.send_header('Content-Security-Policy', csp)
+        self.end_headers(); self.wfile.write(body)
+    def do_OPTIONS(self):  # pré-vérification CORS des routes du visiteur (cors_preflight)
+        self.send_response(204); self.send_header('Access-Control-Allow-Origin', '*'); self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+        self.send_header('Access-Control-Allow-Headers', 'Authorization, Content-Type'); self.end_headers()
     def do_GET(self):
         p = self.path.split('?')[0]
+        if p.startswith('/api/v1/hello') and hello_get(self, p) != 'no': return
         if p == '/': return self.send(200, (WEB / 'index.html').read_bytes(), 'text/html')
         if p == '/register': return self.send(200, (WEB / 'register.html').read_bytes(), 'text/html')
+        if p == '/site/alice/':  # blog /Public d'Alice, bulle ouverte : même politique que public_blog::csp_with_bubble
+            o = f'http://{self.headers["Host"]}'
+            page = f'<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Alice</title></head><body><main><h1>Le blog d’Alice</h1><p>Un article.</p></main><script src="{o}/ui/hello.js" defer data-for="{"aa" * 32}"></script></body></html>'
+            return self.send(200, page.encode(), 'text/html', csp=f"default-src 'none'; img-src https: 'self' data:; media-src https: 'self'; style-src 'unsafe-inline' {o}; script-src {o}; connect-src {o}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox")
         if p == '/api/v1/register': return self.send(200, dict(open=True, constellation='ORIGIN', accounts=1, max_accounts=500, station='station.exemple.org', stations=5, uplanet=dict(ORIGIN_LOOK, astro=False, storage=True, logo=None, site=None)))
         # Présentation de la constellation (look.js) : ORIGIN par défaut ; `?look=zen` dans STATE pour une UPlanet privée renommée.
         if p == '/api/v1/look': return self.send(200, STATE.get('look') or dict(origin=True, name='ORIGIN', currency='Ẑen', symbol='Ẑ', style='kraft'))
@@ -395,7 +524,7 @@ class H(BaseHTTPRequestHandler):
             im = Image.new('RGB', (16, 12), (180, 90, 60)); b = io.BytesIO(); im.save(b, 'PNG'); return self.send(200, b.getvalue(), 'image/png')
         if p.startswith('/ui/'):
             f = WEB / p[4:]
-            return self.send(200, f.read_bytes(), MIME.get(f.suffix, 'application/octet-stream')) if f.is_file() else self.send(404, b'x', 'text/plain')
+            return self.send(200, f.read_bytes(), MIME.get(f.suffix, 'application/octet-stream'), cors=f.name in ('hello-live.js', 'call-core.js')) if f.is_file() else self.send(404, b'x', 'text/plain')
         if p == '/api/v1/agents': return self.send(200, dict(here='12D3KooWIci', agents=AGENTS['agents']))
         if p == '/api/v1/cosurf/view':
             from urllib.parse import parse_qs
@@ -692,6 +821,7 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get('Content-Length', 0)); body = json.loads(self.rfile.read(n) or b'{}'); p = self.path
         STATE['posts'].append((p, body))
+        if p.startswith('/api/v1/hello') and hello_post(self, p, body) != 'no': return
         for base, scope in (('/api/v1/me/ventilation', 'member'), ('/api/v1/station/hosting/ventilation', 'hosting')):
             if p == base: return self.send(*vent_set(scope, body))
             if p == base + '/trigger': return self.send(*vent_trigger(scope, body))

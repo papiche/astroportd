@@ -48,7 +48,6 @@ export default {
 "Un agent est un assistant (une IA, un robot) qui peut demander à agir pour vous. Il ne reçoit jamais votre mot de passe : vous décidez à chaque fois.": "An agent is an assistant (an AI, a bot) that can ask to act for you. It never gets your password: you decide every time.",
 "Récemment": "Recently",
 "à l'instant": "just now",
-"il y a {0} min": "{0} min ago",
 "rendue par l'agent": "given back by the agent",
 "reprise par vous": "taken back by you",
 "refusée": "declined",

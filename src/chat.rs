@@ -218,17 +218,9 @@ impl Chat {
 
     /// Ami N¹ : suivi par le titulaire **et** qui le suit (sa liste kind 3), ou compte hébergé par cette station.
     async fn mutual_or_member(&self, owner: &str, peer: &str) -> bool {
-        let (o, p) = (owner.to_owned(), peer.to_owned());
-        self.db
-            .readers()
-            .read(move |c| {
-                let member: Option<i64> = c.query_row("SELECT 1 FROM identities WHERE hex = ?1 AND hosted = 1", [&p], |r| r.get(0)).optional()?;
-                let follows: Option<i64> = c.query_row("SELECT 1 FROM social_graph WHERE owner_hex = ?1 AND pubkey = ?2 AND level = 1", [&o, &p], |r| r.get(0)).optional()?;
-                let back: Option<i64> = c.query_row("SELECT 1 FROM nostr_events e JOIN nostr_tags t ON t.event_id = e.seq WHERE e.kind = 3 AND e.pubkey = ?1 AND t.name = 'p' AND t.value = ?2 LIMIT 1", [&p, &o], |r| r.get(0)).optional()?;
-                Ok(member.is_some() || (follows.is_some() && back.is_some()))
-            })
-            .await
-            .unwrap_or(false)
+        let p = peer.to_owned();
+        let member = self.db.readers().read(move |c| Ok(c.query_row("SELECT 1 FROM identities WHERE hex = ?1 AND hosted = 1", [&p], |r| r.get::<_, i64>(0)).optional()?.is_some())).await.unwrap_or(false);
+        member || crate::friends::mutual(&self.db, owner, peer).await
     }
 
     /// Active les conversations par **personne** : ses clés dans plusieurs UPlanet (voir [`crate::person_keys`]).

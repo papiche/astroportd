@@ -22,6 +22,13 @@ use serde_json::Value;
 
 /// Politique de sécurité des pages du blog : rien ne s'exécute, seules les images et les médias se chargent.
 pub const CSP: &str = "default-src 'none'; img-src https: 'self' data:; media-src https: 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-popups allow-popups-to-escape-sandbox";
+
+/// Politique du blog quand le membre y a ouvert la bulle d'accueil : le module `hello.js` de l'application `app` (et rien d'autre)
+/// s'exécute, parle à cette seule origine et y charge ses styles ; le bac à sable reste (origine opaque, sans formulaire).
+#[must_use]
+pub fn csp_with_bubble(app: &str) -> String {
+    format!("default-src 'none'; img-src https: 'self' data:; media-src https: 'self'; style-src 'unsafe-inline' {app}; script-src {app}; connect-src {app}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox")
+}
 const PER_PAGE: usize = 10;
 const NOTES_PER_PAGE: usize = 20;
 const MAX_ARTICLES: i64 = 500;
