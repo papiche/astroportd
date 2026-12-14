@@ -13,7 +13,7 @@
 //!    refuse d'un geste ; sa réponse (`pass-reset-approved` / `pass-reset-denied`), signée de **sa** clé, ne porte **aucune part** :
 //!    P2 est déjà sur la station, P3 reste chez lui, et le nouveau PASS ne lui est jamais montré ;
 //! 5. dans les 10 minutes qui suivent la confirmation, le membre choisit son nouveau PASS. La station l'écrit à la place de l'ancien
-//!    (les UPlanet dérivées, dont le `.pass` est un lien vers celui-ci, suivent), fait **monter** la génération du jeton (toutes les
+//!    (les UPlanet dérivées, dont le `.pass` est un lien vers celui-ci, suivent, et leurs connexions tombent aussi), fait **monter** la génération du jeton (toutes les
 //!    anciennes connexions tombent), lève un éventuel verrouillage du PASS, et prévient le titulaire.
 //!
 //! Aucune clé ne change : mêmes clés Nostr, portefeuilles Ğ1, espace IPNS, SALT/PEPPER, amis, fichiers et trousseau uCloud.
@@ -45,6 +45,12 @@ pub(super) const PASS_IN: &str = "pass_reset_in";
 const PASS_ASKS: &str = "pass_reset_asks";
 /// Côté gardien distant : dates des demandes reçues pour un compte (débit sur 24 h).
 const PASS_ASKED: &str = "pass_reset_asked";
+/// Côté station du membre : changement **consommé mais pas terminé**, `kv(pass_reset_apply, <compte>)` = `{tmp, target}`.
+/// Écrite dans la transaction qui consomme la confirmation, effacée seulement quand le code préparé est en place et les
+/// connexions des UPlanet dérivées coupées : une panne entre les deux est reprise par `pass_gc`. Le PASS n'y figure jamais.
+const PASS_APPLY: &str = "pass_reset_apply";
+/// Préfixe du code préparé à côté de `.pass` ; un fichier orphelin (sans entrée [`PASS_APPLY`]) est supprimé par `pass_gc`.
+const STAGED: &str = ".pass.nouveau-";
 /// Une demande vaut 30 minutes.
 pub const PASS_REQUEST_SECS: i64 = 30 * 60;
 /// Une confirmation s'utilise dans les 10 minutes, une seule fois.
@@ -109,11 +115,14 @@ fn check_pass(pass: &str) -> Result<(), String> {
 
 /// Écrit le nouveau PASS **à la place** de l'ancien fichier (renommage par-dessus) : les liens des UPlanet dérivées, qui visent ce
 /// chemin, voient aussitôt le nouveau code. Le fichier reste en 0600 ; jamais de compte sans PASS.
-fn write_pass(dir: &std::path::Path, pass: &str) -> std::io::Result<()> {
+/// Prépare le nouveau `.pass` **avant** la transaction qui consomme la confirmation : écrit et synchronisé (`0600`) à côté du fichier
+/// réel (celui d'ORIGIN quand `.pass` est un lien). Rend (temporaire, fichier réel). Après la transaction, il ne reste qu'un
+/// `rename`, qui n'échoue presque jamais ; si la transaction échoue, le temporaire est supprimé et rien n'a changé.
+fn stage_pass(dir: &std::path::Path, pass: &str, id: &str) -> std::io::Result<(std::path::PathBuf, std::path::PathBuf)> {
     use std::io::Write as _;
     let path = dir.join(".pass");
     let target = std::fs::canonicalize(&path).unwrap_or(path);
-    let tmp = target.with_file_name(format!(".pass.nouveau-{}", std::process::id()));
+    let tmp = target.with_file_name(format!("{STAGED}{id}"));
     let _ = std::fs::remove_file(&tmp);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -124,7 +133,47 @@ fn write_pass(dir: &std::path::Path, pass: &str) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
-    std::fs::rename(&tmp, &target)
+    Ok((tmp, target))
+}
+
+/// Ce qui reste à faire après la consommation d'une confirmation.
+#[derive(Debug)]
+enum Unfinished {
+    /// Le nouveau code n'est pas encore en place.
+    Pass(String),
+    /// Le code est en place, mais des connexions d'une UPlanet dérivée restent ouvertes.
+    Derived(String),
+}
+
+/// Comptes des **autres** plans du processus (UPlanet Ẑen dérivées) dont le `.pass` est un lien vers `target` : leur PASS change
+/// avec celui d'ORIGIN, leurs anciennes connexions doivent tomber aussi. `roots` : (base du plan, dossier de ses comptes).
+fn linked_accounts(roots: &[(std::sync::Arc<astro_db::Db>, std::path::PathBuf)], target: &std::path::Path) -> Vec<(std::sync::Arc<astro_db::Db>, String)> {
+    let mut found = Vec::new();
+    for (db, root) in roots {
+        let Ok(entries) = std::fs::read_dir(root) else { continue };
+        for dir in entries.flatten().map(|e| e.path()) {
+            if std::fs::canonicalize(dir.join(".pass")).ok().as_deref() != Some(target) {
+                continue;
+            }
+            if let Some(hex) = std::fs::read_to_string(dir.join("HEX")).ok().map(|h| h.trim().to_ascii_lowercase()).filter(|h| is_hex64(h)) {
+                found.push((db.clone(), hex));
+            }
+        }
+    }
+    found
+}
+
+/// Fait monter la génération du jeton et lève le verrouillage du PASS d'un compte, dans la base de son plan.
+async fn close_sessions(db: &astro_db::Db, hex: &str) -> Result<(), String> {
+    let (bump, h) = (astro_dav::auth::bump_token_epoch(hex), hex.to_owned());
+    db.writer()
+        .transaction(move |tx| {
+            tx.execute(&bump.sql, rusqlite::params_from_iter(bump.params.iter()))?;
+            tx.execute("DELETE FROM kv WHERE scope = 'pass_guard' AND key = ?1", [&h])?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())
 }
 
 impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
@@ -383,10 +432,18 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         if Self::pass_valid(&s, at) < s.need {
             return Err(if s.need > 1 { "il faut la confirmation de deux gardiens différents, données depuis moins de 10 minutes".into() } else { "pas encore de confirmation valable (elle se donne après un appel, et sert 10 minutes)".into() });
         }
-        // Consommée d'abord, dans la même transaction que la coupure des connexions : une confirmation ne sert qu'une fois.
+        // Le nouveau code est prêt sur le disque avant de consommer la confirmation : après, il ne reste qu'un renommage.
+        let dir = self.accounts_dir.as_ref().ok_or("dossier des comptes inconnu")?.join(&email);
+        let (p, sid) = (pass.to_owned(), s.id.clone());
+        let (tmp, target) = tokio::task::spawn_blocking(move || stage_pass(&dir, &p, &sid)).await.map_err(|e| e.to_string())?.map_err(|e| {
+            self.activity.publish_to(Audience::Captain, "alert", "pass", format!("PASS oublié : nouveau code de {email} non préparé ({e})"), None);
+            "le nouveau code PASS n'a pas pu être enregistré : réessayez, ou prévenez votre Capitaine".to_owned()
+        })?;
+        // Consommée ensuite, dans la même transaction que la coupure des connexions : une confirmation ne sert qu'une fois.
         let (o, by) = (owner.clone(), s.ok.iter().map(|(h, _)| h.clone()).collect::<Vec<_>>());
         let bump = astro_dav::auth::bump_token_epoch(&owner);
         let audit = json!({ "hex": owner, "by": by, "id": s.id }).to_string();
+        let apply = json!({ "tmp": tmp, "target": target }).to_string();
         let consumed = self
             .db
             .writer()
@@ -398,19 +455,30 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
                 tx.execute(&bump.sql, rusqlite::params_from_iter(bump.params.iter()))?;
                 tx.execute("DELETE FROM kv WHERE scope = 'pass_guard' AND key = ?1", [&o])?;
                 tx.execute("INSERT INTO journal(stream, at, data) VALUES ('audit.pass_reset', ?1, ?2)", rusqlite::params![at, audit])?;
+                tx.execute(
+                    "INSERT INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                    rusqlite::params![PASS_APPLY, o, apply, at],
+                )?;
                 Ok(true)
             })
-            .await
-            .map_err(|e| format!("station indisponible : {e}"))?;
-        if !consumed {
-            return Err("cette confirmation a déjà servi : demandez-en une nouvelle".into());
+            .await;
+        if !matches!(consumed, Ok(true)) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(match consumed {
+                Err(e) => format!("station indisponible : {e}"),
+                _ => "cette confirmation a déjà servi : demandez-en une nouvelle".into(),
+            });
         }
-        let dir = self.accounts_dir.as_ref().ok_or("dossier des comptes inconnu")?.join(&email);
-        let p = pass.to_owned();
-        let written = tokio::task::spawn_blocking(move || write_pass(&dir, &p)).await.map_err(|e| e.to_string())?;
-        if let Err(e) = written {
-            self.activity.publish_to(Audience::Captain, "alert", "pass", format!("PASS oublié : nouveau code de {email} non enregistré ({e})"), None);
-            return Err("le nouveau code PASS n'a pas pu être enregistré : prévenez votre Capitaine".into());
+        match self.pass_finish(&owner, &tmp, &target).await {
+            Ok(()) => {}
+            Err(Unfinished::Pass(e)) => {
+                // Le code préparé reste sur le disque, l'entrée aussi : `pass_gc` réessaiera ; aucun succès n'est annoncé.
+                self.activity.publish_to(Audience::Captain, "alert", "pass", format!("PASS oublié : nouveau code de {email} pas encore en place ({e}), nouvel essai automatique"), None);
+                return Err("le nouveau code PASS n'a pas pu être mis en place : la station réessaie seule ; prévenez votre Capitaine".into());
+            }
+            Err(Unfinished::Derived(e)) => {
+                self.activity.publish_to(Audience::Captain, "alert", "pass", format!("PASS oublié : connexions d'une UPlanet dérivée de {email} non coupées ({e}), nouvel essai automatique"), None);
+            }
         }
         // Les autres validateurs sollicités n'ont plus rien à faire.
         for v in s.to.iter().filter(|h| !s.ok.iter().any(|(o, _)| o == *h)) {
@@ -517,7 +585,80 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
     }
 
     /// Ménage : demandes et compteurs de plus de deux jours.
+    /// Termine un changement de PASS dont la confirmation est consommée : met en place le code préparé (s'il n'y est pas déjà),
+    /// puis coupe les connexions des comptes liés des UPlanet dérivées. L'entrée [`PASS_APPLY`] n'est effacée que si tout a réussi.
+    /// Un code préparé absent veut dire « déjà renommé » (seul ce chemin le retire après la transaction).
+    async fn pass_finish(&self, owner: &str, tmp: &std::path::Path, target: &std::path::Path) -> Result<(), Unfinished> {
+        let (t1, t2) = (tmp.to_owned(), target.to_owned());
+        let placed = tokio::task::spawn_blocking(move || if t1.exists() { std::fs::rename(&t1, &t2) } else { Ok(()) }).await;
+        match placed {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(Unfinished::Pass(e.to_string())),
+            Err(e) => return Err(Unfinished::Pass(e.to_string())),
+        }
+        let roots: Vec<_> = crate::hosting_payer::others(&self.db).into_iter().map(|(_, g)| (g.db().clone(), g.registrar().nostr_root().to_owned())).collect();
+        let t = target.to_owned();
+        let linked = tokio::task::spawn_blocking(move || linked_accounts(&roots, &t)).await.unwrap_or_default();
+        let mut failed = None;
+        for (db, hex) in linked {
+            if let Err(e) = close_sessions(&db, &hex).await {
+                failed = Some(e);
+            }
+        }
+        if let Some(e) = failed {
+            return Err(Unfinished::Derived(e));
+        }
+        self.kv_del(PASS_APPLY, owner).await;
+        Ok(())
+    }
+
+    /// Reprend les changements de PASS interrompus (panne entre la transaction et la fin), puis supprime les codes préparés
+    /// orphelins de plus de 10 minutes : sans entrée [`PASS_APPLY`], leur confirmation n'a jamais été consommée.
+    async fn pass_resume(&self) {
+        let pending: Vec<(String, String)> = self
+            .db
+            .readers()
+            .read(|c| {
+                let mut st = c.prepare("SELECT key, value FROM kv WHERE scope = ?1")?;
+                let rows = st.query_map([PASS_APPLY], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })
+            .await
+            .unwrap_or_default();
+        let mut kept = Vec::new();
+        for (owner, v) in pending {
+            let Ok(v) = serde_json::from_str::<Value>(&v) else {
+                self.kv_del(PASS_APPLY, &owner).await;
+                continue;
+            };
+            let (Some(tmp), Some(target)) = (v["tmp"].as_str(), v["target"].as_str()) else {
+                self.kv_del(PASS_APPLY, &owner).await;
+                continue;
+            };
+            let (tmp, target) = (std::path::PathBuf::from(tmp), std::path::PathBuf::from(target));
+            if self.pass_finish(&owner, &tmp, &target).await.is_err() {
+                kept.push(tmp);
+            }
+        }
+        let Some(root) = self.accounts_dir.clone() else { return };
+        let _ = tokio::task::spawn_blocking(move || {
+            let old = std::time::SystemTime::now() - std::time::Duration::from_secs(PASS_APPROVAL_SECS.unsigned_abs());
+            for dir in std::fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path()) {
+                for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                    let path = f.path();
+                    let staged = f.file_name().to_string_lossy().starts_with(STAGED);
+                    let stale = f.metadata().and_then(|m| m.modified()).is_ok_and(|m| m < old);
+                    if staged && stale && !kept.contains(&path) {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                }
+            }
+        })
+        .await;
+    }
+
     pub(super) async fn pass_gc(&self, at: i64) {
+        self.pass_resume().await;
         let _ = self
             .db
             .writer()
@@ -633,7 +774,125 @@ mod tests {
         // Rejeu : la confirmation a servi.
         assert!(call(&n, None, json!({ "op": "set", "card": p1, "pass": "604172" })).await.is_err());
         assert_eq!(std::fs::read_to_string(dir.join(".pass")).unwrap(), "730518\n");
+        let leftovers = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(".pass.nouveau")).count();
+        assert_eq!(leftovers, 0, "le code préparé pour un rejeu refusé est supprimé");
         let _ = std::fs::remove_dir_all(&n.dir);
+    }
+
+    /// Alice, gardée par Bob, a une confirmation valable : il ne reste qu'à choisir le nouveau code.
+    async fn approved(tag: &str) -> (Node, String, String, std::path::PathBuf) {
+        let (n, alice, shares) = station(tag, false).await;
+        guardian(&n, &alice, &BOB).await;
+        let p1 = shares[0].to_text();
+        let view = call(&n, None, json!({ "op": "check", "card": p1 })).await.unwrap();
+        call(&n, None, json!({ "op": "ask", "card": p1, "to": id_of(&view, "guardian") })).await.unwrap();
+        call(&n, Some(&hex(&BOB)), json!({ "op": "answer", "owner": alice, "accept": true })).await.unwrap();
+        let dir = n.dir.join("nostr").join("alice@example.org");
+        (n, alice, p1, dir)
+    }
+
+    #[tokio::test]
+    async fn a_pass_that_cannot_be_prepared_keeps_the_old_one_and_the_confirmation() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (n, alice, p1, dir) = approved("pass-stage-fail").await;
+        let epoch = astro_dav::auth::token_epoch(&n.db, &alice).await;
+        // Disque plein ou en lecture seule : impossible d'écrire le code préparé.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let failed = call(&n, None, json!({ "op": "set", "card": p1, "pass": "730518" })).await;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read_to_string(dir.join(".pass")).unwrap(), "482193\n", "ancien PASS conservé");
+        assert_eq!(astro_dav::auth::token_epoch(&n.db, &alice).await, epoch, "aucune connexion coupée");
+        assert_eq!(call(&n, None, json!({ "op": "status", "card": p1 })).await.unwrap()["status"], "approved", "confirmation pas consommée");
+        // Une fois le disque revenu, la même confirmation sert.
+        call(&n, None, json!({ "op": "set", "card": p1, "pass": "730518" })).await.unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join(".pass")).unwrap(), "730518\n");
+        assert!(n.backup.kv_get(PASS_APPLY, &alice).await.is_none(), "rien en suspens");
+        let _ = std::fs::remove_dir_all(&n.dir);
+    }
+
+    #[tokio::test]
+    async fn two_simultaneous_requests_consume_the_confirmation_only_once() {
+        let (n, alice, p1, dir) = approved("pass-race").await;
+        let epoch = astro_dav::auth::token_epoch(&n.db, &alice).await;
+        let (a, b) = tokio::join!(call(&n, None, json!({ "op": "set", "card": p1, "pass": "730518" })), call(&n, None, json!({ "op": "set", "card": p1, "pass": "604172" })));
+        assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()), 1, "un seul changement");
+        let kept = std::fs::read_to_string(dir.join(".pass")).unwrap();
+        assert_eq!(kept, if a.is_ok() { "730518\n" } else { "604172\n" }, "le code annoncé est celui en place");
+        assert_eq!(astro_dav::auth::token_epoch(&n.db, &alice).await, epoch + 1);
+        let staged = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(STAGED)).count();
+        assert_eq!(staged, 0);
+        let _ = std::fs::remove_dir_all(&n.dir);
+    }
+
+    #[tokio::test]
+    async fn a_change_interrupted_after_the_transaction_is_finished_on_restart_and_orphans_are_removed() {
+        let (n, alice, _) = station("pass-resume", false).await;
+        let dir = n.dir.join("nostr").join("alice@example.org");
+        // Panne simulée : confirmation consommée (entrée écrite), code préparé, pas encore renommé.
+        let (tmp, target) = stage_pass(&dir, "730518", "aa".repeat(16).as_str()).unwrap();
+        n.backup.kv_put(PASS_APPLY, &alice, &json!({ "tmp": tmp, "target": target }).to_string(), now()).await;
+        n.backup.pass_gc(now()).await;
+        assert_eq!(std::fs::read_to_string(dir.join(".pass")).unwrap(), "730518\n", "repris au redémarrage");
+        assert!(n.backup.kv_get(PASS_APPLY, &alice).await.is_none());
+        assert!(!tmp.exists());
+        // Déjà renommé avant la panne : la reprise ne fait que terminer.
+        n.backup.kv_put(PASS_APPLY, &alice, &json!({ "tmp": tmp, "target": target }).to_string(), now()).await;
+        n.backup.pass_gc(now()).await;
+        assert!(n.backup.kv_get(PASS_APPLY, &alice).await.is_none());
+        assert_eq!(std::fs::read_to_string(dir.join(".pass")).unwrap(), "730518\n");
+        // Renommage impossible : rien n'est perdu, l'entrée et le code préparé restent pour un nouvel essai.
+        let blocked = n.dir.join("bloque");
+        std::fs::create_dir_all(blocked.join("plein")).unwrap();
+        let (tmp2, _) = stage_pass(&dir, "604172", "bb".repeat(16).as_str()).unwrap();
+        n.backup.kv_put(PASS_APPLY, &alice, &json!({ "tmp": tmp2, "target": blocked }).to_string(), now()).await;
+        n.backup.pass_gc(now()).await;
+        assert!(n.backup.kv_get(PASS_APPLY, &alice).await.is_some(), "nouvel essai au prochain passage");
+        assert!(tmp2.exists());
+        // Orphelins : un code préparé sans entrée est supprimé après 10 minutes, pas avant.
+        n.backup.kv_del(PASS_APPLY, &alice).await;
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(11 * 60);
+        std::fs::File::options().write(true).open(&tmp2).unwrap().set_modified(old).unwrap();
+        let (fresh, _) = stage_pass(&dir, "604172", "cc".repeat(16).as_str()).unwrap();
+        n.backup.pass_gc(now()).await;
+        assert!(!tmp2.exists(), "orphelin ancien supprimé");
+        assert!(fresh.exists(), "un code en cours de préparation n'est pas touché");
+        let _ = std::fs::remove_dir_all(&n.dir);
+    }
+
+    #[tokio::test]
+    async fn the_accounts_of_a_derived_uplanet_that_share_the_pass_lose_their_old_sessions_too() {
+        let base = std::env::temp_dir().join(format!("astro-pass-linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let origin = base.join("origin").join("alice@example.org");
+        std::fs::create_dir_all(&origin).unwrap();
+        std::fs::write(origin.join(".pass"), "482193\n").unwrap();
+        let target = std::fs::canonicalize(origin.join(".pass")).unwrap();
+        // UPlanet Ẑen dérivée : Alice (`.pass` lié) et Bob (son propre `.pass`).
+        let root = base.join("zen1").join("nostr");
+        let (alice, bob) = ("a1".repeat(32), "b0".repeat(32));
+        for (who, hex, linked) in [("alice@example.org", &alice, true), ("bob@example.org", &bob, false)] {
+            let d = root.join(who);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("HEX"), format!("{hex}\n")).unwrap();
+            if linked {
+                std::os::unix::fs::symlink(&target, d.join(".pass")).unwrap();
+            } else {
+                std::fs::write(d.join(".pass"), "482193\n").unwrap();
+            }
+        }
+        let db = std::sync::Arc::new(astro_db::Db::open(&base.join("zen1.db"), 2).unwrap());
+        let found = linked_accounts(&[(db.clone(), root)], &target);
+        assert_eq!(found.iter().map(|(_, h)| h.as_str()).collect::<Vec<_>>(), vec![alice.as_str()], "seul le compte lié, même PASS identique ailleurs");
+        let before = astro_dav::auth::token_epoch(&db, &alice).await;
+        db.writer().execute("INSERT INTO kv(scope, key, value, updated_at) VALUES ('pass_guard', ?1, '{\"fails\":5}', 1)", vec![alice.clone().into()]).await.unwrap();
+        close_sessions(&db, &alice).await.unwrap();
+        assert_eq!(astro_dav::auth::token_epoch(&db, &alice).await, before + 1);
+        assert_eq!(astro_dav::auth::token_epoch(&db, &bob).await, 0, "Bob n'est pas touché");
+        let a = alice.clone();
+        let guard = db.readers().read(move |c| Ok(c.query_row("SELECT value FROM kv WHERE scope = 'pass_guard' AND key = ?1", [&a], |r| r.get::<_, String>(0)).optional()?)).await.unwrap();
+        assert!(guard.is_none(), "verrouillage levé dans le plan dérivé");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[tokio::test]

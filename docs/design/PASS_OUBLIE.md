@@ -142,19 +142,30 @@ répondu, et prévient le titulaire et le Capitaine localement.
 | `pass_reset_in` | `<validateur>:<compte>` | demande à confirmer (`from`, `id`, `at`, `station`, `captain`) |
 | `pass_reset_asks` | compte | dates des demandes ouvertes (débit sur 24 h) |
 | `pass_reset_asked` | compte | dates des demandes reçues par un gardien (débit sur 24 h) |
+| `pass_reset_apply` | compte | changement consommé mais pas terminé (`tmp`, `target`, **jamais le PASS**) : repris par `pass_gc` |
 
 C'est de l'état local, sans projection Nostr : une demande perdue avec la base se refait.
 
-## 9. Limites connues et suite
+## 9. Limites connues et corrections prévues
 
-- **Comptes des UPlanet dérivées** : leur `.pass` suit, mais leurs jetons ne sont pas invalidés : seule la génération d'ORIGIN
-  monte. Les couches Ẑen n'ont pas d'API HTTP propre, donc le risque est faible, mais ce n'est pas complet.
-- Si l'écriture de `.pass` échoue après la transaction, la confirmation est consommée et les sessions sont fermées, mais l'ancien
-  code reste. Le Capitaine est alerté et il faut refaire une demande.
-- **Carte perdue** : ce parcours ne s'applique pas. Le membre passe par le Capitaine (*Débloquer* / *Jeton*), qui peut lui
-  réimprimer une carte (`astroportd multipass card`).
-- Essai réel à faire : membre sur alienware, gardien sur libra ou sagittarius, refus puis confirmation, et annulation depuis une
-  session encore ouverte.
+- **Comptes des UPlanet dérivées** — *corrigé (P0.1)* : après le changement, `pass_set` cherche dans les autres plans du
+  processus (`hosting_payer::others`) les comptes dont le `.pass` est un lien vers le même fichier (`HEX` du dossier), et y fait
+  monter la génération du jeton et lever le verrouillage (`close_sessions`). Un échec alerte le Capitaine.
+- **Écriture de `.pass`** — *corrigé (P0.1)* : le nouveau code est écrit et synchronisé (`stage_pass`, `0600`) **avant** la
+  transaction qui consomme la confirmation ; après, il ne reste qu'un `rename`. Si la confirmation a déjà servi, le fichier
+  préparé est supprimé.
+- **Reprise après interruption** — *corrigé (P0.1)* : SQLite et le système de fichiers n'ont pas de transaction commune. La
+  transaction écrit donc aussi `kv(pass_reset_apply)` (chemins seulement). `pass_finish` met le code en place puis coupe les
+  connexions dérivées, et n'efface l'entrée qu'une fois tout réussi ; sinon `pass_gc` réessaie à chaque passage, dès le
+  démarrage. Un code préparé sans entrée (confirmation jamais consommée) est supprimé après 10 minutes. Un renommage qui
+  échoue n'annonce jamais de succès.
+
+  Tests : disque en lecture seule (ancien PASS gardé, confirmation intacte), deux demandes simultanées (une seule passe),
+  reprise d'un changement interrompu, renommage impossible (entrée gardée), orphelins. Limite : un code préparé qui disparaît
+  avant le renommage est pris pour « déjà en place » ; l'ancien PASS reste alors valable, mais les connexions sont fermées.
+- **Carte perdue** : voir § 12.3.
+- **Essai réel à faire** : membre sur alienware, gardien sur libra ou sagittarius. Essayer un refus, puis une confirmation,
+  puis une annulation depuis une session encore ouverte.
 
 ## 10. Reporté : le coffre de la station
 
@@ -171,3 +182,55 @@ libra et sagittarius gardent leur fonctionnement actuel.
 - API : `crates/astro-ui/src/api/mod.rs` (opérations permises par route) ; instantané des niveaux d'accès
   `tests/fixtures/route_access.txt`.
 - Navigateur : `tests/browser/smoke_pass.py` (ordinateur et 400 px) : page `/pass`, alertes du gardien et du titulaire.
+
+## 12. Retrouver ses QR codes : chacun connaît son rôle *(demandé par Fred le 2026-12-14, à faire)*
+
+« PASS oublié » repose sur des personnes : le membre avec sa carte, et le gardien qui confirme. Le jour où le membre a
+besoin d'eux, chacun doit **savoir** quel est son rôle et **avoir** son QR code. On rend donc les QR codes faciles à
+retrouver, et on demande à chacun de confirmer son rôle avant d'en avoir besoin.
+
+### 12.1 Ce que la station a déjà
+
+La station garde les trois parts dans `<compte>/.ssss/{1,2,3}`, en `0600` (`share::write_shares`).
+`astroportd multipass card --part N` les réimprime. On peut donc réafficher un QR code sans aucun nouveau calcul, et sans
+changer les parts : la carte déjà imprimée reste valable.
+
+### 12.2 Qui revoit quoi
+
+| Rôle | QR code | Où | Condition |
+|---|---|---|---|
+| Membre | sa carte **P1** | *Moi › Sauvegarde › Ma carte* | session ouverte **et** PASS retapé (`pass_guard`) |
+| Gardien | la part **P3** de chaque ami qu'il garde | *Moi › Sauvegarde › Je garde* | session ouverte ; P3 reçue par NIP-59 (`SHARE_HELD`), jamais sur la station du membre |
+| Capitaine | sa carte P1 ; liste des membres sans carte confirmée | *Ma station › Sauvegardes* | ne voit jamais la P1 d'un membre à l'écran ; réimpression papier seulement, comme aujourd'hui |
+
+Afficher P1 ne suffit pas à changer le PASS. Il faut aussi P2, qui reste sur la station, et la confirmation d'un gardien.
+Quelqu'un qui a volé une session ouverte gagne donc peu à voir P1, et le PASS retapé lui ferme cette porte.
+
+### 12.3 Confirmer son rôle
+
+- **Membre, « J'ai ma carte » :** il scanne sa carte imprimée. La station vérifie qu'elle correspond à `.ssss/1`, sans
+  journaliser P1, et note la date (`card_seen` dans `kv`, *proposé*). Le rappel revient tous les 6 mois. Sans carte confirmée,
+  la page `/pass` prévient : « Vous n'avez jamais confirmé votre carte : votre Capitaine peut la réimprimer. »
+- **Gardien, « Je sais que je garde la part de X » :** il voit le QR code P3 et la consigne : « Si X vous appelle pour son
+  PASS, vérifiez sa voix avant de confirmer. » Il coche, et un accusé `share-ack` (*proposé*, NIP-59, `t=astro-backup`)
+  part vers la station du membre.
+- **Seuls les gardiens qui ont confirmé** apparaissent dans la liste des validateurs de `/pass`. Le Capitaine reste toujours
+  proposé, sauf pour lui-même.
+- **Carte perdue :** P2 (station) + P3 (gardien qui a confirmé) suffisent à reconstituer le secret. Deux cas :
+  - *carte abîmée ou égarée chez soi* : réimprimer la même P1 depuis `.ssss/1`, après confirmation d'un gardien, avec la
+    même règle que le PASS (§ 4) ;
+  - *carte volée* : redécouper le secret en **trois nouvelles parts** (`share::split_card`). L'ancienne carte et l'ancienne
+    P3 ne valent plus rien. Le gardien reçoit la nouvelle P3, et doit confirmer de nouveau son rôle.
+
+### 12.4 Tests à écrire
+
+- Rust :
+  - le scan d'une carte d'un autre compte est refusé ;
+  - P1 n'apparaît jamais dans le journal ;
+  - un gardien sans `share-ack` n'est pas proposé ;
+  - après un redécoupage, l'ancienne P1 est refusée par `/pass`.
+- Navigateur (ordinateur et 400 px) :
+  - *Ma carte* demande le PASS avant d'afficher le QR code ;
+  - *Je garde* liste les amis et envoie l'accusé ;
+  - `/pass` n'affiche que les gardiens qui ont confirmé.
+
