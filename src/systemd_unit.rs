@@ -40,7 +40,7 @@ pub fn planes_description(names: &[String]) -> String {
 
 /// Unité complète.
 pub fn render(description: &str, exec: &str) -> String {
-    format!("[Unit]\nDescription={description}\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nExecStart={exec}\nRestart=on-failure\nRestartSec=5\nUMask=0077\nLimitNOFILE=65536\n\n[Install]\nWantedBy=default.target\n")
+    format!("[Unit]\nDescription={description}\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nExecStart={exec}\nRestart=on-failure\nRestartSec=5\nUMask=0077\nLimitCORE=0\nLimitNOFILE=65536\n\n[Install]\nWantedBy=default.target\n")
 }
 
 /// Commande de la ligne `ExecStart`.

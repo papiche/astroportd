@@ -284,6 +284,23 @@ fn onnx_checks(out: &mut Vec<Check>) {
 #[cfg(not(feature = "onnx"))]
 fn onnx_checks(_: &mut Vec<Check>) {}
 
+/// Commande qui ajoute à l'unité utilisateur les réglages qui protègent les secrets (sans toucher au reste de l'unité).
+const SECRETS_UNIT_FIX: &str = "mkdir -p ~/.config/systemd/user/astroportd.service.d && printf '[Service]\\nUMask=0077\\nLimitCORE=0\\n' > ~/.config/systemd/user/astroportd.service.d/secrets.conf && systemctl --user daemon-reload && systemctl --user restart astroportd";
+
+/// Réglages de l'unité qui protègent les secrets, absents ou différents : `UMask=0077` (fichiers et dossiers créés fermés),
+/// `LimitCORE=0` (pas de fichier core avec les secrets en mémoire). La dernière valeur lue l'emporte (drop-ins compris).
+pub fn unit_secret_gaps(unit: &str) -> Vec<&'static str> {
+    let last = |key: &str| unit.lines().rev().find_map(|l| l.trim().strip_prefix(key).map(|v| v.trim().to_owned()));
+    let mut gaps = Vec::new();
+    if last("UMask=").is_none_or(|v| u32::from_str_radix(&v, 8).is_ok_and(|m| m & 0o077 != 0o077) || u32::from_str_radix(&v, 8).is_err()) {
+        gaps.push("UMask=0077");
+    }
+    if last("LimitCORE=").as_deref() != Some("0") {
+        gaps.push("LimitCORE=0");
+    }
+    gaps
+}
+
 fn system_checks(out: &mut Vec<Check>) {
     onnx_checks(out);
     if let Some(n) = std::fs::read_to_string("/proc/self/limits").ok().as_deref().and_then(parse_nofile) {
@@ -298,6 +315,12 @@ fn system_checks(out: &mut Vec<Check>) {
             out.push(check("système/linger", Level::Warn, "l'unité utilisateur ne démarre qu'avec une session ouverte : `loginctl enable-linger $USER` pour qu'elle démarre au boot"));
         } else if !user.is_empty() {
             out.push(check("système/linger", Level::Ok, "l'unité démarre au boot sans session ouverte"));
+        }
+        let gaps = unit_secret_gaps(&text);
+        if gaps.is_empty() {
+            out.push(check("secrets/unité", Level::Ok, "UMask=0077, LimitCORE=0"));
+        } else {
+            out.push(check("secrets/unité", Level::Warn, format!("{} manquant(s) dans l'unité astroportd (fichiers créés trop ouverts, ou secrets dans un fichier core après un plantage)\n      {SECRETS_UNIT_FIX}", gaps.join(", "))));
         }
         let limit = text.lines().rev().find_map(|l| l.trim().strip_prefix("LimitNOFILE=").map(|v| v.trim().to_owned()));
         match limit {
@@ -561,6 +584,17 @@ mod tests {
         let mut out = Vec::new();
         clock_checks(None, None, None, &mut out);
         assert_eq!(out[0].level, Level::Warn);
+    }
+
+    #[test]
+    fn the_unit_must_create_closed_files_and_no_core_dump() {
+        assert!(unit_secret_gaps("[Service]\nUMask=0077\nLimitCORE=0\n").is_empty());
+        assert_eq!(unit_secret_gaps("[Service]\nUMask=0077\n"), ["LimitCORE=0"]);
+        assert_eq!(unit_secret_gaps("[Service]\nUMask=0022\nLimitCORE=0\n"), ["UMask=0077"]);
+        assert_eq!(unit_secret_gaps("[Service]\nLimitCORE=infinity\n"), ["UMask=0077", "LimitCORE=0"]);
+        // Un drop-in lu après l'unité corrige : la dernière valeur l'emporte.
+        assert!(unit_secret_gaps("[Service]\nUMask=0022\n[Service]\nUMask=0077\nLimitCORE=0\n").is_empty());
+        assert!(unit_secret_gaps(&crate::systemd_unit::render("x", "/bin/astroportd serve")).is_empty(), "l'unité générée est conforme");
     }
 
     #[test]
