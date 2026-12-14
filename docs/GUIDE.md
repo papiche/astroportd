@@ -392,7 +392,7 @@ astroportd ylevel --verify
 curl http://127.0.0.1:8090/health
 ```
 
-`doctor` signale chaque problème avec la ligne à écrire pour le corriger.
+`doctor` signale chaque problème avec la ligne à écrire pour le corriger. Il ne modifie rien, sauf avec **`astroportd doctor --fix`**, qui remet en `0600` les fichiers secrets et en `0700` les dossiers qui les contiennent, un chemin à la fois, sans jamais suivre un lien ni toucher aux autres fichiers. Les nouveaux comptes et leurs parts de secours (`.ssss`) naissent déjà en `0700`.
 
 Pour voir le relai Nostr de la station :
 
@@ -400,7 +400,7 @@ Pour voir le relai Nostr de la station :
 curl -H 'Accept: application/nostr+json' http://127.0.0.1:8090/
 ```
 
-> **Détails techniques.** `doctor` contrôle l'identité, les permissions `0600` des secrets, la base, les certificats HTTPS et l'horloge (il affiche le prochain 20h12 solaire), puis les réglages de la machine qu'il lit sans jamais les changer : limite de fichiers ouverts et `LimitNOFILE` de l'unité, `loginctl enable-linger`, `PasswordAuthentication no` dans `sshd_config`, plafond `SystemMaxUse` du journal et journal gardé sur disque (`Storage=persistent`, posé par `install_sudo.sh`) (des avertissements). Code de sortie `1` si une vérification échoue. `/health` rend l'état global (`ok`, `degraded` ou `down`, avec le code HTTP 503 si `down`), la version, la durée de fonctionnement et l'état de chaque partie (`subsystems`).
+> **Détails techniques.** `doctor` contrôle l'identité, l'inventaire des secrets (clés de la station, portefeuilles Ğ1 coopératifs, `.secret*`, `.pass`, parts `.ssss`, `swarm.key`, `station.conf`, bases des plans ; fichiers `0600`, dossiers `0700` ; un `.pass` lié vers celui d'ORIGIN doit viser un fichier de la station), les secrets laissés dans l'environnement, le matériel du futur coffre (TPM, Secure Boot, systemd : pour information, rien ne change), la base, les certificats HTTPS et l'horloge (il affiche le prochain 20h12 solaire), puis les réglages de la machine qu'il lit sans jamais les changer : limite de fichiers ouverts et `LimitNOFILE` de l'unité, `loginctl enable-linger`, `PasswordAuthentication no` dans `sshd_config`, plafond `SystemMaxUse` du journal et journal gardé sur disque (`Storage=persistent`, posé par `install_sudo.sh`) (des avertissements). Code de sortie `1` si une vérification échoue. `/health` rend l'état global (`ok`, `degraded` ou `down`, avec le code HTTP 503 si `down`), la version, la durée de fonctionnement et l'état de chaque partie (`subsystems`).
 
 ### 🌐 Navigateur (Web)
 

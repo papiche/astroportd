@@ -1,6 +1,8 @@
-//! `astroportd doctor` : diagnostic de la station, sans rien modifier ni démarrer le démon.
+//! `astroportd doctor` : diagnostic de la station, sans rien modifier ni démarrer le démon (sauf `--fix`, demandé explicitement).
 //!
-//! Vérifie l'identité locale, les permissions 0600 des secrets et de la base, l'état WAL et l'intégrité de
+//! Vérifie l'identité locale, l'inventaire des secrets (fichiers `0600`, dossiers `0700`, liens `.pass` partagés :
+//! [`crate::secrets_audit`]), les secrets laissés dans l'environnement, l'état du matériel pour le futur coffre (TPM, Secure
+//! Boot, systemd : informatif), l'état WAL et l'intégrité de
 //! `uplanet.db`, la validité des certificats ACME et l'horloge (garde-fou RTC, prochain 20h12 solaire).
 //! Code de sortie 1 si une vérification échoue ; un avertissement n'est pas un échec.
 
@@ -31,6 +33,10 @@ pub struct DoctorArgs {
     /// Sortie JSON (pour la supervision).
     #[arg(long)]
     json: bool,
+    /// Répare les droits trop larges des secrets de l'inventaire, un chemin à la fois (`0600` fichiers, `0700` dossiers), sans
+    /// suivre de lien ni descendre dans d'autres fichiers. Sans cette option, `doctor` ne modifie rien.
+    #[arg(long)]
+    fix: bool,
 }
 
 /// Sans `--db`, `--lat`, `--lon` : la base de la station (`<station>/uplanet.db`, si elle existe) et la position
@@ -107,33 +113,6 @@ pub fn cert_level(not_after: i64, now: i64) -> (Level, String) {
     } else {
         (Level::Ok, format!("valide encore {days} jour(s)"))
     }
-}
-
-/// Fichiers dont les droits dépassent 0600 : `(chemin, mode)`. Un fichier absent est ignoré.
-#[cfg(unix)]
-pub fn loose_permissions(paths: &[PathBuf]) -> Vec<(PathBuf, u32)> {
-    use std::os::unix::fs::PermissionsExt;
-    paths.iter().filter_map(|p| std::fs::metadata(p).ok().map(|m| (p.clone(), m.permissions().mode() & 0o777))).filter(|(_, mode)| mode & 0o077 != 0).collect()
-}
-
-/// Sans Unix, pas de modes à vérifier.
-#[cfg(not(unix))]
-pub fn loose_permissions(_: &[PathBuf]) -> Vec<(PathBuf, u32)> {
-    Vec::new()
-}
-
-/// Fichiers secrets connus de `game` : clés du NODE et `.secret*` de chaque compte.
-fn secret_files(game: &Path) -> Vec<PathBuf> {
-    let mut out = vec![game.join("secret.nostr"), game.join("secret.NODE.dunikey")];
-    if let Ok(accounts) = std::fs::read_dir(game.join("nostr")) {
-        for account in accounts.flatten().filter(|e| e.path().is_dir()) {
-            if let Ok(files) = std::fs::read_dir(account.path()) {
-                out.extend(files.flatten().filter(|f| f.file_name().to_string_lossy().starts_with(".secret")).map(|f| f.path()));
-            }
-        }
-    }
-    out.retain(|p| p.is_file());
-    out
 }
 
 fn db_checks(db: &Path, now: i64, out: &mut Vec<Check>) -> Option<Connection> {
@@ -377,7 +356,7 @@ fn search_checks(db: Option<&Path>, conn: Option<&Connection>, out: &mut Vec<Che
 impl DoctorArgs {
     /// Diagnostic de la station dont la base est `db`.
     pub fn for_station(db: PathBuf) -> Self {
-        let mut a = Self { db: Some(db), game_dir: None, lat: None, lon: None, json: false };
+        let mut a = Self { db: Some(db), game_dir: None, lat: None, lon: None, json: false, fix: false };
         station_defaults(&mut a, None);
         a
     }
@@ -418,17 +397,7 @@ pub fn collect(mut a: DoctorArgs) -> Result<Vec<Check>, Box<dyn std::error::Erro
         checks.push(check(if c.name == "SSH" { "y-level/ssh" } else { "y-level" }, level, format!("{} : {}", c.name, c.detail)));
     }
 
-    let mut files = secret_files(&game);
-    if let Some(db) = &a.db {
-        files.extend([db.clone(), PathBuf::from(format!("{}-wal", db.display())), PathBuf::from(format!("{}-shm", db.display()))].into_iter().filter(|p| p.is_file()));
-    }
-    let loose = loose_permissions(&files);
-    if loose.is_empty() {
-        checks.push(check("permissions", Level::Ok, format!("{} fichier(s) secret(s) en 0600", files.len())));
-    } else {
-        let list = loose.iter().map(|(p, m)| format!("{} ({m:04o})", p.display())).collect::<Vec<_>>().join(", ");
-        checks.push(check("permissions", Level::Fail, format!("{list} : chmod 600 sur chacun")));
-    }
+    secret_checks(&game, a.db.as_deref(), a.fix, &mut checks);
 
     let conn = match &a.db {
         Some(db) => db_checks(db, now, &mut checks),
@@ -437,11 +406,67 @@ pub fn collect(mut a: DoctorArgs) -> Result<Vec<Check>, Box<dyn std::error::Erro
             None
         }
     };
+    if let Some(c) = &conn {
+        keyring_check(c, &mut checks);
+    }
     clock_checks(conn.as_ref(), a.lat, a.lon, &mut checks);
     system_checks(&mut checks);
     search_checks(a.db.as_deref(), conn.as_ref(), &mut checks);
 
     Ok(checks)
+}
+
+/// Inventaire des secrets (P0.2) : fichiers trop ouverts = échec (comme avant), dossiers trop ouverts et liens hors station =
+/// avertissement. Avec `fix`, répare d'abord puis vérifie de nouveau, et dit chaque geste.
+fn secret_checks(game: &Path, db: Option<&Path>, fix: bool, out: &mut Vec<Check>) {
+    use crate::secrets_audit::{Finding, Kind, Roots, audit, inventory};
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let roots = Roots::of_station(&home, game, db);
+    let mut findings = audit(&roots, &inventory(&roots));
+    if fix && !findings.is_empty() {
+        for line in crate::secrets_audit::fix(&findings) {
+            out.push(check("secrets/réparé", Level::Ok, line));
+        }
+        findings = audit(&roots, &inventory(&roots));
+    }
+    let items = inventory(&roots);
+    let (files, dirs) = (items.iter().filter(|i| i.kind == Kind::File).count(), items.iter().filter(|i| i.kind == Kind::Dir).count());
+    let loose = |kind: Kind| findings.iter().filter_map(move |f| match f {
+        Finding::Loose(i, m) if i.kind == kind => Some(format!("{} ({m:04o}, {})", i.path.display(), i.what)),
+        _ => None,
+    });
+    let bad_files: Vec<String> = loose(Kind::File).collect();
+    let bad_dirs: Vec<String> = loose(Kind::Dir).collect();
+    if bad_files.is_empty() {
+        out.push(check("permissions", Level::Ok, format!("{files} fichier(s) secret(s) en 0600")));
+    } else {
+        out.push(check("permissions", Level::Fail, format!("{} : astroportd doctor --fix", bad_files.join(", "))));
+    }
+    if bad_dirs.is_empty() {
+        out.push(check("secrets/dossiers", Level::Ok, format!("{dirs} dossier(s) de secrets en 0700")));
+    } else {
+        out.push(check("secrets/dossiers", Level::Warn, format!("{} : astroportd doctor --fix", bad_dirs.join(", "))));
+    }
+    for f in &findings {
+        if let Finding::StrayLink(i, t) = f {
+            out.push(check("secrets/liens", Level::Warn, format!("{} → {t} : lien hors des dossiers de la station, à examiner (jamais réparé seul)", i.path.display())));
+        }
+    }
+    let env = crate::secrets_audit::secret_env(|k| std::env::var_os(k).is_some());
+    if !env.is_empty() {
+        out.push(check("secrets/env", Level::Warn, format!("{} dans l'environnement, lisible par tout processus du même utilisateur : préférez les fichiers de la station", env.join(", "))));
+    }
+    let tpm = crate::secrets_audit::TpmReport::probe();
+    out.push(check("coffre/matériel", Level::Ok, tpm.verdict()));
+}
+
+/// Clés uCloud gardées en clair dans la base : signalées pour information, chiffrées seulement avec le coffre (P1.1).
+fn keyring_check(conn: &Connection, out: &mut Vec<Check>) {
+    if let Ok(n) = conn.query_row("SELECT count(*) FROM ucloud_keyring", [], |r| r.get::<_, i64>(0))
+        && n > 0
+    {
+        out.push(check("coffre/uCloud", Level::Ok, format!("{n} clé(s) de fichiers uCloud en clair dans la base : une copie de la base les expose ; elles seront chiffrées avec le coffre (P1.1)")));
+    }
 }
 
 /// Exécute le diagnostic.
@@ -473,7 +498,7 @@ mod tests {
     fn sans_option_la_base_et_la_position_de_la_station_sont_reprises() {
         let dir = std::env::temp_dir().join(format!("doctor-defaults-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let blank = || DoctorArgs { db: None, game_dir: None, lat: None, lon: None, json: false };
+        let blank = || DoctorArgs { db: None, game_dir: None, lat: None, lon: None, json: false, fix: false };
 
         let mut a = blank();
         station_defaults(&mut a, Some(&dir));
@@ -499,26 +524,6 @@ mod tests {
         assert_eq!(cert_level(NOW + 29 * DAY + 3600, NOW).0, Level::Warn);
         let (level, text) = cert_level(NOW + 60 * DAY + 5, NOW);
         assert_eq!((level, text.as_str()), (Level::Ok, "valide encore 60 jour(s)"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn only_files_readable_by_others_are_reported() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("astro-doctor-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("nostr/alice@example.org")).unwrap();
-        let (good, bad, node) = (dir.join("nostr/alice@example.org/.secret.nostr"), dir.join("nostr/alice@example.org/.secret.dunikey"), dir.join("secret.nostr"));
-        for (f, mode) in [(&good, 0o600), (&bad, 0o644), (&node, 0o640)] {
-            std::fs::write(f, "x").unwrap();
-            std::fs::set_permissions(f, std::fs::Permissions::from_mode(mode)).unwrap();
-        }
-        std::fs::write(dir.join("nostr/alice@example.org/notes.txt"), "pas un secret").unwrap();
-        let files = secret_files(&dir);
-        assert_eq!(files.len(), 3, "{files:?}");
-        let mut loose = loose_permissions(&files);
-        loose.sort();
-        assert_eq!(loose, [(bad, 0o644), (node, 0o640)]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

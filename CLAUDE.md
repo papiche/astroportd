@@ -59,7 +59,7 @@ Les plugins Wasm (`plugins/resonance`) sont **hors workspace** et se compilent p
 
 **Y-Level** : la clé SSH est hachée en SALT/PEPPER → scrypt → graine ed25519 d'où viennent clé SSH jumelle, PeerID IPFS, clé Ğ1 et clé Nostr (`astroportd init` / `ylevel`).
 
-**Données de la station** : clés et identités sont découvertes dans `~/.zen/game` (`--game-dir` ou `ASTRO_GAME_DIR`) par `astro-lifecycle::discovery` ; secrets en fichiers `0600` vérifiés par `doctor`.
+**Données de la station** : clés et identités sont découvertes dans `~/.zen/game` (`--game-dir` ou `ASTRO_GAME_DIR`) par `astro-lifecycle::discovery` ; secrets en fichiers `0600` (dossiers `0700`, `multipass::create_private_dir`) inventoriés par `src/secrets_audit.rs` et vérifiés par `doctor` (lecture seule ; `doctor --fix` répare un chemin à la fois, sans suivre de lien).
 
 ## Tests
 

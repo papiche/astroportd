@@ -257,7 +257,7 @@ fn parse_coord(s: &str, name: &str, max: f64) -> Result<f64, String> {
 
 fn write_private(path: &Path, content: &str) -> Res {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+        astro_lifecycle::multipass::create_private_dir(dir)?;
     }
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -500,7 +500,12 @@ pub fn init(a: InitArgs) -> Result<InitDone, Box<dyn std::error::Error>> {
 
     // 4. Dossiers + station.conf.
     // `nostr/` : un dossier par MULTIPASS hébergé (vide au départ ; `serve` l'exige).
-    for dir in [home.clone(), home.join("blobs"), home.join("snapshots"), game.join("nostr")] {
+    // Dossiers de secrets (station, identités, comptes) en 0700 dès leur création ; les blobs (chiffrés) et snapshots gardent
+    // les droits par défaut.
+    for dir in [home.clone(), game.join("nostr")] {
+        astro_lifecycle::multipass::create_private_dir(&dir)?;
+    }
+    for dir in [home.join("blobs"), home.join("snapshots")] {
         std::fs::create_dir_all(&dir)?;
     }
     // Kubo : seulement en ORIGIN (une UPlanet Ẑen n'a jamais de Kubo : ses CID ne sortent pas de son essaim).

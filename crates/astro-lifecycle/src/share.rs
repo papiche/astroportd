@@ -233,7 +233,7 @@ impl Recovery {
 /// Écrit les trois parts dans `<dossier du compte>/.ssss/{1,2,3}` (`0600`).
 pub fn write_shares(dir: &Path, shares: &[SecretShare]) -> Result<(), MultipassError> {
     let folder = dir.join(DIR);
-    std::fs::create_dir_all(&folder).map_err(|e| MultipassError::Io { path: folder.clone(), why: e.to_string() })?;
+    crate::multipass::create_private_dir(&folder).map_err(|e| MultipassError::Io { path: folder.clone(), why: e.to_string() })?;
     for s in shares {
         write_private(&folder.join(s.index.to_string()), &s.to_text())?;
     }
@@ -326,6 +326,8 @@ mod tests {
             assert_eq!(read_share(&dir, s.index).unwrap(), *s);
         }
         assert!(read_share(&dir, 9).is_none());
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(dir.join(DIR)).unwrap().permissions()) & 0o777, 0o700, ".ssss naît fermé");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

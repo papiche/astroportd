@@ -364,7 +364,7 @@ fn already_y(paths: &Paths, kubo_config: Option<&Path>) -> Option<String> {
 
 fn write_secret(path: &Path, content: &str, mode: u32) -> Result<(), YLevelError> {
     let dir = path.parent().ok_or_else(|| io(path, "pas de dossier parent"))?;
-    std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
+    crate::multipass::create_private_dir(dir).map_err(|e| io(dir, e))?;
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
     {
         use std::io::Write as _;

@@ -187,6 +187,19 @@ pub fn cid_to_ipns(cid: &[u8]) -> String {
     out
 }
 
+/// Crée `path` et ses parents manquants en `0700` (dossiers de secrets) ; un dossier qui existe déjà n'est **pas** modifié
+/// (sa réparation est le rôle de `astroportd doctor --fix`).
+///
+/// # Errors
+/// Erreur du système de fichiers.
+pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(path)
+}
+
 pub(crate) fn write_private(path: &Path, content: &str) -> Result<(), MultipassError> {
     use std::io::Write as _;
     let mut options = std::fs::OpenOptions::new();
@@ -281,10 +294,10 @@ fn create_inner(nostr_root: &Path, email: &str, uplanet_name: &str, lang: &str, 
     let pass = random_pass()?;
 
     // Tout s'écrit dans un dossier de travail renommé d'un coup : jamais de compte à moitié créé.
-    std::fs::create_dir_all(nostr_root).map_err(|e| io(nostr_root, e))?;
+    create_private_dir(nostr_root).map_err(|e| io(nostr_root, e))?;
     let work = nostr_root.join(format!(".creating-{}-{}", std::process::id(), &hex[..8]));
     let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir(&work).map_err(|e| io(&work, e))?;
+    create_private_dir(&work).map_err(|e| io(&work, e))?;
     let written = (|| {
         write_private(&work.join(".secret.nostr"), &format!("NSEC={}; NPUB={npub}; HEX={hex}\n", &*nsec))?;
         write_private(&work.join(".secret.dunikey"), &dunikey::render(&seed.ed25519_secret_seed()))?;
@@ -498,6 +511,9 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             for f in [".secret.nostr", ".secret.dunikey", ".keyformula", ".pass", ".multipass.json"] {
                 assert_eq!(std::fs::metadata(a.dir.join(f)).unwrap().permissions().mode() & 0o777, 0o600, "{f}");
+            }
+            for d in [&a.dir, &nostr] {
+                assert_eq!(std::fs::metadata(d).unwrap().permissions().mode() & 0o777, 0o700, "dossier de secrets : {}", d.display());
             }
         }
         assert_eq!(std::fs::read_to_string(a.dir.join("HEX")).unwrap().trim(), a.hex);
