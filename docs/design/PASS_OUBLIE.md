@@ -142,7 +142,7 @@ répondu, et prévient le titulaire et le Capitaine localement.
 | `pass_reset_in` | `<validateur>:<compte>` | demande à confirmer (`from`, `id`, `at`, `station`, `captain`) |
 | `pass_reset_asks` | compte | dates des demandes ouvertes (débit sur 24 h) |
 | `pass_reset_asked` | compte | dates des demandes reçues par un gardien (débit sur 24 h) |
-| `pass_reset_apply` | compte | changement consommé mais pas terminé (`tmp`, `target`, **jamais le PASS**) : repris par `pass_gc` |
+| `pass_reset_apply` | compte | changement consommé mais pas terminé (`tmp`, `target`, identité `fid` du fichier préparé, `lost` si le code est perdu ; **jamais le PASS** ni son empreinte) : repris par `pass_gc`, trace d'un code perdu gardée 30 jours |
 
 C'est de l'état local, sans projection Nostr : une demande perdue avec la base se refait.
 
@@ -161,8 +161,20 @@ C'est de l'état local, sans projection Nostr : une demande perdue avec la base 
   échoue n'annonce jamais de succès.
 
   Tests : disque en lecture seule (ancien PASS gardé, confirmation intacte), deux demandes simultanées (une seule passe),
-  reprise d'un changement interrompu, renommage impossible (entrée gardée), orphelins. Limite : un code préparé qui disparaît
-  avant le renommage est pris pour « déjà en place » ; l'ancien PASS reste alors valable, mais les connexions sont fermées.
+  reprise d'un changement interrompu, renommage impossible (entrée gardée), orphelins.
+- **Code préparé disparu** — *corrigé* : il n'est plus pris pour « déjà en place ». L'entrée garde l'identité du fichier préparé
+  (`périphérique:inode:date de modification:taille`, qu'un `rename` conserve ; ni le PASS ni une empreinte, qu'un code de 4 à
+  6 chiffres rendrait inutile). Seul un `.pass` qui porte cette identité prouve l'installation. Sinon (préparé disparu ou
+  remplacé, ancienne entrée sans identité) le code est **perdu** : l'ancien PASS reste valable, rien n'est annoncé à tort,
+  l'entrée est gardée marquée `lost` (plus de nouvel essai), le Capitaine et le titulaire sont prévenus, et il faut une
+  nouvelle confirmation. Limite : l'identité repose sur la date du noyau (quelques millisecondes) ; un fichier recréé dans le
+  même instant avec le même inode et la même taille ne serait pas distingué.
+- **Recherche des comptes dérivés** — *corrigé* : `linked_accounts` rend une erreur dès que la recherche est incomplète (dossier
+  ou entrée illisible, compte lié sans `HEX` valable, tâche interrompue) ; seul un plan sans dossier de comptes donne une
+  liste vide légitime. `finish_derived` distingue *aucun compte* (`Ok(0)`), *coupés* (`Ok(n)`), *recherche incomplète* et
+  *connexions non coupées* ; dans les deux derniers cas l'entrée reste et `pass_gc` réessaie. Les connexions dérivées sont
+  coupées même quand le code est perdu. Test par injection : dossier illisible, `HEX` absent, base dérivée qui refuse
+  d'écrire.
 - **Carte perdue** : voir § 12.3.
 - **Essai réel à faire** : membre sur alienware, gardien sur libra ou sagittarius. Essayer un refus, puis une confirmation,
   puis une annulation depuis une session encore ouverte.
