@@ -153,7 +153,7 @@ pub trait AccountApi: Auth {
     fn account_remove(&self, _who: &Principal, _hex: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("retrait des comptes non disponible sur cette station")) }
     }
-    /// Le Capitaine **supprime complètement** un MULTIPASS inactif depuis 30 jours ou déjà retiré : Ğ1 reversées, adieu
+    /// Le Capitaine **supprime complètement** un MULTIPASS (hébergé ou déjà retiré, sans attente ; jamais le Capitaine) : Ğ1 reversées, adieu
     /// Nostr signé de sa clé (profil vidé, suppressions), données, blobs et clés effacés. Sans retour : `confirm` doit
     /// redonner l'adresse du compte.
     fn account_delete(&self, _who: &Principal, _hex: String, _confirm: String) -> impl Future<Output = Result<Value, ApiError>> + Send {

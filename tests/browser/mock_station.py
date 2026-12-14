@@ -289,9 +289,9 @@ READING = dict(state='off', blocked=None, stations=[], local=[], progress=dict(r
 OFFERS = dict(stations=[dict(peer='12D3KooWMarie', name='La station de Marie', distance_km=12.4, power=31.0), dict(peer='12D3KooWAtelier', name='Atelier du Lez', distance_km=None, power=12.0)], silent=1)
 ACCOUNTS = [dict(hex='bb' * 32, email='bob@example.org', role='multipass', status='cooperative_member', quota_bytes=10 ** 10, used_bytes=2 * 10 ** 9, unlimited=False, weekly_zen=1, files=420,
                  profile=dict(name='Bob Martin', picture='/ipfs/bafkreiboblogo', banner='/ipfs/bafkreibobban', website='https://bob.example.org/atelier/'),
-                 last_activity=int(time.time()) - 3600, since=int(time.time()) - 400 * 86400, removable=False),
+                 last_activity=int(time.time()) - 3600, since=int(time.time()) - 400 * 86400, removable=False, deletable=True),
             dict(hex='cc' * 32, email='chloe@example.org', role='multipass', status='active_rental', quota_bytes=10 ** 10, used_bytes=10 ** 8, unlimited=False, weekly_zen=1, own_weekly_zen=1, files=12,
-                 last_activity=int(time.time()) - 5 * 86400, since=int(time.time()) - 90 * 86400, removable=False, billet_issuer=True),
+                 last_activity=int(time.time()) - 5 * 86400, since=int(time.time()) - 90 * 86400, removable=False, deletable=True, billet_issuer=True),
             dict(hex='dd' * 32, email='dormeur@example.org', role='multipass', status='active_rental', quota_bytes=10 ** 10, used_bytes=9 * 10 ** 9, unlimited=False, weekly_zen=1, files=3,
                  last_activity=int(time.time()) - 45 * 86400, since=int(time.time()) - 200 * 86400, removable=True, deletable=True, onboarding=dict(born_at=int(time.time()) - 200 * 86400, proved_at=1, primo='paid', ejectable=False)),
             dict(hex='ee' * 32, email='parti@example.org', role='multipass', status='active_rental', quota_bytes=0, used_bytes=3 * 10 ** 8, unlimited=False, weekly_zen=1, files=57,
@@ -1167,7 +1167,7 @@ class H(BaseHTTPRequestHandler):
             ACCOUNTS.remove(a); return self.send(200, dict(removed=a['email'], cashback_g1_cents=0))
         if p.startswith('/api/v1/station/accounts/') and p.endswith('/delete'):
             a = next((x for x in ACCOUNTS if x['hex'] == p.split('/')[5]), None)
-            if not a or not a.get('deletable'): return self.send(400, dict(error='compte actif : il ne se supprime qu’après 30 jours sans activité'))
+            if not a or not a.get('deletable'): return self.send(400, dict(error='seul un MULTIPASS peut être supprimé'))
             if body.get('confirm', '').strip().lower() != a['email']: return self.send(400, dict(error=f"pour supprimer sans retour, retapez l'adresse du compte ({a['email']})"))
             ACCOUNTS.remove(a); return self.send(200, dict(deleted=a['email'], files=a['files'], bytes=a['used_bytes'], events=3, blobs_freed=a['files'], farewell_signed=2, farewell_announced=2, cashback_g1_cents=0))
         if p.startswith('/api/v1/station/accounts/') and p.endswith('/payer'):

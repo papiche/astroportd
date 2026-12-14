@@ -123,7 +123,7 @@ pub const LOCAL_PREFIX: &str = "station:";
 /// Sections et clés connues. Toute autre clé est refusée à l'écriture (liste blanche, comme côté UPassport). L'`id` est
 /// aussi l'ancre de la section dans `docs/CONFIG_COOP.md` (lien « ? » de l'écran).
 pub const SECTIONS: &[Section] = &[
-    Section { id: "uplanet", title: "Nom et charte de l'UPlanet", keys: &["UPLANET_NAME", "CHARTER_VERSION", "CHARTER_TEXT", "UPLANET_LOGO", "UPLANET_SITE"], level: "essential" },
+    Section { id: "uplanet", title: "Nom et charte de l'UPlanet", keys: &["UPLANET_NAME", "CHARTER_VERSION", "CHARTER_TEXT", "CHARTER_MEMBERS_ONLY", "UPLANET_LOGO", "UPLANET_SITE"], level: "essential" },
     Section { id: "look", title: "Monnaie et apparence", keys: &["CURRENCY_NAME", "CURRENCY_SYMBOL", "UI_STYLE"], level: "essential" },
     Section { id: "ovh", title: "Domaine de la coopérative (OVH)", keys: &["OVH_ZONE", "OVH_APP_KEY", "OVH_APP_SECRET", "OVH_CONSUMER_KEY"], level: "essential" },
     Section { id: "mesh", title: "Stations relais du maillage", keys: &["P2P_RELAYS", "ORIGIN_RELAY"], level: "essential" },
@@ -271,6 +271,12 @@ pub struct Charter {
     pub sha256: String,
 }
 
+/// La charte de cette UPlanet est-elle **privée** (`CHARTER_MEMBERS_ONLY = 1`) ? Par défaut elle est publique : la station la
+/// publie sur son relai ORIGIN, où la carte des UPlanet la montre aux futurs membres.
+pub fn charter_private(stored: Option<&Stored>) -> bool {
+    stored.and_then(|s| s.values.get("CHARTER_MEMBERS_ONLY")).is_some_and(|v| v.trim() == "1")
+}
+
 /// La charte qui ressort de la configuration publiée (`None` : rien publié, donc texte type).
 pub fn charter_of(stored: Option<&Stored>) -> Charter {
     let get = |k: &str| stored.and_then(|s| s.values.get(k)).filter(|v| !v.is_empty()).cloned();
@@ -351,6 +357,9 @@ pub fn validate(key: &str, value: &str) -> Result<(), String> {
     }
     if (key.starts_with("OC_URL_") || key == "GIT_HOST") && !value.starts_with("https://") {
         return Err(format!("{key} : une adresse https:// est attendue"));
+    }
+    if key == "CHARTER_MEMBERS_ONLY" && !matches!(value, "0" | "1") {
+        return Err(format!("{key} : 1 (charte réservée aux membres) ou 0 (charte publique, lisible sur la carte des UPlanet)"));
     }
     if key == "OC_AUTO_CREDIT" && !matches!(value, "0" | "1") {
         return Err(format!("{key} : 1 (la station crédite seule les dons OpenCollective) ou 0 (le Capitaine confirme)"));
@@ -800,7 +809,7 @@ mod tests {
         // Chaque clé connue est dans une seule section (l'écran n'en perd ni n'en double aucune).
         let all: Vec<&str> = SECTIONS.iter().flat_map(|s| s.keys.iter().copied()).collect();
         assert!(all.iter().all(|k| all.iter().filter(|x| *x == k).count() == 1), "clé en double");
-        assert_eq!(all.len(), 45, "les 40 clés de la version précédente de l'écran, les 3 de « Monnaie et apparence » et le logo et le site de l'UPlanet, sans perte");
+        assert_eq!(all.len(), 46, "les 40 clés de la version précédente de l'écran, les 3 de « Monnaie et apparence », le logo et le site de l'UPlanet, et qui lit la charte (CHARTER_MEMBERS_ONLY), sans perte");
         assert!(LEVELS.iter().all(|l| SECTIONS.iter().any(|s| s.level == *l)), "aucun niveau vide");
     }
 

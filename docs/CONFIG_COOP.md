@@ -11,6 +11,7 @@ L'écran **Configuration coopérative** (`#/coop`, espace Capitaine) publie un s
 | `UPLANET_NAME` | Le nom affiché de votre UPlanet (48 caractères au plus), choisi en coopérative. |
 | `CHARTER_VERSION` | Un numéro (`1.0`, `1.1`…), à augmenter à chaque changement du texte. |
 | `CHARTER_TEXT` | Le texte que chaque Capitaine signe. **Vide** : la [charte type](CHARTE_UPLANET.md) est proposée. |
+| `CHARTER_MEMBERS_ONLY` | Qui peut lire la charte. **Vide ou `0`** (par défaut) : tout le monde. Chaque station qui sert votre UPlanet range la charte, signée par la coopérative (nom, version et texte, aucun autre réglage), dans son relai ORIGIN, et la carte des UPlanet ([map.astroport.one](https://map.astroport.one/)) la montre aux futurs membres. **`1`** : seulement les membres ; une charte déjà publiée est alors remplacée par une version vide à la prochaine balise (6 h au plus). |
 | `UPLANET_LOGO` | Le logo de l'UPlanet : une petite image carrée PNG, WebP ou JPEG (18 Ko au plus), choisie comme un fichier. Elle s'affiche dans l'en-tête de l'application, à côté du nom, et dans la liste des Constellations. |
 | `UPLANET_SITE` | L'adresse du site de l'UPlanet (`https://…`, 200 caractères au plus), en lien dans la liste des Constellations. |
 

@@ -31,7 +31,7 @@ use std::time::Duration;
 use astro_bro::publisher::Publisher;
 use astro_core::{ActivityBus, Amount};
 use astro_db::Db;
-use astro_nostr_proto::{Filter, UnsignedEvent, kind};
+use astro_nostr_proto::{Event, Filter, UnsignedEvent, kind};
 use astro_p2p::routing::Hardware;
 use astro_sync::{Ingested, RelayClient, WsClient, ingest_event};
 use serde_json::{Value, json};
@@ -61,6 +61,120 @@ pub fn parse_currencies(v: &str) -> Vec<Value> {
         .take(8)
         .map(|(s, n)| json!({ "symbol": s.chars().take(8).collect::<String>(), "name": n.trim().chars().take(32).collect::<String>() }))
         .collect()
+}
+
+/// Étiquette de la balise d'ORIGIN : chaque UPlanet Ẑen servie par la station, **identifiée par son empreinte courte**
+/// ([`crate::uplanet_mesh::short_fingerprint`], unique) avec le sigle et le nom de sa monnaie : `<empreinte> <sigle> <nom>|…`
+/// (`<empreinte>` seule si la monnaie n'a pas encore de sigle). Deux UPlanet homonymes restent distinctes sur la carte ;
+/// [`CURRENCIES_TAG`] et [`crate::uplanet_mesh::SERVES_TAG`] restent publiées pour les lecteurs plus anciens.
+pub const PLANES_TAG: &str = "uplanet:planes";
+/// UPlanet Ẑen annoncées au plus dans [`PLANES_TAG`].
+const MAX_PLANES: usize = 8;
+
+/// Valeur de [`PLANES_TAG`] : `(nom de l'UPlanet, sigle et nom de sa monnaie)` → `<empreinte> <sigle> <nom>|…`, triée par
+/// empreinte, sans ORIGIN ni doublon, [`MAX_PLANES`] au plus ; `None` s'il n'y en a aucune.
+pub fn planes_value<'a>(planes: impl IntoIterator<Item = (&'a str, Option<(&'a str, &'a str)>)>) -> Option<String> {
+    let clean = |v: &str, n: usize| v.replace(['|', '\n', '\r'], " ").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(n).collect::<String>();
+    let mut all: Vec<(String, String)> = planes
+        .into_iter()
+        .filter(|(name, _)| !crate::init::is_origin(name))
+        .map(|(name, look)| {
+            let fp = crate::uplanet_mesh::short_fingerprint(name);
+            let money = look.map(|(sym, cur)| (clean(sym, 8).replace(' ', ""), clean(cur, 32))).filter(|(s, c)| !s.is_empty() && !c.is_empty());
+            let entry = money.map_or_else(|| fp.clone(), |(s, c)| format!("{fp} {s} {c}"));
+            (fp, entry)
+        })
+        .collect();
+    // À empreinte égale, l'entrée qui porte la monnaie passe devant : c'est elle que le dédoublonnage garde.
+    all.sort_by(|x, y| x.0.cmp(&y.0).then(y.1.len().cmp(&x.1.len())));
+    all.dedup_by(|a, b| a.0 == b.0);
+    all.truncate(MAX_PLANES);
+    (!all.is_empty()).then(|| all.into_iter().map(|(_, e)| e).collect::<Vec<_>>().join("|"))
+}
+
+/// Lit [`PLANES_TAG`] : `[{ fingerprint, symbol, name }]` (sigle et nom `null` si absents), empreintes de 16 caractères
+/// hexadécimaux seulement, [`MAX_PLANES`] au plus.
+pub fn parse_planes(v: &str) -> Vec<Value> {
+    v.split('|')
+        .filter_map(|e| {
+            let mut words = e.split_whitespace();
+            let fp = words.next().filter(|f| f.len() == 16 && f.bytes().all(|b| b.is_ascii_hexdigit()))?.to_ascii_lowercase();
+            let symbol = words.next().map(|s| s.chars().take(8).collect::<String>());
+            let name = words.collect::<Vec<_>>().join(" ").chars().take(32).collect::<String>();
+            let (symbol, name) = match symbol.filter(|_| !name.is_empty()) {
+                Some(s) => (Value::from(s), Value::from(name)),
+                None => (Value::Null, Value::Null),
+            };
+            Some(json!({ "fingerprint": fp, "symbol": symbol, "name": name }))
+        })
+        .take(MAX_PLANES)
+        .collect()
+}
+
+/// Étiquette de la balise d'ORIGIN : `<empreinte> <clé de la coopérative>|…` des UPlanet Ẑen servies dont la charte est
+/// **publique** (réglage `CHARTER_MEMBERS_ONLY` absent ou `0`). La station l'atteste de sa signature : la carte y lit qui doit avoir
+/// signé la charte ([`CHARTER_D`]) qu'elle trouve sur le relai de la station.
+pub const COOPS_TAG: &str = "uplanet:coops";
+/// `d` de l'événement 30800 qui porte la charte publique d'une UPlanet Ẑen, signé par sa coopérative : `UPLANET_NAME`,
+/// `CHARTER_VERSION`, `CHARTER_TEXT` (mêmes champs que `cooperative-config`, sans aucun autre réglage) ; `{"private": true}`
+/// quand la coopérative la rend privée (l'ancienne version publiée est ainsi remplacée).
+pub const CHARTER_D: &str = "uplanet-charter";
+
+/// Valeur de [`COOPS_TAG`] : `(nom de l'UPlanet, clé de sa coopérative)` → `<empreinte> <clé>|…`, triée, sans ORIGIN ni clé
+/// invalide, [`MAX_PLANES`] au plus.
+pub fn coops_value<'a>(coops: impl IntoIterator<Item = (&'a str, &'a str)>) -> Option<String> {
+    let mut all: Vec<String> = coops
+        .into_iter()
+        .filter(|(name, hex)| !crate::init::is_origin(name) && astro_nostr_proto::is_hex64(hex))
+        .map(|(name, hex)| format!("{} {hex}", crate::uplanet_mesh::short_fingerprint(name)))
+        .collect();
+    all.sort();
+    all.dedup();
+    all.truncate(MAX_PLANES);
+    (!all.is_empty()).then(|| all.join("|"))
+}
+
+/// Ajoute à chaque UPlanet de `planes` (lue par [`parse_planes`]) la clé de sa coopérative annoncée par [`COOPS_TAG`] (`coop`,
+/// `null` si sa charte n'est pas publique).
+fn with_coops(mut planes: Vec<Value>, coops: &str) -> Vec<Value> {
+    let keys: std::collections::HashMap<&str, &str> = coops.split('|').filter_map(|e| e.trim().split_once(' ')).filter(|(_, k)| astro_nostr_proto::is_hex64(k)).collect();
+    for p in &mut planes {
+        let coop = p["fingerprint"].as_str().and_then(|f| keys.get(f)).map_or(Value::Null, |k| Value::from(*k));
+        p["coop"] = coop;
+    }
+    planes
+}
+
+/// Événement de charte d'une UPlanet Ẑen ([`CHARTER_D`]), signé par sa coopérative ; `marker` (étiquette `sha256` : empreinte
+/// du texte, ou `private`) dit s'il faut le republier.
+fn charter_event(coop_secret: &[u8; 32], at: u64, charter: Option<&crate::coop_config::Charter>) -> Result<Event, String> {
+    let (content, marker) = match charter {
+        Some(c) => (json!({ "UPLANET_NAME": c.name, "CHARTER_VERSION": c.version, "CHARTER_TEXT": c.text }), c.sha256.clone()),
+        None => (json!({ "private": true }), "private".to_owned()),
+    };
+    let tags = vec![vec!["d".into(), CHARTER_D.into()], vec!["t".into(), CHARTER_D.into()], vec!["sha256".into(), marker]];
+    UnsignedEvent { created_at: at, kind: kind::DID, tags, content: content.to_string() }.sign(coop_secret).map_err(|e| e.to_string())
+}
+
+/// Faut-il (re)publier la charte ? `have` : marqueur `sha256` de la version rangée. Rien à faire si elle est déjà la bonne, ni
+/// pour une charte privée qui n'a jamais été publiée (rien à retirer).
+fn charter_due(have: Option<&str>, private: bool, sha256: &str) -> bool {
+    let want = if private { "private" } else { sha256 };
+    have != Some(want) && !(private && have.is_none())
+}
+
+/// Une UPlanet Ẑen servie par cette station dans le même processus, telle que la balise d'ORIGIN l'annonce.
+struct Served {
+    /// `UPLANETNAME` du plan.
+    name: String,
+    /// Sigle et nom de sa monnaie.
+    money: Option<(String, String)>,
+    /// Clé de sa coopérative (secret, publique).
+    coop: Option<([u8; 32], String)>,
+    /// Sa charte.
+    charter: crate::coop_config::Charter,
+    /// Charte réservée aux membres (`CHARTER_MEMBERS_ONLY = 1`).
+    private: bool,
 }
 
 /// Délai avant la première publication : le relai local et le maillage démarrent.
@@ -290,6 +404,9 @@ pub fn station_row(summary: &Value, swarm: &str, me: Option<&str>, updated: i64)
         "hosting": tag(HOSTING_TAG).filter(|a| a.parse::<astro_duniter::Account>().is_ok()),
         // Monnaies des autres UPlanet servies par la station : [{ symbol, name }].
         "currencies": tag(CURRENCIES_TAG).map(parse_currencies).unwrap_or_default(),
+        // UPlanet Ẑen servies, chacune par son empreinte (unique) : [{ fingerprint, symbol, name }].
+        // Avec la clé de leur coopérative quand leur charte est publique ([`COOPS_TAG`]) : la carte y lit la charte.
+        "planes": with_coops(tag(PLANES_TAG).map(parse_planes).unwrap_or_default(), tag(COOPS_TAG).unwrap_or("")),
         // Candidate pour rejoindre une UPlanet Ẑen : son mot, et la clé de son Capitaine pour lui écrire.
         "candidate": tag("candidate:zen") == Some("true"),
         "candidate_note": tag("candidate:note"),
@@ -347,15 +464,35 @@ pub struct Beacon<P: Publisher> {
     /// l'essaim sache combien il peut encore garder.
     pub blobs_dir: Option<std::path::PathBuf>,
     /// Couche économique d'une UPlanet Ẑen lancée par `planes` : elle signe avec le **même NODE** qu'ORIGIN, et un 30850 est
-    /// remplaçable (une seule balise par clé et par `d`). Publiée sur le relai ORIGIN, sa balise effacerait celle d'ORIGIN
-    /// (la station disparaît de la carte et des annuaires). Elle n'y est donc jamais annoncée : ses stations sœurs la
-    /// trouvent par l'étiquette `uplanet:serves` de la balise d'ORIGIN.
+    /// remplaçable (une seule balise par clé et par `d`). Elle ne quitte donc **jamais** la station : toute adresse `wss://`
+    /// d'une station (son domaine, celui de sa coopérative, sa marraine) aboutit au relai d'ORIGIN de cette station, puisqu'une
+    /// couche Ẑen n'a pas de port web. Le 2026-12-14, la balise Âstro de libra, envoyée à `wss://relay.astroport.one` (sa
+    /// coopérative, servie par le relai ORIGIN de libra), y effaçait la balise ORIGIN et la station disparaissait de la carte.
+    /// Ses stations sœurs la lisent par le maillage (relai de la couche sous `/x/strfry-…`), trouvé par l'étiquette
+    /// `uplanet:serves` de la balise d'ORIGIN. Son `publisher` n'écrit qu'en local (voir `serve.rs`).
     pub shares_origin_node: bool,
 }
 
-/// Les relais où la balise de cette UPlanet ne doit pas aller : ceux d'ORIGIN, si la couche partage le NODE d'ORIGIN.
-fn keeps_off_origin(shares_origin_node: bool, relay: &str) -> bool {
-    shares_origin_node && crate::coop_config::is_default_origin_relay(relay)
+/// Balise relue à garder : un 30850. Pour une couche qui partage le NODE d'ORIGIN (`own_swarm` donné), seulement celles de son
+/// UPlanet : la balise ORIGIN d'une station (même clé, même kind, même `d`) y remplacerait sa balise de couche.
+fn kept_on_refresh(own_swarm: Option<&str>, e: &Event) -> bool {
+    e.kind == kind::ECONOMIC_HEALTH && own_swarm.is_none_or(|s| e.tag_value("swarm_id") == Some(s))
+}
+
+/// Relais distants où publier la balise, dans l'ordre : celui de la coopérative, puis les relais ORIGIN, sans doublon ni relai
+/// `--relay` (déjà servi par le `publisher`). Aucun pour une couche qui partage le NODE d'ORIGIN (voir
+/// [`Beacon::shares_origin_node`]).
+fn remote_targets(shares_origin_node: bool, relays: &[String], coop: Option<&str>, origins: &[String]) -> Vec<String> {
+    if shares_origin_node {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for r in coop.into_iter().map(str::to_owned).chain(origins.iter().cloned()) {
+        if !relays.contains(&r) && !out.contains(&r) {
+            out.push(r);
+        }
+    }
+    out
 }
 
 /// Place libre et taille du disque qui porte `dir`, en Go entiers (`None` : illisible).
@@ -440,9 +577,15 @@ impl<P: Publisher> Beacon<P> {
         // Les UPlanet Ẑen que cette station sert, par leur empreinte courte : leurs stations sœurs y trouvent le relai de chacune
         // sur le nœud d'ORIGIN ([`crate::uplanet_mesh`]). Seule ORIGIN l'annonce : c'est sa balise que tout le maillage lit.
         if crate::init::is_origin(&self.stations.uplanet_name) {
-            let served: Vec<String> = crate::hosting_payer::others(&self.db).into_iter().map(|(_, g)| g.registrar().uplanet_name().to_owned()).collect();
-            if let Some(v) = crate::uplanet_mesh::serves_value(served.iter().map(String::as_str)) {
+            let served = self.served().await;
+            if let Some(v) = crate::uplanet_mesh::serves_value(served.iter().map(|p| p.name.as_str())) {
                 add(crate::uplanet_mesh::SERVES_TAG, v);
+            }
+            if let Some(v) = planes_value(served.iter().map(|p| (p.name.as_str(), p.money.as_ref().map(|(s, c)| (s.as_str(), c.as_str()))))) {
+                add(PLANES_TAG, v);
+            }
+            if let Some(v) = coops_value(served.iter().filter(|p| !p.private).filter_map(|p| p.coop.as_ref().map(|(_, hex)| (p.name.as_str(), hex.as_str())))) {
+                add(COOPS_TAG, v);
             }
         }
         if let Some(u) = self.public_url.as_ref().filter(|u| u.starts_with("https://") || u.starts_with("http://")) {
@@ -493,6 +636,65 @@ impl<P: Publisher> Beacon<P> {
         Ok(tags)
     }
 
+    /// UPlanet Ẑen servies par cette station dans le même processus (`planes`) : monnaie, coopérative, charte.
+    async fn served(&self) -> Vec<Served> {
+        let mut out = Vec::new();
+        for (_, g) in crate::hosting_payer::others(&self.db) {
+            let name = g.registrar().uplanet_name().to_owned();
+            if crate::init::is_origin(&name) {
+                continue;
+            }
+            let look = g.look().await;
+            let money = look["symbol"].as_str().zip(look["currency"].as_str()).map(|(s, c)| (s.to_owned(), c.to_owned()));
+            let coop = crate::coop_config::coop_keys(&name).ok();
+            let stored = match &coop {
+                Some((_, hex)) => crate::coop_config::load(g.db(), hex).await,
+                None => None,
+            };
+            let (charter, private) = (crate::coop_config::charter_of(stored.as_ref()), crate::coop_config::charter_private(stored.as_ref()));
+            out.push(Served { name, money, coop, charter, private });
+        }
+        out
+    }
+
+    /// ORIGIN : range dans sa base (servie par son relai, lu par la carte des UPlanet) la charte publique de chaque UPlanet Ẑen
+    /// qu'elle sert, signée par sa coopérative ; une charte devenue privée y est remplacée par `{"private": true}`. Rien n'est
+    /// écrit si la version rangée est déjà la bonne. L'auteur n'est pas du cercle social : la station a signé elle-même,
+    /// l'événement entre donc sans passer par le pare-feu du relai. Rend le nombre d'événements écrits.
+    pub async fn publish_charters(&self, at: u64) -> Result<usize, String> {
+        if !crate::init::is_origin(&self.stations.uplanet_name) {
+            return Ok(0);
+        }
+        let mut written = 0;
+        for p in self.served().await {
+            let Some((secret, hex)) = &p.coop else { continue };
+            let h = hex.clone();
+            let have: Option<String> = self
+                .db
+                .readers()
+                .read(move |c| {
+                    Ok(rusqlite::OptionalExtension::optional(c.query_row(
+                        "SELECT e.tags FROM nostr_events e JOIN nostr_tags t ON t.event_id = e.seq AND t.name = 'd' AND t.value = ?2 WHERE e.kind = 30800 AND e.pubkey = ?1 ORDER BY e.created_at DESC LIMIT 1",
+                        rusqlite::params![h, CHARTER_D],
+                        |r| r.get::<_, String>(0),
+                    ))?)
+                })
+                .await
+                .map_err(|e| e.to_string())?
+                .and_then(|t| serde_json::from_str::<Vec<Vec<String>>>(&t).ok())
+                .and_then(|tags| tags.into_iter().find(|t| t.first().map(String::as_str) == Some("sha256")).and_then(|t| t.get(1).cloned()));
+            if !charter_due(have.as_deref(), p.private, &p.charter.sha256) {
+                continue;
+            }
+            let event = charter_event(secret, at, (!p.private).then_some(&p.charter))?;
+            match ingest_event(self.db.writer(), event, CLAIM_OWNER).await.map_err(|e| e.to_string())? {
+                Ingested::Rejected(why) => return Err(format!("charte de l'UPlanet {} non rangée : {why}", crate::uplanet_mesh::short_fingerprint(&p.name))),
+                _ => written += 1,
+            }
+        }
+        Ok(written)
+    }
+
     /// Signe et publie la balise : relai local, relais `--relay`, puis relai de la coopérative. Réussie dès qu'un
     /// relai l'accepte ; rend le compte rendu.
     pub async fn publish(&self, at: u64) -> Result<String, String> {
@@ -511,20 +713,16 @@ impl<P: Publisher> Beacon<P> {
         if let Err(e) = &local {
             notes.push(e.clone());
         }
+        // Relai de la coopérative (une réussite compte), puis relais ORIGIN, qui réunissent toutes les UPlanet (carte des
+        // stations) ; une station ẐEN seule n'a pas de relai ORIGIN : sa balise reste dans sa constellation.
         let coop = coop_relay(&self.db, &self.stations.uplanet_name).await;
-        if let Some(coop) = coop.clone().filter(|r| !self.relays.contains(r) && !keeps_off_origin(self.shares_origin_node, r)) {
-            match self.client.publish(&coop, &event).await {
-                Ok((true, _)) => accepted = true,
-                Ok((false, why)) => notes.push(format!("{coop} : {why}")),
-                Err(e) => notes.push(format!("{coop} : {e}")),
-            }
-        }
-        // Station raccordée à ORIGIN : la balise est aussi annoncée sur le relai ORIGIN, qui réunit toutes les UPlanet (carte
-        // des stations). Une station ẐEN seule n'a pas de relai ORIGIN : sa balise reste dans sa constellation.
-        let origins = crate::coop_config::origin_relays(&self.db, &self.stations.uplanet_name).await;
-        for origin in origins.iter().filter(|r| !self.relays.contains(r) && coop.as_ref() != Some(r) && !self.shares_origin_node) {
-            if let Err(e) | Ok((false, e)) = self.client.publish(origin, &event).await.map_err(|e| e.to_string()) {
-                notes.push(format!("{origin} : {e}"));
+        let origins = if self.shares_origin_node { Vec::new() } else { crate::coop_config::origin_relays(&self.db, &self.stations.uplanet_name).await };
+        for target in remote_targets(self.shares_origin_node, &self.relays, coop.as_deref(), &origins) {
+            match self.client.publish(&target, &event).await {
+                Ok((true, _)) if coop.as_deref() == Some(target.as_str()) => accepted = true,
+                Ok((true, _)) => {}
+                Ok((false, why)) => notes.push(format!("{target} : {why}")),
+                Err(e) => notes.push(format!("{target} : {e}")),
             }
         }
         match (accepted, notes.is_empty()) {
@@ -556,10 +754,13 @@ impl<P: Publisher> Beacon<P> {
             ..Filter::default()
         };
         let (mut fresh, mut errors) = (0, Vec::new());
+        let own_swarm = if self.shares_origin_node { Some(self.stations.swarm_id().await?) } else { None };
         for relay in &relays {
             match self.client.fetch(relay, &filter).await {
                 Ok(events) => {
-                    for e in events.into_iter().filter(|e| e.kind == kind::ECONOMIC_HEALTH) {
+                    // Couche qui partage le NODE d'ORIGIN : la balise ORIGIN d'une station (même clé, même kind, même `d`)
+                    // remplacerait dans sa base la balise de couche de cette station ; seules celles de son UPlanet sont reprises.
+                    for e in events.into_iter().filter(|e| kept_on_refresh(own_swarm.as_deref(), e)) {
                         if matches!(ingest_event(self.db.writer(), e, CLAIM_OWNER).await, Ok(Ingested::Inserted)) {
                             fresh += 1;
                         }
@@ -594,6 +795,10 @@ impl<P: Publisher> Beacon<P> {
             let seats = self.seats().await.ok();
             let changed = seats.is_some() && seats != last_seats && at.saturating_sub(last_pub) >= MIN_GAP_SECS;
             if nudged || changed || at.saturating_sub(last_pub) >= EVERY_SECS {
+                // Chartes publiques des UPlanet Ẑen servies ici (ORIGIN seulement), avant la balise qui les annonce.
+                if let Err(e) = self.publish_charters(at).await {
+                    self.tell("alert", e);
+                }
                 match self.publish(at).await {
                     Ok(msg) => {
                         last_seats = seats;
@@ -631,13 +836,20 @@ impl<P: Publisher> Beacon<P> {
 mod tests {
     #[test]
     fn la_couche_ẑen_du_meme_node_n_ecrase_pas_la_balise_d_origin() {
-        let origin = crate::coop_config::DEFAULT_ORIGIN_RELAY;
-        assert!(keeps_off_origin(true, origin), "couche Ẑen sur le NODE d'ORIGIN : jamais sur le relai ORIGIN");
-        assert!(!keeps_off_origin(true, "wss://relay.autre.org"), "son propre relai reste permis");
-        assert!(!keeps_off_origin(false, origin), "ORIGIN annonce toujours sur son relai");
-        for gite in crate::coop_config::ORIGIN_GITE_RELAYS {
-            assert!(keeps_off_origin(true, gite), "les gîtes d'ORIGIN sont ORIGIN aussi : {gite}");
-        }
+        let origins: Vec<String> = std::iter::once(crate::coop_config::DEFAULT_ORIGIN_RELAY).chain(crate::coop_config::ORIGIN_GITE_RELAYS).map(str::to_owned).collect();
+        // libra, 2026-12-14 : la coopérative Âstro a pour relai `wss://relay.astroport.one`, servi par le relai ORIGIN de la
+        // même machine. Aucun nom de relai n'est sûr : la couche qui partage le NODE ne publie nulle part ailleurs que chez elle.
+        assert!(remote_targets(true, &[], Some("wss://relay.astroport.one"), &origins).is_empty(), "couche Ẑen sur le NODE d'ORIGIN : jamais hors de la station");
+        assert!(remote_targets(true, &[], Some("wss://relay.autre.org"), &[]).is_empty());
+        // ORIGIN ou station Ẑen seule : coopérative d'abord, puis relais ORIGIN, sans doublon ni relai `--relay` déjà servi.
+        let all = remote_targets(false, &["wss://astroport.guenoel.fr".to_owned()], Some("wss://relay.qo-op.com"), &origins);
+        assert_eq!(all, ["wss://relay.qo-op.com", "wss://sagittarius.astroport.one"]);
+        assert_eq!(remote_targets(false, &[], None, &[]), Vec::<String>::new());
+        // Relecture : la couche ne reprend que les balises de son UPlanet ; ORIGIN reprend tout.
+        let beacon = |swarm: &str| UnsignedEvent { created_at: 1, kind: kind::ECONOMIC_HEALTH, tags: vec![vec!["d".into(), "economic-health".into()], vec!["swarm_id".into(), swarm.into()]], content: String::new() }.sign(&[7; 32]).unwrap();
+        let (astro, origin) = (beacon("g1LPab5A"), beacon("g1LBF94v"));
+        assert!(kept_on_refresh(Some("g1LPab5A"), &astro) && !kept_on_refresh(Some("g1LPab5A"), &origin), "la balise ORIGIN de la même clé n'écrase pas celle de la couche");
+        assert!(kept_on_refresh(None, &astro) && kept_on_refresh(None, &origin));
     }
 
     use super::*;
@@ -674,6 +886,68 @@ mod tests {
         assert_eq!(station_row(&s, "g1X", None, 90).unwrap()["currencies"], json!([{ "symbol": "Â", "name": "Âstro" }]));
         let none = summary(&[("station", "12D3KooWlibra"), ("swarm_id", "g1X")], 100);
         assert_eq!(station_row(&none, "g1X", None, 90).unwrap()["currencies"], json!([]), "sans l'étiquette : liste vide");
+    }
+
+    #[test]
+    fn a_public_charter_is_published_signed_by_its_cooperative_and_withdrawn_when_made_private() {
+        let name = "secret-de-la-cafe";
+        let (secret, coop) = crate::coop_config::coop_keys(name).unwrap();
+        let fp = crate::uplanet_mesh::short_fingerprint(name);
+        // La balise n'annonce que des clés valides, jamais ORIGIN.
+        assert_eq!(coops_value([(name, coop.as_str()), (crate::init::ORIGIN_UPLANETNAME, coop.as_str()), ("autre", "pas-une-cle")]), Some(format!("{fp} {coop}")));
+        assert_eq!(coops_value([]), None);
+        // Charte publique : signée par la coopérative, nom, version et texte seulement.
+        let stored = crate::coop_config::Stored { event_id: String::new(), created_at: 0, values: [("UPLANET_NAME", "Café"), ("CHARTER_VERSION", "2.1"), ("CHARTER_TEXT", "# Café\n\nOn partage."), ("OCAPIKEY", "secret")].into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect() };
+        assert!(!crate::coop_config::charter_private(Some(&stored)), "publique par défaut");
+        let charter = crate::coop_config::charter_of(Some(&stored));
+        let e = charter_event(&secret, 1_000, Some(&charter)).unwrap();
+        assert!(e.verify().is_ok() && e.pubkey == coop && e.kind == 30_800 && e.tag_value("d") == Some(CHARTER_D));
+        let body: Value = serde_json::from_str(&e.content).unwrap();
+        assert_eq!((body["UPLANET_NAME"].as_str(), body["CHARTER_VERSION"].as_str(), body["CHARTER_TEXT"].as_str()), (Some("Café"), Some("2.1"), Some("# Café\n\nOn partage.")));
+        assert!(!e.content.contains("secret"), "aucun autre réglage ne sort");
+        assert_eq!(e.tag_value("sha256"), Some(charter.sha256.as_str()));
+        // Rendue privée : remplacée par une version vide.
+        let mut private = stored.clone();
+        private.values.insert("CHARTER_MEMBERS_ONLY".into(), "1".into());
+        assert!(crate::coop_config::charter_private(Some(&private)));
+        let gone = charter_event(&secret, 1_001, None).unwrap();
+        assert_eq!((gone.content.as_str(), gone.tag_value("sha256")), (r#"{"private":true}"#, Some("private")));
+        // Republier seulement ce qui change.
+        let sha = charter.sha256.as_str();
+        assert!(charter_due(None, false, sha), "jamais publiée");
+        assert!(!charter_due(Some(sha), false, sha), "déjà à jour");
+        assert!(charter_due(Some("ancienne"), false, sha), "texte changé");
+        assert!(charter_due(Some(sha), true, sha), "devenue privée : on la retire");
+        assert!(!charter_due(Some("private"), true, sha) && !charter_due(None, true, sha), "privée : rien à faire");
+        // Le réglage n'admet que 0 ou 1.
+        assert!(crate::coop_config::validate("CHARTER_MEMBERS_ONLY", "oui").is_err() && crate::coop_config::validate("CHARTER_MEMBERS_ONLY", "1").is_ok());
+        assert!(!crate::coop_config::is_secret("CHARTER_MEMBERS_ONLY"), "un réglage lisible : publié en clair, jamais chiffré");
+    }
+
+    #[test]
+    fn each_served_uplanet_is_named_by_its_fingerprint_even_with_the_same_currency_name() {
+        let (a, b) = ("secret-de-la-premiere", "secret-de-la-seconde");
+        let (fa, fb) = (crate::uplanet_mesh::short_fingerprint(a), crate::uplanet_mesh::short_fingerprint(b));
+        // Deux UPlanet homonymes (« Ẑ Ẑen ») et une sans sigle encore ; ORIGIN et les doublons ne comptent pas.
+        let v = planes_value([(a, Some(("Ẑ", "Ẑen"))), (b, Some(("Ẑ", "Ẑen|pirate\nligne"))), (a, None), (crate::init::ORIGIN_UPLANETNAME, Some(("Ẑ", "ORIGIN"))), ("sans-sigle", Some(("", "Rien")))]).unwrap();
+        let read = parse_planes(&v);
+        assert_eq!(read.len(), 3, "{v}");
+        let by = |fp: &str| read.iter().find(|p| p["fingerprint"] == fp).cloned().unwrap();
+        assert_eq!(by(&fa), json!({ "fingerprint": fa, "symbol": "Ẑ", "name": "Ẑen" }));
+        assert_eq!(by(&fb), json!({ "fingerprint": fb, "symbol": "Ẑ", "name": "Ẑen pirate ligne" }), "ni `|` ni retour à la ligne ne cassent l'étiquette");
+        let fs = crate::uplanet_mesh::short_fingerprint("sans-sigle");
+        assert_eq!(by(&fs), json!({ "fingerprint": fs, "symbol": null, "name": null }), "sans sigle : l'empreinte seule");
+        assert_eq!(planes_value([(crate::init::ORIGIN_UPLANETNAME, None)]), None);
+        // Lecture d'une étiquette hostile : empreintes invalides écartées, 8 au plus.
+        assert!(parse_planes("pasunempreinte Ẑ Zen|0123|zzzzzzzzzzzzzzzz Ẑ Z").is_empty());
+        assert_eq!(parse_planes(&format!("{fa} Ẑ Zen|").repeat(20)).len(), 8);
+        // L'annuaire (`/api/v1/stations`) la rend telle quelle.
+        let coop = "ab".repeat(32);
+        let s = summary(&[("station", "12D3KooWlibra"), ("swarm_id", "g1X"), (PLANES_TAG, &v), (COOPS_TAG, &format!("{fa} {coop}|{fb} pas-une-cle"))], 100);
+        let row = station_row(&s, "g1X", None, 90).unwrap();
+        assert_eq!(row["planes"].as_array().map(Vec::len), Some(3));
+        let coop_of = |fp: &str| row["planes"].as_array().unwrap().iter().find(|p| p["fingerprint"] == fp).unwrap()["coop"].clone();
+        assert_eq!((coop_of(&fa), coop_of(&fb)), (json!(coop), Value::Null), "clé de coopérative seulement pour une charte publique, clé valide");
     }
 
     #[test]

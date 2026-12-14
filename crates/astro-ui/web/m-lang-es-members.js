@@ -61,7 +61,7 @@ export default {
 "Tout effacer, sans retour": "Borrarlo todo, sin vuelta atrás",
 "Supprimer…": "Eliminar…",
 "Retiré le {0}": "Retirada el {0}",
-"Supprimer… : un compte inactif depuis 30 jours ou déjà retiré, et toutes ses données, sans retour. Il faut retaper son adresse.": "Eliminar…: una cuenta inactiva desde hace 30 días o ya retirada, con todos sus datos, sin vuelta atrás. Hay que volver a escribir su dirección.",
+"Supprimer… : tout de suite, n’importe quel compte membre (pas le Capitaine) et toutes ses données, sans retour. Ses Ğ1 reviennent d’abord à la coopérative. Il faut retaper son adresse.": "Eliminar…: de inmediato, cualquier cuenta de miembro (no el Capitán) con todos sus datos, sin vuelta atrás. Sus Ğ1 vuelven primero a la cooperativa. Hay que volver a escribir su dirección.",
 "Logo, bandeau, nom et site : son profil public, quand ses images sont sur cette station.": "Logo, banner, nombre y sitio: su perfil público, cuando sus imágenes están en esta estación.",
 "Nommer Capitaine": "Nombrar Capitán",
 "Ce compte deviendra le Capitaine de la station et vous perdrez l'espace Capitaine (vous resterez membre). La station redémarre. Pour un compte propre à cette station, créez-le avec une sous-adresse : vous+station@exemple.org.": "Esta cuenta será el Capitán de la estación y perderá el espacio de Capitán (seguirá siendo miembro). La estación se reinicia. Para una cuenta propia en esta estación, créela con una subdirección: usted+estacion@ejemplo.org.",

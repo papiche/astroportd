@@ -3,6 +3,9 @@
 export default {
 "Version de la charte": "Charter version",
 "Texte de la charte (signé par la coopérative)": "Charter text (signed by the cooperative)",
+"Qui peut lire la charte": "Who can read the charter",
+"Tout le monde, sur la carte des UPlanet (par défaut)": "Everyone, on the UPlanet map (default)",
+"Seulement les membres (charte privée)": "Members only (private charter)",
 "ZenCard Satellite (€)": "ZenCard Satellite (€)",
 "ZenCard Constellation (€)": "ZenCard Constellation (€)",
 "NCARD (Ẑ/semaine)": "NCARD (Ẑ/week)",

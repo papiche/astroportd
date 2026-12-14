@@ -61,7 +61,7 @@ export default {
 "Tout effacer, sans retour": "Erase everything, for good",
 "Supprimer…": "Delete…",
 "Retiré le {0}": "Removed on {0}",
-"Supprimer… : un compte inactif depuis 30 jours ou déjà retiré, et toutes ses données, sans retour. Il faut retaper son adresse.": "Delete…: an account idle for 30 days or already removed, with all its data, for good. You must retype its address.",
+"Supprimer… : tout de suite, n’importe quel compte membre (pas le Capitaine) et toutes ses données, sans retour. Ses Ğ1 reviennent d’abord à la coopérative. Il faut retaper son adresse.": "Delete…: right away, any member account (not the Captain) with all its data, for good. Its Ğ1 go back to the cooperative first. You must retype its address.",
 "Logo, bandeau, nom et site : son profil public, quand ses images sont sur cette station.": "Logo, banner, name and website: their public profile, when their images are on this station.",
 "Nommer Capitaine": "Make Captain",
 "Ce compte deviendra le Capitaine de la station et vous perdrez l'espace Capitaine (vous resterez membre). La station redémarre. Pour un compte propre à cette station, créez-le avec une sous-adresse : vous+station@exemple.org.": "This account will become the station's Captain and you will lose the Captain space (you stay a member). The station restarts. For an account of its own on this station, create it with a sub-address: you+station@example.org.",

@@ -233,7 +233,7 @@ export default async function members(root, K, q) {
     [t('Hébergement'), [t('Quota en Go et prix en ẑ par semaine propres à ce compte. Vide : le palier par défaut (en gris).'), t('🎫 Ğ1Billets : le membre peut créer des billets ; l’option apparaît dans son interface.'), ...(data.ac.payers?.length ? [t('Réglé ici / Réglé en… : le portefeuille qui paie. Une UPlanet Ẑen de la station peut régler la facture avec le compte de la même personne (créé s’il manque) ; ses fichiers, ses amis et ses accès ne bougent pas. Première facture là-bas à la date de la prochaine d’ici.')] : []), t('Chaque champ est enregistré dès que vous le quittez.')], hostCell],
     ...(data.ix ? [[t('Lecture'), [t('Lecture du texte des images et des PDF du membre, pour sa recherche. « par défaut » : suit le réglage général, plus haut.')], readCell]] : []),
     ...(data.ai ? [[t('IA'), [t('Ce que le membre peut utiliser comme IA (aucune, celle de la station, ou la sienne), son quota de jetons et son prix par semaine.')], a => AA.cell(K, data.ai, a, v => { data.ai = v; paint(); })]] : []),
-    [t('Actions'), [t('Jeton : nouveau jeton de connexion, à remettre au membre. Déverrouiller : lève l’attente après des codes PASS faux.'), t('Éjecter : compte jamais ouvert en 24 h. Retirer le compte : plus de 30 jours sans activité ; ses clés restent 30 jours dans la corbeille de la station.'), t('Supprimer… : un compte inactif depuis 30 jours ou déjà retiré, et toutes ses données, sans retour. Il faut retaper son adresse.')], a => h('span', { class: 'acts' }, actions(a))],
+    [t('Actions'), [t('Jeton : nouveau jeton de connexion, à remettre au membre. Déverrouiller : lève l’attente après des codes PASS faux.'), t('Éjecter : compte jamais ouvert en 24 h. Retirer le compte : plus de 30 jours sans activité ; ses clés restent 30 jours dans la corbeille de la station.'), t('Supprimer… : tout de suite, n’importe quel compte membre (pas le Capitaine) et toutes ses données, sans retour. Ses Ğ1 reviennent d’abord à la coopérative. Il faut retaper son adresse.')], a => h('span', { class: 'acts' }, actions(a))],
   ];
 
   // Recherche, tri, filtres et liste gardés d'un affichage à l'autre : la saisie dans la recherche ne repeint que la liste
@@ -266,7 +266,8 @@ export default async function members(root, K, q) {
       ...(data.ix ? [fold('📄 ' + t('Analyse des documents et photos (IA)') + ` · ${data.ix.enabled ? t('Activée') : t('Coupée')}`, indexBody(data.ix))] : []),
       ...(data.ai ? [h('div', { class: 'mb-ai' }, AA.card(K, data.ai, v => { data.ai = v; paint(); }))] : []),
       h('div', { class: 'mb-bar' }, chipsBox, h('span', { class: 'mb-tools' }, search, h('label', { for: 'mb-sort', class: 'muted' }, t('Trier')), sel)),
-      listBox, PP.others(K, data.pp, email => { if (data.pp) data.pp.people = data.pp.people.filter(p => p.email !== email); paint(); }));
+      // `replaceChildren` écrirait « null » en texte : la carte « Portefeuille seul » n'est ajoutée que si elle existe.
+      listBox, ...[PP.others(K, data.pp, email => { if (data.pp) data.pp.people = data.pp.people.filter(p => p.email !== email); paint(); })].filter(Boolean));
     // La carte de l'IA est longue : repliée elle aussi (son titre reste visible).
     const ai = root.querySelector('.mb-ai > section');
     if (ai) { const d = h('details', { class: 'card wide fold' }, h('summary', {}, h('strong', {}, '🤖 ' + t('IA de vos membres')))); d.append(...[...ai.childNodes].slice(1)); ai.replaceWith(d); }

@@ -38,6 +38,8 @@ pub(super) struct Parts<'a> {
     pub expenses: astroportd::expenses::ExpensesSlot,
     /// Récupération à la demande des témoins de billets : rempli par le crawl, lu par les billets.
     pub witness_pull: astroportd::billet::PullSlot,
+    /// Recherche d'une adresse email chez les stations sœurs : remplie par le crawl, lue par l'inscription.
+    pub email_lookup: astroportd::register::EmailLookupSlot,
 }
 
 type Background = Vec<tokio::task::JoinHandle<()>>;
@@ -218,6 +220,14 @@ pub(super) fn crawl(p: &Parts<'_>, relay_client: &Arc<astroportd::p2p_relay::P2p
                     let relays: Vec<String> = c.current_relays().into_iter().take(4).collect();
                     futures_util::future::join_all(relays.iter().map(|relay| tokio::time::timeout(Duration::from_secs(8), c.sync_key(relay, &hex)))).await;
                 })
+            }));
+        }
+        // Inscription : l'adresse est-elle déjà celle d'un compte d'une station sœur ? 3 s au plus, toutes interrogées à la fois.
+        {
+            let c = crawler.clone();
+            let _ = p.email_lookup.set(Arc::new(move |email: String| {
+                let c = c.clone();
+                Box::pin(async move { c.pull_email_dids(&email, Duration::from_secs(3)).await })
             }));
         }
         // Réplication à la demande du site public : la station d'accueil du membre d'abord, puis les relais du crawl ; 20 s au plus.

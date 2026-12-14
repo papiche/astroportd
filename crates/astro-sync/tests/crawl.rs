@@ -464,3 +464,37 @@ async fn syncing_the_coop_key_on_demand_brings_its_billet_witnesses() {
     assert_eq!(stats.inserted, 1, "{stats:?}");
     assert_eq!(count(&db, "SELECT count(*) FROM nostr_events WHERE kind = 31903").await, 1);
 }
+
+/// Inscription : le DID d'un simple membre d'une station sœur, hors de tout cercle, est trouvé par son adresse exacte sur
+/// un vrai relai (recherche plein texte du DID public). Une adresse qui n'en est que le début, un DID qui se dit d'un autre
+/// auteur ou une adresse inconnue ne ramènent rien ; un relai injoignable est compté comme muet.
+#[tokio::test]
+async fn an_email_is_found_in_the_did_of_a_member_of_a_sister_station() {
+    let fake = serde_json::json!({"id": format!("did:nostr:{}", hex(&DAVE)), "metadata": {"email": "frenault@linkeo.com"}}).to_string();
+    let usurper = ev(&MALLORY, 30_800, 103, vec![t(&["d", "did"])], &fake);
+    let events = vec![did(&BOB, 100, "Frenault@Linkeo.com"), did(&CAROL, 101, "frenault@linkeo.community"), did(&ERIN, 102, "autre@linkeo.com"), usurper];
+    let (url, _src_dir, _src) = source_relay(&events).await;
+    let dir = TempDir::new("email-did");
+    let db = open_db(&dir);
+    host(&db, &ALICE).await;
+    let client = WsClient::new(Duration::from_secs(10)).with_signer(Signer::new(STATION));
+    let cfg = CrawlConfig { relays: vec![url.clone(), "ws://127.0.0.1:9".into()], fetch_timeout: Duration::from_secs(10), ..CrawlConfig::default() };
+    let crawler = Crawler::new(db.clone(), client, cfg);
+
+    let probe = crawler.pull_email_dids(" FRENAULT@linkeo.com ", Duration::from_secs(5)).await;
+    assert_eq!(probe, astro_sync::EmailProbe { asked: 2, answered: 1, found: 1, error: None });
+    let rows: Vec<String> = db
+        .readers()
+        .read(|c| {
+            let mut s = c.prepare("SELECT email||'|'||hosted FROM identities WHERE email IS NOT NULL ORDER BY email")?;
+            Ok(s.query_map([], |r| r.get(0))?.collect::<Result<Vec<_>, _>>()?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(rows, ["Frenault@Linkeo.com|0"], "seul le DID de Bob, projeté comme compte d'ailleurs");
+    // Déjà connu : rien de neuf, mais toujours trouvé.
+    assert_eq!(crawler.pull_email_dids("frenault@linkeo.com", Duration::from_secs(5)).await.found, 1);
+    assert_eq!(crawler.pull_email_dids("personne@linkeo.com", Duration::from_secs(5)).await.found, 0);
+    // Une adresse vide ou avec des espaces n'interroge personne.
+    assert_eq!(crawler.pull_email_dids("a b@c.d", Duration::from_secs(5)).await.asked, 0);
+}

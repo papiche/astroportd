@@ -91,7 +91,9 @@ with sync_playwright() as pw:
         check(len(posts('/api/v1/station/accounts/' + 'dd' * 32 + '/remove')) == before + 1 and 'dormeur@example.org' not in page.inner_text('main'), f'{tag} : retiré au second clic, la liste suit')
 
         # Suppression complète du compte retiré : ce qui sera perdu, sans retour, l'adresse à retaper.
-        check(page.locator('tr', has_text='bob@example.org').locator('button', has_text='Supprimer').count() == 0, f'{tag} : un compte actif ne se supprime pas')
+        # Tout MULTIPASS se supprime sans attente (comptes d'essai), même actif ; jamais de « null » égaré en bas de liste.
+        check(page.locator('tr', has_text='bob@example.org').locator('button', has_text='Supprimer').count() == 1, f'{tag} : un compte actif se supprime aussi, sans attente')
+        check('null' not in page.inner_text('main'), f'{tag} : aucun « null » affiché')
         page.locator('tr', has_text='parti@example.org').locator('button', has_text='Supprimer').click(); page.wait_for_selector('#mb-wipe')
         dlg = page.locator('#share')
         go = dlg.locator('button', has_text='Supprimer définitivement')

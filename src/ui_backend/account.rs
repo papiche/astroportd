@@ -957,7 +957,7 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
             let kind0: Option<String> = self.services.db.readers().read({ let h = hex.clone(); move |c| Ok(rusqlite::OptionalExtension::optional(c.query_row("SELECT content FROM nostr_events WHERE kind = 0 AND pubkey = ?1 ORDER BY created_at DESC LIMIT 1", [h], |r| r.get(0)))?) }).await.map_err(db_err)?;
             let profile = profile_card(kind0.as_deref());
             let removable = self.registrar.is_some() && removed_at.is_none() && inactive;
-            let deletable = self.registrar.is_some() && role == "multipass" && (removed_at.is_some() || inactive);
+            let deletable = self.registrar.is_some() && role == "multipass";
             let payer = if role == "multipass" { self.payer_view(&hex).await } else { Value::Null };
             out.push(json!({
                 "payer": payer,

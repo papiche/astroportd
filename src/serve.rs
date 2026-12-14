@@ -1139,6 +1139,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     if !economy {
         background.push(tokio::spawn(assist.clone().run(Duration::from_secs(30), stop_watch.clone())));
     }
+    // Recherche d'une adresse chez les stations sœurs avant une inscription : remplie par le crawl, lue par l'inscription.
+    let email_lookup: astroportd::register::EmailLookupSlot = Arc::default();
     let parts = tasks::Parts {
         a: &a,
         db: db.clone(),
@@ -1159,6 +1161,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         node_publisher: node_publisher.clone(),
         crawl_nudge: crawl_nudge.clone(),
         witness_pull: Arc::default(),
+        email_lookup: email_lookup.clone(),
         beacon_nudge: beacon_nudge.clone(),
         vent_island: vent_island.clone(),
         expenses: expenses_slot.clone(),
@@ -1243,7 +1246,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
                 .with_conf_file(Some(conf_path.clone()))
                 .with_station_domain(public_domain(&a).cloned())
                 .with_relays(public_domain(&a).map(|d| format!("wss://{d}")).into_iter().collect())
-                .with_publisher(publish, Some(activity.clone())),
+                .with_publisher(publish, Some(activity.clone()))
+                .with_email_lookup(email_lookup.clone()),
         )
     };
     // Guichet de ce plan : un plan voisin du même processus peut y faire créer un compte payeur, par ce registre-ci.
@@ -1334,9 +1338,11 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         let beacon = Arc::new(astroportd::beacon::Beacon {
             db: db.clone(),
             node_secret: secret,
-            publisher: event_publisher.clone(),
+            // Couche Ẑen sur le NODE d'ORIGIN : sa balise reste dans son relai local, jamais sur un `--relay` (voir
+            // `Beacon::shares_origin_node`).
+            publisher: if economy { Arc::new(EventPublisher { relay: relay.clone(), client: WsClient::new(Duration::from_secs(30)), relays: Vec::new(), origins: None }) } else { event_publisher.clone() },
             client,
-            relays: a.relays.clone(),
+            relays: if economy { Vec::new() } else { a.relays.clone() },
             registrar: registrar.clone(),
             stations: stations.clone(),
             name: public_domain(&a).cloned().unwrap_or_else(astroportd::init::hostname),

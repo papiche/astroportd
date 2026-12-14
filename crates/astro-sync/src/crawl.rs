@@ -44,6 +44,35 @@ fn n2_capped_sql() -> String {
     )
 }
 
+/// Relais interrogés au plus par [`Crawler::pull_email_dids`].
+pub const MAX_EMAIL_RELAYS: usize = 16;
+/// DID gardés au plus par relai et par recherche d'adresse (une adresse n'a qu'un compte par station et par UPlanet).
+const EMAIL_DID_LIMIT: usize = 20;
+
+/// Bilan de [`Crawler::pull_email_dids`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EmailProbe {
+    /// Relais interrogés.
+    pub asked: usize,
+    /// Relais qui ont répondu à temps.
+    pub answered: usize,
+    /// DID portant exactement l'adresse, stockés ou déjà connus.
+    pub found: usize,
+    /// Écriture en base impossible.
+    pub error: Option<String>,
+}
+
+/// Ce DID nomme-t-il exactement `email` (minuscules) ? Mêmes champs que la projection : `metadata.email`, sinon le tag
+/// `email` ; le document doit être celui de son auteur.
+fn did_email_is(e: &Event, email: &str) -> bool {
+    let Ok(doc) = serde_json::from_str::<serde_json::Value>(&e.content) else { return false };
+    if doc.get("id").and_then(serde_json::Value::as_str).is_some_and(|id| id != format!("did:nostr:{}", e.pubkey)) {
+        return false;
+    }
+    let named = doc.get("metadata").and_then(|m| m.get("email")).and_then(serde_json::Value::as_str).or_else(|| e.tag_value("email"));
+    named.is_some_and(|n| n.trim().eq_ignore_ascii_case(email))
+}
+
 /// Événements locaux au plus dans une réconciliation de lot (le relai astroportd en accepte autant) : au-delà, les pages.
 const NEG_LOCAL_CAP: usize = 100_000;
 
@@ -460,6 +489,36 @@ impl<C: RelayClient> Crawler<C> {
             Err(_) => return Err(relay_error("délai dépassé".into())),
         };
         self.sync_lot(session.as_mut(), relay, &lot, &cursors).await
+    }
+
+    /// Cherche chez les relais de la constellation ([`Crawler::current_relays`], [`MAX_EMAIL_RELAYS`] au plus, tous à la fois,
+    /// `wait` chacun) le DID (kind 30800) d'un compte qui porte l'adresse `email`. Le crawl ne suit que le cercle social et les
+    /// Capitaines : un simple membre d'une station sœur sans lien avec celle-ci n'y est jamais arrivé. La requête est une
+    /// recherche NIP-50 sur le contenu public du DID ; seuls les DID dont l'adresse est **exactement** `email` sont gardés,
+    /// puis stockés et projetés comme ceux du crawl (signature vérifiée par [`ingest_events`]). La décision reste en SQL :
+    /// l'appelant relit `identities`.
+    pub async fn pull_email_dids(&self, email: &str, wait: Duration) -> EmailProbe {
+        let email = email.trim().to_ascii_lowercase();
+        let relays: Vec<String> = self.current_relays().into_iter().take(MAX_EMAIL_RELAYS).collect();
+        let mut probe = EmailProbe { asked: relays.len(), ..EmailProbe::default() };
+        if email.is_empty() || email.contains(char::is_whitespace) || email.chars().count() > astro_nostr_proto::filter::MAX_SEARCH_LEN || relays.is_empty() {
+            probe.asked = 0;
+            return probe;
+        }
+        let filter = Filter { kinds: Some(vec![astro_nostr_proto::kind::DID]), search: Some(email.clone()), limit: Some(EMAIL_DID_LIMIT), ..Filter::default() };
+        let pages = futures_util::future::join_all(relays.iter().map(|relay| tokio::time::timeout(wait, self.client.fetch(relay, &filter)))).await;
+        let mut seen = HashSet::new();
+        let mut found = Vec::new();
+        for page in pages {
+            let Ok(Ok(events)) = page else { continue };
+            probe.answered += 1;
+            found.extend(events.into_iter().take(EMAIL_DID_LIMIT).filter(|e| e.kind == astro_nostr_proto::kind::DID && did_email_is(e, &email) && seen.insert(e.id.clone())));
+        }
+        match ingest_events(self.db.writer(), found, CLAIM_OWNER).await {
+            Ok(outcomes) => probe.found = outcomes.iter().filter(|o| !matches!(o, Ingested::Rejected(_))).count(),
+            Err(e) => probe.error = Some(e.to_string()),
+        }
+        probe
     }
 
     /// Une page reçue pour le lot : chaque événement est vérifié (auteur du lot, kind demandé pour son cercle), puis la page est

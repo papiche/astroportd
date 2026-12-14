@@ -33,6 +33,12 @@ pub type PublishFn = Arc<dyn Fn(Event) -> Pin<Box<dyn std::future::Future<Output
 /// Jeton de connexion web d'un compte (dérivé de la clé de la station).
 pub type TokenFn = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
+/// Recherche, chez les stations sœurs, du DID d'une adresse email ([`astro_sync::Crawler::pull_email_dids`]) : ce qui est
+/// trouvé est projeté dans `identities`, l'appelant relit la base.
+pub type EmailLookup = Arc<dyn Fn(String) -> Pin<Box<dyn std::future::Future<Output = astro_sync::EmailProbe> + Send>> + Send + Sync>;
+/// Emplacement de la recherche d'adresse : rempli par le crawl quand il démarre, vide sans crawl (`--no-crawl`).
+pub type EmailLookupSlot = Arc<std::sync::OnceLock<EmailLookup>>;
+
 /// Réglages de l'inscription.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -134,6 +140,8 @@ pub struct Registrar {
     player_file: Option<PathBuf>,
     /// `station.conf` : sa ligne `captain_email` suit le Capitaine ([`Registrar::set_captain`]).
     conf_file: Option<PathBuf>,
+    /// Recherche de l'adresse chez les stations sœurs avant de créer un compte (voir [`Registrar::taken_anywhere`]).
+    email_lookup: Option<EmailLookupSlot>,
 }
 
 /// Résultat de [`Registrar::set_captain`].
@@ -194,7 +202,7 @@ fn random_suffix() -> Result<String, getrandom::Error> {
 impl Registrar {
     /// Service d'inscription de la constellation `uplanet_name`, dossiers de comptes `nostr_root`.
     pub fn new(db: Arc<Db>, nostr_root: PathBuf, uplanet_name: String, token_of: TokenFn, limits: Limits) -> Self {
-        Self { db, nostr_root, uplanet_name, captain_hex: None, relays: Vec::new(), station_domain: None, token_of, publish: None, activity: None, limits, recent: Mutex::default(), gate: tokio::sync::Mutex::new(()), require_captain: false, player_file: None, conf_file: None }
+        Self { db, nostr_root, uplanet_name, captain_hex: None, relays: Vec::new(), station_domain: None, token_of, publish: None, activity: None, limits, recent: Mutex::default(), gate: tokio::sync::Mutex::new(()), require_captain: false, player_file: None, conf_file: None, email_lookup: None }
     }
 
     /// Inscriptions publiques (`/register`, invité) fermées tant que la station n'a pas de Capitaine. Sans cela, sur un
@@ -362,6 +370,35 @@ impl Registrar {
             .read(move |c| Ok(c.query_row("SELECT COUNT(*) FROM identities WHERE hosted = 0 AND role IN ('multipass', 'captain') AND lower(email) = ?1", [&e], |r| r.get::<_, i64>(0))? > 0))
             .await
             .map_err(|e| RegisterError::Internal(e.to_string()))
+    }
+
+    /// Branche la recherche de l'adresse chez les stations sœurs (voir [`EmailLookupSlot`]).
+    pub fn with_email_lookup(mut self, slot: EmailLookupSlot) -> Self {
+        self.email_lookup = Some(slot);
+        self
+    }
+
+    /// Comme [`Registrar::taken_elsewhere`], mais si la base ne connaît pas l'adresse, la station la demande d'abord aux
+    /// relais de ses stations sœurs : le crawl ne rapporte que le cercle social et les Capitaines, si bien qu'un simple membre
+    /// d'une station voisine passerait inaperçu. Une station sœur muette n'empêche pas l'inscription ; si aucune n'a répondu,
+    /// le Capitaine en est averti.
+    pub async fn taken_anywhere(&self, email: &str) -> Result<bool, RegisterError> {
+        if self.taken_elsewhere(email).await? {
+            return Ok(true);
+        }
+        let Some(lookup) = self.email_lookup.as_ref().and_then(|s| s.get()).cloned() else { return Ok(false) };
+        let probe = lookup(email.to_owned()).await;
+        if let Some(bus) = &self.activity {
+            if let Some(e) = &probe.error {
+                bus.publish_to(astro_core::Audience::Captain, "alert", "register", format!("{email} : adresse trouvée chez une station sœur mais non enregistrée ici ({e})"), None);
+            } else if probe.asked > 0 && probe.answered == 0 {
+                bus.publish_to(astro_core::Audience::Captain, "alert", "register", format!("{email} : aucune des {} stations sœurs n'a répondu à temps ; l'adresse n'a pas pu être vérifiée chez elles", probe.asked), None);
+            }
+        }
+        if probe.found == 0 {
+            return Ok(false);
+        }
+        self.taken_elsewhere(email).await
     }
 
     /// Première variante `base+<texte>@domaine` libre (ici comme ailleurs). `tag` : texte choisi par le titulaire ; sans lui,
@@ -670,20 +707,16 @@ impl Registrar {
         Ok(email)
     }
 
-    /// Le compte peut-il être **supprimé complètement** ([`crate::member_purge`]) ? Un MULTIPASS inactif depuis 30 jours, ou
-    /// déjà retiré. Renvoie son email.
+    /// Le compte peut-il être **supprimé complètement** ([`crate::member_purge`]) ? Tout MULTIPASS hébergé ici ou déjà retiré,
+    /// sans attente (le Capitaine fait beaucoup d'essais) : jamais le Capitaine. La garde est la confirmation par l'adresse
+    /// retapée (`account_delete`) ; ses Ğ1 reviennent d'abord à la coopérative. Renvoie son email.
     pub async fn deletable(&self, hex: &str) -> Result<String, RegisterError> {
-        let at = i64::try_from(now()).unwrap_or(0);
         let h = hex.to_owned();
-        let (role, email, hosted, removed, last) = self
+        let (role, email, hosted, removed) = self
             .db
             .readers()
             .read(move |c| {
-                let row = c
-                    .query_row("SELECT role, email, hosted, EXISTS (SELECT 1 FROM kv WHERE scope = 'member_removed' AND key = ?1) FROM identities WHERE hex = ?1", [&h], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, bool>(2)?, r.get::<_, bool>(3)?)))
-                    .optional()?;
-                let (last, _) = crate::member_activity::read(c, &h, at)?;
-                Ok(row.map(|(role, email, hosted, removed)| (role, email, hosted, removed, last)))
+                Ok(c.query_row("SELECT role, email, hosted, EXISTS (SELECT 1 FROM kv WHERE scope = 'member_removed' AND key = ?1) FROM identities WHERE hex = ?1", [&h], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, bool>(2)?, r.get::<_, bool>(3)?))).optional()?)
             })
             .await
             .map_err(|e| RegisterError::Internal(e.to_string()))?
@@ -691,9 +724,7 @@ impl Registrar {
         if !(hosted || removed) {
             return Err(RegisterError::Invalid("compte qui n'est pas hébergé ici : rien à supprimer".into()));
         }
-        if !removed {
-            crate::member_activity::removable(&role, last, at).map_err(RegisterError::Invalid)?;
-        } else if role != "multipass" {
+        if role != "multipass" {
             return Err(RegisterError::Invalid("seul un MULTIPASS peut être supprimé".into()));
         }
         email.ok_or_else(|| RegisterError::Internal("compte sans email".into()))
@@ -788,7 +819,7 @@ impl Registrar {
         self.throttle(ip, at)?;
         // Une adresse déjà prise sur une autre station : on propose `+<texte>` au lieu de créer deux comptes pour un même email.
         if let [email] = emails.as_slice() {
-            if !guest && self.taken_elsewhere(email).await? {
+            if !guest && self.taken_anywhere(email).await? {
                 return Err(RegisterError::EmailElsewhere { suggestion: self.suggest_email(email, None).await, email: email.clone() });
             }
         }
@@ -970,6 +1001,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn any_multipass_can_be_deleted_right_away_but_never_the_captain() {
+        let (dir, db, r) = setup("deletable-now", Limits::default());
+        // Compte d'essai tout juste créé et actif : supprimable sans attendre 30 jours.
+        let reg = r.register(None, "essai@exemple.org", "fr").await.unwrap();
+        assert_eq!(r.deletable(&reg.account.hex).await.unwrap(), "essai@exemple.org");
+        let cap = "cd".repeat(32);
+        db.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'captain', 'cap@exemple.org', 1)", vec![cap.clone().into()]).await.unwrap();
+        assert!(r.deletable(&cap).await.is_err(), "jamais le Capitaine");
+        let ailleurs = "ef".repeat(32);
+        db.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'multipass', 'loin@exemple.org', 0)", vec![ailleurs.clone().into()]).await.unwrap();
+        assert!(r.deletable(&ailleurs).await.is_err(), "compte d'une autre station : rien à supprimer ici");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn a_registration_creates_keys_hosts_the_account_and_projects_its_birth() {
         let (dir, db, r) = setup("ok", Limits::default());
         let reg = r.register(None, "Alice@Exemple.org", "fr").await.unwrap();
@@ -1018,6 +1064,36 @@ mod tests {
         // La suggestion saute les adresses prises (ici ou ailleurs) et respecte le texte demandé.
         assert_eq!(r.suggest_email("fred@qwantic.com", Some("maison")).await, "fred+maison2@qwantic.com");
         assert_eq!(r.suggest_email("fred@qwantic.com", Some("nexus")).await, "fred+nexus@qwantic.com");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn an_address_of_a_plain_member_of_a_sister_station_is_asked_before_creating() {
+        let (dir, db, r) = setup("sister-lookup", Limits::default());
+        // Le crawl ne connaît pas ce membre (hors de tout cercle) : la recherche chez les stations sœurs le trouve et le projette.
+        let slot: EmailLookupSlot = Arc::default();
+        let (asked, w) = (Arc::new(Mutex::new(Vec::new())), db.clone());
+        let seen = asked.clone();
+        let _ = slot.set(Arc::new(move |email: String| {
+            let (w, seen) = (w.clone(), seen.clone());
+            Box::pin(async move {
+                seen.lock().unwrap().push(email.clone());
+                if email != "frenault@linkeo.com" {
+                    return astro_sync::EmailProbe { asked: 1, answered: 1, ..Default::default() };
+                }
+                w.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'multipass', 'frenault@linkeo.com', 0)", vec!["cf".repeat(32).into()]).await.unwrap();
+                astro_sync::EmailProbe { asked: 2, answered: 1, found: 1, error: None }
+            })
+        }));
+        let r = r.with_email_lookup(slot);
+        let refused = r.register(None, "Frenault@Linkeo.com", "fr").await.err();
+        assert!(matches!(&refused, Some(RegisterError::EmailElsewhere { suggestion, .. }) if suggestion.starts_with("frenault+")), "{refused:?}");
+        assert!(!dir.join("nostr/frenault@linkeo.com").exists(), "rien n'est créé");
+        // Désormais connu ici : la base suffit, les stations sœurs ne sont plus interrogées pour lui.
+        assert!(r.register(None, "frenault@linkeo.com", "fr").await.is_err());
+        // Une adresse que personne ne porte est créée après la question.
+        assert_eq!(r.register(None, "libre@linkeo.com", "fr").await.unwrap().account.email, "libre@linkeo.com");
+        assert_eq!(*asked.lock().unwrap(), ["frenault@linkeo.com", "libre@linkeo.com"]);
         let _ = std::fs::remove_dir_all(dir);
     }
 
