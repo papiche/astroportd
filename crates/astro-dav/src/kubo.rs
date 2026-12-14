@@ -73,6 +73,17 @@ impl KuboBlobStore {
         is_cid(cid) && self.json(&format!("/api/v0/pin/ls?arg={cid}&type=all&quiet=true")).await.is_ok()
     }
 
+    /// Passerelle HTTP de ce Kubo (`Addresses.Gateway` de sa configuration), en `http://hôte:port` ; `None` s'il ne répond pas.
+    pub async fn gateway_address(&self) -> Option<String> {
+        let v = self.json("/api/v0/config?arg=Addresses.Gateway").await.ok()?;
+        let first = match &v["Value"] {
+            serde_json::Value::String(s) => Some(s.clone()),
+            serde_json::Value::Array(a) => a.iter().find_map(|x| x.as_str().map(str::to_owned)),
+            _ => None,
+        }?;
+        crate::kubo_gateway::http_of_multiaddr(&first)
+    }
+
     async fn json(&self, path_and_query: &str) -> Result<serde_json::Value, BlobError> {
         let resp = self.post(path_and_query, empty()).await?;
         let body = resp.into_body().collect().await.map_err(|e| BlobError::Io(io_err(e)))?.to_bytes();

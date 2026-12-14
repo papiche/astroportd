@@ -1,3 +1,9 @@
+## 3.12.0 — Les sites des membres sur la carte, `/ipfs/` transparent
+
+- **🗺 Sur la carte des UPlanet** (Moi › Mon blog) : une case, décochée par défaut. Cochée, le site du membre et ses trois derniers articles publics paraissent dans l'onglet **Publications** de map.astroport.one. Jamais l'email, les notes, le texte ni un article réservé ; décocher le retire aussitôt.
+- **`GET /api/v1/sites`** : l'annuaire public de ces sites (nom, photo, adresse, derniers articles), lisible de toute origine, gardé 5 min en cache.
+- **`/ipfs/` transparent** : sur ORIGIN avec Kubo, ce que la station ne sert pas elle-même (`/ipfs/<cid>/<chemin>`, dossiers IPFS, CID `Qm…`) passe à la passerelle de Kubo (adresse lue dans sa configuration). Lecture seule, 64 relais simultanés au plus, ni cookie ni requête du visiteur relayés, réponse en origine opaque (CSP `sandbox`) : un site publié sur IPFS tourne, sans jamais voir les sessions de la station. Un site IPFS (la carte) se déploie de nouveau à travers les stations, sans règle nginx.
+
 ## 3.9.0 — Des modèles pour le site de chaque membre
 
 - **Un modèle pour mon site** (Moi › Compte › Ce que je publie) : le site `/Public` d'un membre change d'allure en un geste. Ses articles, notes et fichiers s'y affichent tout seuls, la bulle « 🙋 Un coup de main ? » aussi. « Revenir à mon blog » le retire. Rien n'est effacé : ce qui occupait la place part dans « Retirés de Public ».

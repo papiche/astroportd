@@ -68,6 +68,9 @@ pub struct DavConfig {
     pub public_fetch: Option<crate::public::PublicFetch>,
     /// Limite des rapatriements de `GET /ipfs/<cid>` sur des CID inconnus.
     pub public_gate: crate::public::PullGate,
+    /// Passerelle de Kubo (ORIGIN avec Kubo) : ce que la station ne sert pas elle-même sous `/ipfs/` lui est relayé
+    /// (dossiers, sous-chemins, CID `Qm…`), voir [`crate::kubo_gateway`].
+    pub kubo_gateway: Option<Arc<crate::kubo_gateway::KuboGateway>>,
 }
 
 /// Rappel d'authentification réussie (voir [`DavConfig::on_login`]).
@@ -111,6 +114,7 @@ impl DavConfig {
             ipfs_gateway: false,
             public_fetch: None,
             public_gate: crate::public::PullGate::default(),
+            kubo_gateway: None,
         }
     }
 
@@ -178,6 +182,8 @@ pub fn router<B: BlobStore>(state: Arc<DavState<B>>) -> Router {
         .route("/s/{slug}/m", axum::routing::get(crate::share::manifest::<B>))
         .route("/s/{slug}/b/{cid}", axum::routing::get(crate::share::blob::<B>))
         .route("/ipfs/{cid}", axum::routing::get(crate::share::ipfs_gateway::<B>))
+        .route("/ipfs/{cid}/", axum::routing::get(crate::share::ipfs_path::<B>))
+        .route("/ipfs/{cid}/{*rest}", axum::routing::get(crate::share::ipfs_path::<B>))
         .fallback(any(dispatch::<B>))
         .with_state(state)
 }

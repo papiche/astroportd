@@ -561,3 +561,38 @@ async fn a_proposed_template_reaches_the_gallery_counts_its_likes_and_is_refused
     let local = r.site.read_template_folder(&r.hex, "/Public/modeles/carnet").await.unwrap();
     assert!(st::matching(&p.manifest, local).is_none());
 }
+
+#[tokio::test]
+async fn the_public_sites_directory_lists_only_members_who_asked_and_only_their_public_articles() {
+    let r = rig("annuaire").await;
+    publish(&r, 5, 0, vec![], &serde_json::json!({ "name": "Alice", "picture": "http://pas-sur.example/a.jpg" }).to_string()).await;
+    for (at, d) in [(1_790_000_000, "un"), (1_790_000_010, "deux"), (1_790_000_020, "trois"), (1_790_000_030, "quatre")] {
+        publish(&r, at, 30023, vec![t(&["d", d]), t(&["title", d]), t(&["summary", "Chapeau"])], "Texte").await;
+    }
+    publish(&r, 1_790_000_040, 30023, vec![t(&["d", "secret"]), t(&["title", "Réservé"]), t(&["-"])], "Pour mes amis").await;
+    publish(&r, 1_790_000_050, 1, vec![], "Une simple note").await;
+
+    let read = || async {
+        let (s, h, body) = get(&r, "/api/v1/sites").await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(h[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*", "lisible par la carte des UPlanet");
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()
+    };
+    assert_eq!(read().await["sites"], serde_json::json!([]), "personne n'est montré sans l'avoir demandé");
+    assert!(!r.site.listed(&r.hex).await);
+
+    r.site.set_listed(&r.hex, true).await.unwrap();
+    let v = read().await;
+    let site = &v["sites"][0];
+    assert_eq!(site["name"], "Alice");
+    assert_eq!(site["url"], format!("/site/{}/", r.name));
+    assert!(site["picture"].is_null(), "une image non https n'est pas reprise");
+    let titles: Vec<&str> = site["articles"].as_array().unwrap().iter().map(|a| a["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["quatre", "trois", "deux"], "les trois derniers articles publics, sans le texte réservé");
+    assert_eq!(site["articles"][0]["url"], format!("/site/{}/blog/quatre", r.name));
+    let text = v.to_string();
+    assert!(!text.contains(EMAIL) && !text.contains("Une simple note") && !text.contains("Texte"), "ni email, ni notes, ni texte des articles");
+
+    r.site.set_listed(&r.hex, false).await.unwrap();
+    assert_eq!(read().await["sites"], serde_json::json!([]), "retiré dès que le membre décoche");
+}

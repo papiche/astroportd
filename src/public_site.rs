@@ -38,6 +38,9 @@ const ZONE_TTL: Duration = Duration::from_secs(60);
 /// Pages distinctes comptées par site et par jour (au-delà : « (autres) »), et durée de garde des compteurs.
 const MAX_PAGES_PER_DAY: i64 = 200;
 const KEEP_DAYS: i64 = 90;
+/// Sites au plus dans l'annuaire public, et articles montrés par site.
+const MAX_LISTED_SITES: i64 = 300;
+const SITE_ARTICLES: usize = 3;
 
 /// Nom public d'un compte : celui de son adresse DNSLink, en minuscules.
 pub fn name_of(email: &str) -> String {
@@ -369,6 +372,60 @@ impl<B: BlobStore> Site<B> {
         }
         let (h, t, at) = (hex.to_owned(), theme.to_owned(), i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())).unwrap_or(0));
         self.dav.db.writer().execute("INSERT INTO kv(scope, key, value, updated_at) VALUES ('site-theme', ?1, ?2, ?3) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at", vec![h.into(), t.into(), at.into()]).await.map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// « Montrer mon site sur la carte des UPlanet » (`kv` site-listed) : fermé tant que le membre ne l'a pas demandé.
+    pub async fn listed(&self, hex: &str) -> bool {
+        let h = hex.to_owned();
+        self.dav.db.readers().read(move |c| Ok(rusqlite::OptionalExtension::optional(c.query_row("SELECT 1 FROM kv WHERE scope = 'site-listed' AND key = ?1", [&h], |r| r.get::<_, i64>(0)))?)).await.ok().flatten().is_some()
+    }
+
+    /// Montre (ou retire) le site du membre dans l'annuaire public `/api/v1/sites`.
+    pub async fn set_listed(&self, hex: &str, on: bool) -> Result<(), String> {
+        let h = hex.to_owned();
+        let r = if on {
+            let at = i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())).unwrap_or(0);
+            self.dav.db.writer().execute("INSERT INTO kv(scope, key, value, updated_at) VALUES ('site-listed', ?1, '1', ?2) ON CONFLICT(scope, key) DO UPDATE SET updated_at = excluded.updated_at", vec![h.into(), at.into()]).await
+        } else {
+            self.dav.db.writer().execute("DELETE FROM kv WHERE scope = 'site-listed' AND key = ?1", vec![h.into()]).await
+        };
+        r.map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// Annuaire public des sites : seulement les membres hébergés ici qui l'ont demandé, chacun avec ses derniers articles publics
+    /// (titre, chapeau, image, date, adresse). Ni notes, ni textes réservés, ni adresse email. Lu par la carte des UPlanet.
+    pub async fn directory_json(&self) -> Value {
+        let rows: Vec<(String, String)> = self
+            .dav
+            .db
+            .readers()
+            .read(|c| {
+                let mut st = c.prepare(
+                    "SELECT i.hex, i.email FROM kv k JOIN identities i ON i.hex = k.key WHERE k.scope = 'site-listed' AND i.hosted = 1 AND i.email IS NOT NULL \
+                     AND i.role IN ('multipass', 'captain') ORDER BY k.updated_at DESC LIMIT ?1",
+                )?;
+                let rows = st.query_map([MAX_LISTED_SITES], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })
+            .await
+            .unwrap_or_default();
+        let (peer, _) = self.links("").await;
+        let mut sites = Vec::with_capacity(rows.len());
+        for (hex, email) in rows {
+            let p = self.profile(&hex).await;
+            let name = name_of(&email);
+            let url = peer.replace("{}", &name);
+            let text = |k: &str| p[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(200).collect::<String>());
+            let picture = text("picture").filter(|u| u.starts_with("https://"));
+            let mut articles = crate::public_blog::latest(&self.dav.db, &hex, 8).await;
+            articles.truncate(SITE_ARTICLES);
+            let articles: Vec<Value> = articles
+                .into_iter()
+                .map(|a| json!({ "title": a.title, "summary": a.summary.chars().take(280).collect::<String>(), "image": a.image, "published": a.published, "url": format!("{url}blog/{}", crate::public_blog::seg(&a.slug)) }))
+                .collect();
+            sites.push(json!({ "hex": hex, "name": text("display_name").or_else(|| text("name")).unwrap_or_else(|| name.clone()), "about": text("about"), "picture": picture, "url": url, "feed": format!("{url}feed.xml"), "articles": articles }));
+        }
+        json!({ "sites": sites })
     }
 
     /// Modèle d'adresse des sites des autres membres et origine de l'application, selon que le site est servi en `/site/<nom>` ou
@@ -790,7 +847,7 @@ impl<B: BlobStore> Site<B> {
 
     /// Routes `/site/<nom>/…`.
     pub fn router(self: Arc<Self>) -> Router {
-        Router::new().route("/site/{who}", get(redirect)).route("/site/{who}/", get(root::<B>)).route("/site/{who}/{*rest}", get(sub::<B>)).with_state(self)
+        Router::new().route("/api/v1/sites", get(sites::<B>)).route("/site/{who}", get(redirect)).route("/site/{who}/", get(root::<B>)).route("/site/{who}/{*rest}", get(sub::<B>)).with_state(self)
     }
 
     /// Sert la requête si son nom d'hôte est `<nom>.<zone>` d'un compte de la station ; sinon `None`.
@@ -820,6 +877,15 @@ pub async fn host_layer<B: BlobStore>(State(site): State<Arc<Site<B>>>, req: Req
         }
     }
     next.run(req).await
+}
+
+/// `GET /api/v1/sites` : annuaire des sites que leurs membres ont choisi de montrer, lisible de toute origine (carte des UPlanet).
+async fn sites<B: BlobStore>(State(site): State<Arc<Site<B>>>) -> Response {
+    let mut r = axum::Json(site.directory_json().await).into_response();
+    let h = r.headers_mut();
+    h.insert(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, axum::http::HeaderValue::from_static("*"));
+    h.insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("public, max-age=300"));
+    r
 }
 
 async fn redirect(Path(who): Path<String>) -> Redirect {

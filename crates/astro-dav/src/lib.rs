@@ -13,6 +13,7 @@ pub mod exif;
 pub mod ical;
 pub mod ingest;
 pub mod kubo;
+pub mod kubo_gateway;
 pub mod locks;
 pub mod manifest;
 pub mod parse;

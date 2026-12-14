@@ -5,6 +5,7 @@
 .wr-tabs a { min-height: 44px; display: inline-flex; align-items: center; padding: 0 1rem; border-radius: 999px; text-decoration: none; color: var(--muted); font-weight: 600; white-space: nowrap; }
 .wr-tabs a[aria-selected=true] { background: var(--accent); color: var(--on-accent); }
 .wr-themes { display: flex; gap: .25rem; }
+.wr-onmap { display: inline-flex; align-items: center; gap: .3rem; min-height: 48px; cursor: pointer; font-size: .9rem; }
 .wr-theme { min-height: 36px; padding: 0 .8rem; border-radius: 999px; border: 2px solid var(--line); background: var(--panel); color: var(--ink); font-weight: 600; font-size: .8rem; }
 .wr-theme[aria-checked=true] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
 .wr-t-aurore::before, .wr-t-sobre::before, .wr-t-kraft::before { content: ''; display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; margin-right: .35rem; vertical-align: -.05rem; }

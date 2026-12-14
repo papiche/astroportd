@@ -257,9 +257,14 @@ export default async function write(root, K) {
   const themes = h('div', { class: 'wr-themes', role: 'radiogroup', 'aria-label': t('Thème du site') }, [['aurore', 'Aurore'], ['sobre', 'Sobre'], ['kraft', 'Kraft']].map(([v, l]) => h('button', { type: 'button', role: 'radio', class: 'wr-theme wr-t-' + v, 'aria-checked': String(me.theme === v), onclick: async ev => {
     try { await post({ theme: v }, '/settings'); me.theme = v; themes.querySelectorAll('button').forEach(b => b.setAttribute('aria-checked', String(b === ev.currentTarget))); K.toast(t('Thème du site : {0}', l), 1); } catch (e) { K.toast(e.message); }
   } }, l)));
+  // Montrer son site sur la carte des UPlanet : fermé tant que le membre ne le demande pas.
+  const onMap = h('label', { class: 'wr-onmap', title: t('Vos articles publics apparaissent sur la carte des UPlanet, avec votre nom et votre photo.') }, h('input', { type: 'checkbox', checked: !!me.listed, onchange: async ev => {
+    const on = ev.target.checked;
+    try { me.listed = (await post({ listed: on }, '/settings')).listed; K.toast(on ? t('Votre site est montré sur la carte des UPlanet.') : t('Votre site n’est plus sur la carte des UPlanet.'), 1); } catch (e) { ev.target.checked = !on; K.toast(e.message); }
+  } }), ' 🗺 ', t('Sur la carte des UPlanet'));
   const TABS = [['note', '✏️ ' + t('Note')], ['article', '📰 ' + t('Article')], ['list', '🗂 ' + t('Mes articles')], ['friends', '🤝 ' + t('Chez mes amis')]];
   const head = h('div', { class: 'wr-head' }, h('div', { class: 'wr-tabs', role: 'tablist' }, TABS.map(([k, l]) => h('a', { role: 'tab', href: '#/write?tab=' + k, 'aria-selected': String(k === tab) }, l))),
-    h('span', { class: 'sp' }), themes, h('a', { class: 'btn ghost', href: me.site, target: '_blank', rel: 'noopener' }, t('Voir mon site'), ' ↗'));
+    h('span', { class: 'sp' }), onMap, themes, h('a', { class: 'btn ghost', href: me.site, target: '_blank', rel: 'noopener' }, t('Voir mon site'), ' ↗'));
   const note = () => noteEditor(shared ? [shared.title, shared.text, shared.url].filter(Boolean).join('\n') : '', shared?.list || []);
   let body = tab === 'article' ? articleEditor() : tab === 'list' ? listView() : tab === 'friends' ? await friendsView() : note();
   // Un partage du téléphone : publier sur le blog OU ranger en privé (favori, dossier du uCloud). Privé par défaut pour un simple lien.

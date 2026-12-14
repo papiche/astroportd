@@ -816,6 +816,12 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     let proofs = astroportd::member_primo::Proofs::new(db.clone());
     dav_config.on_login = Some(Arc::new(move |hex: &str| proofs.note(hex)));
     dav_config.ipfs_gateway = a.ipfs_gateway;
+    // ORIGIN avec Kubo : `/ipfs/<cid>/<chemin>` (dossiers IPFS, sites publiés, CID `Qm…`) passe à sa passerelle, en origine opaque.
+    if let Some(kubo) = local.kubo() {
+        let at = kubo.gateway_address().await.unwrap_or_else(|| "http://127.0.0.1:8080".into());
+        println!("ipfs : /ipfs/<cid>/<chemin> relayé à la passerelle de Kubo ({at})");
+        dav_config.kubo_gateway = Some(Arc::new(astro_dav::kubo_gateway::KuboGateway::new(&at)));
+    }
     // `GET /ipfs/<cid>` d'une image publique inconnue ici : rapatriée chez les pairs (8 Mo au plus, 10 s), puis inscrite si c'est une image.
     let public_fetch: Option<astro_dav::PublicFetch> = p2p_handle.clone().map(|h| {
         let (db, local) = (db.clone(), local.clone());

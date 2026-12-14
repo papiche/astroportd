@@ -13,7 +13,7 @@ use astro_crypto::uenc::{self, Cipher};
 use astro_db::{Db, DbError};
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -392,9 +392,9 @@ pub async fn blob<B: BlobStore>(State(st): State<Arc<DavState<B>>>, Path((slug, 
 ///   à un **lien de partage actif** : la révocation et l'échéance d'un lien ferment donc aussi cette porte.
 ///
 /// Les blobs chiffrés : sans leur clé (dans le lien `#clé`), la passerelle ne donne que du bruit.
-pub async fn ipfs_gateway<B: BlobStore>(State(st): State<Arc<DavState<B>>>, Path(cid): Path<String>, headers: HeaderMap) -> Response {
+pub async fn ipfs_gateway<B: BlobStore>(State(st): State<Arc<DavState<B>>>, Path(cid): Path<String>, method: Method, uri: Uri, headers: HeaderMap) -> Response {
     if !is_cid(&cid) {
-        return StatusCode::NOT_FOUND.into_response();
+        return to_kubo(&st, &method, &uri, &headers).await;
     }
     // Blob public (image en clair) : servi même passerelle chiffrée coupée, et rapatrié chez les pairs s'il manque ici.
     let mut mime = crate::public::mime_of(&st.db, &cid).await;
@@ -429,7 +429,7 @@ pub async fn ipfs_gateway<B: BlobStore>(State(st): State<Arc<DavState<B>>>, Path
         return r;
     }
     if !st.config.ipfs_gateway || !shared_by_active_link(&st, &cid).await {
-        return StatusCode::NOT_FOUND.into_response();
+        return to_kubo(&st, &method, &uri, &headers).await;
     }
     let mut r = serve_blob(&st, &cid, &headers).await;
     let h = r.headers_mut();
@@ -437,6 +437,19 @@ pub async fn ipfs_gateway<B: BlobStore>(State(st): State<Arc<DavState<B>>>, Path
     h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
     h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; sandbox"));
     r
+}
+
+/// `GET /ipfs/<cid>/<chemin>` : un dossier IPFS (site publié par `ipfs add -r`), servi par le Kubo de la station s'il en a un.
+pub async fn ipfs_path<B: BlobStore>(State(st): State<Arc<DavState<B>>>, method: Method, uri: Uri, headers: HeaderMap) -> Response {
+    to_kubo(&st, &method, &uri, &headers).await
+}
+
+/// Relais à Kubo de ce que la station ne sert pas elle-même ; sans Kubo, 404 comme avant.
+async fn to_kubo<B: BlobStore>(st: &DavState<B>, method: &Method, uri: &Uri, headers: &HeaderMap) -> Response {
+    match &st.config.kubo_gateway {
+        Some(gw) => gw.relay(method, uri.path(), uri.query(), headers).await,
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 /// `cid` figure-t-il dans un lien de partage non échu ? Décidé en SQL sur la table des liens.

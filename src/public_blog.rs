@@ -224,12 +224,17 @@ fn now() -> i64 {
 
 /// Articles du membre, du plus récent au plus ancien.
 pub async fn articles(db: &astro_db::Db, hex: &str) -> Vec<Article> {
+    latest(db, hex, MAX_ARTICLES).await
+}
+
+/// Les `max` derniers articles publics du membre (déjà parus), du plus récent au plus ancien.
+pub async fn latest(db: &astro_db::Db, hex: &str, max: i64) -> Vec<Article> {
     let (h, t) = (hex.to_owned(), now());
     let rows: Vec<(String, String, String, i64)> = db
         .readers()
         .read(move |c| {
             let mut st = c.prepare("SELECT content, tags, d_tag, created_at FROM nostr_events WHERE pubkey = ?1 AND kind = 30023 AND d_tag IS NOT NULL AND d_tag <> '' AND instr(tags, '[\"-\"]') = 0 AND (expires_at IS NULL OR expires_at > ?2) ORDER BY created_at DESC LIMIT ?3")?;
-            let rows = st.query_map(rusqlite::params![h, t, MAX_ARTICLES], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<Vec<_>, _>>()?;
+            let rows = st.query_map(rusqlite::params![h, t, max], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         })
         .await
@@ -318,7 +323,7 @@ pub fn esc(s: &str) -> String {
 }
 
 /// Encode un segment d'adresse (étiquette, identifiant d'article).
-fn seg(s: &str) -> String {
+pub(crate) fn seg(s: &str) -> String {
     let mut o = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {

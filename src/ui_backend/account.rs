@@ -695,8 +695,20 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
                 Ok(json!({ "path": format!("/site/{name}/{rel}"), "rel": rel }))
             }
             "settings" => {
-                site.set_theme(&who.hex, body["theme"].as_str().unwrap_or_default()).await.map_err(ApiError::bad_request)?;
-                Ok(json!({ "theme": body["theme"] }))
+                // Chaque réglage est facultatif : le thème du site, et « Montrer mon site sur la carte des UPlanet ».
+                if body["theme"].is_null() && body["listed"].is_null() {
+                    return Err(ApiError::bad_request("réglage attendu : theme (aurore, sobre, kraft) ou listed (true, false)"));
+                }
+                if let Some(t) = body["theme"].as_str() {
+                    site.set_theme(&who.hex, t).await.map_err(ApiError::bad_request)?;
+                }
+                if let Some(on) = body["listed"].as_bool() {
+                    site.set_listed(&who.hex, on).await.map_err(|e| {
+                        eprintln!("interface : réglage du site sur la carte : {e}");
+                        ApiError::internal("réglage non enregistré")
+                    })?;
+                }
+                Ok(json!({ "theme": site.theme(&who.hex).await, "listed": site.listed(&who.hex).await }))
             }
             _ => {
                 // Mes articles et brouillons (un brouillon plus récent qu'un article du même identifiant est sa version en cours).
@@ -760,7 +772,7 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
                         near.push(json!({ "hex": hex, "label": inv.display_name(&hex).await }));
                     }
                 }
-                Ok(json!({ "posts": posts, "groups": groups, "near": near, "theme": site.theme(&who.hex).await, "site": format!("/site/{name}/"), "hex": who.hex }))
+                Ok(json!({ "posts": posts, "groups": groups, "near": near, "theme": site.theme(&who.hex).await, "listed": site.listed(&who.hex).await, "site": format!("/site/{name}/"), "hex": who.hex }))
             }
         }
     }
