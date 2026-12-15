@@ -42,6 +42,45 @@ impl KeyOps for LocalNode<'_> {
     }
 }
 
+/// L'appelant fournit une identité publique et le rôle de l'opération.
+pub(crate) enum MemberUse<'a> {
+    Web,
+    Profile,
+    RestoreHome(&'a str),
+}
+
+pub(crate) struct Member<'a> {
+    pub(crate) source: &'a dyn astro_crypto::KeySource,
+    pub(crate) owner: &'a str,
+    pub(crate) purpose: MemberUse<'a>,
+}
+
+impl KeyOps for Member<'_> {
+    fn publish(&self, event: UnsignedEvent) -> Result<Event, String> {
+        let allowed = match &self.purpose {
+            MemberUse::Web => {
+                let payment = event.kind == 7 && event.content.strip_prefix('+').is_some_and(|s| s.as_bytes().first().is_some_and(u8::is_ascii_digit));
+                !matches!(event.kind, 30_800 | 30_852 | 1059 | 13 | kind::G1_INTENT | kind::ECONOMIC_HEALTH) && !payment
+            }
+            MemberUse::Profile => event.kind == kind::METADATA,
+            MemberUse::RestoreHome(home) => {
+                let mut homes = event.tags.iter().filter(|t| t.first().is_some_and(|k| k == "home_station"));
+                event.kind == kind::DID && !home.is_empty()
+                    && homes.next().and_then(|t| t.get(1)).map(String::as_str) == Some(*home)
+                    && homes.next().is_none()
+            }
+        };
+        if !allowed {
+            return Err("opération de signature MULTIPASS refusée".into());
+        }
+        let secret = self.source.secret(self.owner).ok_or("clé du compte indisponible")?;
+        if astro_nostr_proto::pubkey_of(&secret).map_err(|e| e.to_string())? != self.owner {
+            return Err("clé étrangère au compte".into());
+        }
+        event.sign(&secret).map_err(|e| e.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

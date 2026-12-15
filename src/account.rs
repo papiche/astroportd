@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use astro_core::{ActivityBus, Audience};
+use crate::keyops::{KeyOps, Member, MemberUse};
 use astro_crypto::KeySource;
 use astro_db::Db;
 use astro_nostr_proto::{UnsignedEvent, kind, relay_list};
@@ -343,8 +344,8 @@ impl AccountService {
         if matches!(kind, 30_800 | 30_852 | 1059 | 13) || payment {
             return Err(AccountError::Invalid(format!("kind {kind} : signature refusée par la station{}", if payment { " (une réaction « +N » déclenche un paiement)" } else { "" })));
         }
-        let secret = self.keys.secret(hex).ok_or_else(|| internal("clé du compte introuvable sur cette station"))?;
-        let event = UnsignedEvent { created_at, kind, tags, content }.sign(&secret).map_err(internal)?;
+        let signer = Member { source: self.keys.as_ref(), owner: hex, purpose: MemberUse::Web };
+        let event = signer.publish(UnsignedEvent { created_at, kind, tags, content }).map_err(AccountError::Invalid)?;
         let _ = self.db.writer().execute("INSERT INTO journal(stream, at, data) VALUES ('audit.sign', ?1, ?2)", vec![i64::try_from(at).unwrap_or(0).into(), json!({ "hex": hex, "kind": kind }).to_string().into()]).await;
         serde_json::to_value(&event).map_err(internal)
     }
@@ -453,8 +454,7 @@ impl AccountService {
             return Err(AccountError::Invalid("rien à modifier".into()));
         }
         if name.is_some() || about.is_some() || picture.is_some() || banner.is_some() || website.is_some() || nip05.is_some() || lud16.is_some() {
-            let secret = self.keys.secret(hex).ok_or_else(|| internal("clé du compte introuvable sur cette station"))?;
-            let (mut content, tags, previous) = match self.last_event(hex, kind::METADATA).await {
+                let (mut content, tags, previous) = match self.last_event(hex, kind::METADATA).await {
                 Some((c, t, at)) => (serde_json::from_str::<Value>(&c).unwrap_or_else(|_| json!({})), serde_json::from_str::<Vec<Vec<String>>>(&t).unwrap_or_default(), at),
                 None => (json!({}), Vec::new(), 0),
             };
@@ -481,7 +481,8 @@ impl AccountService {
             }
             // Remplaçable : l'horodatage doit dépasser celui du profil précédent.
             let at = now().max(u64::try_from(previous).unwrap_or(0) + 1);
-            let event = UnsignedEvent { created_at: at, kind: kind::METADATA, tags, content: content.to_string() }.sign(&secret).map_err(internal)?;
+            let signer = Member { source: self.keys.as_ref(), owner: hex, purpose: MemberUse::Profile };
+            let event = signer.publish(UnsignedEvent { created_at: at, kind: kind::METADATA, tags, content: content.to_string() }).map_err(internal)?;
             (self.publish)(event).await.map_err(|e| AccountError::Internal(format!("profil non publié : {e}")))?;
         }
         if let Some(lang) = lang {

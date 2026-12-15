@@ -1609,7 +1609,8 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
     /// Annonce la station d'accueil en republiant le DID du compte (le crawl la propage à toutes les stations, même celles dont
     /// l'ami est hors ligne) : `home_station`, tag que le projecteur lit sur le DID.
     async fn announce_home(&self, owner: &str, at: i64) {
-        let (Some(home), Some(secret)) = (self.home.as_deref().filter(|h| valid_home(h)), self.keys.secret(owner)) else { return };
+        use crate::keyops::{KeyOps, Member, MemberUse};
+        let Some(home) = self.home.as_deref().filter(|h| valid_home(h)) else { return };
         if self.kv_get("restore_home", owner).await.is_some() {
             return;
         }
@@ -1627,7 +1628,8 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         let mut tags: Vec<Vec<String>> = did.tags.iter().filter(|t| t.first().map(String::as_str) != Some("home_station")).cloned().collect();
         tags.push(vec!["home_station".to_owned(), home.to_owned()]);
         let created_at = u64::try_from(at).unwrap_or(0).max(did.created_at + 1);
-        let event = match (UnsignedEvent { created_at, kind: kind::DID, tags, content: doc.to_string() }).sign(&secret) {
+        let signer = Member { source: self.keys.as_ref(), owner, purpose: MemberUse::RestoreHome(home) };
+        let event = match signer.publish(UnsignedEvent { created_at, kind: kind::DID, tags, content: doc.to_string() }) {
             Ok(e) => e,
             Err(e) => {
                 self.activity.publish_to(Audience::Captain, "alert", "backup", format!("restauration : DID non signé ({e})"), None);
