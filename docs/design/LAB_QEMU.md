@@ -156,7 +156,36 @@ Pour le coffre (P1.1) : `install_sudo.sh` devra installer les bibliothèques `li
 durcissement : les onze options qui passent sont candidates à l'unité, **après** l'essai du navigateur des agents (VM
 `--internet`) ; `PrivateDevices` et `ProtectKernelModules` sont écartées pour une unité utilisateur.
 
-## 8. Suite
+## 8. Rapprochement Ğ1 avec de vrais Ğ1 (2026-12-15, VM `a`, P0.3a)
 
-- Rapprochement comptable (P0.3, `RAPPROCHEMENT.md`) sur une VM `--internet`, portefeuilles ORIGIN.
+Seul essai du laboratoire qui touche la vraie chaîne Ğ1, avec l'accord de Fred, sur les portefeuilles **ORIGIN** (graine
+publique : 64 zéros). La station reste en lecture seule ; seul `--no-primal-init` est retiré, le temps de l'essai.
+
+```bash
+lab/lab.sh net a open                       # redémarre la VM, station en lecture seule
+# dans la VM : retirer « --no-primal-init » de ~/.config/systemd/user/astroportd.service.d/lab-lecture.conf,
+# systemctl --user daemon-reload && systemctl --user restart astroportd
+# → transaction primale : 1 Ğ1 du maître ORIGIN vers le HOSTING tout neuf de la VM (intention notée, puis « sent »)
+cargo build -p astroportd --example virement_hors_station && strip -o /tmp/vhs target/debug/examples/virement_hors_station
+scp /tmp/vhs capitaine@VM:                                     # (scp -P 2221, clé ~/.cache/astroport-lab/id_ed25519)
+# dans la VM : virement « à la main », hors de la station (sans son pool, donc sans intention), vers le maître
+~/vhs ~/.zen/game/nostr/<courriel>/.secret.dunikey <adresse du maître> 0 --hosting           # vérifier l'adresse
+~/vhs ~/.zen/game/nostr/<courriel>/.secret.dunikey <adresse du maître> 100 --hosting --vider
+# puis : remettre --no-primal-init, effacer ~/vhs, lab/lab.sh net a closed
+```
+
+Résultat, au premier passage de l'indexeur (moins de 4 min) :
+
+| Sortie | Verdict | Ce que voit le Capitaine |
+|---|---|---|
+| maître → HOSTING, 1 Ğ1, `UPLANET:PRIMAL:HOSTING` | `matched` (intention de la station) | rien |
+| HOSTING → maître, 1 Ğ1, hors de la station | `orphan` | alerte « virement SANS intention de la station depuis HOSTING… Clé peut-être compromise », `doctor` : ⚠ `compta/rapprochement` |
+
+Le premier passage a signé avec `gcli` ; l'exemple `examples/virement_hors_station.rs` le remplace (même dérivation que la
+station, `coop_wallets::hosting_seed` ; la clé est lue dans le fichier, jamais en argument). Coût : nul, le Ğ1 est revenu
+au maître. Reste à essayer : station coupée pendant un virement (issue inconnue), indexeur
+en retard, et les portefeuilles partagés entre deux stations (P0.3b).
+
+## 9. Suite
+
 - Constellation complète (`constellation`), puis les scénarios A à D au fil de P1.

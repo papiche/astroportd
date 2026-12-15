@@ -88,4 +88,9 @@ lui paraîtrait orpheline. D'où :
 
 Reste : **P0.3b** (intentions publiées et signées par le NODE pour les portefeuilles partagés ; verdict `shared` résolu par
 les intentions des stations sœurs), surveillance du portefeuille NODE (absent de `coop_ledger`), écran du Capitaine (liste
-des orphelines), essai au laboratoire sur portefeuilles ORIGIN.
+des orphelines), essais au laboratoire de la station coupée pendant un virement et de l'indexeur en retard.
+
+**Essai réel** (laboratoire, 2026-12-15, `LAB_QEMU.md` § 8) : une transaction primale de 1 Ğ1 du maître ORIGIN vers le
+HOSTING de la VM est rapprochée ; le même Ğ1 renvoyé « à la main » avec la clé HOSTING, hors de la station
+(`examples/virement_hors_station.rs`), sort orphelin, alerte
+au Capitaine et `doctor` en ⚠, au premier passage de l'indexeur.

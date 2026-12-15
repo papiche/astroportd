@@ -32,7 +32,7 @@ pub const HOSTING_ADDRESS_KEY: &str = "address";
 
 /// Graine du compte technique d'hébergement : HKDF-SHA256 du secret du MULTIPASS du Capitaine (`captain_seed`), avec le
 /// domaine `HOSTING` et le nom de l'UPlanet. Rapide (pas de scrypt) : le secret du Capitaine suffit à la sécurité.
-fn hosting_seed(captain_seed: &[u8; 32], uplanet_name: &str) -> Result<[u8; 32], String> {
+pub fn hosting_seed(captain_seed: &[u8; 32], uplanet_name: &str) -> Result<[u8; 32], String> {
     let mut info = b"HOSTING\0".to_vec();
     info.extend_from_slice(uplanet_name.as_bytes());
     let mut out = [0u8; 32];
