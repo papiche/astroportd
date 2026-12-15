@@ -6,6 +6,10 @@ use super::*;
 
 /// Compte : profil, site, clés, jetons, appareils, restauration, retour d'usage.
 pub trait AccountApi: Auth {
+    /// Carte de secours du titulaire après nouvelle vérification du PASS.
+    fn recovery_card(&self, _who: &Principal, _ip: Option<std::net::IpAddr>, _pass: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("carte non disponible")) }
+    }
     /// Empreinte du compte sur les communs : disque utilisé et quota de sa formule, Opex et Capex.
     fn footprint(&self, who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send;
     /// Comptes hébergés : disque, cycle de vie (Capitaine).
@@ -218,6 +222,7 @@ pub(super) fn routes<B: AccountApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/account/site/templates/preview", post(site_templates_op::<B, 4>))
         .route("/api/v1/account/token", post(account_token_rotate::<B>))
         .route("/api/v1/account/token/show", post(account_token_show::<B>))
+        .route("/api/v1/account/card", post(recovery_card::<B>))
         .route("/api/v1/account/unlock", post(account_unlock::<B>).options(cors_preflight))
         .route("/api/v1/account/sign", post(account_sign::<B>))
         .route("/api/v1/me/blog", get(blog_list::<B>))
@@ -439,6 +444,17 @@ async fn account_token_show<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Au
 
 async fn account_token_rotate<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
     reply(st.backend.account_token_rotate(&p).await)
+}
+
+async fn recovery_card<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, req: axum::extract::Request) -> Response {
+    #[derive(Deserialize)]
+    struct CardBody { pass: String }
+    let ip = req.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip());
+    let Ok(bytes) = axum::body::to_bytes(req.into_body(), 1024).await else { return reply(Err(ApiError::bad_request("requête trop grande"))) };
+    let Ok(body) = serde_json::from_slice::<CardBody>(&bytes) else { return reply(Err(ApiError::bad_request("PASS requis"))) };
+    let mut r = reply(st.backend.recovery_card(&p, ip, body.pass).await);
+    r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    r
 }
 
 #[derive(Deserialize)]

@@ -96,6 +96,25 @@ export default async function backupPage(root, K) {
       h('li', {}, t('Dès qu\'il confirme, votre compte renaît tout seul. Notez le nouveau code PASS affiché.')),
       h('li', {}, t('Vos amis, vos contacts et vos fichiers reviennent d\'eux-mêmes au fil des heures.')))));
 
+  const pin = h('input', { type: 'password', inputmode: 'numeric', maxlength: 6, autocomplete: 'off' });
+  const qr = h('div', {}), clear = () => { pin.value = ''; qr.replaceChildren(); };
+  const show = h('button', { type: 'button', onclick: async () => {
+    const pass = pin.value;
+    clear();
+    show.disabled = true;
+    try {
+      const data = await K.api('/api/v1/account/card', { method: 'POST', body: { pass } });
+      if (!panel.open || !panel.isConnected || document.hidden) return;
+      const svg = new DOMParser().parseFromString(data.svg, 'image/svg+xml').documentElement;
+      if (svg.nodeName !== 'svg') throw new Error(t('Carte indisponible'));
+      qr.append(document.importNode(svg, true), h('button', { type: 'button', onclick: clear }, t('Masquer')));
+      setTimeout(clear, 60000);
+    } catch (e) { K.toast(e.message); } finally { show.disabled = false; }
+  } }, t('Afficher ma carte pendant une minute'));
+  const panel = h('details', { class: 'fold', ontoggle: () => { if (!panel.open) clear(); } },
+    h('summary', {}, t('Ma carte de secours P1')), h('label', {}, t('Retapez votre PASS'), pin), show, qr);
+  rescue.append(panel);
+
   // ── Où sont vos données (m-start.js), avec l'empreinte déjà chargée ──
   const spread = h('section', { class: 'card', id: 'bk-spread', hidden: true });
   K.mod('m-start.js').then(m => m.spread(K, spread, fpP), () => {});

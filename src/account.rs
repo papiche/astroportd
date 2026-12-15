@@ -228,6 +228,20 @@ impl AccountService {
         Ok(json!({ "unlocked": true }))
     }
 
+    pub(crate) async fn recovery_card(&self, hex: &str, ip: Option<IpAddr>, pass: &str) -> Result<Value, AccountError> {
+        let view = self.view(hex).await?;
+        let denied = || AccountError::Denied("carte indisponible pour ce compte".into());
+        let email = view["email"].as_str().ok_or_else(denied)?;
+        let verified = self.unlock(ip, email, pass).await?;
+        if verified["hex"].as_str() != Some(hex) {
+            return Err(denied());
+        }
+        let card = astro_lifecycle::share::read_share(&self.dir_of(email), 1)
+            .filter(|s| s.index == 1 && s.hex == hex && s.email.eq_ignore_ascii_case(email))
+            .ok_or_else(denied)?;
+        Ok(json!({ "svg": astro_ui::qr::svg(&card.to_text()) }))
+    }
+
     /// Connexion par **PASS** (4 à 6 chiffres) : rend le jeton de session du compte, comme le ferait la saisie du jeton.
     ///
     /// Le PASS n'a que 10⁴ à 10⁶ valeurs : sa seule défense est la limite d'essais **de la station**. Après [`PASS_LOCK_AFTER`]

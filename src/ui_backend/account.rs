@@ -497,6 +497,10 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
     async fn account_profile(&self, who: &Principal, patch: Value) -> Result<Value, ApiError> {
         self.account_service()?.update_profile(&who.hex, &patch).await.map_err(account_error)
     }
+    async fn recovery_card(&self, who: &Principal, ip: Option<std::net::IpAddr>, pass: String) -> Result<Value, ApiError> {
+        self.account_service()?.recovery_card(&who.hex, ip, &pass).await.map_err(account_error)
+    }
+
     async fn account_unlock(&self, ip: Option<std::net::IpAddr>, email: String, pass: String) -> Result<Value, ApiError> {
         self.account_service()?.unlock(ip, &email, &pass).await.map_err(account_error)
     }
