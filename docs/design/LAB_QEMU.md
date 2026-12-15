@@ -1,0 +1,162 @@
+# Laboratoire QEMU + swtpm : une constellation miniature
+
+*Créé le 2026-12-15 (P0.4 de `COFFRE_STATION.md` § 15.2). Script : `lab/lab.sh` ; scénarios : `lab/tests/`.*
+
+Le laboratoire fait tourner plusieurs stations astroportd dans des machines virtuelles, avec un TPM virtuel chacune, sur un
+réseau isolé. Il sert à essayer ce qui serait risqué sur une vraie station : options de durcissement systemd, coupures de
+courant, coffre TPM, Secure Boot, perte du disque, remplacement du TPM, restauration par les gardiens, rapprochement
+comptable. À terme, chaque version pourra y être validée avant d'être proposée aux Capitaines.
+
+## 1. Règles
+
+- **Aucune station réelle n'est touchée.** Tout vit dans `$ASTRO_LAB_DIR` (défaut `~/.cache/astroport-lab`) : images,
+  disques, états TPM, clé SSH du laboratoire. Aucun changement de BIOS, de Secure Boot ni d'éligibilité sur le parc.
+- **Identités fictives.** Chaque VM reçoit un Capitaine `capitaine-<nom>@lab.invalid` (domaine réservé, RFC 2606), une
+  position fictive et ses propres clés, créées dans la VM par `astroportd init`. Aucune clé de production n'y entre.
+- **Réseau fermé par défaut.** Les VM se parlent entre elles et ne sortent pas (voir § 4). `--internet` ouvre la sortie
+  pour une VM précise.
+- **Ğ1 : comptes ORIGIN seulement** (accord de Fred du 2026-12-15). Pour les essais comptables (P0.3), une VM créée avec
+  `--internet` peut utiliser de petites sommes Ğ1 / Ẑen sur des portefeuilles **UPlanet ORIGIN**, réseau ouvert et
+  « attaquable » par conception. Jamais de portefeuille d'une constellation Ẑen, jamais la clé d'une station du parc.
+
+## 2. Machine hôte
+
+Mesuré le 2026-12-15 sur la machine de Fred : Linux Mint 22.3 (base Ubuntu 24.04, systemd 255), 12 processeurs logiques,
+38 Gio de mémoire, 378 Go libres, `/dev/kvm` accessible. Cinq VM de 2 vCPU et 2 Gio prennent 10 Gio : c'est large. Les
+traitements IA lourds (modèles de visages, embeddings, recherche) restent désactivés dans les VM (profil léger).
+
+Outils, à installer une fois (le script ne demande jamais les droits administrateur) :
+
+```bash
+sudo apt install qemu-system-x86 qemu-utils swtpm swtpm-tools ovmf genisoimage
+lab/lab.sh deps        # vérifie tout, y compris les fichiers UEFI et /dev/kvm
+```
+
+## 3. Mise en route
+
+```bash
+cargo build --release -p astroportd     # binaire essayé : celui de l'arbre de travail
+lab/lab.sh base                          # Ubuntu 24.04 cloud (systemd 255), SHA-256 vérifié, en lecture seule
+lab/lab.sh create a                      # une VM de référence, TPM virtuel
+lab/lab.sh start a
+lab/lab.sh install a                     # copie le binaire, `astroportd init --mode origin --systemd`
+lab/lab.sh snap a installee              # (VM arrêtée) photo disque + TPM + variables UEFI
+lab/lab.sh test a                        # tous les scénarios
+```
+
+Puis la constellation complète : `lab/lab.sh constellation` crée `a` (Capitaine Âstro), `b`, `c`, `d` (Capitaines amis,
+gardiens possibles : le quorum 2 sur 3 de `a` se teste réellement) et `e` (ORIGIN sans TPM).
+
+| Commande | Effet |
+|---|---|
+| `create NOM [--no-tpm] [--secure-boot] [--internet] [--release jammy] [--mem 2048] [--cpus 2] [--disk 12]` | VM neuve |
+| `start NOM…` / `stop NOM…` | démarrage (attend SSH) / arrêt propre (sinon coupure après 60 s) |
+| `crash NOM` | **coupure de courant** : QEMU tué, caches disque de la VM perdus |
+| `ssh NOM [commande]` | console du compte `capitaine` |
+| `net NOM open\|closed` | ouvre ou ferme la sortie Internet (redémarre la VM) |
+| `install NOM [BINAIRE]` | binaire local installé, station ORIGIN initialisée, service activé |
+| `snap NOM ÉTIQUETTE` / `revert NOM ÉTIQUETTE` | photo et retour (disque, TPM, UEFI ensemble) |
+| `reset NOM` | disque et TPM neufs, même nom et mêmes ports |
+| `replace-tpm NOM` | TPM neuf, même disque (carte mère changée) |
+| `clone-disk SRC DST` | DST reçoit une copie autonome du disque de SRC et un TPM neuf (disque volé) |
+| `destroy NOM…` / `list` | suppression / état et ports |
+| `test NOM [SCÉNARIO…]` | `all`, ou un numéro (`30`), ou un nom (`plantage`) |
+
+Les jammy (systemd 249, comme libra) demandent un binaire statique : `cargo build --release --target x86_64-unknown-linux-musl`
+puis `lab/lab.sh install NOM target/x86_64-unknown-linux-musl/release/astroportd` (le binaire de Mint 22 exige glibc 2.39).
+
+## 4. Disques, TPM et réseau
+
+- **Disques différentiels.** Une image de base par version d'Ubuntu, en lecture seule ; chaque VM a un disque qcow2 qui ne
+  garde que ses différences (12 Go au plus, quelques centaines de Mo en pratique). `cloud-init` (ISO `seed.iso`) crée le
+  compte `capitaine` (clé SSH du laboratoire, `sudo` sans mot de passe), active le linger et nomme les cartes réseau.
+- **TPM.** L'état `swtpm` de chaque VM est dans `vms/NOM/tpm/`, **hors du disque** : copier un disque ne copie jamais le
+  TPM (scénario B), et `replace-tpm` change le TPM sans toucher au disque. `snap` photographie disque, TPM et variables
+  UEFI ensemble, sinon un retour mélangerait un disque ancien et un TPM récent.
+- **UEFI.** OVMF pour toutes les VM ; `--secure-boot` charge le code Secure Boot et les clés Microsoft préchargées (le shim
+  signé d'Ubuntu démarre). Les mesures de PCR et les UKI (`systemd-measure`, PCR 11) s'essaient sur ces VM.
+- **Réseau.** Deux cartes par VM :
+  - `wan` : réseau utilisateur de QEMU, **`restrict=on`** par défaut (aucune sortie ; seuls SSH `127.0.0.1:2220+N` et
+    HTTP `127.0.0.1:18090+N` sont redirigés depuis l'hôte). `--internet` met `restrict=off`.
+  - `lan` : réseau des stations, `10.77.0.0/24` (`10.77.0.(10+N)`), en multicast local de QEMU : sans root, sans pont, sans
+    route vers l'extérieur. C'est par lui que les stations se découvrent (mDNS) et se parlent en P2P.
+
+## 5. Scénarios
+
+### 5.1 Écrits (`lab/tests/`)
+
+| # | Scénario | Ce qui est vérifié |
+|---|---|---|
+| 10 | Démarrage autonome | après `reboot`, la station repart **sans session ouverte** (linger) et répond en HTTP |
+| 20 | systemd et TPM | version de systemd ; `/dev/tpmrm0` présent si et seulement si la VM a un TPM ; scellement `systemd-creds --with-key=tpm2` ; `systemd-creds --user` (256 et plus) ; ce qu'en dit `doctor` ; état de Secure Boot |
+| 30 | Plantage | le démon est **non copiable** ; un `SIGABRT` (qui produit normalement une copie ; Rust intercepte `SIGSEGV`) ne laisse **aucune** copie mémoire (`coredumpctl`, `/var/crash`) ; systemd le relance |
+| 40 | Durcissement systemd | chaque option de bac à sable **seule** (`NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=full`, `ProtectKernel*`, `RestrictNamespaces`, `MemoryDenyWriteExecute`, `PrivateDevices`…) : le service démarre-t-il, HTTP et WebDAV répondent-ils ; tableau des options qui cassent quelque chose, avec les dernières lignes du journal |
+| 50 | Coupure de courant | coupure pendant une rafale de requêtes ; au retour, service actif, `doctor` sans échec sur la base, `PRAGMA integrity_check` de chaque base |
+
+### 5.2 Préparés (les commandes existent, les vérifications viendront avec le code qu'elles valident)
+
+| Scénario | Commandes du laboratoire | Attend |
+|---|---|---|
+| PASS oublié interrompu au pire moment | `crash` | un point d'arrêt d'essai dans `pass_set` (entre la transaction et le `rename`), compilé seulement pour le laboratoire |
+| B — Vol du disque | `clone-disk a voleur` | le coffre (P1.1) : sur `voleur`, aucun secret protégé ne s'ouvre |
+| Remplacement du TPM | `replace-tpm a` | P1.1 : coffre illisible → 🟡 secours, puis récupération par la carte ou les gardiens |
+| A — Panne matérielle | `destroy a`, `create a2` | P1.2 : restauration par `b`, `c`, `d` |
+| C — Vol de la machine, ancienne station réveillée | `snap`, `revert`, réseau `lan` | P1.3 : révocation A + Q, quarantaine 🔴 |
+| D — Continuité sociale | `create`, `lan` | P1.2 : écrire à un ami avant la restauration complète |
+| Gardien indisponible | `stop c` | P1.2 : quorum 2 sur 3 avec `b` et `d` |
+| Navigateur des agents | `create --internet`, `install` | essai du scénario 40 avec un agent connecté |
+| Rapprochement Ğ1 (P0.3) | `create --internet` | mouvement autorisé, mouvement inattendu, station déconnectée, doublon d'événement, divergence base / blockchain, reconstruction ; portefeuilles ORIGIN seulement |
+| NVIDIA, CUDA, DKMS sous Secure Boot | — | **matériel réel** : non simulable en VM |
+
+## 6. Premier résultat, mesuré sur la machine hôte : `LimitCORE=0` ne suffit pas
+
+Sur Linux Mint 22.3 (systemd 255), `kernel.core_pattern` confie les plantages à `systemd-coredump` par un tube. Mesure du
+2026-12-15 : un processus lancé avec `ulimit -c 0` puis tué par `SIGSEGV` laisse **quand même** une copie mémoire dans
+`/var/lib/systemd/coredump/` ; le même processus déclaré non copiable (`prctl(PR_SET_DUMPABLE, 0)`) n'en laisse aucune.
+
+Conséquences, dans le code :
+
+- `astroportd serve` et `astroportd planes` se déclarent non copiables dès le démarrage
+  (`secrets_audit::protect_daemon`). Cela empêche aussi un autre processus du même utilisateur de lire leur mémoire
+  (`ptrace`, `/proc/<pid>/mem`). Les programmes lancés par la station (navigateur, ffmpeg…) ne l'héritent pas.
+  `ASTRO_ALLOW_COREDUMP=1` lève la protection pour déboguer un plantage, **sur une machine d'essai seulement**. Un échec
+  n'empêche pas la station de démarrer : il est écrit dans le journal.
+- `doctor` dit qui reçoit les plantages (`core_pattern`) et si le démon en cours est non copiable : Linux rend alors
+  `/proc/<pid>/environ` propriété de root (vérification `secrets/plantage`).
+- `LimitCORE=0` reste dans l'unité : il couvre le cas où le noyau écrit lui-même le fichier `core`.
+
+Le scénario 30 vérifie le tout dans une VM, avec un vrai plantage du démon.
+
+## 7. Premier passage (2026-12-15, VM `a` : Ubuntu 24.04, systemd 255, TPM virtuel)
+
+Démarrage de la VM en une minute ; installation et `init` ORIGIN en une autre. Photos gardées : `installee`, `active`,
+`outillee` (avec `systemd-coredump` et les bibliothèques TPM).
+
+| # | Résultat | Constat |
+|---|---|---|
+| 10 | ✔ | la station repart seule après `reboot`, sans session ouverte |
+| 20 | ✔ | TPM visible ; **sans `libtss2-esys` le scellement échoue** (`systemd-creds has-tpm2` : `-libraries`) : l'image cloud ne l'a pas. Avec `libtss2-esys-3.0.2-0t64`, `libtss2-tcti-device0t64`, `libtss2-rc0t64` (et `tpm2-tools` pour examiner), le scellement système chiffre et déchiffre. Pas de `systemd-creds --user` en 255, comme prévu |
+| 30 | ✔ | démon non copiable ; contre-épreuve faite : **sans** protection (`ASTRO_ALLOW_COREDUMP=1`), systemd-coredump garde la copie d'astroportd ; **avec**, aucune |
+| 40 | ✔ | dans une unité **utilisateur**, `PrivateDevices=yes` et `ProtectKernelModules=yes` **empêchent le démarrage** (`218/CAPABILITIES` : le gestionnaire utilisateur ne peut pas retirer de capacités). Les onze autres options laissent HTTP et WebDAV fonctionner |
+| 50 | ✔ | coupure de courant pendant une rafale de requêtes : station repartie, `integrity_check` correct |
+| — | ✔ | VM `--secure-boot` : `SecureBoot=1`, le shim signé d'Ubuntu démarre, TPM présent |
+
+Trois leçons pour la suite :
+
+- **Apport ignore un binaire hors paquet** : dans l'image cloud (Apport par défaut), un plantage d'astroportd installé par
+  `install.sh` ne laisse de toute façon aucune copie, et l'essai sans contre-épreuve n'aurait rien prouvé. Avec le paquet
+  Debian, Apport la garderait : la protection compte. Le scénario 30 fait donc toujours sa contre-épreuve et se dit « non
+  concluant » (code 2) quand elle échoue.
+- **Rust intercepte `SIGSEGV`** (détection des débordements de pile) : un `kill -SEGV` ne tue pas le démon. Les essais de
+  plantage utilisent `SIGABRT`.
+- **Le dossier `/proc/<pid>` garde son propriétaire en cache** : seules ses entrées (`environ`, `mem`, `fd`) passent à root
+  quand le processus est non copiable. `doctor` lit `environ`.
+
+Pour le coffre (P1.1) : `install_sudo.sh` devra installer les bibliothèques `libtss2` ; `tss-esapi` en dépend aussi. Pour le
+durcissement : les onze options qui passent sont candidates à l'unité, **après** l'essai du navigateur des agents (VM
+`--internet`) ; `PrivateDevices` et `ProtectKernelModules` sont écartées pour une unité utilisateur.
+
+## 8. Suite
+
+- Rapprochement comptable (P0.3, `RAPPROCHEMENT.md`) sur une VM `--internet`, portefeuilles ORIGIN.
+- Constellation complète (`constellation`), puis les scénarios A à D au fil de P1.

@@ -168,7 +168,9 @@ C'est de l'état local, sans projection Nostr : une demande perdue avec la base 
   remplacé, ancienne entrée sans identité) le code est **perdu** : l'ancien PASS reste valable, rien n'est annoncé à tort,
   l'entrée est gardée marquée `lost` (plus de nouvel essai), le Capitaine et le titulaire sont prévenus, et il faut une
   nouvelle confirmation. Limite : l'identité repose sur la date du noyau (quelques millisecondes) ; un fichier recréé dans le
-  même instant avec le même inode et la même taille ne serait pas distingué.
+  même instant avec le même inode et la même taille ne serait pas distingué. Solution transitoire, gardée ; à terme (relecture
+  du 2026-12-15) : un identifiant de génération aléatoire associé au fichier PASS, indépendant du système de fichiers. Le
+  pire moment d'interruption (entre la transaction et le `rename`) s'essaiera au laboratoire (`LAB_QEMU.md` § 5.2).
 - **Recherche des comptes dérivés** — *corrigé* : `linked_accounts` rend une erreur dès que la recherche est incomplète (dossier
   ou entrée illisible, compte lié sans `HEX` valable, tâche interrompue) ; seul un plan sans dossier de comptes donne une
   liste vide légitime. `finish_derived` distingue *aucun compte* (`Ok(0)`), *coupés* (`Ok(n)`), *recherche incomplète* et
