@@ -6,8 +6,10 @@ le refus ; côté titulaire connecté : la demande en cours et « Ce n'est pas m
 
     ~/.astro/bin/python tests/browser/smoke_pass.py [dossier-des-captures]
 """
-import sys
+import subprocess, sys, tempfile
 from pathlib import Path
+import qrcode
+from PIL import Image
 from playwright.sync_api import sync_playwright
 from mock_station import *  # noqa: F403
 
@@ -112,6 +114,45 @@ with sync_playwright() as pw:
         check(sent == [dict(op='cancel')], f'{tag} : l’annulation part après confirmation')
         ctx.close()
     br.close()
+
+    # Caméra : un VRAI QR de la carte filmé par une caméra simulée, dans un navigateur SANS BarcodeDetector (comme Firefox,
+    # Safari ou Chrome sous Linux) : le lecteur partagé (jsQR) lit la carte et la vérifie seul. Puis une page hors https :
+    # le bouton reste là et dit pourquoi la caméra ne s'ouvre pas.
+    tmp = Path(tempfile.mkdtemp())
+    code = qrcode.make(PASS_CARD, border=4).get_image().convert('RGB').resize((420, 420), Image.NEAREST)
+    frame = Image.new('RGB', (640, 480), 'white'); frame.paste(code, (110, 30)); frame.save(tmp / 'qr.png')
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-loop', '1', '-i', str(tmp / 'qr.png'), '-t', '1', '-r', '10', '-pix_fmt', 'yuv420p', str(tmp / 'qr.y4m')], check=True)
+    br = pw.chromium.launch(args=['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', f'--use-file-for-fake-video-capture={tmp / "qr.y4m"}'])
+    for width, tag in [(400, 'mobile'), (1280, 'desktop')]:
+        STATE['pass'] = STATE['pass_to'] = STATE['pass_done'] = None
+        ctx = br.new_context(viewport=dict(width=width, height=900), service_workers='block', locale='fr-FR', permissions=['camera'])
+        ctx.add_init_script('delete window.BarcodeDetector')
+        page = ctx.new_page(); page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(f'http://127.0.0.1:{port}/pass'); page.wait_for_selector('#card')
+        check(page.locator('#scan').is_visible(), f'{tag} : « Scanner le QR » proposé sans BarcodeDetector')
+        page.click('#scan')
+        page.wait_for_selector('#who:not([hidden])', timeout=10000)
+        check(page.locator('#card').input_value() == PASS_CARD, f'{tag} : la carte filmée est lue (jsQR) et vérifiée seule')
+        check(page.locator('#cam').is_hidden() and page.evaluate('!document.querySelector("#cam").srcObject'), f'{tag} : la caméra s\'éteint dès la carte lue')
+        check(page.locator('#scan').inner_text() == 'Scanner le QR avec la caméra', f'{tag} : le bouton retrouve son libellé')
+        page.screenshot(path=str(OUT / f'pass-cam-{tag}.png'), full_page=True)
+        # Moi › Sauvegarde : la photo de la carte imprimée est lue elle aussi sans BarcodeDetector, et vérifiée.
+        page.evaluate("localStorage.setItem('basic', btoa('alice@example.org:jeton'))")
+        STATE['backup'] = dict(mine=None, friends=[], hosting=[], share=None, pass_confirm=[], pass_reset=None)
+        page.goto(f'http://127.0.0.1:{port}/#/backup'); page.wait_for_selector('#bk-rescue summary')
+        page.locator('#bk-rescue summary', has_text='Ma carte de secours P1').click()
+        photo = page.locator('#bk-rescue input[type=file]')
+        check(photo.count() == 1, f'{tag} : « Lire le QR de la carte » proposé sans BarcodeDetector')
+        n = len(STATE['posts']); photo.set_input_files(str(tmp / 'qr.png')); page.wait_for_timeout(1500)
+        sent = [b for p, b in STATE['posts'][n:] if p == '/api/v1/backup/pass-reset']
+        check(sent == [dict(op='card-seen', card=PASS_CARD)], f'{tag} : la photo de la carte est lue (jsQR) et vérifiée')
+        ctx.close()
+    ctx = br.new_context(viewport=dict(width=400, height=900), service_workers='block', locale='fr-FR')
+    ctx.add_init_script("Object.defineProperty(window, 'isSecureContext', { value: false })")
+    page = ctx.new_page(); page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(f'http://127.0.0.1:{port}/pass'); page.wait_for_selector('#card'); page.click('#scan')
+    check('https' in page.locator('#err').inner_text() and page.locator('#cam').is_hidden(), 'hors https : le bouton dit pourquoi la caméra ne s\'ouvre pas')
+    ctx.close(); br.close()
 
 srv.shutdown()
 for e in errors: print('ERREUR console :', e)

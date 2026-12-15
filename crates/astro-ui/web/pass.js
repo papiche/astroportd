@@ -13,7 +13,8 @@ const T = {
     lost: 'Lost your card? Talk to your Captain: without the card, this is not possible.',
     guardian: 'guardian', captain: 'Captain of your station', anon: 'A guardian without a public name', ask: 'Ask', asked: 'alerted — call now', confirmed: 'confirmed', denied: 'did not recognise the request', online: 'seen recently',
     waiting: 'Waiting for confirmation (until {0}). Call the person you chose.', approved: 'Confirmed! Choose your new code before {0}.', expired: 'The request has expired: choose someone again.',
-    left: '{0} request(s) left today.', same: 'The two codes are different.', down: 'Station unreachable.', fail: 'Failed.', cam: 'Camera unavailable: paste the code instead.' },
+    left: '{0} request(s) left today.', same: 'The two codes are different.', down: 'Station unreachable.', fail: 'Failed.', cam: 'Camera unavailable: paste the code instead.',
+    stop: 'Stop the camera', https: 'The camera only opens on a secure connection (https): paste the code from your card instead.', notcard: 'This QR is not a rescue card: show the QR of your printed card.', denied_cam: 'Camera refused: allow it in your browser, or paste the code.', },
   es: { skip: 'Ir al contenido', title: '🔐 Olvidé mi código PASS', label: 'Su tarjeta de rescate', scan: 'Escanear el QR con la cámara', check: 'Verificar mi tarjeta',
     lead: 'Escanee su <strong>tarjeta de rescate</strong> (el QR impreso al crear su cuenta) y luego <strong>llame a un amigo</strong>: la persona de confianza que elija confirma que es usted, y usted elige un nuevo código PASS. Sus claves, amigos y archivos no cambian.',
     who: '¿Quién puede confirmar que es usted?', whohelp: 'Elija una persona y llámela (o vaya a verla): confirma desde su espacio, sin copiar nada. Nunca ve su nuevo código.',
@@ -23,11 +24,13 @@ const T = {
     lost: '¿Perdió su tarjeta? Hable con su Capitán: sin la tarjeta, esto no es posible.',
     guardian: 'guardián', captain: 'Capitán de su estación', anon: 'Un guardián sin nombre público', ask: 'Pedir', asked: 'aviso enviado — llame ahora', confirmed: 'ha confirmado', denied: 'no reconoció la solicitud', online: 'visto recientemente',
     waiting: 'Esperando la confirmación (hasta las {0}). Llame a la persona elegida.', approved: '¡Confirmado! Elija su nuevo código antes de las {0}.', expired: 'La solicitud ha caducado: elija de nuevo a alguien.',
-    left: 'Le quedan {0} solicitud(es) hoy.', same: 'Los dos códigos son distintos.', down: 'Estación inaccesible.', fail: 'Error.', cam: 'Cámara no disponible: pegue el código.' },
+    left: 'Le quedan {0} solicitud(es) hoy.', same: 'Los dos códigos son distintos.', down: 'Estación inaccesible.', fail: 'Error.', cam: 'Cámara no disponible: pegue el código.',
+    stop: 'Detener la cámara', https: 'La cámara solo se abre con una conexión segura (https): pegue el código de su tarjeta.', notcard: 'Este QR no es una tarjeta de rescate: muestre el QR de su tarjeta impresa.', denied_cam: 'Cámara rechazada: permítala en su navegador o pegue el código.', },
 };
 const fr = { guardian: 'gardien', captain: 'Capitaine de votre station', anon: 'Un gardien sans nom public', ask: 'Demander', asked: 'alerte envoyée — appelez maintenant', confirmed: 'a confirmé', denied: 'n’a pas reconnu la demande', online: 'vu récemment',
   waiting: 'En attente de confirmation (jusqu’à {0}). Appelez la personne choisie.', approved: 'Confirmé ! Choisissez votre nouveau code avant {0}.', expired: 'La demande a expiré : choisissez de nouveau quelqu’un.',
-  left: 'Encore {0} demande(s) possible(s) aujourd’hui.', same: 'Les deux codes sont différents.', down: 'Station injoignable.', fail: 'Échec.', cam: 'Caméra indisponible : collez le code.' };
+  left: 'Encore {0} demande(s) possible(s) aujourd’hui.', same: 'Les deux codes sont différents.', down: 'Station injoignable.', fail: 'Échec.', cam: 'Caméra indisponible : collez le code.',
+  stop: 'Arrêter la caméra', https: 'La caméra ne s’ouvre que sur une connexion sécurisée (https) : collez plutôt le code de votre carte.', notcard: 'Ce QR n’est pas une carte de secours : montrez le QR de votre carte imprimée.', denied_cam: 'Caméra refusée : autorisez-la dans votre navigateur, ou collez le code.' };
 const t = (k, ...a) => a.reduce((s, v, i) => s.replace(`{${i}}`, v), (T[lang] || fr)[k] ?? fr[k]);
 if (lang !== 'fr') {
   document.documentElement.lang = lang;
@@ -39,7 +42,7 @@ if (lang !== 'fr') {
 const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props || {}); e.append(...kids); return e; };
 const hour = s => new Date(s * 1000).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
 const card = () => $('#card').value.split(/\s+/).find(w => w.startsWith('astro-share:')) || '';
-let poll = 0, stream = null, timer = 0;
+let poll = 0, stop = null;
 
 const call = async body => {
   const r = await fetch('/api/v1/pass-reset', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, card: card() }) });
@@ -96,26 +99,28 @@ $('#np').onsubmit = async ev => {
   } catch (e) { fail(e); } finally { b.disabled = false; }
 };
 
-const stopCam = () => { clearInterval(timer); if (stream) for (const tr of stream.getTracks()) tr.stop(); stream = null; $('#cam').hidden = true; };
-if ('BarcodeDetector' in window && navigator.mediaDevices?.getUserMedia) {
-  $('#scan').hidden = false;
-  $('#scan').onclick = async () => {
-    $('#err').textContent = '';
-    try {
-      const detector = new BarcodeDetector({ formats: ['qr_code'] });
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-      const v = $('#cam'); v.srcObject = stream; v.hidden = false; await v.play();
-      timer = setInterval(async () => {
-        try {
-          for (const c of await detector.detect(v)) {
-            if (!c.rawValue.startsWith('astro-share:')) continue;
-            $('#card').value = c.rawValue;
-            stopCam();
-            $('#f').requestSubmit();
-            return;
-          }
-        } catch { /* image pas prête : on réessaie */ }
-      }, 300);
-    } catch { stopCam(); $('#err').textContent = t('cam'); }
-  };
-}
+// Caméra : le lecteur partagé (scan-cam.js : BarcodeDetector, sinon jsQR), pour que tout navigateur lise la carte. Le bouton
+// est toujours là : sans caméra (page en http, refus, appareil sans caméra), il dit pourquoi et propose de coller le code.
+const scanLabel = $('#scan').textContent;
+const stopCam = () => { if (stop) stop(); stop = null; $('#cam').hidden = true; Object.assign($('#scan'), { disabled: false, textContent: scanLabel }); };
+$('#scan').hidden = false;
+$('#scan').onclick = async () => {
+  $('#err').textContent = '';
+  if (stop) { stopCam(); return; }
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) { $('#err').textContent = t('https'); return; }
+  const v = $('#cam');
+  $('#scan').disabled = true;
+  try {
+    const { watch } = await import('/ui/scan-cam.js');
+    v.hidden = false;
+    stop = await watch(v, text => {
+      const c = text.split(/\s+/).find(w => w.startsWith('astro-share:'));
+      if (!c) { $('#err').textContent = t('notcard'); return; }
+      $('#card').value = c;
+      stopCam();
+      $('#f').requestSubmit();
+    });
+    $('#scan').disabled = false;
+    $('#scan').textContent = t('stop');
+  } catch (e) { stopCam(); $('#err').textContent = e?.name === 'NotAllowedError' ? t('denied_cam') : t('cam'); }
+};

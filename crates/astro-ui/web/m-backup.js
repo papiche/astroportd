@@ -119,19 +119,19 @@ export default async function backupPage(root, K) {
   panel.append(h('p', {}, bk?.card_seen && Date.now() / 1000 - bk.card_seen < 180 * 86400 ? t('Carte vérifiée récemment') : t('Vérifiez votre carte imprimée tous les six mois.')),
     h('label', {}, t('Ligne de votre carte P1'), cardInput),
     h('button', { type: 'button', onclick: () => seen(cardInput.value) }, t('Vérifier ma carte')));
-  if ('BarcodeDetector' in window) {
-    const photo = h('input', { type: 'file', accept: 'image/*', capture: 'environment', onchange: async () => {
-      const file = photo.files[0];
-      photo.value = '';
-      if (!file) return;
-      try {
-        const [code] = await new window.BarcodeDetector({ formats: ['qr_code'] }).detect(file);
-        if (!code) throw new Error(t('QR illisible'));
-        await seen(code.rawValue);
-      } catch (e) { K.toast(e.message); }
-    } });
-    panel.append(h('label', {}, t('Lire le QR de la carte'), photo));
-  }
+  // Photo de la carte lue par le lecteur partagé (BarcodeDetector, sinon jsQR) : tous les navigateurs.
+  const photo = h('input', { type: 'file', accept: 'image/*', capture: 'environment', onchange: async () => {
+    const file = photo.files[0];
+    photo.value = '';
+    if (!file) return;
+    try {
+      const read = await (await import('/ui/scan-cam.js')).makeReader();
+      const code = await read(await createImageBitmap(file));
+      if (!code) throw new Error(t('QR illisible'));
+      await seen(code);
+    } catch (e) { K.toast(e.message); }
+  } });
+  panel.append(h('label', {}, t('Lire le QR de la carte'), photo));
   rescue.append(panel);
 
   // ── Où sont vos données (m-start.js), avec l'empreinte déjà chargée ──
