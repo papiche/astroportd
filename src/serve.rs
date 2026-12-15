@@ -551,6 +551,7 @@ fn economy_planes(a: &ServeArgs) -> Result<EconomyPlanes, Failure> {
 
 /// Lance le démon complet : ORIGIN, et les UPlanet Ẑen de `planes.json` dans le même processus.
 pub async fn run(mut a: ServeArgs) -> Result<(), Failure> {
+    astroportd::secrets_audit::protect_daemon();
     astroportd::station_domain::arm();
     let (origin_name, planes, boots) = economy_planes(&a)?;
     a.p2p_bootstrap.extend(boots);

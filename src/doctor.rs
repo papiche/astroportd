@@ -479,8 +479,22 @@ fn secret_checks(game: &Path, db: Option<&Path>, fix: bool, out: &mut Vec<Check>
     if !env.is_empty() {
         out.push(check("secrets/env", Level::Warn, format!("{} dans l'environnement, lisible par tout processus du même utilisateur : préférez les fichiers de la station", env.join(", "))));
     }
+    out.push(crash_check(std::fs::read_to_string("/proc/sys/kernel/core_pattern").ok().as_deref(), crate::secrets_audit::running_daemon_protected()));
     let tpm = crate::secrets_audit::TpmReport::probe();
     out.push(check("coffre/matériel", Level::Ok, tpm.verdict()));
+}
+
+/// Copies mémoire après un plantage : qui les reçoit (`core_pattern`), et si le démon en cours s'est déclaré non copiable.
+pub fn crash_check(core_pattern: Option<&str>, daemon: Option<(u32, bool)>) -> Check {
+    let who = match core_pattern.and_then(crate::secrets_audit::core_handler) {
+        Some(prog) => format!("plantages confiés à {prog}, qui ignore LimitCORE=0"),
+        None => "plantages écrits par le noyau (LimitCORE=0 s'applique)".to_owned(),
+    };
+    match daemon {
+        Some((pid, true)) => check("secrets/plantage", Level::Ok, format!("{who} ; le démon (pid {pid}) est non copiable : aucune copie mémoire")),
+        Some((pid, false)) => check("secrets/plantage", Level::Warn, format!("{who} ; le démon (pid {pid}) reste copiable : version antérieure à la protection, ou {}=1. Redémarrez la station après mise à jour", crate::secrets_audit::ALLOW_COREDUMP_ENV)),
+        None => check("secrets/plantage", Level::Ok, format!("{who} ; astroportd serve et planes se déclarent non copiables au démarrage (démon non vu ici)")),
+    }
 }
 
 /// Clés uCloud gardées en clair dans la base : signalées pour information, chiffrées seulement avec le coffre (P1.1).
@@ -516,6 +530,20 @@ mod tests {
 
     const NOW: i64 = 1_800_000_000;
     const DAY: i64 = 86_400;
+
+    #[test]
+    fn crash_check_says_who_keeps_core_dumps() {
+        let pipe = Some("|/usr/lib/systemd/systemd-coredump %P");
+        let c = crash_check(pipe, Some((42, true)));
+        assert_eq!(c.level, Level::Ok);
+        assert!(c.detail.contains("systemd-coredump") && c.detail.contains("non copiable"));
+        let c = crash_check(pipe, Some((42, false)));
+        assert_eq!(c.level, Level::Warn);
+        assert!(c.detail.contains("reste copiable"));
+        let c = crash_check(Some("core"), None);
+        assert_eq!(c.level, Level::Ok);
+        assert!(c.detail.contains("LimitCORE=0 s'applique"));
+    }
 
     #[test]
     fn sans_option_la_base_et_la_position_de_la_station_sont_reprises() {

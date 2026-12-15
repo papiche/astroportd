@@ -1753,6 +1753,7 @@ async fn planes_cmd(args: PlanesArgs) -> Result<(), Failure> {
         println!("configuration valide : {} plan(s)", planes.len());
         return Ok(());
     }
+    astroportd::secrets_audit::protect_daemon();
     astroportd::plane::set_running(planes.iter().map(|p| p.name.clone()).collect());
     // Le bouton « Redémarrer » du cockpit vaut aussi ici : tous les plans s'arrêtent, systemd relance le processus.
     astroportd::station_domain::arm();

@@ -230,6 +230,78 @@ pub fn secret_env(env: impl Fn(&str) -> bool) -> Vec<&'static str> {
     SECRET_ENV.into_iter().filter(|k| env(k)).collect()
 }
 
+/// Mis à `1`, laisse le démon copiable (débogage d'un plantage sur une machine d'essai seulement).
+pub const ALLOW_COREDUMP_ENV: &str = "ASTRO_ALLOW_COREDUMP";
+
+/// Déclare le processus non copiable (`PR_SET_DUMPABLE=0`) : aucune copie mémoire n'est écrite en cas de plantage, même quand
+/// le noyau confie les plantages à un programme (`core_pattern` en `|…`, systemd-coredump ou Apport), qui ignore
+/// `LimitCORE=0`. Bloque aussi l'examen de la mémoire par un autre processus du même utilisateur (ptrace, `/proc/<pid>/mem`).
+/// Ne s'hérite pas : les programmes lancés par la station (navigateur, ffmpeg…) restent copiables.
+/// `Ok(false)` quand `allow` le désactive.
+#[cfg(target_os = "linux")]
+pub fn forbid_core_dumps(allow: bool) -> std::io::Result<bool> {
+    if allow {
+        return Ok(false);
+    }
+    rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
+    Ok(true)
+}
+
+/// Hors Linux : rien à faire.
+#[cfg(not(target_os = "linux"))]
+pub fn forbid_core_dumps(_: bool) -> std::io::Result<bool> {
+    Ok(false)
+}
+
+/// Au démarrage du démon (`serve`, `planes`) : [`forbid_core_dumps`], sauf `ASTRO_ALLOW_COREDUMP=1`. Un échec n'arrête pas
+/// la station (le logiciel démarre toujours) : il est dit dans le journal, et `doctor` le signale.
+pub fn protect_daemon() {
+    let allow = std::env::var(ALLOW_COREDUMP_ENV).is_ok_and(|v| v == "1");
+    match forbid_core_dumps(allow) {
+        Ok(_) if allow => eprintln!("{ALLOW_COREDUMP_ENV}=1 : copies mémoire permises après un plantage (machine d'essai seulement)"),
+        Ok(_) => {}
+        Err(e) => eprintln!("protection contre les copies mémoire impossible ({e}) : un plantage pourrait garder des secrets sur le disque"),
+    }
+}
+
+/// Programme qui reçoit les plantages, d'après `/proc/sys/kernel/core_pattern` : `Some("systemd-coredump")` pour
+/// `|/usr/lib/systemd/systemd-coredump %P …`, `None` quand le noyau écrit lui-même un fichier (qui respecte `LimitCORE`).
+pub fn core_handler(pattern: &str) -> Option<String> {
+    let prog = pattern.trim().strip_prefix('|')?.split_whitespace().next()?;
+    Some(prog.rsplit('/').next().unwrap_or(prog).to_owned())
+}
+
+/// Le démon `astroportd serve` ou `planes` en cours (s'il y en a un) est-il non copiable ? Linux rend alors `/proc/<pid>/environ` propriété
+/// de root : `Some((pid, true))` si c'est le cas pour un processus d'un autre propriétaire que root, `None` sans démon visible.
+#[cfg(target_os = "linux")]
+pub fn running_daemon_protected() -> Option<(u32, bool)> {
+    use std::os::unix::fs::MetadataExt;
+    let me = std::process::id();
+    for e in std::fs::read_dir("/proc").ok()?.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
+        if pid == me || std::fs::read_to_string(e.path().join("comm")).map(|c| c.trim() != "astroportd").unwrap_or(true) {
+            continue;
+        }
+        let cmd = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
+        if !cmd.split(|b| *b == 0).any(|a| a == b"serve" || a == b"planes") {
+            continue;
+        }
+        // Le vrai propriétaire est dans `status` (lisible même non copiable). Les entrées de `/proc/<pid>` (`environ`, `mem`,
+        // `fd`…) passent à root si non copiable ; le dossier lui-même garde son propriétaire en cache (mesuré sur 6.8).
+        let status = std::fs::read_to_string(e.path().join("status")).unwrap_or_default();
+        let uid = status.lines().find_map(|l| l.strip_prefix("Uid:")).and_then(|v| v.split_whitespace().next()?.parse::<u32>().ok());
+        let owner = std::fs::metadata(e.path().join("environ")).ok()?.uid();
+        return Some((pid, uid.is_some_and(|u| u != 0) && owner == 0));
+    }
+    None
+}
+
+/// Hors Linux : inconnu.
+#[cfg(not(target_os = "linux"))]
+pub fn running_daemon_protected() -> Option<(u32, bool)> {
+    None
+}
+
 /// Ce que dit le matériel sur le futur coffre : **informatif**, rien n'est exigé ni activé.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TpmReport {
@@ -294,6 +366,26 @@ impl TpmReport {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn core_handler_reads_the_pipe_program() {
+        assert_eq!(core_handler("|/usr/lib/systemd/systemd-coredump %P %u %g %s %t 9223372036854775808 %h %d\n").as_deref(), Some("systemd-coredump"));
+        assert_eq!(core_handler("|/usr/share/apport/apport -p%p -s%s -c%c").as_deref(), Some("apport"));
+        assert_eq!(core_handler("core"), None);
+        assert_eq!(core_handler("/var/crash/core.%e.%p"), None);
+        assert_eq!(core_handler("|"), None);
+    }
+
+    /// Le processus de test devient non copiable : c'est ce que fait `serve` au démarrage.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn forbid_core_dumps_marks_the_process() {
+        assert!(!forbid_core_dumps(true).unwrap(), "désactivé : rien n'est changé");
+        assert!(forbid_core_dumps(false).unwrap());
+        assert_eq!(rustix::process::dumpable_behavior().unwrap(), rustix::process::DumpableBehavior::NotDumpable);
+        // Le processus lit toujours ses propres fichiers de /proc.
+        assert!(std::fs::read_to_string("/proc/self/status").is_ok_and(|s| s.contains("Uid:")));
+    }
 
     fn mode(p: &Path, m: u32) {
         std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
