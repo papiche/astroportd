@@ -103,6 +103,7 @@ const RESTORE_MISSING_ROUNDS: u32 = 4;
 /// Durée de garde d'un compte déménagé, mis de côté dans `trash/moved/` (il contient encore ses clés) : 30 jours, puis effacé.
 const MOVED_KEEP_SECS: i64 = 30 * 24 * 3600;
 /// Part P3 de la clé de secours : côté propriétaire, ce qui a déjà été confié (`<owner>:<host>` → empreinte de la part).
+const GUARDIAN_ROLE: &str = "backup_guardian_role";
 const SHARE_SENT: &str = "backup_share_sent";
 /// Côté hébergeur : la part P3 qu'un ami lui a confiée (`<host>:<owner>` → texte de la part).
 const SHARE_HELD: &str = "backup_share_held";
@@ -484,6 +485,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             // « J'appelle un ami » : l'ami hébergeur montre la part P3 (texte et QR) à celui qui rétablit son compte.
             if status == "accepted" {
                 if let Some((share, _)) = self.kv_get(SHARE_HELD, &format!("{owner}:{who}")).await {
+                    entry["share_fp"] = share_fingerprint(&share).into();
                     entry["share_svg"] = astro_ui::qr::svg(&share).into();
                     entry["share"] = share.into();
                 }
@@ -510,7 +512,8 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         let safety = json!({ "permille": permille, "next_permille": next, "files_permille": crate::guardians::estimate(&files).0 });
         // PASS oublié : ma demande en cours (que je peux annuler) et celles que je dois confirmer (gardien ou Capitaine).
         let (pass_reset, pass_confirm) = self.pass_status(owner, at).await;
-        Ok(json!({ "mine": mine, "hosting": hosting_json, "friends": friends, "rescue_friends": rescue, "guardians": gjson, "safety": safety, "coded": self.coded_view(owner, at).await, "restore": self.restore_view(owner, at).await, "pass_reset": pass_reset, "pass_confirm": pass_confirm }))
+        let card_seen = self.kv_get("card_seen", owner).await.map(|(_, at)| at);
+        Ok(json!({ "card_seen": card_seen, "mine": mine, "hosting": hosting_json, "friends": friends, "rescue_friends": rescue, "guardians": gjson, "safety": safety, "coded": self.coded_view(owner, at).await, "restore": self.restore_view(owner, at).await, "pass_reset": pass_reset, "pass_confirm": pass_confirm }))
     }
 
     /// Active la sauvegarde chez `host` (un proche réciproque : la demande lui est envoyée) ou la suspend (`host` absent).
@@ -1052,6 +1055,9 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
                 if let (Some(fp), Some((sent, _))) = (tag(&rumor.tags, "fp"), self.kv_get(SHARE_SENT, &key).await) {
                     if fp == sent {
                         self.kv_put(SHARE_ACKED, &key, fp, at).await;
+                        if tag(&rumor.tags, "role") == Some("guardian") && self.pact_quota(me, &sender).await > 0 {
+                            self.kv_put(GUARDIAN_ROLE, &key, fp, at).await;
+                        }
                     } else if self.kv_get(SHARE_ACKED, &key).await.is_none() {
                         // Il tient une autre part (ancienne) : il sait acquitter, la part courante lui sera renvoyée.
                         self.kv_put(SHARE_ACKED, &key, "", 0).await;
@@ -4646,6 +4652,12 @@ pub(crate) mod tests {
         owner.backup.poll_once(now()).await;
         let fp = owner.backup.kv_get(SHARE_SENT, &key).await.unwrap().0;
         assert_eq!(owner.backup.kv_get(SHARE_ACKED, &key).await.map(|v| v.0), Some(fp), "part tenue, empreinte vérifiée");
+        assert!(owner.backup.kv_get(GUARDIAN_ROLE, &key).await.is_none());
+        let fp = owner.backup.kv_get(SHARE_SENT, &key).await.unwrap().0;
+        host.backup.pass_reset(Some(&carol), &json!({"op":"guardian", "owner":alice, "fp":fp}), t).await.unwrap();
+        pump(&host, &owner).await;
+        owner.backup.poll_once(now()).await;
+        assert_eq!(owner.backup.kv_get(GUARDIAN_ROLE, &key).await.map(|v| v.0), Some(fp));
         assert_eq!(owner.backup.send_shares(t + DAY).await, 0, "part tenue : rien à renvoyer");
         // Le gardien redit chaque semaine qu'il la tient.
         assert_eq!(host.backup.reack_shares(t + 8 * DAY).await, 1);

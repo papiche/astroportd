@@ -1015,8 +1015,8 @@ async fn upload_image<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p)
 
 /// PASS oublié : réponse d'un validateur, ou annulation par le titulaire.
 async fn backup_pass_reset<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<Value>) -> Response {
-    if !matches!(body["op"].as_str(), Some("answer" | "cancel")) {
-        return reply(Err(ApiError::bad_request("opération attendue : answer ou cancel")));
+    if !matches!(body["op"].as_str(), Some("answer" | "cancel" | "guardian" | "card-seen")) {
+        return reply(Err(ApiError::bad_request("opération de secours inconnue")));
     }
     reply(st.backend.backup_pass_reset(&p, body).await)
 }

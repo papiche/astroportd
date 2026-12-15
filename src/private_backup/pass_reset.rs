@@ -283,6 +283,42 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             }
             "ask" => self.pass_ask(&text("card"), &text("to"), at).await,
             "set" => self.pass_set(&text("card"), &text("pass"), at).await,
+            "guardian" => {
+                let me = me.ok_or("connexion requise")?;
+                let owner = text("owner");
+                if !is_hex64(&owner) || me == owner || self.pact_quota(&owner, me).await == 0 {
+                    return Err("accord de sauvegarde absent".into());
+                }
+                let (held, _) = self.kv_get(SHARE_HELD, &format!("{me}:{owner}")).await.ok_or("part absente")?;
+                let fp = super::share_fingerprint(&held);
+                if fp != text("fp") {
+                    return Err("part modifiée, rechargez la page".into());
+                }
+                if self.hosted_here(&owner).await {
+                    let key = format!("{owner}:{me}");
+                    if self.kv_get(SHARE_SENT, &key).await.is_none_or(|(v, _)| v != fp) {
+                        return Err("part remplacée".into());
+                    }
+                    self.kv_put(super::GUARDIAN_ROLE, &key, &fp, at).await;
+                } else {
+                    self.control(me, &owner, "share-ack", vec![vec!["fp".into(), fp], vec!["role".into(), "guardian".into()]]).await?;
+                }
+                self.status(me).await
+            }
+            "card-seen" => {
+                let me = me.ok_or("connexion requise")?;
+                let card = text("card");
+                if !SecretShare::parse(&card).is_ok_and(|s| s.hex == me && s.index == 1) {
+                    return Err("carte différente de celle du compte".into());
+                }
+                let (_, email, fp) = self.pass_card(&card, at).await?;
+                let dir = self.accounts_dir.as_ref().ok_or("compte absent")?.join(email);
+                if share::read_share(&dir, 1).is_none_or(|s| digest(&["pass-card", &s.to_text()]) != fp) {
+                    return Err("carte remplacée".into());
+                }
+                self.kv_put("card_seen", me, "1", at).await;
+                self.status(me).await
+            }
             "answer" => {
                 let me = me.ok_or("connexion requise")?;
                 let owner = text("owner").to_ascii_lowercase();
@@ -359,10 +395,11 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
                     "SELECT p.host_hex, EXISTS (SELECT 1 FROM identities i WHERE i.hex = p.host_hex AND i.hosted = 1), \
                             EXISTS (SELECT 1 FROM guardian_presence g WHERE g.hex = p.host_hex AND g.day >= ?3 - 1) \
                      FROM backup_pacts p JOIN kv k ON k.scope = ?4 AND k.key = p.owner_hex || ':' || p.host_hex \
+                     JOIN kv ack ON ack.scope = ?5 AND ack.key = k.key AND ack.value = k.value AND ack.updated_at BETWEEN COALESCE(p.decided_at, p.asked_at) AND ?2 \
                      WHERE p.owner_hex = ?1 AND p.status = 'accepted' AND p.host_hex <> ?1 AND COALESCE(p.decided_at, p.asked_at) <= ?2 \
                      ORDER BY COALESCE(p.decided_at, p.asked_at)",
                 )?;
-                let guardians = stmt.query_map(rusqlite::params![o, before, today, SHARE_SENT], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, bool>(2)?)))?.collect::<Result<Vec<_>, _>>()?;
+                let guardians = stmt.query_map(rusqlite::params![o, before, today, SHARE_SENT, super::GUARDIAN_ROLE], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, bool>(2)?)))?.collect::<Result<Vec<_>, _>>()?;
                 let captain = c.query_row("SELECT hex FROM identities WHERE role = 'captain' AND hosted = 1 ORDER BY hex LIMIT 1", [], |r| r.get::<_, String>(0)).optional()?;
                 let is_captain = c.query_row("SELECT 1 FROM identities WHERE hex = ?1 AND role = 'captain'", [&o], |r| r.get::<_, i64>(0)).optional()?.is_some();
                 Ok((guardians, captain, is_captain))
@@ -426,7 +463,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
     /// Le membre demande à un validateur de confirmer (`to` : identifiant opaque donné par [`Self::pass_view`]).
     async fn pass_ask(&self, card: &str, to: &str, at: i64) -> Result<Value, String> {
         let (owner, _, fp) = self.pass_card(card, at).await?;
-        let mut session = self.pass_session(&owner).await.filter(|s| at - s.at < PASS_REQUEST_SECS && Self::pass_valid(s, at) < s.need);
+        let mut session = self.pass_session(&owner).await.filter(|s| s.card == fp && at - s.at < PASS_REQUEST_SECS && Self::pass_valid(s, at) < s.need);
         let before = session.as_ref().map_or(at, |s| s.at);
         let (validators, need) = self.pass_validators(&owner, before, at).await;
         let Some(v) = validators.into_iter().find(|v| digest(&["pass-validator", &owner, &v.hex]) == to) else {
@@ -519,8 +556,8 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
     async fn pass_set(&self, card: &str, pass: &str, at: i64) -> Result<Value, String> {
         check_pass(pass)?;
         let _one = self.pass_gate.lock().await;
-        let (owner, email, _) = self.pass_card(card, at).await?;
-        let s = self.pass_session(&owner).await.ok_or("aucune demande en cours : demandez d'abord une confirmation")?;
+        let (owner, email, fp) = self.pass_card(card, at).await?;
+        let s = self.pass_session(&owner).await.filter(|s| s.card == fp).ok_or("aucune demande en cours : demandez d'abord une confirmation")?;
         if Self::pass_valid(&s, at) < s.need {
             return Err(if s.need > 1 { "il faut la confirmation de deux gardiens différents, données depuis moins de 10 minutes".into() } else { "pas encore de confirmation valable (elle se donne après un appel, et sert 10 minutes)".into() });
         }
@@ -817,6 +854,21 @@ mod tests {
     async fn guardian(n: &Node, owner: &str, host: &[u8; 32]) {
         n.db.writer().execute("INSERT OR REPLACE INTO backup_pacts(owner_hex, host_hex, status, quota_bytes, enabled, asked_at, decided_at) VALUES (?1, ?2, 'accepted', 1000, 1, 1, 1)", vec![owner.to_owned().into(), hex(host).into()]).await.unwrap();
         n.backup.kv_put(SHARE_SENT, &format!("{owner}:{}", hex(host)), "fp", 1).await;
+        n.backup.kv_put(crate::private_backup::GUARDIAN_ROLE, &format!("{owner}:{}", hex(host)), "fp", 1).await;
+    }
+
+    #[tokio::test]
+    async fn card_seen_is_bound_to_the_authenticated_owner_and_guardian_to_the_current_share() {
+        let (n, alice, shares) = station("pass-card-seen", false).await;
+        let body = json!({"op":"card-seen","card":shares[0].to_text()});
+        assert!(call(&n, None, body.clone()).await.is_err());
+        assert!(call(&n, Some(&hex(&BOB)), body.clone()).await.is_err());
+        call(&n, Some(&alice), body).await.unwrap();
+        assert_eq!(n.backup.kv_get("card_seen", &alice).await.unwrap().0, "1");
+        guardian(&n, &alice, &BOB).await;
+        assert_eq!(n.backup.pass_validators(&alice, now(), now()).await.0.len(), 1);
+        n.backup.kv_put(SHARE_SENT, &format!("{alice}:{}", hex(&BOB)), "new", now()).await;
+        assert!(n.backup.pass_validators(&alice, now(), now()).await.0.is_empty());
     }
 
     async fn call(n: &Node, me: Option<&str>, body: Value) -> Result<Value, String> {

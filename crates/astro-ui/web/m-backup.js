@@ -60,6 +60,7 @@ export default async function backupPage(root, K) {
       const svg = r.share_svg && new DOMParser().parseFromString(r.share_svg, 'image/svg+xml').documentElement;
       if (svg && svg.nodeName === 'svg') shown.append(document.importNode(svg, true));
       shown.append(h('p', { class: 'muted bk-share' }, r.share));
+      if (r.share_fp) shown.append(K.sure(t('Je confirme mon rôle de gardien'), () => post('/api/v1/backup/pass-reset', { op: 'guardian', owner: r.owner, fp: r.share_fp }), t('Si {0} demande un nouveau PASS, appelez cette personne et vérifiez sa voix avant de confirmer.', r.label)));
       hosting.append(h('p', { class: 'muted' }, t('{0} vous a confié une part de sa clé de secours. Seule, elle ne sert à rien. Montrez-la-lui seulement s\'il vous appelle et que vous reconnaissez sa voix.', r.label)),
         h('p', {}, h('button', { class: 'ghost', onclick: ev => { shown.hidden = !shown.hidden; ev.target.textContent = shown.hidden ? t('Montrer sa part de secours') : t('Cacher'); } }, t('Montrer sa part de secours'))), shown);
     }
@@ -113,6 +114,24 @@ export default async function backupPage(root, K) {
   } }, t('Afficher ma carte pendant une minute'));
   const panel = h('details', { class: 'fold', ontoggle: () => { if (!panel.open) clear(); } },
     h('summary', {}, t('Ma carte de secours P1')), h('label', {}, t('Retapez votre PASS'), pin), show, qr);
+  const cardInput = h('input', { type: 'password', autocomplete: 'off' });
+  const seen = card => { cardInput.value = ''; return post('/api/v1/backup/pass-reset', { op: 'card-seen', card }); };
+  panel.append(h('p', {}, bk?.card_seen && Date.now() / 1000 - bk.card_seen < 180 * 86400 ? t('Carte vérifiée récemment') : t('Vérifiez votre carte imprimée tous les six mois.')),
+    h('label', {}, t('Ligne de votre carte P1'), cardInput),
+    h('button', { type: 'button', onclick: () => seen(cardInput.value) }, t('Vérifier ma carte')));
+  if ('BarcodeDetector' in window) {
+    const photo = h('input', { type: 'file', accept: 'image/*', capture: 'environment', onchange: async () => {
+      const file = photo.files[0];
+      photo.value = '';
+      if (!file) return;
+      try {
+        const [code] = await new window.BarcodeDetector({ formats: ['qr_code'] }).detect(file);
+        if (!code) throw new Error(t('QR illisible'));
+        await seen(code.rawValue);
+      } catch (e) { K.toast(e.message); }
+    } });
+    panel.append(h('label', {}, t('Lire le QR de la carte'), photo));
+  }
   rescue.append(panel);
 
   // ── Où sont vos données (m-start.js), avec l'empreinte déjà chargée ──
