@@ -979,6 +979,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&w.dir);
     }
 
+    /// Station isolée (ni chaîne, ni réseau, ni gardien) : la promesse d'un membre depuis le web est jugée sur place par
+    /// l'interface des clés et notée au journal ; un agent IA ne promet jamais ; le règlement au retour est une tâche de la
+    /// station.
+    #[tokio::test]
+    async fn an_isolated_station_judges_promises_locally_and_settles_them_itself() {
+        use astro_core::keyops::{Caller, Channel, scope};
+        let w = world("keyops").await;
+        let isl = &w.island;
+        isl.snapshot(T0).await.unwrap();
+        let cur = isl.open(T0 + 10).await.unwrap();
+        let bob_g1 = w.bob_g1.ss58();
+        let pay = |cents| isl.pay(&w.alice, &w.bob, Some(&bob_g1), Amount(cents), cur.opened_at + 1);
+        let refused = scope(Caller::for_account(Channel::Agent, &w.alice), pay(300)).await.unwrap_err();
+        assert!(matches!(&refused, IslandFail::Invalid(m) if m.contains("agent IA")), "{refused:?}");
+        scope(Caller::for_account(Channel::Web, &w.alice), pay(300)).await.unwrap();
+        let log: Vec<(String, String, i64)> = isl
+            .db
+            .readers()
+            .read(|c| Ok(c.prepare("SELECT channel, op, allowed FROM keyops_log ORDER BY rowid")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?))
+            .await
+            .unwrap();
+        assert_eq!(log, [("agent".into(), "g1_promise".into(), 0), ("web".into(), "g1_promise".into(), 1)]);
+        isl.close().await.unwrap();
+        assert_eq!(isl.settle(T0 + 100).await.unwrap().paid, 1);
+        assert_eq!(w.chain.sent.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&w.dir);
+    }
+
     /// Avant 3.6.3, `island_settle` n'existait que dans la base : une base effacée, rejouée ou restaurée depuis l'instantané de
     /// la nuit oubliait les règlements, et la station repayait les mêmes promesses en vraie Ğ1.
     #[tokio::test]

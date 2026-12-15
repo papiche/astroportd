@@ -1030,6 +1030,8 @@ mod tests {
         let (n, alice, p1, dir) = approved("pass-new-shares").await;
         let (same, fresh) = real_card("alice@example.org");
         assert_eq!(same, alice);
+        // Nouvelle carte : ses parts remplacent les anciennes (les parts s'écrivent sans jamais écraser un fichier).
+        std::fs::remove_dir_all(dir.join(".ssss")).unwrap();
         share::write_shares(&dir, &fresh).unwrap();
         for card in [p1, fresh[0].to_text()] {
             assert!(call(&n, None, json!({"op":"set", "card":card, "pass":"730518"})).await.is_err());
