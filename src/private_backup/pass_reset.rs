@@ -598,6 +598,10 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
                 _ => "cette confirmation a déjà servi : demandez-en une nouvelle".into(),
             });
         }
+        #[cfg(test)]
+        if target.with_file_name(".test-stop-after-commit").exists() {
+            return Err("interruption de test après transaction".into());
+        }
         match self.pass_finish(&owner, &tmp, &target, &fid).await {
             Ok(()) => {}
             Err(Unfinished::Pass(e)) => {
@@ -984,7 +988,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&n.dir);
     }
 
-    /// Entrée « confirmation consommée, pas encore terminée », comme l'écrit `pass_set`.
+    #[tokio::test]
+    async fn pass_set_interrupted_after_real_commit_recovers_once() {
+        let (n, alice, p1, dir) = approved("pass-real-commit").await;
+        let marker = dir.join(".test-stop-after-commit");
+        std::fs::write(&marker, []).unwrap();
+        let body = json!({"op":"set", "card":p1, "pass":"730518"});
+        let error = call(&n, None, body.clone()).await.unwrap_err();
+        assert_eq!(error, "interruption de test après transaction");
+        assert!(n.backup.kv_get(PASS_APPLY, &alice).await.is_some());
+        assert!(n.backup.pass_session(&alice).await.is_none());
+        assert_eq!(std::fs::read_to_string(dir.join(".pass")).unwrap(), "482193\n");
+        std::fs::remove_file(marker).unwrap();
+        let epoch = astro_dav::auth::token_epoch(&n.db, &alice).await;
+        n.backup.pass_gc(now()).await;
+        n.backup.pass_gc(now()).await;
+        assert_eq!(std::fs::read_to_string(dir.join(".pass")).unwrap(), "730518\n");
+        assert_eq!(astro_dav::auth::token_epoch(&n.db, &alice).await, epoch);
+        assert!(n.backup.kv_get(PASS_APPLY, &alice).await.is_none());
+        assert!(call(&n, None, body).await.is_err());
+    }
+
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn changed_generation_rejects_the_same_inode() {

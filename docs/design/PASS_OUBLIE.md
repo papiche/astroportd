@@ -248,3 +248,11 @@ Quelqu'un qui a volé une session ouverte gagne donc peu à voir P1, et le PASS 
   - *Je garde* liste les amis et envoie l'accusé ;
   - `/pass` n'affiche que les gardiens qui ont confirmé.
 
+
+## 13. État de la transition P0
+
+Sur Linux, la génération aléatoire du fichier PASS est un attribut étendu de 16 octets. Un volume incompatible refuse la préparation avant consommation de la demande. Les transactions antérieures sans attribut conservent leur contrôle historique. Le test pass_set_interrupted_after_real_commit_recovers_once interrompt la fonction après la transaction SQLite et vérifie deux reprises. La coupure physique reste à tester.
+
+Le titulaire connecté redemande sa P1 avec son PASS. Le QR disparaît au bout d'une minute. Le contrôle de la carte papier accepte une ligne ou, si le navigateur prend en charge BarcodeDetector, une image décodée sur place. Seule la date de confirmation est utile au rappel. L'API du titulaire ne reçoit aucun identifiant de compte à choisir.
+
+Avant déploiement, inviter les gardiens à ouvrir la part P3 et confirmer leur rôle. Un accusé automatique ne suffit plus. Le rôle est lié à l'empreinte de la part envoyée et à la date du pacte. Un Capitaine doit disposer de deux gardiens confirmés pour son propre secours. Les anciennes stations doivent être mises à jour pour transmettre ce choix. Le remplacement des parts en cas de vol et la réimpression déléguée restent à valider séparément.
