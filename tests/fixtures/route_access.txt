@@ -223,6 +223,7 @@ POST /api/v1/faces/auto-share anon=401 member=422
 POST /api/v1/faces/delete-photos anon=401 member=422
 POST /api/v1/faces/forget anon=401 member=422
 POST /api/v1/faces/pending-shares/confirm anon=401 member=422
+POST /api/v1/faces/rescan anon=401 member=422
 POST /api/v1/faces/thumbs anon=401 member=422
 POST /api/v1/faces/{id}/accept anon=401 member=404
 POST /api/v1/faces/{id}/name anon=401 member=404
