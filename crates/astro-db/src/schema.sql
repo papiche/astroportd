@@ -979,6 +979,7 @@ CREATE TABLE IF NOT EXISTS g1_intents (
   done_at   INTEGER,
   ledger_id TEXT,               -- sortie de coop_ledger rapprochée
   published TEXT,               -- état déjà publié aux stations sœurs (kind 30859), NULL : pas encore (P0.3b)
+  caller    TEXT,               -- qui l'a demandée (`astro_core::keyops::Caller::label` : station, web:ab12cd34…), P0.5
   PRIMARY KEY (id, leg)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS g1_intents_match ON g1_intents(from_id, ledger_id, at);
@@ -993,6 +994,23 @@ CREATE TABLE IF NOT EXISTS g1_reconcile (
   note      TEXT                -- raison d'un verdict waiting ou shared (stations nommées)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS g1_reconcile_verdict ON g1_reconcile(verdict);
+
+-- Journal de l'interface cryptographique (P0.5, docs/design/KEYOPS.md) : chaque opération sur une clé demandée par le code
+-- (virement Ğ1 aujourd'hui ; signature, déchiffrement, ouverture d'uCloud à mesure qu'ils y passent), qui l'a demandée et la
+-- décision. ÉTAT LOCAL : un journal, pas une projection ; gardé 30 jours. Le débit se décide en SQL sur ces lignes.
+CREATE TABLE IF NOT EXISTS keyops_log (
+  at      INTEGER NOT NULL,   -- secondes Unix
+  channel TEXT NOT NULL,      -- station | web | dav | bro | agent | plugin | cli
+  account TEXT,               -- compte de l'appelant (64 hex), s'il est connu
+  plane   TEXT,               -- UPlanet servie (swarm_id), si connue
+  op      TEXT NOT NULL,      -- sign_nostr | decrypt | g1_transfer | g1_promise | open_ucloud
+  target  TEXT,               -- clé ou portefeuille visé
+  amount  INTEGER,            -- centimes (g1_transfer, g1_promise)
+  allowed INTEGER NOT NULL,   -- 1 permise, 0 refusée
+  reason  TEXT                -- raison d'un refus
+) STRICT;
+CREATE INDEX IF NOT EXISTS keyops_log_rate ON keyops_log(op, channel, account, at);
+CREATE INDEX IF NOT EXISTS keyops_log_at ON keyops_log(at);
 
 -- Blobs publics en clair (avatars, bandeaux…) servis à `GET /ipfs/<cid>` : liste explicite des CID (CIDv1 raw sha2-256) que la station
 -- accepte de servir sans authentification. ÉTAT LOCAL : l'octet vit dans le magasin de blobs, le profil Nostr (kind 0) garde le CID.

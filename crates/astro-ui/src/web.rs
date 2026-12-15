@@ -262,6 +262,20 @@ pub fn wants_html(h: &HeaderMap) -> bool {
     !upgrade && accept.contains("text/html") && !accept.contains("application/nostr+json")
 }
 
+/// Canal d'une requête, pour l'interface cryptographique (P0.5, `astro_core::keyops`) : WebDAV sous `/dav` et
+/// `/.well-known/{carddav,caldav}`, le web pour tout le reste. Le compte s'y ajoute quand la requête s'authentifie.
+pub fn channel_of(path: &str) -> astro_core::keyops::Channel {
+    let dav = path == "/dav" || path.starts_with("/dav/") || path.starts_with("/.well-known/carddav") || path.starts_with("/.well-known/caldav");
+    if dav { astro_core::keyops::Channel::Dav } else { astro_core::keyops::Channel::Web }
+}
+
+/// Intergiciel « qui demande » (P0.5) : toute opération sur une clé faite pendant la requête connaît son canal, puis son
+/// compte une fois authentifié. À poser sur le routeur complet de la station.
+pub async fn tag_caller(req: Request, next: Next) -> Response {
+    let caller = astro_core::keyops::Caller::of(channel_of(req.uri().path()));
+    astro_core::keyops::scope(caller, next.run(req)).await
+}
+
 /// Intergiciel de négociation de contenu sur `/` : à poser sur le routeur complet de la station.
 pub async fn negotiate(req: Request, next: Next) -> Response {
     if req.method() == Method::GET && req.uri().path() == "/" && wants_html(req.headers()) {
@@ -334,6 +348,17 @@ pub fn static_router() -> Router {
 mod tests {
     use axum::body::Body;
     use tower::ServiceExt;
+
+    #[test]
+    fn webdav_and_web_are_two_channels() {
+        use astro_core::keyops::Channel;
+        for p in ["/dav", "/dav/alice/Photos/x.jpg", "/.well-known/carddav", "/.well-known/caldav/"] {
+            assert_eq!(super::channel_of(p), Channel::Dav, "{p}");
+        }
+        for p in ["/", "/api/v1/me", "/davide", "/ui/app.js"] {
+            assert_eq!(super::channel_of(p), Channel::Web, "{p}");
+        }
+    }
 
     use super::*;
 

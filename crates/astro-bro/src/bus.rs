@@ -238,7 +238,10 @@ impl<S: Services, R: Reply> CommandBus<S, R> {
             Command::Unknown(_) => "inconnue",
         };
         self.announce(format!("commande #{name} de {}", short(&sender)));
-        let text = match execute(self.services.as_ref(), &command, &sender).await {
+        // Qui demande (P0.5, `astro_core::keyops`) : une commande BRO, pour ce membre. Toute opération sur une clé qu'elle
+        // déclenche le sait : jamais de virement Ğ1 par BRO.
+        let caller = astro_core::keyops::Caller::for_account(astro_core::keyops::Channel::Bro, &sender);
+        let text = match astro_core::keyops::scope(caller, execute(self.services.as_ref(), &command, &sender)).await {
             Ok(t) => t,
             Err(e) => format!("⚠️ {e}"),
         };

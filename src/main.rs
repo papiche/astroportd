@@ -957,7 +957,12 @@ fn parse_cli() -> Cli {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    match run(parse_cli()).await {
+    // Qui demande (P0.5) : une commande du Capitaine sur la machine, sauf le démon (`serve`, `planes`), dont les tâches sont
+    // celles de la station et les requêtes portent leur propre canal.
+    let cli = parse_cli();
+    let daemon = matches!(cli.command, Command::Serve(_) | Command::Planes(_));
+    let ran = if daemon { run(cli).await } else { astro_core::keyops::scope(astro_core::keyops::Caller::of(astro_core::keyops::Channel::Cli), run(cli)).await };
+    match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("erreur : {e}");

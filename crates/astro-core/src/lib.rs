@@ -12,6 +12,7 @@ pub mod activity;
 pub mod amount;
 pub mod formula;
 pub mod kdf;
+pub mod keyops;
 pub mod solar;
 pub mod week;
 

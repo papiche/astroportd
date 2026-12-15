@@ -434,6 +434,9 @@ pub fn collect(mut a: DoctorArgs) -> Result<Vec<Check>, Box<dyn std::error::Erro
         if let Ok(counts) = crate::g1_intents::counts(c) {
             checks.push(reconcile_check(counts));
         }
+        if let Ok(refused) = crate::keyops::refusals(c, now.saturating_sub(7 * 86_400)) {
+            checks.push(keyops_check(&refused));
+        }
     }
     clock_checks(conn.as_ref(), a.lat, a.lon, &mut checks);
     system_checks(&mut checks);
@@ -515,6 +518,19 @@ pub fn reconcile_check(n: crate::g1_intents::Counts) -> Check {
     }
 }
 
+/// Interface cryptographique (P0.5) : opérations sur une clé refusées ces 7 derniers jours (un agent, BRO, un plugin ou
+/// WebDAV qui demande un virement, un débit dépassé…). Rien n'est passé, mais la demande dit qu'un canal a essayé.
+pub fn keyops_check(refused: &[(i64, String, String, String)]) -> Check {
+    match refused.first() {
+        None => check("cles/demandes", Level::Ok, "aucune opération sur une clé refusée ces 7 derniers jours"),
+        Some((_, who, op, why)) => check(
+            "cles/demandes",
+            Level::Warn,
+            format!("{} opération(s) sur une clé refusée(s) ces 7 derniers jours, la dernière : {op} demandée par {who} ({why}). Rien n'est passé ; voir la table keyops_log", refused.len()),
+        ),
+    }
+}
+
 fn keyring_check(conn: &Connection, out: &mut Vec<Check>) {
     if let Ok(n) = conn.query_row("SELECT count(*) FROM ucloud_keyring", [], |r| r.get::<_, i64>(0))
         && n > 0
@@ -547,6 +563,14 @@ mod tests {
 
     const NOW: i64 = 1_800_000_000;
     const DAY: i64 = 86_400;
+
+    #[test]
+    fn keyops_check_warns_on_refusals() {
+        assert_eq!(keyops_check(&[]).level, Level::Ok);
+        let c = keyops_check(&[(1, "agent:abababab".into(), "g1_transfer".into(), "un agent IA ne fait jamais de virement Ğ1".into())]);
+        assert_eq!(c.level, Level::Warn);
+        assert!(c.detail.contains("agent:abababab") && c.detail.contains("g1_transfer"), "{}", c.detail);
+    }
 
     #[test]
     fn reconcile_check_warns_on_orphans_silent_and_unseen() {

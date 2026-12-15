@@ -4,7 +4,6 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
 pub mod beacon;
-mod keyops;
 pub mod captain_alerts;
 pub mod captains;
 pub mod cascade_features;
@@ -34,6 +33,7 @@ pub mod delegation;
 pub mod doctor;
 pub mod secrets_audit;
 pub mod g1_intents;
+pub mod keyops;
 pub mod station_conf;
 pub mod setup;
 pub mod dnslink;

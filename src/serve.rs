@@ -1357,7 +1357,11 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         let (circle, stations) = (circle.clone(), stations.clone());
         background.push(tokio::spawn(async move {
             match stations.swarm_id().await {
-                Ok(id) => circle.set_swarm_id(id),
+                Ok(id) => {
+                    // L'interface des clés sait quelle UPlanet sert ce processus (registre NODE lié à ce plan, journal).
+                    astro_core::keyops::set_plane(&id);
+                    circle.set_swarm_id(id);
+                }
                 Err(e) => eprintln!("annuaire des stations : UPlanet non identifiée ({e}) : les balises des autres stations sont refusées"),
             }
         }));
@@ -1852,6 +1856,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     }
     // `/` : application web pour un navigateur, NIP-11 et WebSocket pour les clients Nostr.
     let app = app.layer(axum::middleware::from_fn(astro_ui::web::negotiate));
+    // Qui demande (P0.5) : le canal de chaque requête, puis son compte authentifié, accompagnent toute opération sur une clé.
+    let app = app.layer(axum::middleware::from_fn(astro_ui::web::tag_caller));
     // Un nom d'hôte `<nom>.<zone>` reçoit le site public de ce compte (couche la plus externe : elle passe avant tout le reste).
     let app = app.layer(axum::middleware::from_fn_with_state(site, astroportd::public_site::host_layer));
     // Derrière un reverse proxy : l'adresse du visiteur (limites par IP de l'inscription, du relai…) est celle que le proxy

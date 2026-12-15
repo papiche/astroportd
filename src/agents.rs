@@ -962,14 +962,23 @@ impl Agents {
                 let args = params.get("arguments").cloned().unwrap_or(Value::Null);
                 let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
                 let as_text = |r: Result<Value, AgentError>| r.map(|v| vec![json!({ "type": "text", "text": v.to_string() })]);
-                let outcome = match params.get("name").and_then(Value::as_str) {
-                    Some("demander_acces") => as_text(self.ask(&owner, &agent, &text("site"), &text("raison"), &text("mode")).await),
-                    Some("statut_acces") => as_text(self.status(&owner, &agent, &text("id"))),
-                    Some("rendre_acces") => as_text(self.give_back(&owner, &agent, &text("id")).await),
-                    Some(t @ ("naviguer" | "lire_page" | "cliquer" | "saisir" | "capture")) => self.browse_tool(&owner, &agent, t, &args).await,
-                    Some(t @ ("accueil_liste" | "accueil_prendre" | "accueil_repondre" | "accueil_terminer")) => as_text(self.hello_tool(&owner, &agent, t, &args).await),
-                    _ => return Ok(fail(-32602, "outil inconnu")),
-                };
+                let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
+                if !matches!(name, "demander_acces" | "statut_acces" | "rendre_acces" | "naviguer" | "lire_page" | "cliquer" | "saisir" | "capture" | "accueil_liste" | "accueil_prendre" | "accueil_repondre" | "accueil_terminer") {
+                    return Ok(fail(-32602, "outil inconnu"));
+                }
+                // Qui demande (P0.5) : un agent IA, pour ce membre. Toute opération sur une clé faite par l'outil le sait :
+                // jamais de virement, jamais la clé de la station.
+                let caller = astro_core::keyops::Caller::for_account(astro_core::keyops::Channel::Agent, &owner);
+                let outcome = astro_core::keyops::scope(caller, async {
+                    match name {
+                        "demander_acces" => as_text(self.ask(&owner, &agent, &text("site"), &text("raison"), &text("mode")).await),
+                        "statut_acces" => as_text(self.status(&owner, &agent, &text("id"))),
+                        "rendre_acces" => as_text(self.give_back(&owner, &agent, &text("id")).await),
+                        t @ ("naviguer" | "lire_page" | "cliquer" | "saisir" | "capture") => self.browse_tool(&owner, &agent, t, &args).await,
+                        t => as_text(self.hello_tool(&owner, &agent, t, &args).await),
+                    }
+                })
+                .await;
                 reply(match outcome {
                     Ok(content) => json!({ "content": content, "isError": false }),
                     Err(AgentError::Internal(e)) => {

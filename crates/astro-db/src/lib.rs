@@ -239,7 +239,7 @@ fn apply_schema(conn: &Connection) -> Result<(), DbError> {
 
 /// Colonnes ajoutées après la première version du schéma : `(table, colonne, définition)`.
 /// `CREATE TABLE IF NOT EXISTS` ne modifie pas une table existante ; une base créée avant l'ajout reçoit la colonne ici.
-const ADDED_COLUMNS: [(&str, &str, &str); 16] = [
+const ADDED_COLUMNS: [(&str, &str, &str); 17] = [
     ("chat_messages", "edited", "INTEGER NOT NULL DEFAULT 0"),
     ("chat_messages", "author", "TEXT"),
     ("chat_messages", "reply", "TEXT"),
@@ -256,6 +256,7 @@ const ADDED_COLUMNS: [(&str, &str, &str); 16] = [
     ("backup_blobs", "gone_at", "INTEGER"),
     ("g1_intents", "published", "TEXT"),
     ("g1_reconcile", "note", "TEXT"),
+    ("g1_intents", "caller", "TEXT"),
 ];
 
 /// Ajoute à une base ancienne les colonnes apparues depuis (idempotent).

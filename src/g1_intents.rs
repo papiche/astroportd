@@ -82,14 +82,19 @@ fn random_id() -> Result<String, String> {
 impl IntentLog for DbIntents {
     fn before<'a>(&'a self, from: &'a Account, legs: &'a [(Account, Amount)], memo: Option<&'a str>) -> IntentFuture<'a, Result<String, String>> {
         Box::pin(async move {
+            // Interface cryptographique (P0.5) : qui demande ce virement ? Un agent, un plugin, BRO ou WebDAV ne paient
+            // jamais ; le débit est limité ; tout est journalisé. Un refus arrête le virement avant toute signature.
+            let caller = astro_core::keyops::current();
+            let total = legs.iter().fold(0u64, |t, (_, a)| t.saturating_add(a.0));
+            crate::keyops::authorize(&self.db, &astro_core::keyops::Op::G1Transfer { from: from.ss58(), cents: total }).await?;
             let id = random_id()?;
             let at = now();
             let stmts = legs
                 .iter()
                 .enumerate()
                 .map(|(i, (to, amount))| Statement {
-                    sql: "INSERT INTO g1_intents(id, leg, at, from_id, to_id, cents, memo, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending')".into(),
-                    params: vec![id.clone().into(), Value::Integer(i as i64), Value::Integer(at), from.ss58().into(), to.ss58().into(), Value::Integer(amount.0 as i64), memo.map_or(Value::Null, |m| m.to_owned().into())],
+                    sql: "INSERT INTO g1_intents(id, leg, at, from_id, to_id, cents, memo, state, caller) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8)".into(),
+                    params: vec![id.clone().into(), Value::Integer(i as i64), Value::Integer(at), from.ss58().into(), to.ss58().into(), Value::Integer(amount.0 as i64), memo.map_or(Value::Null, |m| m.to_owned().into()), caller.label().into()],
                 })
                 .collect();
             self.db.writer().batch(stmts).await.map_err(|e| e.to_string())?;
@@ -798,6 +803,27 @@ mod tests {
         log.after(&id, Err(&ChainError::Rejected("fonds".into()))).await;
         let states: Vec<String> = db.readers().read(move |c| Ok(c.prepare("SELECT state FROM g1_intents WHERE id = ?1 ORDER BY leg")?.query_map([&id], |r| r.get(0))?.collect::<Result<_, _>>()?)).await.unwrap();
         assert_eq!(states, ["failed", "failed"], "un lot : une ligne par destinataire");
+    }
+
+    /// P0.5 : le journal des intentions est le seul passage des virements ; c'est là que l'interface cryptographique juge
+    /// qui les demande. Un agent IA n'en obtient aucun (rien n'est noté, le pool ne signe pas) ; un compte web est inscrit
+    /// comme demandeur de son virement.
+    #[tokio::test]
+    async fn the_intent_journal_asks_keyops_who_is_paying() {
+        use astro_core::keyops::{Caller, Channel, scope};
+        let (_d, db) = db().await;
+        let log = DbIntents::new(db.clone()).await;
+        let (from, to) = (Account([7; 32]), Account([8; 32]));
+        let agent = scope(Caller::for_account(Channel::Agent, &"ab".repeat(32)), log.before(&from, &[(to, Amount(5))], None)).await;
+        assert!(agent.unwrap_err().contains("un agent IA ne fait jamais de virement"));
+        let n: i64 = db.readers().read(|c| Ok(c.query_row("SELECT count(*) FROM g1_intents", [], |r| r.get(0))?)).await.unwrap();
+        assert_eq!(n, 0, "refusé avant d'être noté : le pool ne signera pas");
+        let id = scope(Caller::for_account(Channel::Web, &"cd".repeat(32)), log.before(&from, &[(to, Amount(5))], None)).await.unwrap();
+        let caller: String = db.readers().read(move |c| Ok(c.query_row("SELECT caller FROM g1_intents WHERE id = ?1", [&id], |r| r.get(0))?)).await.unwrap();
+        assert_eq!(caller, "web:cdcdcdcd");
+        let station = log.before(&from, &[(to, Amount(5))], None).await.unwrap();
+        let caller: String = db.readers().read(move |c| Ok(c.query_row("SELECT caller FROM g1_intents WHERE id = ?1", [&station], |r| r.get(0))?)).await.unwrap();
+        assert_eq!(caller, "station", "une tâche de fond : la station");
     }
 
     /// Publication capturée (aucun relai) : les événements signés, ou un refus.

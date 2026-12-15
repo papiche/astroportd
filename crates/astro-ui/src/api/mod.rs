@@ -532,7 +532,9 @@ fn unauthorized() -> Response {
 }
 
 async fn who<B: Auth>(st: &UiState<B>, headers: &HeaderMap, method: &Method, uri: &Uri) -> Result<Principal, Response> {
-    st.backend.authenticate(headers, method.as_str(), uri).await.ok_or_else(unauthorized)
+    let p = st.backend.authenticate(headers, method.as_str(), uri).await.ok_or_else(unauthorized)?;
+    astro_core::keyops::note_account(&p.hex, p.captain);
+    Ok(p)
 }
 
 /// Le compte qui appelle : l'authentification (Basic ou NIP-98) est faite avant que la route ne lise sa requête ou son corps.
@@ -541,7 +543,9 @@ struct Authed(Principal);
 impl<B: Auth> FromRequestParts<Arc<UiState<B>>> for Authed {
     type Rejection = Response;
     async fn from_request_parts(parts: &mut Parts, st: &Arc<UiState<B>>) -> Result<Self, Response> {
-        st.backend.authenticate(&parts.headers, parts.method.as_str(), &parts.uri).await.map(Self).ok_or_else(unauthorized)
+        let p = st.backend.authenticate(&parts.headers, parts.method.as_str(), &parts.uri).await.ok_or_else(unauthorized)?;
+        astro_core::keyops::note_account(&p.hex, p.captain);
+        Ok(Self(p))
     }
 }
 

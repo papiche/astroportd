@@ -505,6 +505,9 @@ impl<C: Chain> Island<C> {
         if amount > have {
             return Err(IslandFail::Short { have });
         }
+        // Interface des clés (P0.5) : une promesse est de l'argent, jugée comme un virement (canal, débit, plafond sur 24 h),
+        // sur la station seule — l'île n'a besoin de rien d'autre.
+        crate::keyops::authorize(&self.db, &astro_core::keyops::Op::G1Promise { from: payer.to_owned(), cents: amount.0 }).await.map_err(IslandFail::Invalid)?;
         let secret = self.keys.secret(payer).ok_or_else(|| IslandFail::Internal("clé du compte introuvable sur cette station".into()))?;
         let d = format!("{}-{}", cur.id, v.accepted.len() + 1);
         let tags = rules::promise_tags(&cur.id, &d, dest, &dest_g1, amount, &v.next_prev());
