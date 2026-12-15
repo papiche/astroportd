@@ -4,6 +4,8 @@
 //! - Les lectures et la surveillance rebasculent sans condition.
 //! - Un **virement n'est jamais rejoué** une fois envoyé : seul un échec *avant* l'envoi (connexion, lecture du nonce)
 //!   passe au nœud suivant. Après l'envoi, une perte de connexion est une issue inconnue à vérifier par le solde.
+//! - Avec un [`IntentLog`], chaque virement est **noté avant d'être signé** (rapprochement comptable) : si la note échoue, le
+//!   virement n'a pas lieu.
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -54,6 +56,18 @@ impl PoolConfig {
     }
 }
 
+/// Future renvoyée par un [`IntentLog`].
+pub type IntentFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Journal des intentions de virement (rapprochement comptable) : tout virement passe par le pool, donc par ce journal.
+pub trait IntentLog: Send + Sync {
+    /// Avant de signer : note l'émetteur, les destinataires et le mémo ; rend l'identifiant de l'intention. Une erreur
+    /// **empêche** le virement (la trace réversible d'abord, l'acte irréversible ensuite).
+    fn before<'a>(&'a self, from: &'a Account, legs: &'a [(Account, Amount)], memo: Option<&'a str>) -> IntentFuture<'a, Result<String, String>>;
+    /// Après la tentative : envoyé (bloc), refusé, ou issue inconnue.
+    fn after<'a>(&'a self, id: &'a str, outcome: Result<&'a TxOutcome, &'a ChainError>) -> IntentFuture<'a, ()>;
+}
+
 struct State<C> {
     active: Option<(String, Arc<C>)>,
     /// Nœuds mis de côté, par adresse (la liste peut changer en marche).
@@ -68,13 +82,26 @@ pub struct RpcPool<K: Connector> {
     urls: std::sync::RwLock<Vec<String>>,
     state: Mutex<State<K::Chain>>,
     ed: AtomicU64,
+    intents: std::sync::OnceLock<Arc<dyn IntentLog>>,
 }
 
 impl<K: Connector> RpcPool<K> {
     /// Crée le pool (aucune connexion avant le premier appel).
     pub fn new(connector: K, cfg: PoolConfig) -> Self {
         let urls = std::sync::RwLock::new(cfg.urls.clone());
-        Self { connector, cfg, urls, state: Mutex::new(State { active: None, down_until: std::collections::HashMap::new() }), ed: AtomicU64::new(100) }
+        Self { connector, cfg, urls, state: Mutex::new(State { active: None, down_until: std::collections::HashMap::new() }), ed: AtomicU64::new(100), intents: std::sync::OnceLock::new() }
+    }
+
+    /// Branche le journal des intentions (une seule fois ; un second appel est sans effet et rend `false`).
+    pub fn set_intent_log(&self, log: Arc<dyn IntentLog>) -> bool {
+        self.intents.set(log).is_ok()
+    }
+
+    /// Note l'intention ; sans journal branché, rien.
+    async fn intend(&self, from: &Account, legs: &[(Account, Amount)], memo: Option<&str>) -> Result<Option<(Arc<dyn IntentLog>, String)>, ChainError> {
+        let Some(log) = self.intents.get().cloned() else { return Ok(None) };
+        let id = log.before(from, legs, memo).await.map_err(|e| ChainError::Invalid(format!("intention de virement non notée, virement annulé : {e}")))?;
+        Ok(Some((log, id)))
     }
 
     /// Nœuds actuels, par ordre de préférence.
@@ -160,6 +187,41 @@ impl<K: Connector> RpcPool<K> {
     }
 }
 
+impl<K: Connector> RpcPool<K> {
+    /// Un virement, avec bascule tant que rien n'est parti : seule une erreur `Connection` (avant envoi) autorise de passer au
+    /// nœud suivant.
+    async fn send_one(&self, from: &Ed25519Signer, to: &Account, amount: Amount, mode: TransferMode, memo: Option<&str>) -> Result<TxOutcome, ChainError> {
+        let mut last = ChainError::Connection("aucun nœud".into());
+        for _ in 0..self.urls().len().max(1) {
+            let (url, chain) = self.acquire().await?;
+            match chain.transfer(from, to, amount, mode, memo).await {
+                Err(ChainError::Connection(e)) => {
+                    self.mark_down(&url);
+                    last = ChainError::Connection(e);
+                }
+                other => return other,
+            }
+        }
+        Err(last)
+    }
+
+    /// Lot atomique, même bascule que [`Self::send_one`].
+    async fn send_batch(&self, from: &Ed25519Signer, transfers: &[(Account, Amount)], mode: TransferMode, memo: Option<&str>) -> Result<TxOutcome, ChainError> {
+        let mut last = ChainError::Connection("aucun nœud".into());
+        for _ in 0..self.urls().len().max(1) {
+            let (url, chain) = self.acquire().await?;
+            match chain.transfer_batch(from, transfers, mode, memo).await {
+                Err(ChainError::Connection(e)) => {
+                    self.mark_down(&url);
+                    last = ChainError::Connection(e);
+                }
+                other => return other,
+            }
+        }
+        Err(last)
+    }
+}
+
 /// Verrou d'un compte émetteur, partagé par tout le processus (plusieurs plans peuvent signer avec la même clé de NODE).
 /// Les verrous qui ne servent plus sont retirés au passage : la table reste à la taille des virements en cours.
 fn sender_lock(who: &Account) -> Arc<tokio::sync::Mutex<()>> {
@@ -179,36 +241,23 @@ impl<K: Connector> Chain for RpcPool<K> {
         // en écarterait une (« priorité trop basse ») après qu'on l'a crue envoyée.
         let lock = sender_lock(&from.account());
         let _turn = lock.lock().await;
-        // Seule une erreur `Connection` (avant envoi) autorise de passer au nœud suivant.
-        let mut last = ChainError::Connection("aucun nœud".into());
-        for _ in 0..self.urls().len().max(1) {
-            let (url, chain) = self.acquire().await?;
-            match chain.transfer(from, to, amount, mode, memo).await {
-                Err(ChainError::Connection(e)) => {
-                    self.mark_down(&url);
-                    last = ChainError::Connection(e);
-                }
-                other => return other,
-            }
+        let intent = self.intend(&from.account(), &[(*to, amount)], memo).await?;
+        let out = self.send_one(from, to, amount, mode, memo).await;
+        if let Some((log, id)) = intent {
+            log.after(&id, out.as_ref()).await;
         }
-        Err(last)
+        out
     }
 
     async fn transfer_batch(&self, from: &Ed25519Signer, transfers: &[(Account, Amount)], mode: TransferMode, memo: Option<&str>) -> Result<TxOutcome, ChainError> {
         let lock = sender_lock(&from.account());
         let _turn = lock.lock().await;
-        let mut last = ChainError::Connection("aucun nœud".into());
-        for _ in 0..self.urls().len().max(1) {
-            let (url, chain) = self.acquire().await?;
-            match chain.transfer_batch(from, transfers, mode, memo).await {
-                Err(ChainError::Connection(e)) => {
-                    self.mark_down(&url);
-                    last = ChainError::Connection(e);
-                }
-                other => return other,
-            }
+        let intent = self.intend(&from.account(), transfers, memo).await?;
+        let out = self.send_batch(from, transfers, mode, memo).await;
+        if let Some((log, id)) = intent {
+            log.after(&id, out.as_ref()).await;
         }
-        Err(last)
+        out
     }
 
     async fn watch_transfers(&self, out: mpsc::Sender<TransferEvent>) -> Result<(), ChainError> {
@@ -327,6 +376,64 @@ mod tests {
 
     fn signer() -> Ed25519Signer {
         Ed25519Signer::from_seed([1; 32])
+    }
+
+    /// Journal d'intentions de test : garde ce qu'il voit, refuse tout si `refuse`.
+    #[derive(Default)]
+    struct Intents {
+        refuse: bool,
+        seen: Mutex<Vec<String>>,
+    }
+
+    impl IntentLog for Intents {
+        fn before<'a>(&'a self, from: &'a Account, legs: &'a [(Account, Amount)], memo: Option<&'a str>) -> IntentFuture<'a, Result<String, String>> {
+            Box::pin(async move {
+                if self.refuse {
+                    return Err("base en lecture seule".into());
+                }
+                self.seen.lock().unwrap().push(format!("avant {}→{} {} {}", from.0[0], legs.iter().map(|(a, m)| format!("{}:{}", a.0[0], m.0)).collect::<Vec<_>>().join(","), legs.len(), memo.unwrap_or("-")));
+                Ok("i1".into())
+            })
+        }
+
+        fn after<'a>(&'a self, id: &'a str, outcome: Result<&'a TxOutcome, &'a ChainError>) -> IntentFuture<'a, ()> {
+            Box::pin(async move {
+                self.seen.lock().unwrap().push(format!("après {id} {}", outcome.map_or_else(|e| e.to_string(), |o| format!("bloc {}", o.block_hash[0]))));
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn every_transfer_is_noted_before_and_after() {
+        let (p, log) = pool(&[("a", Node::Down), ("b", Node::Up { transfer: ok_tx(), watch_fails: false })]);
+        let intents = Arc::new(Intents::default());
+        assert!(p.set_intent_log(intents.clone()));
+        assert!(!p.set_intent_log(Arc::new(Intents::default())), "branché une seule fois");
+        p.transfer(&signer(), &Account([2; 32]), Amount(100), TransferMode::KeepAlive, Some("UPLANET:X")).await.unwrap();
+        let from = signer().account().0[0];
+        assert_eq!(*intents.seen.lock().unwrap(), [format!("avant {from}→2:100 1 UPLANET:X"), "après i1 bloc 9".to_owned()]);
+        assert_eq!(log.transfers.load(Ordering::SeqCst), 1, "noté une fois malgré la bascule de nœud");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_outcome_is_noted_too() {
+        let (p, _) = pool(&[("a", Node::Up { transfer: Err(ChainError::UnknownOutcome("perdu".into())), watch_fails: false })]);
+        let intents = Arc::new(Intents::default());
+        p.set_intent_log(intents.clone());
+        assert!(p.transfer(&signer(), &Account([2; 32]), Amount(100), TransferMode::KeepAlive, None).await.is_err());
+        assert!(intents.seen.lock().unwrap()[1].contains("issue inconnue"));
+    }
+
+    #[tokio::test]
+    async fn no_transfer_without_a_noted_intention() {
+        let (p, log) = pool(&[("a", Node::Up { transfer: ok_tx(), watch_fails: false })]);
+        p.set_intent_log(Arc::new(Intents { refuse: true, ..Default::default() }));
+        let got = p.transfer(&signer(), &Account([2; 32]), Amount(100), TransferMode::KeepAlive, None).await;
+        assert!(matches!(got, Err(ChainError::Invalid(ref e)) if e.contains("virement annulé")), "{got:?}");
+        let got = p.transfer_batch(&signer(), &[(Account([2; 32]), Amount(100)), (Account([3; 32]), Amount(50))], TransferMode::KeepAlive, None).await;
+        assert!(matches!(got, Err(ChainError::Invalid(_))));
+        assert_eq!(log.transfers.load(Ordering::SeqCst), 0, "rien n'est parti");
+        assert!(log.connects.lock().unwrap().is_empty(), "pas même une connexion");
     }
 
     #[tokio::test]

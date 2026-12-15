@@ -184,7 +184,11 @@ pub struct Constellation<C: Chain> {
     balances: Mutex<Option<(Instant, Vec<Json>)>>,
     accept: Option<Arc<CharterAccept>>,
     billets: Option<Arc<dyn BilletView>>,
+    alerts: Option<Alerts>,
 }
+
+/// Alerte au Capitaine (rapprochement comptable).
+pub type Alerts = Arc<dyn Fn(String) + Send + Sync>;
 
 /// Ce que la vue de la constellation lit des billets (implémenté par [`crate::billet::Billets`]) : un suivi agrégé et les adresses des billets.
 pub trait BilletView: Send + Sync {
@@ -208,7 +212,31 @@ impl<C: Chain> Constellation<C> {
     pub fn new(db: Arc<Db>, chain: Option<Arc<C>>, wallets: Arc<Wallets>, uplanet_name: String, squid: Vec<String>) -> Self {
         let mut limits = FetchLimits::new(SQUID_MAX_BYTES);
         limits.timeout = Duration::from_secs(20);
-        Self { db, chain, wallets, uplanet_name, squid: Arc::new(RwLock::new(squid)), limits, balances: Mutex::new(None), accept: None, billets: None }
+        Self { db, chain, wallets, uplanet_name, squid: Arc::new(RwLock::new(squid)), limits, balances: Mutex::new(None), accept: None, billets: None, alerts: None }
+    }
+
+    /// Branche les alertes du rapprochement comptable (sinon elles vont seulement au journal).
+    #[must_use]
+    pub fn with_alerts(mut self, alerts: Alerts) -> Self {
+        self.alerts = Some(alerts);
+        self
+    }
+
+    /// Rapprochement comptable après une lecture de l'indexeur : sorties des portefeuilles coopératifs contre les intentions
+    /// notées par cette station. HOSTING est le seul que la station signe seule ; les autres sont partagés (P0.3b).
+    pub async fn reconcile_once(&self) -> Result<crate::g1_intents::Report, String> {
+        let wallets = self.named().await?;
+        let watched: Vec<String> = wallets.iter().map(|(_, a)| a.clone()).collect();
+        let local: std::collections::HashSet<String> = wallets.iter().filter(|(n, _)| n == "HOSTING").map(|(_, a)| a.clone()).collect();
+        let names: HashMap<String, String> = wallets.into_iter().map(|(n, a)| (a, n)).collect();
+        let report = crate::g1_intents::reconcile(&self.db, &watched, &local, now() as i64).await?;
+        for line in report.alerts(|a| names.get(a).cloned().unwrap_or_else(|| a.to_owned())) {
+            eprintln!("{line}");
+            if let Some(alert) = &self.alerts {
+                alert(line);
+            }
+        }
+        Ok(report)
     }
 
     /// Joint le service d'acceptation de la charte : la vue liste alors les Capitaines qui l'ont signée.
@@ -394,6 +422,11 @@ impl<C: Chain> Constellation<C> {
                     eprintln!("constellation : historique des portefeuilles : {e}");
                     self.set_kv("error", &e).await;
                 }
+            }
+            match self.reconcile_once().await {
+                Ok(r) if r.matched + r.shared + r.orphans.len() > 0 => println!("constellation : rapprochement Ğ1, {} sortie(s) rapprochée(s), {} à confirmer (portefeuilles partagés), {} sans intention", r.matched, r.shared, r.orphans.len()),
+                Ok(_) => {}
+                Err(e) => eprintln!("constellation : rapprochement Ğ1 : {e}"),
             }
             // Les renvois vers INTRUSION sont analysés ici, en tâche de fond (émetteur, primales) : l'écran du Capitaine trouve
             // les réponses déjà gardées au lieu d'interroger l'indexeur à chaque affichage.

@@ -995,6 +995,10 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         None => discovered.as_ref().map(astroportd::duniter_nodes::Nodes::squid_urls).unwrap_or_default(),
     };
     let chain = (!a.no_duniter && !rpc_urls.is_empty()).then(|| Arc::new(RpcPool::new(SubxtConnector, PoolConfig { urls: rpc_urls, cooldown: Duration::from_secs(60), reconnect_delay: Duration::from_secs(2) })));
+    // Rapprochement comptable : tout virement signé par cette station est noté avant la signature (RAPPROCHEMENT.md).
+    if let Some(c) = &chain {
+        c.set_intent_log(astroportd::g1_intents::DbIntents::new(db.clone()).await);
+    }
     let funds_chain = chain.clone();
     let ui_chain = chain.clone();
     let billet_chain = chain.clone();
@@ -1567,7 +1571,12 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     };
     let (chat, presence, floor_keys) = chat;
     let charter_accept = Arc::new(astroportd::charter_accept::CharterAccept::new(db.clone(), ui_keys, publish_fn(&event_publisher), uplanet_name.to_string()));
-    let constellation = astroportd::constellation::Constellation::new(db.clone(), ui_chain, ui_wallets.clone(), uplanet_name.to_string(), squid_urls.clone()).with_acceptances(charter_accept.clone());
+    let reconcile_bus = activity.clone();
+    let constellation = astroportd::constellation::Constellation::new(db.clone(), ui_chain, ui_wallets.clone(), uplanet_name.to_string(), squid_urls.clone())
+        .with_acceptances(charter_accept.clone())
+        .with_alerts(Arc::new(move |line: String| {
+            reconcile_bus.publish_to(astro_core::Audience::Captain, "alert", "compta", line, None);
+        }));
     let constellation = Arc::new(match &billets {
         Some(b) => constellation.with_billets(b.clone()),
         None => constellation,

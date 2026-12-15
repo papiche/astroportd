@@ -431,6 +431,9 @@ pub fn collect(mut a: DoctorArgs) -> Result<Vec<Check>, Box<dyn std::error::Erro
     };
     if let Some(c) = &conn {
         keyring_check(c, &mut checks);
+        if let Ok(counts) = crate::g1_intents::counts(c) {
+            checks.push(reconcile_check(counts));
+        }
     }
     clock_checks(conn.as_ref(), a.lat, a.lon, &mut checks);
     system_checks(&mut checks);
@@ -498,6 +501,16 @@ pub fn crash_check(core_pattern: Option<&str>, daemon: Option<(u32, bool)>) -> C
 }
 
 /// Clés uCloud gardées en clair dans la base : signalées pour information, chiffrées seulement avec le coffre (P1.1).
+/// Rapprochement comptable Ğ1 (`RAPPROCHEMENT.md`) : `(rapprochées, orphelines, à confirmer, jamais vues)`.
+pub fn reconcile_check((matched, orphans, shared, unseen): (i64, i64, i64, i64)) -> Check {
+    let base = format!("{matched} sortie(s) rapprochée(s), {shared} à confirmer (portefeuilles partagés)");
+    if orphans + unseen > 0 {
+        check("compta/rapprochement", Level::Warn, format!("{orphans} virement(s) SANS intention de la station, {unseen} virement(s) voulu(s) jamais vu(s) sur la chaîne ; {base}. À examiner avec les Capitaines"))
+    } else {
+        check("compta/rapprochement", Level::Ok, base)
+    }
+}
+
 fn keyring_check(conn: &Connection, out: &mut Vec<Check>) {
     if let Ok(n) = conn.query_row("SELECT count(*) FROM ucloud_keyring", [], |r| r.get::<_, i64>(0))
         && n > 0
@@ -530,6 +543,15 @@ mod tests {
 
     const NOW: i64 = 1_800_000_000;
     const DAY: i64 = 86_400;
+
+    #[test]
+    fn reconcile_check_warns_on_orphans_and_unseen() {
+        assert_eq!(reconcile_check((3, 0, 2, 0)).level, Level::Ok);
+        let c = reconcile_check((3, 1, 2, 0));
+        assert_eq!(c.level, Level::Warn);
+        assert!(c.detail.starts_with("1 virement(s) SANS intention"));
+        assert_eq!(reconcile_check((0, 0, 0, 1)).level, Level::Warn);
+    }
 
     #[test]
     fn crash_check_says_who_keeps_core_dumps() {

@@ -964,6 +964,31 @@ CREATE TABLE IF NOT EXISTS coop_ledger (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS coop_ledger_at ON coop_ledger(at, block);
 
+-- Rapprochement comptable Ğ1 (docs/design/RAPPROCHEMENT.md) : chaque virement signé par la station est noté AVANT la signature
+-- (une ligne par destinataire), puis chaque sortie de `coop_ledger` cherche son intention.
+CREATE TABLE IF NOT EXISTS g1_intents (
+  id        TEXT NOT NULL,      -- intention (un lot = plusieurs lignes)
+  leg       INTEGER NOT NULL,   -- rang du destinataire dans le lot
+  at        INTEGER NOT NULL,   -- secondes Unix, avant la signature
+  from_id   TEXT NOT NULL,      -- ss58
+  to_id     TEXT NOT NULL,
+  cents     INTEGER NOT NULL,   -- centimes de Ğ1
+  memo      TEXT,
+  state     TEXT NOT NULL,      -- pending | sent | failed | unknown | unseen
+  block     TEXT,               -- hash du bloc (hex), une fois envoyé
+  done_at   INTEGER,
+  ledger_id TEXT,               -- sortie de coop_ledger rapprochée
+  PRIMARY KEY (id, leg)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS g1_intents_match ON g1_intents(from_id, ledger_id, at);
+-- Verdict de chaque sortie examinée : matched | orphan (aucune intention, portefeuille signé par cette station seule) | shared.
+CREATE TABLE IF NOT EXISTS g1_reconcile (
+  ledger_id TEXT PRIMARY KEY,
+  verdict   TEXT NOT NULL,
+  intent    TEXT,               -- `id:leg` de l'intention
+  at        INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+
 -- Blobs publics en clair (avatars, bandeaux…) servis à `GET /ipfs/<cid>` : liste explicite des CID (CIDv1 raw sha2-256) que la station
 -- accepte de servir sans authentification. ÉTAT LOCAL : l'octet vit dans le magasin de blobs, le profil Nostr (kind 0) garde le CID.
 -- Une station qui rapatrie un blob chez ses pairs ne l'inscrit que s'il est une image (octets magiques vérifiés).

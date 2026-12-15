@@ -32,6 +32,7 @@ pub mod coop_config;
 pub mod delegation;
 pub mod doctor;
 pub mod secrets_audit;
+pub mod g1_intents;
 pub mod station_conf;
 pub mod setup;
 pub mod dnslink;
