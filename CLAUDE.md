@@ -105,7 +105,7 @@ Ton rôle est d'analyser, maintenir, sécuriser et faire évoluer ce codebase av
 - Le relais interne WebSocket et l'API HTTP/WebDAV/CardDAV/CalDAV partagent le **même port unique** (pas de multi-ports complexes).
 - Authentification NIP-42 systématique sur WebSocket et NIP-98 sur les requêtes HTTP d'API.
 - **Règles d'accès :**
-  - Lecture libre : Kinds 0, 1, 3, 10002, 30023, 30800, 30850, plus la présence et la sonnerie visio éphémères (24315, 24316) — liste exacte : `public_kinds` dans `crates/astro-relay/src/policy.rs`.
+  - Lecture libre : Kinds 0, 1, 3, 10002, 30023, 30800, 30850, les intentions de virement Ğ1 des stations sœurs (30859, signées par le NODE, `src/g1_intents.rs`), plus la présence et la sonnerie visio éphémères (24315, 24316) — liste exacte : `public_kinds` dans `crates/astro-relay/src/policy.rs`.
   - Cercle N¹ (Amis réciproques dans kind 3) : Kinds 21/22 (Vidéos et morceaux en copie privée avec tag NIP-70 `["-"]`) et leurs listes 30005 (playlists NIP-51), réplication automatique FaceCloud, sauvegarde de la Part 3 Shamir.
   - Écriture réservée aux membres du cercle social ($N^1 \cup N^2$ ; plus de modes Forteresse/Village/Place : une seule règle, le N² est toujours synchronisé), **sauf** pour le kind 1059 (Gift Wrap NIP-59) ciblant un compte hébergé qui est TOUJOURS admis sans auth préalable (porte d'entrée réseau).
 - Registre comptable Ğ1-N² (`kind 30852`) : Transactions chaînées par `prev`. Tentative de fork = gel irréversible du compte.

@@ -675,7 +675,14 @@ class H(BaseHTTPRequestHandler):
             if STATE.get('zen1_captain') != 'alice@example.org': return self.send(403, dict(error='vous ne tenez pas la barre de « zen1 »'))
             if p.endswith('/ledger'): return self.send(200, dict(events=[], nodes=[], truncated=False))
             signed = bool(STATE.get('zen1_charter'))
-            return self.send(200, dict(chain=True, history=dict(partial=False), wallets=[dict(name='UPLANETNAME_G1', address='g1MaitreZen1xxxxxxxxxxxxxxxx', g1_cents=50000, zen_cents=None, primal='master'), dict(name='UPLANETNAME_TREASURY', address='g1TresorZen1xxxxxxxxxxxxxxxx', g1_cents=1200, zen_cents=12000, primal='verified')],
+            # Rapprochement des virements (m-reconcile.js) : une sortie inexpliquée, une en attente d'une sœur, l'indexeur en retard.
+            now = int(__import__('time').time())
+            recon = dict(counts=dict(matched=4, orphan=1, waiting=1, silent=0, shared=2, unseen=0), now=now, indexer_head=now - 3600, indexer_late_after=900,
+                items=[dict(verdict='orphan', at=now - 7200, g1_cents=1500, wallet='UPLANETNAME_TREASURY', from_='g1TresorZen1xxxxxxxxxxxxxxxx', to='g1VoleurXxxxxxxxxxxxxxxxxxxxxxxxxxxxx', note=None),
+                       dict(verdict='waiting', at=now - 1800, g1_cents=300, wallet='UPLANETNAME_G1', to='g1BobXxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', note='Bob')],
+                sisters=[dict(name='Bob', beacon_at=now - 600, upto=now - 3000), dict(name='Carole', beacon_at=now - 900, upto=None)])
+            for i in recon['items']: i['from'] = i.pop('from_', 'g1MaitreZen1xxxxxxxxxxxxxxxx')
+            return self.send(200, dict(chain=True, history=dict(partial=False), reconcile=recon, wallets=[dict(name='UPLANETNAME_G1', address='g1MaitreZen1xxxxxxxxxxxxxxxx', g1_cents=50000, zen_cents=None, primal='master'), dict(name='UPLANETNAME_TREASURY', address='g1TresorZen1xxxxxxxxxxxxxxxx', g1_cents=1200, zen_cents=12000, primal='verified')],
                 charter=dict(name='Âstro', version='2.0', custom=True, sha256='ab' * 32, signed_by='cd' * 32, text='# Charte Âstro\n\nOn **partage** les factures.\n\nVoir [le site](https://exemple.org).',
                     signatories=dict(version='2.0', list=[dict(captain='alice@example.org', mine=True, here=True, current=signed, version='2.0' if signed else None, at=1 if signed else None)]))))
         # Membres : où vit chaque personne des caisses tenues (uCloud ici, ou portefeuille seul et MULTIPASS sur un autre Astroport).

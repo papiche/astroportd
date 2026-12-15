@@ -81,6 +81,11 @@ pub mod kind {
     /// Modèle de site proposé par un membre (`astroportd::site_templates`) : `d` = nom du dossier, `content` = manifeste dont le tag
     /// `cid` est l'empreinte IPFS, `url` = où lire ses fichiers. Public.
     pub const SITE_TEMPLATE: u32 = 30857;
+    /// Intention de virement Ğ1 d'une station sur un portefeuille coopératif partagé (rapprochement, `astroportd::g1_intents`),
+    /// signée par son NODE : `d` = identifiant de l'intention, `swarm_id`, `from`, `at`, un tag `to` par destinataire
+    /// (`["to", ss58, centimes]`) ; ou repère `d` = `upto:<swarm_id>` (tag `upto` : tout ce qui précède est publié). Public :
+    /// émetteur, destinataire, montant et mémo sont déjà publics sur la chaîne. 30858 est réservé (avis, `DU_G1N2.md`).
+    pub const G1_INTENT: u32 = 30859;
     /// Paramètres applicatifs utilisateur (un `d` par usage).
     pub const APP_PARAMS: u32 = 31903;
 }

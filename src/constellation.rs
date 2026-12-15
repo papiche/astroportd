@@ -169,6 +169,20 @@ pub fn parse_page(body: &[u8]) -> Result<Page, String> {
     Ok(Page { transfers, next })
 }
 
+/// Requête du dernier bloc lu par l'indexeur (pour savoir s'il est en retard).
+pub fn head_query() -> String {
+    json!({ "query": "{blocks(first:1,orderBy:HEIGHT_DESC){nodes{height timestamp}}}" }).to_string()
+}
+
+/// Date (secondes Unix) du dernier bloc lu par l'indexeur.
+pub fn parse_head(body: &[u8]) -> Result<u64, String> {
+    let v: Json = serde_json::from_slice(body).map_err(|e| format!("réponse illisible : {e}"))?;
+    if let Some(msg) = v["errors"][0]["message"].as_str() {
+        return Err(format!("erreur de l'indexeur : {msg}"));
+    }
+    v["data"]["blocks"]["nodes"][0]["timestamp"].as_str().and_then(unix_of).ok_or_else(|| "dernier bloc illisible".to_owned())
+}
+
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -185,6 +199,19 @@ pub struct Constellation<C: Chain> {
     accept: Option<Arc<CharterAccept>>,
     billets: Option<Arc<dyn BilletView>>,
     alerts: Option<Alerts>,
+    sharing: Option<Sharing>,
+}
+
+/// Partage des intentions avec les stations sœurs d'une UPlanet Ẑen (P0.3b, `g1_intents`).
+pub struct Sharing {
+    /// Clé Nostr du NODE, qui signe les intentions publiées (comme la balise 30850).
+    pub node_secret: [u8; 32],
+    /// Annuaire de l'UPlanet (son `swarm_id`).
+    pub stations: Arc<crate::beacon::Stations>,
+    /// Publication sur le relai de la station, d'où le crawl des stations sœurs les rapatrie.
+    pub publish: crate::register::PublishFn,
+    /// Clés NODE des stations sœurs, données au crawl.
+    pub sister_nodes: crate::g1_intents::SisterNodes,
 }
 
 /// Alerte au Capitaine (rapprochement comptable).
@@ -212,7 +239,7 @@ impl<C: Chain> Constellation<C> {
     pub fn new(db: Arc<Db>, chain: Option<Arc<C>>, wallets: Arc<Wallets>, uplanet_name: String, squid: Vec<String>) -> Self {
         let mut limits = FetchLimits::new(SQUID_MAX_BYTES);
         limits.timeout = Duration::from_secs(20);
-        Self { db, chain, wallets, uplanet_name, squid: Arc::new(RwLock::new(squid)), limits, balances: Mutex::new(None), accept: None, billets: None, alerts: None }
+        Self { db, chain, wallets, uplanet_name, squid: Arc::new(RwLock::new(squid)), limits, balances: Mutex::new(None), accept: None, billets: None, alerts: None, sharing: None }
     }
 
     /// Branche les alertes du rapprochement comptable (sinon elles vont seulement au journal).
@@ -222,14 +249,57 @@ impl<C: Chain> Constellation<C> {
         self
     }
 
+    /// Partage les intentions avec les stations sœurs (UPlanet Ẑen seulement : sur ORIGIN, la clé des portefeuilles partagés
+    /// est publique et rien ne se juge par les intentions).
+    #[must_use]
+    pub fn with_sharing(mut self, sharing: Sharing) -> Self {
+        if !crate::init::is_origin(&self.uplanet_name) {
+            self.sharing = Some(sharing);
+        }
+        self
+    }
+
+    /// Portefeuilles surveillés par le rapprochement : ceux de la coopérative, plus le NODE sur ORIGIN (le seul plan qui le
+    /// balaie, `node_sweep` : ses intentions sont dans la base d'ORIGIN).
+    async fn watched(&self) -> Result<Vec<(String, String)>, String> {
+        let mut out = self.named().await?;
+        if crate::init::is_origin(&self.uplanet_name)
+            && let Ok(coop) = self.wallets.coop().await
+        {
+            out.push(("NODE".to_owned(), coop.node.ss58()));
+        }
+        Ok(out)
+    }
+
     /// Rapprochement comptable après une lecture de l'indexeur : sorties des portefeuilles coopératifs contre les intentions
-    /// notées par cette station. HOSTING est le seul que la station signe seule ; les autres sont partagés (P0.3b).
+    /// de cette station et de ses stations sœurs. HOSTING (et le NODE sur ORIGIN) ne sont signés que par cette station ; les
+    /// autres sont partagés : sur une UPlanet Ẑen, chaque station publie ses intentions avant d'être jugée.
     pub async fn reconcile_once(&self) -> Result<crate::g1_intents::Report, String> {
-        let wallets = self.named().await?;
+        use crate::g1_intents::{Ctx, SharedRule};
+        let wallets = self.watched().await?;
         let watched: Vec<String> = wallets.iter().map(|(_, a)| a.clone()).collect();
-        let local: std::collections::HashSet<String> = wallets.iter().filter(|(n, _)| n == "HOSTING").map(|(_, a)| a.clone()).collect();
+        let local: HashSet<String> = wallets.iter().filter(|(n, _)| n == "HOSTING" || n == "NODE").map(|(_, a)| a.clone()).collect();
+        let at = now() as i64;
+        let (rule, own_node, swarm_id) = match &self.sharing {
+            None => (SharedRule::PublicKeys, None, None),
+            Some(s) => {
+                let swarm = s.stations.swarm_id().await?;
+                let own = astro_nostr_proto::pubkey_of(&s.node_secret).map_err(|e| e.to_string())?;
+                // D'abord publier ce que cette station a voulu : ses sœurs jugent avec.
+                let shared: Vec<String> = watched.iter().filter(|w| !local.contains(*w)).cloned().collect();
+                if let Err(e) = crate::g1_intents::publish_intents(&self.db, &swarm, &shared, &s.node_secret, &s.publish, at).await {
+                    eprintln!("constellation : intentions Ğ1 : {e}");
+                }
+                let (sw, me) = (swarm.clone(), own.clone());
+                let list = self.db.readers().read(move |c| Ok(crate::g1_intents::sisters(c, &sw, Some(&me))?)).await.map_err(|e| e.to_string())?;
+                *s.sister_nodes.write().unwrap_or_else(std::sync::PoisonError::into_inner) = list.iter().map(|x| x.node.clone()).take(64).collect();
+                (SharedRule::Sisters(list), Some(own), Some(swarm))
+            }
+        };
+        let indexer_head = self.kv(SCOPE, "head_at".into()).await.and_then(|v| v.parse::<i64>().ok());
+        let ctx = Ctx { watched, local, rule, own_node, swarm_id, indexer_head };
         let names: HashMap<String, String> = wallets.into_iter().map(|(n, a)| (a, n)).collect();
-        let report = crate::g1_intents::reconcile(&self.db, &watched, &local, now() as i64).await?;
+        let report = crate::g1_intents::reconcile(&self.db, &ctx, at).await?;
         for line in report.alerts(|a| names.get(a).cloned().unwrap_or_else(|| a.to_owned())) {
             eprintln!("{line}");
             if let Some(alert) = &self.alerts {
@@ -359,7 +429,7 @@ impl<C: Chain> Constellation<C> {
         if urls.is_empty() {
             return Err("aucun indexeur".into());
         }
-        let wallets = self.named().await?;
+        let wallets = self.watched().await?;
         let addrs: Vec<String> = wallets.iter().map(|(_, a)| a.clone()).collect();
         // Le curseur ne vaut que pour la liste de portefeuilles qui l'a produit.
         let tag = hex::encode(&Sha256::digest(addrs.join(",").as_bytes())[..8]);
@@ -401,6 +471,12 @@ impl<C: Chain> Constellation<C> {
         }
         self.set_kv("synced_at", &now().to_string()).await;
         self.set_kv("error", "").await;
+        // Dernier bloc lu par l'indexeur : un indexeur en retard ne fait déclarer aucun virement « jamais vu ».
+        let head = futures_util::future::join_all(urls.iter().map(|url| async { post_json(url, &head_query(), &self.limits).await.map_err(|e| e.to_string()).and_then(|b| parse_head(&b)) })).await;
+        match head.into_iter().filter_map(Result::ok).max() {
+            Some(h) => self.set_kv("head_at", &h.to_string()).await,
+            None => eprintln!("constellation : dernier bloc de l'indexeur illisible"),
+        }
         Ok(added)
     }
 
@@ -424,7 +500,15 @@ impl<C: Chain> Constellation<C> {
                 }
             }
             match self.reconcile_once().await {
-                Ok(r) if r.matched + r.shared + r.orphans.len() > 0 => println!("constellation : rapprochement Ğ1, {} sortie(s) rapprochée(s), {} à confirmer (portefeuilles partagés), {} sans intention", r.matched, r.shared, r.orphans.len()),
+                Ok(r) if !r.is_empty() => println!(
+                    "constellation : rapprochement Ğ1, {} sortie(s) rapprochée(s), {} en attente d'une station sœur, {} non jugeable(s), {} inexpliquée(s), {} station(s) muette(s), {} jamais vue(s)",
+                    r.matched,
+                    r.waiting,
+                    r.shared,
+                    r.orphans.len(),
+                    r.silent.len(),
+                    r.unseen.len()
+                ),
                 Ok(_) => {}
                 Err(e) => eprintln!("constellation : rapprochement Ğ1 : {e}"),
             }
@@ -733,6 +817,29 @@ impl<C: Chain> Constellation<C> {
             .unwrap_or_default()
     }
 
+    /// Rapprochement comptable pour l'écran du Capitaine : comptes des verdicts, mouvements à examiner (nom du portefeuille
+    /// émetteur), stations sœurs et leur repère, date du dernier bloc lu par l'indexeur.
+    async fn reconcile_view(&self) -> Result<Json, String> {
+        let names: HashMap<String, String> = self.watched().await?.into_iter().map(|(n, a)| (a, n)).collect();
+        let (counts, mut items) = self.db.readers().read(|c| Ok((crate::g1_intents::counts(c)?, crate::g1_intents::unexplained(c, 30)?))).await.map_err(|e| e.to_string())?;
+        for it in &mut items {
+            if let Some(n) = it["from"].as_str().and_then(|a| names.get(a)) {
+                it["wallet"] = json!(n);
+            }
+        }
+        let sisters = match &self.sharing {
+            None => Json::Null,
+            Some(s) => {
+                let swarm = s.stations.swarm_id().await?;
+                let own = astro_nostr_proto::pubkey_of(&s.node_secret).map_err(|e| e.to_string())?;
+                let list = self.db.readers().read(move |c| Ok(crate::g1_intents::sisters(c, &swarm, Some(&own))?)).await.map_err(|e| e.to_string())?;
+                Json::Array(list.into_iter().map(|x| json!({ "name": x.name, "beacon_at": x.beacon_at, "upto": x.upto })).collect())
+            }
+        };
+        let head = self.kv(SCOPE, "head_at".into()).await.and_then(|v| v.parse::<u64>().ok());
+        Ok(json!({ "counts": counts, "items": items, "sisters": sisters, "indexer_head": head, "indexer_late_after": crate::g1_intents::INDEXER_LATE, "now": now() }))
+    }
+
     /// Portefeuilles, soldes, nom, charte et état de l'historique ; pour un Capitaine hébergé ici, la vigilance en plus.
     pub async fn overview(&self, viewer: &str) -> Result<Json, String> {
         let wallets = self.balances().await?;
@@ -750,8 +857,9 @@ impl<C: Chain> Constellation<C> {
                 json!({ "address": address, "g1_cents": w["g1_cents"], "qr": astro_ui::qr::svg(address) })
             })
         };
+        let reconcile = if vigilance.is_null() { Json::Null } else { self.reconcile_view().await.unwrap_or_else(|e| json!({ "error": e })) };
         Ok(json!({
-            "charter": self.charter(viewer).await, "wallets": wallets, "vigilance": vigilance, "deposit": deposit,
+            "charter": self.charter(viewer).await, "wallets": wallets, "vigilance": vigilance, "deposit": deposit, "reconcile": reconcile,
             "chain": self.chain.is_some(),
             "billets": match &self.billets { Some(b) => b.stats().await, None => Json::Null },
             // Partiel : pas d'indexeur, jamais lu, ou dernière lecture en échec.

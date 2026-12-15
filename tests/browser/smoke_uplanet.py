@@ -68,6 +68,12 @@ with sync_playwright() as pw:
         check(give.count() == 2 and give.first.get_attribute('href') == 'https://opencollective.com/astro/contribute/membre-1' and give.first.get_attribute('target') == '_blank', f'{tag} : liens OpenCollective publiés, adhésion d’abord')
         # Le même écran que la caisse d'ORIGIN : l'économie en mouvement et les portefeuilles de la coopérative, par son guichet.
         check('L\'économie en mouvement' in text and 'Portefeuilles de la coopérative' in text and 'UPLANETNAME_TREASURY' in text, f'{tag} : carte animée et portefeuilles de zen1, comme pour ORIGIN')
+        rc = page.inner_text('main #cs-recon')
+        check('Rapprochement des virements' in rc and '4 rapprochée(s) · 1 en attente · 2 non jugeable(s)' in rc and 'clé peut-être compromise' in rc and '15,00 Ğ1' in rc and 'UPLANETNAME_TREASURY' in rc, f'{tag} : rapprochement : la sortie inexpliquée, nommée par son portefeuille')
+        check('En attente des intentions d\'une station sœur' in rc and '60 min de retard' in rc and 'cs-alert' in (page.get_attribute('main #cs-recon', 'class') or ''), f'{tag} : rapprochement : attente d’une sœur, indexeur en retard, carte en alerte')
+        page.click('main #cs-recon summary:has-text("Stations sœurs")')
+        rc = page.inner_text('main #cs-recon')
+        check('Stations sœurs : 2' in rc and 'intentions publiées jusqu' in rc and 'ancienne version' in rc, f'{tag} : rapprochement : les stations sœurs, dont une ancienne')
         check('PAF de cette machine' not in text and 'Régie coopérative' not in text, f'{tag} : la PAF et la Régie restent celles de la machine (ORIGIN)')
         ch = page.inner_text('main .cs-charter')
         check('Charte Âstro' in ch and 'partage' in ch and 'https://' not in ch and 'v2.0' in text and 'n\'a pas encore signé' in ch, f'{tag} : charte à signer, liens réduits à leur texte')

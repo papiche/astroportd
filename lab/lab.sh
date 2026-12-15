@@ -34,7 +34,7 @@ LAN_MCAST="${ASTRO_LAB_MCAST:-230.77.0.1:7700}"
 LAN_NET="10.77.0"
 SSH_BASE=2220
 # Station d'une VM ouverte sur Internet : aucun effet sur le réseau réel (maillage, transactions primales, nuit, inscriptions).
-LAB_READONLY_FLAGS="--no-p2p --no-mdns --no-crawl --no-primal-init --no-nightly --no-register --no-zen-reactions --no-stun --no-turn"
+LAB_READONLY_FLAGS="--no-public-relays --no-p2p --no-mdns --no-crawl --no-primal-init --no-nightly --no-register --no-zen-reactions --no-stun --no-turn"
 HTTP_BASE=18090
 
 die() { echo "lab : $*" >&2; exit 1; }

@@ -204,6 +204,7 @@ impl Default for Policy {
                 kind::ECONOMIC_HEALTH,
                 kind::BILLET_STEP, // carnet de route d'un billet traçant : public, la carte le lit sans compte
                 kind::SITE_TEMPLATE, // modèles de site : la galerie de chaque station
+                kind::G1_INTENT,     // intentions de virement d'une station : rien de plus que ce que montre la chaîne Ğ1
                 kind::VISIO_PRESENCE,
                 kind::VISIO_RING,
             ]

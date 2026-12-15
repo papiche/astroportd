@@ -86,11 +86,58 @@ lui paraîtrait orpheline. D'où :
   surveillé, lot noté une ligne par destinataire ; dans le pool : note avant et après malgré la bascule de nœud, issue
   inconnue notée, aucun virement ni connexion sans intention notée.
 
-Reste : **P0.3b** (intentions publiées et signées par le NODE pour les portefeuilles partagés ; verdict `shared` résolu par
-les intentions des stations sœurs), surveillance du portefeuille NODE (absent de `coop_ledger`), écran du Capitaine (liste
-des orphelines), essais au laboratoire de la station coupée pendant un virement et de l'indexeur en retard.
-
 **Essai réel** (laboratoire, 2026-12-15, `LAB_QEMU.md` § 8) : une transaction primale de 1 Ğ1 du maître ORIGIN vers le
 HOSTING de la VM est rapprochée ; le même Ğ1 renvoyé « à la main » avec la clé HOSTING, hors de la station
 (`examples/virement_hors_station.rs`), sort orphelin, alerte
 au Capitaine et `doctor` en ⚠, au premier passage de l'indexeur.
+
+## 7. Fait (P0.3b, 2026-12-15)
+
+**Intentions publiées entre stations sœurs.** Chaque station publie ses intentions sur les portefeuilles qu'elle partage
+avec ses sœurs (ceux de `UPLANETNAME`, pas HOSTING) en **kind 30859 `G1_INTENT`**, signé par son NODE, sur son propre
+relai ; le crawl des autres stations les rapatrie (leurs NODE sont lus dans les balises 30850 de la même UPlanet et
+ajoutés aux clés suivies, `mesh_kinds` du crawl). Rien n'est écrit sur le relai d'une autre station.
+
+| Événement | `d` | Étiquettes |
+|---|---|---|
+| intention | identifiant de l'intention | `swarm_id`, `from`, `at`, `state`, `expiration` (+30 jours), un `["to", ss58, centimes]` par destinataire, `memo` et `block` s'ils sont connus |
+| repère | `upto:<swarm_id>` | `upto` : tout ce qui a été noté avant cet instant est publié |
+
+Le kind 30859 est lisible par tous (`public_kinds`) : il ne contient que ce que la chaîne rendra public. Le repère avance à
+`maintenant − 60 s` ; si une publication échoue, il reste juste avant la première intention non publiée. Chaque intention
+est republiée quand son état change (`pending` → `sent`).
+
+**Verdicts** (`g1_intents::judge`) :
+
+| Verdict | Quand | Alerte | Écran |
+|---|---|---|---|
+| `matched` | une intention, d'ici ou d'une station sœur | non | compté |
+| `waiting` | une sœur vivante (balise de moins de 12 h avant le bloc) n'a pas publié jusqu'au bloc + 10 min | non | ⏳ |
+| `silent` | la même attente depuis plus d'un jour : station muette ou déconnectée | une fois | 📵 |
+| `shared` | non jugeable : clés publiques d'ORIGIN, ou sœur d'ancienne version (sans repère) | non | compté |
+| `orphan` | aucune station ne l'a voulue alors que toutes sont à jour, ou portefeuille que seule cette station signe | oui | 🚨 |
+| `unseen` (intention) | voulue ici, jamais vue sur la chaîne un jour après, **et l'indexeur a lu au-delà** | oui | ❓ |
+
+Les verdicts `waiting`, `silent` et `shared` sont **réexaminés pendant 7 jours** : une intention reçue tard fait passer la
+sortie à `matched` ; une sœur revenue sans l'intention la fait passer à `orphan`. Seuls les changements sont signalés.
+
+**Trois causes distinguées** : une station déconnectée donne `waiting` puis `silent` (nommée) ; un indexeur en retard (son
+dernier bloc, lu à chaque copie et gardé dans `kv(coop_ledger, head_at)`, a plus de 15 min) suspend les `unseen` et
+s'affiche comme tel ; seule une vraie anomalie donne `orphan` ou `unseen`.
+
+**ORIGIN** : les clés des portefeuilles partagés sont publiques (`UPLANETNAME` = 64 zéros) ; leurs sorties restent `shared`,
+sans alerte. Seuls HOSTING et le **NODE** y sont jugés : le NODE est surveillé sur ORIGIN, où `node_sweep` le vide
+(sur une UPlanet Ẑen, le NODE n'émet rien).
+
+**Écran** : Économie › Caisse, carte « Rapprochement des virements » (Capitaine seulement, `m-reconcile.js`) : compteurs,
+mouvements inexpliqués avec leur portefeuille et la raison, retard de l'indexeur, stations sœurs et jusqu'où elles ont
+publié. Rien n'est bloqué. `doctor` passe en ⚠ dès qu'une sortie est `orphan` ou `silent`, ou qu'une intention est `unseen`.
+
+**Laboratoire** : `--no-public-relays` (dans les drapeaux de `lab.sh`) coupe toute publication vers les relais publics
+d'ORIGIN, pour qu'une VM ne s'annonce jamais aux vraies stations.
+
+**Tests** : jugement par les sœurs ; publication unique et repère retenu sur refus ; attente puis intention tardive
+(`matched`), autre virement (`orphan`) ; station muette signalée une fois ; sœurs d'une autre UPlanet et station elle-même
+ignorées ; le crawl demande bien le 30859 aux NODE des sœurs, et seulement des kinds que leur relai livre sans
+authentification ; test navigateur de l'écran (`smoke_uplanet.py`, ordinateur et 400 px).
+

@@ -238,6 +238,7 @@ export default async function constellation(box, K, q) {
 
   const banner2 = vg?.alert ? h('p', { class: 'card cs-alert down', role: 'alert' }, '🚨 ', vg.intruders?.length ? t('Des Ğ1 venus de l\'extérieur de cette UPlanet ont été renvoyés vers INTRUSION.') : t('INTRUSION détient des Ğ1 au-delà de sa réserve.'), ' ', h('button', { type: 'button', onclick: () => document.getElementById('cs-vigil')?.scrollIntoView({ behavior: 'smooth' }) }, t('Voir les intrus'))) : null;
   const title = (plane && till?.look?.name) || c.name || plane || t('Ma UPlanet');
+  const recon = ov.reconcile ? (await K.mod('m-reconcile.js')).default(K, ov.reconcile) : null;
   box.replaceChildren(...[banner2, h('h2', {}, title), h('p', { class: 'muted' }, c.name ? t('Le nom de cette constellation') : t('Cette constellation n\'a pas encore de nom : le Capitaine le choisit dans la configuration coopérative.')),
-    ...(till ? tillCards(K, till, plane) : []), wallets, map, deposit, ocCard, billets, regie, charter].filter(Boolean));
+    ...(till ? tillCards(K, till, plane) : []), wallets, map, recon, deposit, ocCard, billets, regie, charter].filter(Boolean));
 }

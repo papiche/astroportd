@@ -978,16 +978,21 @@ CREATE TABLE IF NOT EXISTS g1_intents (
   block     TEXT,               -- hash du bloc (hex), une fois envoyé
   done_at   INTEGER,
   ledger_id TEXT,               -- sortie de coop_ledger rapprochée
+  published TEXT,               -- état déjà publié aux stations sœurs (kind 30859), NULL : pas encore (P0.3b)
   PRIMARY KEY (id, leg)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS g1_intents_match ON g1_intents(from_id, ledger_id, at);
--- Verdict de chaque sortie examinée : matched | orphan (aucune intention, portefeuille signé par cette station seule) | shared.
+-- Verdict de chaque sortie examinée : matched | orphan (inexpliquée : alerte) | waiting (une station sœur n'a pas encore tout
+-- publié : réexaminée) | shared (non jugeable : clé publique d'ORIGIN, ou station sœur qui ne publie pas ses intentions).
+-- Les intentions des stations sœurs sont des événements kind 30859 (nostr_events), jamais copiés ici.
 CREATE TABLE IF NOT EXISTS g1_reconcile (
   ledger_id TEXT PRIMARY KEY,
   verdict   TEXT NOT NULL,
-  intent    TEXT,               -- `id:leg` de l'intention
-  at        INTEGER NOT NULL
+  intent    TEXT,               -- `id:leg` (intention de cette station) ou `<NODE, 16 hex>:id:leg` (station sœur)
+  at        INTEGER NOT NULL,   -- dernier examen
+  note      TEXT                -- raison d'un verdict waiting ou shared (stations nommées)
 ) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS g1_reconcile_verdict ON g1_reconcile(verdict);
 
 -- Blobs publics en clair (avatars, bandeaux…) servis à `GET /ipfs/<cid>` : liste explicite des CID (CIDv1 raw sha2-256) que la station
 -- accepte de servir sans authentification. ÉTAT LOCAL : l'octet vit dans le magasin de blobs, le profil Nostr (kind 0) garde le CID.

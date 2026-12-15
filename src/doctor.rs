@@ -502,10 +502,14 @@ pub fn crash_check(core_pattern: Option<&str>, daemon: Option<(u32, bool)>) -> C
 
 /// Clés uCloud gardées en clair dans la base : signalées pour information, chiffrées seulement avec le coffre (P1.1).
 /// Rapprochement comptable Ğ1 (`RAPPROCHEMENT.md`) : `(rapprochées, orphelines, à confirmer, jamais vues)`.
-pub fn reconcile_check((matched, orphans, shared, unseen): (i64, i64, i64, i64)) -> Check {
-    let base = format!("{matched} sortie(s) rapprochée(s), {shared} à confirmer (portefeuilles partagés)");
-    if orphans + unseen > 0 {
-        check("compta/rapprochement", Level::Warn, format!("{orphans} virement(s) SANS intention de la station, {unseen} virement(s) voulu(s) jamais vu(s) sur la chaîne ; {base}. À examiner avec les Capitaines"))
+pub fn reconcile_check(n: crate::g1_intents::Counts) -> Check {
+    let base = format!("{} sortie(s) rapprochée(s), {} en attente d'une station sœur, {} non jugeable(s) (clé publique d'ORIGIN ou station sans intentions)", n.matched, n.waiting, n.shared);
+    if n.orphan + n.silent + n.unseen > 0 {
+        check(
+            "compta/rapprochement",
+            Level::Warn,
+            format!("{} virement(s) SANS intention d'aucune station, {} en attente d'une station muette depuis plus d'un jour, {} virement(s) voulu(s) jamais vu(s) sur la chaîne ; {base}. À examiner avec les Capitaines (Ma station › Économie)", n.orphan, n.silent, n.unseen),
+        )
     } else {
         check("compta/rapprochement", Level::Ok, base)
     }
@@ -545,12 +549,14 @@ mod tests {
     const DAY: i64 = 86_400;
 
     #[test]
-    fn reconcile_check_warns_on_orphans_and_unseen() {
-        assert_eq!(reconcile_check((3, 0, 2, 0)).level, Level::Ok);
-        let c = reconcile_check((3, 1, 2, 0));
+    fn reconcile_check_warns_on_orphans_silent_and_unseen() {
+        use crate::g1_intents::Counts;
+        assert_eq!(reconcile_check(Counts { matched: 3, waiting: 1, shared: 2, ..Counts::default() }).level, Level::Ok, "une attente de moins d'un jour n'est pas une anomalie");
+        let c = reconcile_check(Counts { matched: 3, orphan: 1, ..Counts::default() });
         assert_eq!(c.level, Level::Warn);
         assert!(c.detail.starts_with("1 virement(s) SANS intention"));
-        assert_eq!(reconcile_check((0, 0, 0, 1)).level, Level::Warn);
+        assert_eq!(reconcile_check(Counts { unseen: 1, ..Counts::default() }).level, Level::Warn);
+        assert_eq!(reconcile_check(Counts { silent: 1, ..Counts::default() }).level, Level::Warn);
     }
 
     #[test]

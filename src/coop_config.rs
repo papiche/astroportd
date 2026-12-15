@@ -145,6 +145,20 @@ pub const DEFAULT_ORIGIN_RELAY: &str = "wss://relay.qo-op.com";
 /// ses balises, ses carnets de route de billets, et la carte les lit tous : un seul relai informé serait un point de défaillance.
 pub const ORIGIN_GITE_RELAYS: [&str; 2] = ["wss://astroport.guenoel.fr", "wss://sagittarius.astroport.one"];
 
+static PUBLIC_RELAYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Coupe (ou rétablit) tous les relais publics : relais ORIGIN et relai commun de la coopérative (`serve --no-public-relays`,
+/// laboratoire). La station ne lit et n'écrit plus que son relai local et ses `--relay` : ni balise, ni intention de virement,
+/// ni carnet de billet ne sortent vers le réseau réel.
+pub fn set_public_relays(on: bool) {
+    PUBLIC_RELAYS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Les relais publics sont-ils permis ? (Vrai, sauf `--no-public-relays`.)
+pub fn public_relays() -> bool {
+    PUBLIC_RELAYS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Relais ORIGIN par défaut : l'hôtel, puis ses deux gîtes.
 pub fn default_origin_relays() -> Vec<String> {
     std::iter::once(DEFAULT_ORIGIN_RELAY).chain(ORIGIN_GITE_RELAYS).map(str::to_owned).collect()
@@ -186,6 +200,9 @@ pub fn parse_origin_relays(value: &str) -> Result<Vec<String>, String> {
 /// [`default_origin_relays`] et eux seuls : c'est là que la carte des UPlanet les trouve, et la configuration d'ORIGIN est signée
 /// par une clé que tout le monde peut calculer, donc on ne la suit pas pour ce choix.
 pub async fn origin_relays(db: &Db, uplanet_name: &str) -> Vec<String> {
+    if !public_relays() {
+        return Vec::new();
+    }
     if uplanet_name == crate::init::ORIGIN_UPLANETNAME {
         return default_origin_relays();
     }

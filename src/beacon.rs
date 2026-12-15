@@ -218,6 +218,9 @@ pub async fn candidate(db: &Db) -> Option<(String, i64)> {
 
 /// Relai commun de l'UPlanet : `wss://relay.<zone OVH de la coopérative>`.
 pub async fn coop_relay(db: &Db, uplanet_name: &str) -> Option<String> {
+    if !crate::coop_config::public_relays() {
+        return None;
+    }
     crate::coop_config::domain(db, uplanet_name).await.map(|zone| format!("wss://relay.{zone}"))
 }
 

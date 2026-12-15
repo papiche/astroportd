@@ -32,6 +32,8 @@ pub(super) struct Parts<'a> {
     /// Couche économique d'une UPlanet Ẑen : ses stations sœurs (`p2p://<PeerID>`), trouvées par les balises d'ORIGIN
     /// ([`astroportd::uplanet_mesh`]) ; `None` : les cartes du dossier swarm.
     pub sisters: Option<Arc<std::sync::Mutex<Vec<String>>>>,
+    /// Clés NODE des stations sœurs de l'UPlanet (balises) : le crawl rapatrie leurs intentions de virement (`g1_intents`).
+    pub sister_nodes: astroportd::g1_intents::SisterNodes,
     /// Emplacement de l'île, lu par la ventilation (rempli quand l'île est construite).
     pub vent_island: astroportd::ventilation::IslandSlot,
     /// Dépenses de la coopérative : rempli quand le service est construit, lu par l'interface.
@@ -171,7 +173,14 @@ pub(super) fn crawl(p: &Parts<'_>, relay_client: &Arc<astroportd::p2p_relay::P2p
         };
         // Pont maillage → Nostr : le Capitaine annoncé par la carte d'une station du maillage est synchronisé (profil, contacts,
         // DID) depuis cette station. Il n'est suivi par personne : seul le Capitaine humain décide de le suivre.
-        let captains_on_mesh = astroportd::swarm_cards::captain_keys(a.swarm_dir.clone().or_else(default_swarm_dir), services_peer.clone());
+        let captains = astroportd::swarm_cards::captain_keys(a.swarm_dir.clone().or_else(default_swarm_dir), services_peer.clone());
+        // Plus les NODE des stations sœurs : leurs intentions de virement (kind 30859) servent au rapprochement comptable.
+        let sister_nodes = p.sister_nodes.clone();
+        let captains_on_mesh: astro_sync::KeysSource = Arc::new(move || {
+            let mut keys = captains();
+            keys.extend(sister_nodes.read().unwrap_or_else(std::sync::PoisonError::into_inner).iter().cloned());
+            keys
+        });
         let (hook_db, hook_bus, hook_client) = (db.clone(), activity.clone(), client.clone());
         // Un pair qui disparaît n'est signalé qu'après des heures d'échecs continus, une fois, sous le nom de sa machine.
         let alerts = std::sync::Mutex::new(astroportd::crawl_alerts::CrawlAlerts::default());

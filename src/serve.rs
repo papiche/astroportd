@@ -91,6 +91,10 @@ pub struct ServeArgs {
     /// Visio : pas de serveur STUN sur cette station (ni de relais d'appel).
     #[arg(long, conflicts_with = "stun_listen")]
     no_stun: bool,
+    /// Aucun relai public (relais ORIGIN, relai commun de la coopérative) : seulement le relai local et les `--relay`.
+    /// Pour un laboratoire ou un essai qui ne doit rien publier sur le réseau réel.
+    #[arg(long)]
+    no_public_relays: bool,
     /// Visio : STUN seulement, sans relais d'appel (TURN). Sans relais, un appel entre deux réseaux très fermés échoue.
     #[arg(long)]
     no_turn: bool,
@@ -678,6 +682,10 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     }
     // Constellation = secret partagé de la swarm.key (ẐEN) ou 64 zéros (ORIGIN). ORIGIN se juge au secret, pas au fichier :
     // une station ORIGIN d'Astroport.ONE peut être lancée avec la swarm.key à zéros de son kubo.
+    if a.no_public_relays {
+        astroportd::coop_config::set_public_relays(false);
+        println!("relais publics coupés (--no-public-relays) : seulement le relai local et les --relay");
+    }
     let uplanet_name = astroportd::init::uplanet_name_of(a.swarm_key.as_deref())?;
     let origin = astroportd::init::is_origin(&uplanet_name);
     // Une UPlanet Ẑen lancée par `planes` : une couche économique, sans port ni nœud à elle, sur le maillage d'ORIGIN.
@@ -783,6 +791,10 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     // La clé de la coopérative est signée par cette station : ses témoins (Ğ1Billets…) doivent passer le pare-feu social.
     if let Ok((_, coop_hex)) = astroportd::coop_config::coop_keys(&uplanet_name) {
         circle.add_station_key(coop_hex);
+    }
+    // Le NODE signe les intentions de virement que la station publie pour ses stations sœurs (kind 30859, `g1_intents`).
+    if let Some(hex) = station.node_secret.as_ref().and_then(|s| pubkey_of(s).ok()) {
+        circle.add_station_key(hex);
     }
     let _refresher = circle.spawn_refresher(db.clone(), Duration::from_secs(15));
     let conf_path = a.db.parent().map_or_else(|| PathBuf::from("station.conf"), |d| d.join("station.conf"));
@@ -1152,6 +1164,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     }
     // Recherche d'une adresse chez les stations sœurs avant une inscription : remplie par le crawl, lue par l'inscription.
     let email_lookup: astroportd::register::EmailLookupSlot = Arc::default();
+    // Stations sœurs dont le crawl rapatrie les intentions de virement (tenue à jour par la constellation).
+    let sister_nodes: astroportd::g1_intents::SisterNodes = Arc::default();
     let parts = tasks::Parts {
         a: &a,
         db: db.clone(),
@@ -1177,6 +1191,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         vent_island: vent_island.clone(),
         expenses: expenses_slot.clone(),
         site_wants: std::sync::Mutex::new(Some(site_want_rx)),
+        sister_nodes: sister_nodes.clone(),
         sisters: economy.then(|| {
             let (list, task) = astroportd::uplanet_mesh::spawn_sisters(db.clone(), uplanet_name.clone(), mesh.as_ref().map(|h| h.peer_id().to_string()), stop_watch.clone());
             background.push(task);
@@ -1577,6 +1592,12 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         .with_alerts(Arc::new(move |line: String| {
             reconcile_bus.publish_to(astro_core::Audience::Captain, "alert", "compta", line, None);
         }));
+    // UPlanet Ẑen : les intentions de virement sur les portefeuilles partagés sont publiées (signées par le NODE) et celles des
+    // stations sœurs rapatriées par le crawl ; sur ORIGIN, `with_sharing` ne fait rien (clé publique).
+    let constellation = match station.node_secret.as_ref().map(|s| **s) {
+        Some(node_secret) => constellation.with_sharing(astroportd::constellation::Sharing { node_secret, stations: stations.clone(), publish: publish_fn(&event_publisher), sister_nodes: sister_nodes.clone() }),
+        None => constellation,
+    };
     let constellation = Arc::new(match &billets {
         Some(b) => constellation.with_billets(b.clone()),
         None => constellation,
