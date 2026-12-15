@@ -1,7 +1,7 @@
 'use strict';
 // Coque de navigation, pilotée par la table des routes : onglets de l'espace courant, sous-onglets, retour, interrupteur
 // Mon espace ⇄ Ma station (Capitaine), pastille « Aide », solde en Ẑen, pli des sections et bouton de l'assistant.
-import { TABS, segments, parentOf, titleOf } from '/ui/m-routes.js';
+import { TABS, SEG_ICONS, segments, parentOf, titleOf } from '/ui/m-routes.js';
 import { folds } from '/ui/m-fold.js';
 
 export default function shell(K, me) {
@@ -95,7 +95,7 @@ export default function shell(K, me) {
     bar?.remove(); bar = null;
     let nav = null;
     if (back) nav = h('nav', { class: 'segs back', 'aria-label': t('Retour') }, h('a', { href: '#' + back.path }, '← ' + t(back.title)), h('strong', {}, t(titleOf(res))));
-    else if (segs.length) nav = h('nav', { class: 'segs', 'aria-label': t('Rubrique') }, segs.map(s => h('a', { href: '#' + s.path + keep, 'aria-current': s.path === res.route.path ? 'page' : null }, t(s.label))));
+    else if (segs.length) nav = h('nav', { class: 'segs', 'aria-label': t('Rubrique') }, segs.map(s => h('a', { href: '#' + s.path + keep, 'aria-current': s.path === res.route.path ? 'page' : null }, (SEG_ICONS[s.path] ? SEG_ICONS[s.path] + ' ' : '') + t(s.label))));
     const f = finder(res);
     if (nav || f) document.getElementById('main').before(bar = h('div', { class: 'strip' }, nav, f));
     if (bar) picker(res, bar);

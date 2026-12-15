@@ -321,7 +321,7 @@ async function loadBoard() {
   const r = await K.api('/api/v1/faces/board' + (dir ? '?dir=' + encodeURIComponent(dir) : ''));
   if (!r.enabled) { root.replaceChildren(K.h('p', { class: 'muted' }, 'La reconnaissance des visages n\'est pas activée sur cette station (le Capitaine l\'active dans Options).')); return false; }
   K.dav(r.dav);
-  S.faces = r.faces; S.people = r.people; S.byId = new Map(); S.sel = new Set([...S.sel].filter(i => r.faces.some(f => f.id === i)));
+  S.faces = r.faces; S.people = r.people; S.rescan = r.rescan; S.byId = new Map(); S.sel = new Set([...S.sel].filter(i => r.faces.some(f => f.id === i)));
   S.visible = () => (S.view === 'all' ? S.faces : S.faces.filter(f => !f.named));
   root.querySelector('.pe-count').textContent = `${r.unknown} à ranger · ${r.people.length} personne(s)${r.truncated ? ' · seuls les 20 000 plus récents sont montrés : choisissez un dossier' : ''}${r.groups_skipped ? ' · groupes non calculés (trop de visages) : choisissez un dossier pour les calculer' : ''}${dir ? ' · dossier ' + dir : ''}`;
   const nq = rvCount(), rb = root.querySelector('.pe-rv-open'); rb.textContent = `Trier en grand (${nq})`; rb.hidden = !nq;

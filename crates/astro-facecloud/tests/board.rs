@@ -180,3 +180,42 @@ async fn the_board_can_be_scoped_to_a_folder_while_people_stay_those_of_the_whol
     // Revenir à tout : le calcul du dossier ne pollue pas la vue complète.
     assert_eq!(cache.board(&r.db, &alice, None).await.unwrap().faces.len(), 5);
 }
+
+#[tokio::test]
+async fn naming_a_face_suggests_it_to_its_unnamed_lookalikes_only() {
+    let r = rig("resuggest", |_| {}).await;
+    let alice = hex(&ALICE);
+    for (i, spec) in ["lea", "lea+a", "lea+b"].iter().enumerate() {
+        add_face(&r, 1 + i as i64, &format!("Inconnu_{i:08}"), None, None, spec).await;
+    }
+    add_face(&r, 9, "Inconnu_passant", None, None, "passant").await;
+    assert_eq!(name_faces(&r.db, &alice, &[1], Some("fiche-lea"), None, "Léa").await.unwrap(), 1);
+    let sug = |id: i64| {
+        let db = r.db.clone();
+        async move { db.readers().read(move |c| Ok(c.query_row("SELECT suggest_name, suggest_contact_uid FROM faces WHERE face_id = ?1", [id], |x| Ok((x.get::<_, Option<String>>(0)?, x.get::<_, Option<String>>(1)?)))?)).await.unwrap() }
+    };
+    assert_eq!(sug(2).await, (Some("Léa".into()), Some("fiche-lea".into())), "un sosie sans nom reçoit « est-ce Léa ? »");
+    assert_eq!(sug(3).await.0.as_deref(), Some("Léa"));
+    assert_eq!(sug(9).await.0, None, "un inconnu qui ne ressemble pas n'est pas touché");
+    assert_eq!(sug(1).await.0, None, "le visage nommé n'a pas de suggestion");
+}
+
+#[tokio::test]
+async fn a_manual_rescan_finds_lookalikes_of_everyone_already_named() {
+    let r = rig("rescan", |_| {}).await;
+    let alice = hex(&ALICE);
+    add_face(&r, 1, "Léa", None, None, "lea").await;
+    add_face(&r, 2, "Inconnu_a", None, None, "lea+a").await;
+    add_face(&r, 3, "Inconnu_b", None, None, "passant").await;
+    let (persons, suggested) = astro_facecloud::review::rescan_owner(&r.db, &alice).await.unwrap();
+    assert_eq!((persons, suggested), (1, 1));
+    let name: Option<String> = r.db.readers().read(|c| Ok(c.query_row("SELECT suggest_name FROM faces WHERE face_id = 2", [], |x| x.get(0))?)).await.unwrap();
+    assert_eq!(name.as_deref(), Some("Léa"));
+    // Redemander ne change rien (une suggestion n'est remplacée que par une meilleure).
+    assert_eq!(astro_facecloud::review::rescan_owner(&r.db, &alice).await.unwrap().1, 0);
+    // La nuit : la demande « ce soir » est reprise par l'étape de 20h12, puis marquée faite.
+    r.db.writer().execute("INSERT INTO kv(scope, key, value, updated_at) VALUES ('facecloud_rescan', ?1, '{\"state\":\"night\"}', 0)", vec![alice.clone().into()]).await.unwrap();
+    let line = astro_facecloud::review::run_night_rescans(&r.db).await.unwrap();
+    assert!(line.starts_with("1 membre(s)"), "{line}");
+    assert_eq!(astro_facecloud::review::rescan_state(&r.db, &alice).await.unwrap()["state"], "done");
+}

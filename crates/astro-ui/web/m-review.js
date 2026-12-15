@@ -38,6 +38,21 @@ async function forget() {
   try { await K.api('/api/v1/faces/forget', { method: 'POST', body: { ids } }); S.rv.changed = true; next(); } catch (e) { K.toast(e.message); }
 }
 
+// Plus aucune suggestion : relancer à la main la recherche de ressemblances, tout de suite (file d'attente) ou ce soir à 20h12.
+function rescanBox() {
+  const h = K.h, box = h('div', { class: 'pe-rv-rescan' }), st = S.rescan?.state;
+  const say = { queued: '⏳ Recherche en file d\'attente : revenez dans quelques minutes.', running: '⏳ Recherche en cours : revenez dans quelques minutes.', night: '🌙 Recherche prévue ce soir à 20h12.' };
+  const ask = night => K.api('/api/v1/faces/rescan', { method: 'POST', body: { when: night ? 'night' : 'now' } })
+    .then(r => { S.rescan = { state: r.state }; box.replaceChildren(h('p', { class: 'muted' }, say[r.state] || '✓ Demande enregistrée.')); }, e => K.toast(e.message));
+  if (say[st]) box.append(h('p', { class: 'muted' }, say[st]));
+  else {
+    if (st === 'done' && S.rescan.suggested != null) box.append(h('p', { class: 'muted' }, `Dernière recherche : ${S.rescan.suggested} nouvelle(s) suggestion(s) pour ${S.rescan.persons} personne(s).`));
+    box.append(h('p', { class: 'muted' }, 'Plus de suggestion ? Cherchez de nouvelles ressemblances avec les personnes déjà rangées.'),
+      h('button', { class: 'ghost', onclick: () => ask(false) }, '🔍 Chercher maintenant (en arrière-plan)'), ' ',
+      h('button', { class: 'ghost', onclick: () => ask(true) }, '🌙 Ce soir à 20h12'));
+  }
+  return box;
+}
 function draw() {
   const h = K.h, it = item(), total = S.rv.q.length, stage = el.querySelector('.pe-rv-stage');
   el.querySelector('.pe-rv-n').textContent = total ? `${Math.min(S.rv.i + 1, total)} / ${total}` : '';
@@ -45,7 +60,7 @@ function draw() {
   if (!it) {
     stage.replaceChildren(h('div', { class: 'pe-rv-done' }, h('h2', {}, 'Plus rien à trier ici.'),
       h('p', {}, (total ? `Vous avez parcouru les ${total} questions` : 'Aucune ressemblance ni aucun groupe à identifier pour l\'instant') + (S.rv.done ? ` et rangé ${S.rv.done} visage(s).` : '.') + ' Les visages isolés restent sur la table.'),
-      h('button', { onclick: close }, 'Retour à la table')));
+      rescanBox(), h('button', { onclick: close }, 'Retour à la table')));
     return;
   }
   S.rv.mode = it.sug && !it.refused ? 'ask' : 'name';

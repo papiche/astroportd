@@ -280,6 +280,8 @@ impl<P: Publisher> Nightly<P> {
             None => Ok("contrôle d'intégrité inactif".into()),
         };
         report.step("intégrité", r);
+        let r = astro_facecloud::review::run_night_rescans(&self.db).await;
+        report.step("visages", r);
         let r = self.privacy_watch().await;
         report.step("vie privée", r);
         let r = match &self.billets {

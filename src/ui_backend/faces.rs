@@ -99,7 +99,7 @@ impl<B: BlobStore> FacesApi for FacesBackend<B> {
             })
             .collect();
         let people: Vec<Value> = b.people.iter().map(|p| json!({ "name": p.name, "contact": p.contact, "pubkey": p.pubkey, "faces": p.faces, "photos": p.photos })).collect();
-        Ok(json!({ "enabled": true, "dav": self.dav.config.mount, "faces": faces, "people": people, "unknown": b.unknown, "groups_skipped": b.groups_skipped, "truncated": b.truncated }))
+        Ok(json!({ "enabled": true, "dav": self.dav.config.mount, "faces": faces, "people": people, "unknown": b.unknown, "groups_skipped": b.groups_skipped, "truncated": b.truncated, "rescan": astro_facecloud::review::rescan_state(&self.services.db, &who.hex).await }))
     }
     async fn faces_thumbs(&self, who: &Principal, ids: Vec<i64>, size: u32) -> Result<Value, ApiError> {
         let f = self.thumbs_fn.as_ref().ok_or_else(|| ApiError::unavailable("Les vignettes de visages ne sont pas disponibles : la reconnaissance des visages n'est pas activée."))?;
@@ -148,6 +148,21 @@ impl<B: BlobStore> FacesApi for FacesBackend<B> {
         let pending: Vec<Value> = batches.into_iter().map(|b| json!({ "recipient_hex": b.recipient_hex, "name": b.name, "count": b.count, "sample_path": b.sample_path })).collect();
         let auto_share = astro_facecloud::review::auto_share(&self.services.db, &who.hex).await.map_err(db_err)?;
         Ok(json!({ "pending": pending, "auto_share": auto_share }))
+    }
+    async fn faces_rescan(&self, who: &Principal, night: bool) -> Result<Value, ApiError> {
+        if !self.faces_enabled {
+            return Err(ApiError::unavailable("La reconnaissance des visages n'est pas activée sur cette station (le Capitaine l'active dans Options)."));
+        }
+        // Une demande déjà en file ou en cours n'est pas doublée.
+        if let Some(st) = astro_facecloud::review::rescan_state(&self.services.db, &who.hex).await {
+            if matches!(st["state"].as_str(), Some("queued" | "running")) && !night {
+                return Ok(json!({ "state": st["state"] }));
+            }
+        }
+        astro_facecloud::review::request_rescan(&self.services.db, &who.hex, night).await;
+        let said = if night { "visages : nouvelle recherche de ressemblances ce soir à 20h12" } else { "visages : recherche de ressemblances mise en file d'attente" };
+        self.services.activity.publish_to(astro_core::Audience::Owner(who.hex.clone()), "facecloud", "ui:faces", said, None);
+        Ok(json!({ "state": if night { "night" } else { "queued" } }))
     }
     async fn face_auto_share(&self, who: &Principal, on: bool) -> Result<Value, ApiError> {
         if !self.faces_enabled {

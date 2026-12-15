@@ -37,6 +37,11 @@ pub trait FacesApi: Auth {
     fn face_auto_share(&self, _who: &Principal, _on: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("FaceCloud non activé")) }
     }
+    /// Re-cherche des ressemblances pour les visages sans nom : `night = false` → mis en file d'attente tout de suite,
+    /// `night = true` → fait à 20h12 par l'orchestrateur de nuit. Rend `{ state }`.
+    fn faces_rescan(&self, _who: &Principal, _night: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("FaceCloud non activé")) }
+    }
     /// Dossiers du uCloud qui contiennent des visages : `[{ dir, faces, todo }]`, du plus récent au plus ancien par chemin.
     fn faces_folders(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("FaceCloud non activé")) }
@@ -63,6 +68,7 @@ pub(super) fn routes<B: FacesApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/faces/pending-shares", get(face_shares_pending::<B>))
         .route("/api/v1/faces/pending-shares/confirm", post(face_shares_confirm::<B>))
         .route("/api/v1/faces/auto-share", post(face_auto_share::<B>))
+        .route("/api/v1/faces/rescan", post(faces_rescan::<B>))
         .route("/api/v1/faces/{id}/accept", post(face_accept::<B>))
         .route("/api/v1/faces/{id}/name", post(face_name::<B>))
 }
@@ -207,6 +213,16 @@ async fn face_shares_confirm<B: FacesApi>(State(st): State<Arc<UiState<B>>>, Aut
 #[derive(Deserialize)]
 struct AutoShareBody {
     on: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct RescanBody {
+    /// `now` (file d'attente) ou `night` (20h12).
+    when: String,
+}
+
+async fn faces_rescan<B: FacesApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<RescanBody>) -> Response {
+    reply(st.backend.faces_rescan(&p, body.when == "night").await)
 }
 
 async fn face_auto_share<B: FacesApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<AutoShareBody>) -> Response {

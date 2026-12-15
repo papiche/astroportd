@@ -17,7 +17,11 @@ pub async fn name_face(db: &Db, owner: &str, face_id: i64, pubkey: Option<&str>,
             vec![owner.to_owned().into(), face_id.into(), name.to_owned().into(), pubkey.map_or(Value::Null, |p| p.to_owned().into())],
         )
         .await?;
-    if n.changes == 0 { Err(FaceError::Invalid("visage introuvable")) } else { Ok(()) }
+    if n.changes == 0 {
+        return Err(FaceError::Invalid("visage introuvable"));
+    }
+    resuggest_near(db, owner, &[face_id]).await;
+    Ok(())
 }
 
 /// Valide la suggestion « est-ce X ? » d'un visage : il prend le nom, la clé et la fiche suggérés. `false` : rien à valider.
@@ -30,7 +34,183 @@ pub async fn accept_suggestion(db: &Db, owner: &str, face_id: i64) -> Result<boo
             vec![owner.to_owned().into(), face_id.into()],
         )
         .await?;
+    if n.changes > 0 {
+        resuggest_near(db, owner, &[face_id]).await;
+    }
     Ok(n.changes > 0)
+}
+
+/// Seuil minimal d'une suggestion « est-ce X ? » (le même que `FaceConfig::maybe_min`).
+const RESUGGEST_MIN: f64 = 0.55;
+/// Visages rangés dont on cherche les voisins à chaque rangement (au-delà, un échantillon régulier) : le coût reste borné.
+const RESUGGEST_SAMPLE: usize = 40;
+/// Voisins examinés autour de chaque visage rangé.
+const RESUGGEST_K: i64 = 60;
+
+/// Après un rangement : propose « est-ce X ? » aux visages SANS NOM qui ressemblent aux visages qu'on vient de nommer.
+///
+/// Les suggestions ne se calculaient qu'à l'ajout d'une photo : un visage catalogué avant que la personne soit nommée n'en
+/// recevait jamais. Plutôt que de tout recomparer (milliers de visages), on ne regarde que les voisins immédiats (`RESUGGEST_K`)
+/// de quelques visages rangés (`RESUGGEST_SAMPLE`) ; une suggestion n'est remplacée que par une meilleure. Au mieux : une erreur est ignorée.
+pub async fn resuggest_near(db: &Db, owner: &str, ids: &[i64]) -> usize {
+    resuggest(db, owner, ids, RESUGGEST_K, RESUGGEST_SAMPLE).await
+}
+
+async fn resuggest(db: &Db, owner: &str, ids: &[i64], k: i64, sample: usize) -> usize {
+    if ids.is_empty() {
+        return 0;
+    }
+    let step = ids.len().div_ceil(sample).max(1);
+    let (o, picked): (String, Vec<i64>) = (owner.to_owned(), ids.iter().copied().step_by(step).collect());
+    db.writer()
+        .transaction(move |tx| {
+            let mut touched = 0;
+            for id in picked {
+                let src: Option<(Vec<u8>, String, Option<String>, Option<String>)> = tx
+                    .query_row(
+                        "SELECT v.embedding, f.name, f.pubkey, f.contact_uid FROM face_vectors v JOIN faces f ON f.face_id = v.face_id WHERE v.face_id = ?1 AND f.owner_hex = ?2",
+                        rusqlite::params![id, o],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    )
+                    .ok();
+                let Some((blob, name, pubkey, contact)) = src else { continue };
+                if pubkey.is_none() && (name.is_empty() || name.starts_with("Inconnu")) {
+                    continue;
+                }
+                let near: Vec<(i64, f64)> = {
+                    let mut st = tx.prepare(
+                        "SELECT v.face_id, v.distance FROM (SELECT face_id, distance FROM face_vectors WHERE embedding MATCH ?1 AND owner_hex = ?2 AND k = ?3) v \
+                         JOIN faces f ON f.face_id = v.face_id \
+                         WHERE f.ref IS NULL AND f.pubkey IS NULL AND f.name LIKE 'Inconnu%' AND (f.suggest_score IS NULL OR f.suggest_score < 1.0 - v.distance)",
+                    )?;
+                    let rows = st.query_map(rusqlite::params![blob, o, k], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)))?;
+                    rows.collect::<Result<_, _>>()?
+                };
+                for (fid, dist) in near {
+                    let score = 1.0 - dist;
+                    if score >= RESUGGEST_MIN {
+                        touched += tx.execute(
+                            "UPDATE faces SET suggest_pubkey = ?2, suggest_name = ?3, suggest_score = ?4, suggest_contact_uid = ?5 WHERE face_id = ?1 AND (suggest_score IS NULL OR suggest_score < ?4)",
+                            rusqlite::params![fid, pubkey, name, score, contact],
+                        )?;
+                    }
+                }
+            }
+            Ok(touched)
+        })
+        .await
+        .unwrap_or(0)
+}
+
+/// Réglage / état du rescan manuel de chaque membre (`kv`, clé = son hex) : JSON `{ state, at, persons, suggested }`.
+pub const RESCAN_SCOPE: &str = "facecloud_rescan";
+/// Visages de référence examinés au plus par personne lors d'un rescan.
+const RESCAN_PER_PERSON: usize = 25;
+/// Voisins examinés autour de chaque visage de référence lors d'un rescan (plus large qu'après un rangement).
+const RESCAN_K: i64 = 200;
+/// Visages de référence traités par transaction : le verrou d'écriture est relâché entre deux lots.
+const RESCAN_CHUNK: usize = 20;
+/// Un seul rescan à la fois sur la station : les demandes suivantes font la queue.
+static RESCAN_LANE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+}
+
+async fn set_rescan_state(db: &Db, owner: &str, state: &str, persons: usize, suggested: usize) {
+    let value = serde_json::json!({ "state": state, "at": unix_now(), "persons": persons, "suggested": suggested }).to_string();
+    let _ = db
+        .writer()
+        .execute(
+            "INSERT INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            vec![RESCAN_SCOPE.to_owned().into(), owner.to_owned().into(), value.into(), unix_now().into()],
+        )
+        .await;
+}
+
+/// État du dernier rescan du membre : `{ state: queued|running|night|done, at, persons, suggested }`, `None` s'il n'en a jamais demandé.
+pub async fn rescan_state(db: &Db, owner: &str) -> Option<serde_json::Value> {
+    let o = owner.to_owned();
+    let raw: Option<String> = db.readers().read(move |c| Ok(c.query_row("SELECT value FROM kv WHERE scope = ?1 AND key = ?2", rusqlite::params![RESCAN_SCOPE, o], |r| r.get(0)).ok())).await.ok()?;
+    serde_json::from_str(&raw?).ok()
+}
+
+/// Re-cherche des ressemblances pour TOUS les visages sans nom du membre : voisins larges de quelques visages de chaque personne
+/// nommée (au plus `RESCAN_PER_PERSON`). Coût ∝ nombre de personnes, pas de photos. Rend (personnes, suggestions posées).
+pub async fn rescan_owner(db: &Db, owner: &str) -> Result<(usize, usize), FaceError> {
+    let o = owner.to_owned();
+    let rows: Vec<(i64, String)> = db
+        .readers()
+        .read(move |c| {
+            let mut st = c.prepare(
+                "SELECT face_id, COALESCE(contact_uid, pubkey, name) FROM faces WHERE owner_hex = ?1 AND ref IS NULL \
+                 AND (pubkey IS NOT NULL OR (name <> '' AND name NOT LIKE 'Inconnu%')) ORDER BY det_score DESC",
+            )?;
+            let v = st.query_map([o], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(v)
+        })
+        .await?;
+    let mut per: std::collections::HashMap<String, Vec<i64>> = std::collections::HashMap::new();
+    for (id, key) in rows {
+        let v = per.entry(key).or_default();
+        if v.len() < RESCAN_PER_PERSON {
+            v.push(id);
+        }
+    }
+    let persons = per.len();
+    let ids: Vec<i64> = per.into_values().flatten().collect();
+    let mut suggested = 0;
+    for chunk in ids.chunks(RESCAN_CHUNK) {
+        suggested += resuggest(db, owner, chunk, RESCAN_K, RESCAN_CHUNK).await;
+        tokio::task::yield_now().await;
+    }
+    Ok((persons, suggested))
+}
+
+async fn rescan_job(db: &Db, owner: &str) {
+    let Ok(_lane) = RESCAN_LANE.acquire().await else { return };
+    set_rescan_state(db, owner, "running", 0, 0).await;
+    match rescan_owner(db, owner).await {
+        Ok((p, s)) => set_rescan_state(db, owner, "done", p, s).await,
+        Err(e) => {
+            eprintln!("visages : rescan de {owner} : {e}");
+            set_rescan_state(db, owner, "done", 0, 0).await;
+        }
+    }
+}
+
+/// Demande un rescan : `night = false` → mis en file d'attente tout de suite (un seul à la fois, en arrière-plan) ;
+/// `night = true` → fait par l'orchestrateur de nuit à 20h12.
+pub async fn request_rescan(db: &std::sync::Arc<Db>, owner: &str, night: bool) {
+    if night {
+        set_rescan_state(db, owner, "night", 0, 0).await;
+    } else {
+        set_rescan_state(db, owner, "queued", 0, 0).await;
+        let (db, owner) = (db.clone(), owner.to_owned());
+        tokio::spawn(async move { rescan_job(&db, &owner).await });
+    }
+}
+
+/// Étape de la nuit de 20h12 : les rescans demandés « pour cette nuit ». Rend un compte rendu d'une ligne.
+pub async fn run_night_rescans(db: &Db) -> Result<String, String> {
+    let owners: Vec<String> = db
+        .readers()
+        .read(|c| {
+            let mut st = c.prepare("SELECT key FROM kv WHERE scope = ?1 AND value LIKE '%\"state\":\"night\"%'")?;
+            let v = st.query_map([RESCAN_SCOPE], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+            Ok(v)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    let (mut persons, mut suggested) = (0, 0);
+    for o in &owners {
+        rescan_job(db, o).await;
+        if let Some(st) = rescan_state(db, o).await {
+            persons += st["persons"].as_u64().unwrap_or(0);
+            suggested += st["suggested"].as_u64().unwrap_or(0);
+        }
+    }
+    Ok(format!("{} membre(s) : {persons} personne(s) revues, {suggested} suggestion(s) de visages posée(s)", owners.len()))
 }
 
 /// Visages rangés ou oubliés au plus par appel.
@@ -61,7 +241,8 @@ pub async fn name_faces(db: &Db, owner: &str, ids: &[i64], contact: Option<&str>
         return Err(FaceError::Invalid("fiche de contact invalide"));
     }
     let (o, n, ct, pk, ids) = (owner.to_owned(), name.to_owned(), contact.map(str::to_owned), pubkey.map(str::to_owned), ids.to_vec());
-    Ok(db
+    let ids_all = ids.to_vec();
+    let changed = db
         .writer()
         .transaction(move |tx| {
             let pk = match (pk, &ct) {
@@ -80,7 +261,11 @@ pub async fn name_faces(db: &Db, owner: &str, ids: &[i64], contact: Option<&str>
             }
             Ok(changed)
         })
-        .await?)
+        .await?;
+    if changed > 0 {
+        resuggest_near(db, owner, &ids_all).await;
+    }
+    Ok(changed)
 }
 
 /// « Pas à reconnaître » : oublie ces visages (empreinte et fiche). Les photos restent dans le uCloud.
