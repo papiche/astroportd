@@ -12,7 +12,8 @@
 #        --mem MiB --cpus N --disk G
 #   lab/lab.sh start|stop|crash NOM      démarrer / arrêt propre / coupure de courant (kill -9 de QEMU)
 #   lab/lab.sh ssh NOM [commande]        console SSH (clé propre au laboratoire)
-#   lab/lab.sh install NOM [BINAIRE]     copie le binaire local (défaut target/release/astroportd) et lance init ORIGIN
+#   lab/lab.sh install NOM [BINAIRE]     copie le binaire local (défaut target/release/astroportd) et lance init ORIGIN ;
+#                                        VM --internet : station en lecture seule (ASTRO_LAB_FULL=1 pour tout permettre)
 #   lab/lab.sh net NOM open|closed       ouvre ou ferme la sortie Internet (redémarre la VM)
 #   lab/lab.sh snap NOM ÉTIQUETTE        photo disque + TPM (VM arrêtée)
 #   lab/lab.sh revert NOM ÉTIQUETTE      retour à la photo (VM arrêtée)
@@ -32,6 +33,8 @@ REPO="$(dirname "$HERE")"
 LAN_MCAST="${ASTRO_LAB_MCAST:-230.77.0.1:7700}"
 LAN_NET="10.77.0"
 SSH_BASE=2220
+# Station d'une VM ouverte sur Internet : aucun effet sur le réseau réel (maillage, transactions primales, nuit, inscriptions).
+LAB_READONLY_FLAGS="--no-p2p --no-mdns --no-crawl --no-primal-init --no-nightly --no-register --no-zen-reactions --no-stun --no-turn"
 HTTP_BASE=18090
 
 die() { echo "lab : $*" >&2; exit 1; }
@@ -272,6 +275,13 @@ cmd_crash() {
   say "$name : courant coupé"
 }
 
+lab_readonly() {
+  # Drop-in qui ajoute les options de lecture seule à l'ExecStart de l'unité (s'il existe déjà).
+  cmd_ssh "$1" 'U=~/.config/systemd/user/astroportd.service; [ -f $U ] || exit 0; D=$U.d; mkdir -p $D; X=$(grep ^ExecStart= $U);
+    printf "[Service]\nExecStart=\n%s %s\n" "$X" "'"$LAB_READONLY_FLAGS"'" > $D/lab-lecture.conf;
+    XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user daemon-reload'
+}
+
 cmd_install() {
   local name=$1 bin=${2:-$REPO/target/release/astroportd}; need_vm "$name"
   [[ -x $bin ]] || die "binaire absent : $bin (cargo build --release -p astroportd)"
@@ -279,12 +289,24 @@ cmd_install() {
   # shellcheck disable=SC2046
   scp -q $(ssh_opts "$name" | sed 's/-p /-P /') "$bin" capitaine@127.0.0.1:/tmp/astroportd
   # Identité fictive : courriel en .invalid (RFC 2606), position fictive, constellation ORIGIN.
-  # cloud-init fini (groupe tss ajouté) ; le gestionnaire utilisateur, démarré avant par le linger, est relancé pour l'avoir.
-  cmd_ssh "$name" 'cloud-init status --wait >/dev/null; sudo systemctl restart "user@$(id -u)"'
+  # VM ouverte sur Internet : la station LIT la chaîne et l'indexeur, mais ne rejoint pas le maillage ORIGIN réel, n'envoie
+  # aucune transaction primale et ne lance pas les tâches de nuit. Posé AVANT tout démarrage : `init` relance lui-même une
+  # unité existante. ASTRO_LAB_FULL=1 pour tout permettre.
+  local readonly_mode=0
+  [[ $(conf "$name" net) == open && ${ASTRO_LAB_FULL:-0} != 1 ]] && readonly_mode=1
+  cmd_ssh "$name" 'cloud-init status --wait >/dev/null; export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user stop astroportd 2>/dev/null; rm -f ~/.config/systemd/user/astroportd.service.d/lab-lecture.conf; true'
+  if ((readonly_mode)); then lab_readonly "$name"; fi
+  # Groupe tss ajouté par cloud-init : le gestionnaire utilisateur, démarré avant par le linger, est relancé pour l'avoir
+  # (il relance aussi une station déjà activée : la lecture seule est donc posée avant).
+  cmd_ssh "$name" 'sudo systemctl restart "user@$(id -u)"'
   cmd_ssh "$name" "set -e; install -D -m 0755 /tmp/astroportd ~/.local/bin/astroportd; rm /tmp/astroportd;
     ~/.local/bin/astroportd init --mode origin --email capitaine-$name@lab.invalid --lat 43.$((60 + idx)) --lon 1.$((44 + idx)) \
-      --topology maison --visio aucune --systemd </dev/null
-    export XDG_RUNTIME_DIR=/run/user/\$(id -u); systemctl --user daemon-reload; systemctl --user enable --now astroportd"
+      --topology maison --visio aucune --systemd </dev/null"
+  if ((readonly_mode)); then
+    lab_readonly "$name"
+    say "$name : Internet ouvert, station en lecture seule ($LAB_READONLY_FLAGS)"
+  fi
+  cmd_ssh "$name" 'export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user daemon-reload; systemctl --user enable --now astroportd'
   say "$name : astroportd installé (station ORIGIN, Capitaine capitaine-$name@lab.invalid)"
 }
 
