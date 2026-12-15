@@ -150,6 +150,7 @@ GET /api/v1/welcome/{token} anon=404 member=404
 GET /check_balance anon=400 member=400
 GET /health anon=200 member=200
 POST /api/upload/image anon=401 member=400
+POST /api/v1/account/card anon=401 member=400
 POST /api/v1/account/image anon=401 member=400
 POST /api/v1/account/keys anon=401 member=400
 POST /api/v1/account/position anon=401 member=200
@@ -223,6 +224,7 @@ POST /api/v1/faces/auto-share anon=401 member=422
 POST /api/v1/faces/delete-photos anon=401 member=422
 POST /api/v1/faces/forget anon=401 member=422
 POST /api/v1/faces/pending-shares/confirm anon=401 member=422
+POST /api/v1/faces/rescan anon=401 member=422
 POST /api/v1/faces/thumbs anon=401 member=422
 POST /api/v1/faces/{id}/accept anon=401 member=404
 POST /api/v1/faces/{id}/name anon=401 member=404
