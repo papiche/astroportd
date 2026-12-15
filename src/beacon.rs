@@ -31,6 +31,7 @@ use std::time::Duration;
 use astro_bro::publisher::Publisher;
 use astro_core::{ActivityBus, Amount};
 use astro_db::Db;
+use crate::keyops::{KeyOps, LocalNode, Purpose};
 use astro_nostr_proto::{Event, Filter, UnsignedEvent, kind};
 use astro_p2p::routing::Hardware;
 use astro_sync::{Ingested, RelayClient, WsClient, ingest_event};
@@ -708,7 +709,7 @@ impl<P: Publisher> Beacon<P> {
             tags.extend(crate::energy::beacon_tags(&r));
             content = crate::energy::beacon_content(&r).map(|v| v.to_string()).unwrap_or_default();
         }
-        let event = UnsignedEvent { created_at: at, kind: kind::ECONOMIC_HEALTH, tags, content }.sign(&self.node_secret).map_err(|e| e.to_string())?;
+        let event = LocalNode::new(&self.node_secret, Purpose::Beacon).publish(UnsignedEvent { created_at: at, kind: kind::ECONOMIC_HEALTH, tags, content })?;
         let id = event.id[..12].to_owned();
         let local = self.publisher.publish(event.clone()).await;
         let mut notes = Vec::new();

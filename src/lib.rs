@@ -4,6 +4,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
 pub mod beacon;
+mod keyops;
 pub mod captain_alerts;
 pub mod captains;
 pub mod cascade_features;

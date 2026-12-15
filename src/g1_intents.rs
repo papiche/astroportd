@@ -27,6 +27,7 @@ use std::sync::Arc;
 
 use astro_db::{Db, Statement};
 use astro_duniter::{Account, Amount, ChainError, IntentFuture, IntentLog, TxOutcome};
+use crate::keyops::{KeyOps, LocalNode, Purpose};
 use astro_nostr_proto::{Event, UnsignedEvent, kind};
 use rusqlite::types::Value;
 
@@ -561,14 +562,14 @@ pub fn intent_event(swarm: &str, legs: &[Pending], node_secret: &[u8; 32], creat
         tags.push(vec!["block".into(), b.clone()]);
     }
     let created_at = u64::try_from(created_at.max(first.at)).map_err(|e| e.to_string())?;
-    UnsignedEvent { created_at, kind: kind::G1_INTENT, tags, content: String::new() }.sign(node_secret).map_err(|e| e.to_string())
+    LocalNode::new(node_secret, Purpose::Ledger(swarm)).publish(UnsignedEvent { created_at, kind: kind::G1_INTENT, tags, content: String::new() })
 }
 
 /// Repère d'une station (kind 30859, `d` = `upto:<swarm_id>`) : toutes ses intentions notées avant `upto` sont publiées.
 pub fn upto_event(swarm: &str, upto: i64, node_secret: &[u8; 32], created_at: i64) -> Result<Event, String> {
     let tags = vec![vec!["d".to_owned(), format!("{UPTO_PREFIX}{swarm}")], vec!["swarm_id".into(), swarm.to_owned()], vec!["upto".into(), upto.to_string()]];
     let created_at = u64::try_from(created_at).map_err(|e| e.to_string())?;
-    UnsignedEvent { created_at, kind: kind::G1_INTENT, tags, content: String::new() }.sign(node_secret).map_err(|e| e.to_string())
+    LocalNode::new(node_secret, Purpose::Ledger(swarm)).publish(UnsignedEvent { created_at, kind: kind::G1_INTENT, tags, content: String::new() })
 }
 
 /// Publie les intentions de cette station sur les portefeuilles partagés `shared` (pas encore publiées, ou dont l'état a
