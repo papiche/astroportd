@@ -66,7 +66,8 @@ async fn resuggest(db: &Db, owner: &str, ids: &[i64], k: i64, sample: usize) -> 
         .transaction(move |tx| {
             let mut touched = 0;
             for id in picked {
-                let src: Option<(Vec<u8>, String, Option<String>, Option<String>)> = tx
+                type FaceSource = (Vec<u8>, String, Option<String>, Option<String>);
+                let src: Option<FaceSource> = tx
                     .query_row(
                         "SELECT v.embedding, f.name, f.pubkey, f.contact_uid FROM face_vectors v JOIN faces f ON f.face_id = v.face_id WHERE v.face_id = ?1 AND f.owner_hex = ?2",
                         rusqlite::params![id, o],
