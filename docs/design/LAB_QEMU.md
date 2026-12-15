@@ -92,6 +92,7 @@ puis `lab/lab.sh install NOM target/x86_64-unknown-linux-musl/release/astroportd
 | 30 | Plantage | le démon est **non copiable** ; un `SIGABRT` (qui produit normalement une copie ; Rust intercepte `SIGSEGV`) ne laisse **aucune** copie mémoire (`coredumpctl`, `/var/crash`) ; systemd le relance |
 | 40 | Durcissement systemd | chaque option de bac à sable **seule** (`NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=full`, `ProtectKernel*`, `RestrictNamespaces`, `MemoryDenyWriteExecute`, `PrivateDevices`…) : le service démarre-t-il, HTTP et WebDAV répondent-ils ; tableau des options qui cassent quelque chose, avec les dernières lignes du journal |
 | 50 | Coupure de courant | coupure pendant une rafale de requêtes ; au retour, service actif, `doctor` sans échec sur la base, `PRAGMA integrity_check` de chaque base |
+| 60 | Station isolée | VM au réseau fermé, sans TPM, sans gardien : `init` n'a rien demandé (installation sans entrée), service actif, `keyops_log` présent (colonne `plane`) et sans refus, `doctor` `cles/demandes` sans avertissement, redémarrage sans réseau |
 
 ### 5.2 Préparés (les commandes existent, les vérifications viendront avec le code qu'elles valident)
 
@@ -233,6 +234,16 @@ du Capitaine) : 1117,23 Ğ1 après, les 10 portefeuilles de l'UPlanet de labo à
 Restent couverts par les seuls tests unitaires : `silent` (un jour d'attente) et l'indexeur en retard (on ne retarde pas le
 vrai squid).
 
-## 10. Suite
+## 10. Station isolée et interface des clés (2026-12-15, VM `e` : Ubuntu 24.04, sans TPM, réseau fermé, P0.5)
+
+Branche `p0-station-b486422` fusionnée (KeyOps par but + appelant, débit, plafond, journal), binaire release installé par
+`lab/lab.sh install e` : `init` sans aucune entrée, ni gardien, ni TPM, ni mot de passe de plus. Scénarios 10, 20, 50 et 60
+réussis : démarrage autonome, pas de TPM (`doctor` : information seulement), coupure de courant (`integrity_check` ok), station
+isolée (journal des clés présent et sans refus, redémarrage sans réseau en 1 s). Scénario 30 non concluant, comme au § 7
+(systemd-coredump absent, Internet fermé). Les promesses d'île sous l'interface des clés (membre web accepté, agent IA refusé,
+règlement par la station au retour de la chaîne) sont vérifiées par `island::tests::an_isolated_station_judges_promises_locally_and_settles_them_itself` :
+une promesse réelle demande un instantané Ğ1 pris avant la coupure.
+
+## 11. Suite
 
 - Constellation complète (`constellation`), puis les scénarios A à D au fil de P1.
