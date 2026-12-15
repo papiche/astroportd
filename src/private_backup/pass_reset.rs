@@ -128,26 +128,47 @@ fn stage_pass(dir: &std::path::Path, pass: &str, id: &str) -> std::io::Result<(s
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let written = options.open(&tmp).and_then(|mut f| f.write_all(format!("{pass}\n").as_bytes()).and_then(|()| f.sync_all()));
+    let written = options.open(&tmp).and_then(|mut f| {
+        f.write_all(format!("{pass}\n").as_bytes())?;
+        #[cfg(target_os = "linux")]
+        {
+            let mut generation = [0_u8; 16];
+            getrandom::fill(&mut generation).map_err(|e| std::io::Error::other(e.to_string()))?;
+            rustix::fs::fsetxattr(&f, GENERATION, &generation, rustix::fs::XattrFlags::CREATE)?;
+        }
+        f.sync_all()
+    });
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
-    let Some(fid) = file_id(&tmp) else {
+    let Some(fid) = file_id(&tmp).filter(|id| !cfg!(target_os = "linux") || id.contains(":gen=")) else {
         let _ = std::fs::remove_file(&tmp);
         return Err(std::io::Error::other("identité du fichier préparé illisible"));
     };
     Ok((tmp, target, fid))
 }
 
-/// Identité d'un fichier (`périphérique:inode:date de modification:taille`) : un `rename` la conserve. L'inode seul ne suffit pas
-/// (un fichier supprimé puis recréé reprend souvent le même numéro) ; la date, à la granularité de l'horloge du noyau (quelques
-/// millisecondes), distingue un fichier recréé plus tard. C'est la « génération » vérifiable du `.pass` installé,
-/// sans garder le PASS ni son empreinte (un code de 4 à 6 chiffres se retrouverait depuis n'importe quelle empreinte).
+// Sur Linux le marqueur suit le renommage. Si le volume refuse les attributs, on s'arrête
+// avant la transaction, en conservant l'ancien PASS et la confirmation.
+#[cfg(target_os = "linux")]
+const GENERATION: &str = "user.astroport.pass_generation";
+
 #[cfg(unix)]
 fn file_id(path: &std::path::Path) -> Option<String> {
     use std::os::unix::fs::MetadataExt as _;
-    std::fs::metadata(path).ok().map(|m| format!("{}:{}:{}.{:09}:{}", m.dev(), m.ino(), m.mtime(), m.mtime_nsec(), m.size()))
+    let m = std::fs::symlink_metadata(path).ok().filter(std::fs::Metadata::is_file)?;
+    let id = format!("{}:{}:{}.{:09}:{}", m.dev(), m.ino(), m.mtime(), m.mtime_nsec(), m.size());
+    #[cfg(target_os = "linux")]
+    {
+        let mut generation = [0_u8; 16];
+        match rustix::fs::lgetxattr(path, GENERATION, &mut generation[..]) {
+            Ok(16) => return Some(format!("{id}:gen={}", hex::encode(generation))),
+            Err(rustix::io::Errno::NODATA) => {} // reprise d'une transaction de l'ancienne version
+            _ => return None,
+        }
+    }
+    Some(id)
 }
 
 /// Sans Unix, pas d'identité de fichier : une reprise sans le fichier préparé est alors toujours tenue pour perdue.
@@ -912,6 +933,18 @@ mod tests {
     }
 
     /// Entrée « confirmation consommée, pas encore terminée », comme l'écrit `pass_set`.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn changed_generation_rejects_the_same_inode() {
+        let (n, _, _) = station("pass-generation", false).await;
+        let dir = n.dir.join("nostr/alice@example.org");
+        let (tmp, target, fid) = stage_pass(&dir, "604172", &"dd".repeat(16)).unwrap();
+        let file = std::fs::File::open(&tmp).unwrap();
+        rustix::fs::fsetxattr(&file, GENERATION, &[0; 16], rustix::fs::XattrFlags::REPLACE).unwrap();
+        assert!(matches!(place_staged(&tmp, &target, &fid), Err(Unfinished::Lost(_))));
+        assert_eq!(std::fs::read_to_string(target).unwrap(), "482193\n");
+    }
+
     async fn pending(n: &Node, owner: &str, tmp: &std::path::Path, target: &std::path::Path, fid: &str) {
         n.backup.kv_put(PASS_APPLY, owner, &json!({ "tmp": tmp, "target": target, "fid": fid }).to_string(), now()).await;
     }
