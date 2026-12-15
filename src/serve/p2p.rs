@@ -23,7 +23,7 @@ pub(super) async fn start(a: &ServeArgs, p2p_seed: Option<[u8; 32]>, coop_relays
     let mut p2p_guards: Vec<Box<dyn std::any::Any + Send>> = Vec::new();
     let mut p2p_handle = None;
     let mut role = P2pRole::default();
-    let explicit = !a.p2p_listen.is_empty() || !a.p2p_bootstrap.is_empty() || a.p2p_relay_server || !a.p2p_use_relay.is_empty();
+    let explicit = a.swarm_psk.is_some() || !a.p2p_listen.is_empty() || !a.p2p_bootstrap.is_empty() || a.p2p_relay_server || !a.p2p_use_relay.is_empty();
     if a.no_p2p {
         if explicit {
             return Err("--no-p2p coupe le maillage : retirez les options --p2p-listen/--p2p-bootstrap/--p2p-relay-server/--p2p-use-relay".into());
@@ -61,8 +61,9 @@ pub(super) async fn start(a: &ServeArgs, p2p_seed: Option<[u8; 32]>, coop_relays
         for x in &a.p2p_external {
             role.announce.push(x.clone());
         }
-        if let Some(path) = &a.swarm_key {
-            cfg.psk = Some(explicit_psk(&std::fs::read_to_string(path)?)?);
+        if let Some(path) = a.swarm_psk.as_ref().or(a.swarm_key.as_ref()) {
+            let text = zeroize::Zeroizing::new(std::fs::read_to_string(path)?);
+            cfg.psk = Some(explicit_psk(&text)?);
         }
         let node = P2pNode::spawn(cfg).await?;
         let handle = node.handle.clone();

@@ -144,6 +144,9 @@ pub struct ServeArgs {
     /// Fichier `swarm.key` du réseau privé P2P.
     #[arg(long)]
     swarm_key: Option<PathBuf>,
+    /// PSK de transport indépendante de la racine économique --swarm-key (format swarm.key).
+    #[arg(long, requires = "swarm_key", conflicts_with = "no_p2p")]
+    swarm_psk: Option<PathBuf>,
     /// Écoute P2P. Par défaut le maillage est **actif** sur `/ip4/0.0.0.0/tcp/4101` (ou le premier port libre après) ; la
     /// graine vient du NODE (`secret.NODE.dunikey`). Répétable.
     #[arg(long = "p2p-listen")]
@@ -688,6 +691,9 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     }
     let uplanet_name = astroportd::init::uplanet_name_of(a.swarm_key.as_deref())?;
     let origin = astroportd::init::is_origin(&uplanet_name);
+    if origin && a.swarm_psk.is_some() {
+        return Err("--swarm-psk exige une UPlanet privée".into());
+    }
     // Une UPlanet Ẑen lancée par `planes` : une couche économique, sans port ni nœud à elle, sur le maillage d'ORIGIN.
     let economy = !origin && a.no_http;
     // Étanchéité des constellations : les CID d'une UPlanet privée ne sortent jamais de son essaim (même règle que `planes`).

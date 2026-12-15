@@ -76,13 +76,14 @@ impl Roots {
                 if let Some(dir) = p.db.parent() {
                     r.stations.push(dir.to_owned());
                 }
-                if let Some(w) = p.args.windows(2).find(|w| w[0] == "--swarm-key") {
+                for w in p.args.windows(2).filter(|w| matches!(w[0].as_str(), "--swarm-key" | "--swarm-psk")) {
                     r.swarm_keys.push(PathBuf::from(&w[1]));
                 }
             }
         }
         for s in r.stations.clone() {
             r.swarm_keys.push(s.join("swarm.key"));
+            r.swarm_keys.push(s.join("swarm.psk"));
         }
         for v in [&mut r.games, &mut r.stations, &mut r.dbs, &mut r.swarm_keys] {
             v.sort();
