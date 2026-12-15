@@ -72,7 +72,7 @@ with sync_playwright() as pw:
         film.click(); page.wait_for_selector('.mm-safe')
         txt = page.locator('.mm-safe').inner_text()
         check('En sécurité : 3 copies chez vos amis' in txt and 'vérifié il y a 3 h' in txt, f'{tag} : fiche détaillée ({txt})')
-        clean(page.locator('.mm-detail').inner_text(), 'fiche'); noscroll('fiche'); page.screenshot(path=str(OUT / f'backup-rs-media-{tag}.png'), full_page=True)
+        clean(page.locator('.mm-page, .mm-detail').first.inner_text(), 'fiche'); noscroll('fiche'); page.screenshot(path=str(OUT / f'backup-rs-media-{tag}.png'), full_page=True)
         page.goto(f'http://127.0.0.1:{port}/#/media?k=music'); page.wait_for_selector('.mm-card')
         page.locator('.mm-card').first.click(); page.wait_for_selector('.mm-tracks')
         check('🟡' in page.locator('.mm-tracks li').first.inner_text(), f'{tag} : pastille jaune sur le morceau partagé')

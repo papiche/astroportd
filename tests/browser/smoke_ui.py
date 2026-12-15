@@ -463,10 +463,13 @@ with sync_playwright() as pw:
     check('Mon Nextcloud' in txt and 'Photos' in txt and '/Imports/Mon Nextcloud' in txt, 'la source est listée avec son dossier distant et son dépôt')
     check(page.evaluate("document.querySelector('progress')?.value") == 40 and page.get_by_role('button', name='Arrêter').is_visible(), 'une reprise en cours montre sa progression et un bouton Arrêter')
     check('fred@' not in txt and 'mot de passe' not in txt.lower().replace("mot de passe d'application", ''), 'aucun secret affiché')
-    page.fill('#src-url', 'https://nc2.example/remote.php/dav/files/fred'); page.fill('#src-user', 'fred'); page.fill('#src-pass', 'secret-app'); page.fill('#src-rp', 'Docs')
+    page.fill('#src-url', 'https://nc2.example/remote.php/dav/files/fred'); page.fill('#src-user', 'fred'); page.fill('#src-pass', 'secret-app')
+    # Depuis 3.6.5, les dossiers se choisissent dans l'explorateur (le détail du parcours : smoke_sources.py).
+    page.click('button:has-text("Parcourir le serveur")'); page.wait_for_selector('.src-ex ul.files li')
+    page.check('input[aria-label="Reprendre « Documents »"]')
     page.click('button:text-is("Vérifier et ajouter")'); page.wait_for_timeout(400)
     sent = [b for p_, b in STATE['posts'] if p_ == '/api/v1/pull']
-    check(len(sent) == 1 and sent[0]['url'].startswith('https://nc2.example') and sent[0]['password'] == 'secret-app' and sent[0]['remote_path'] == 'Docs' and 'allow_private' not in sent[0], "le formulaire envoie l'adresse et le mot de passe, jamais d'adresse privée admise")
+    check(len(sent) == 1 and sent[0]['url'].startswith('https://nc2.example') and sent[0]['password'] == 'secret-app' and sent[0]['folders'] == ['Documents'] and 'allow_private' not in sent[0], "le formulaire envoie l'adresse et le mot de passe, jamais d'adresse privée admise")
     page.click('button:text-is("Arrêter")'); page.wait_for_timeout(300)
     check(any(p_ == '/api/v1/pull/stop' for p_, _ in STATE['posts']), "« Arrêter » demande l'arrêt de la reprise")
     # Ranger : le uCloud par type, avec aperçu, lancement et annulation.

@@ -33,7 +33,7 @@ with sync_playwright() as pw:
         txt = p.inner_text('main')
         check('Réseau Ğ1 coupé' in txt, f'{name} : le membre voit que le réseau Ğ1 est coupé')
         check('150.00' in txt and '15.00 Ğ1' in txt, f'{name} : ce qu\'il peut encore promettre, en Ẑen et en Ğ1')
-        check('À Léa' in txt and 'De efefefef' in txt, f'{name} : promesse envoyée (nom du proche) et reçue')
+        check('À Léa' in txt and 'De Maman' in txt, f'{name} : promesses envoyée et reçue, chacune au nom du proche')
         check('station inconnue' in txt, f'{name} : la promesse garantie par une station inconnue est signalée')
         check('null' not in txt, f'{name} : aucun « null » affiché')
         p.screenshot(path=str(OUT / f'island-member-{name}.png'), full_page=True)

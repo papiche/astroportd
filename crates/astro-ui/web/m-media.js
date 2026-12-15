@@ -154,7 +154,7 @@ export default async function media(root, K, q) {
 
   // Accueil : bandeau du soir, puis étagères (récents, mieux notés, un genre à la fois, séries, musique).
   function homeShelves(list, films, series, eps, albums, songs) {
-    const seen = it => rich.poster(it, [it.year, dur(it.duration_s)].filter(Boolean).join(' · '), () => detail(it));
+    const seen = it => rich.poster(it, dot(it) + [it.year, dur(it.duration_s)].filter(Boolean).join(' · '), () => detail(it));
     const recent = [...films].sort((a, b) => (b.added || 0) - (a.added || 0)).slice(0, 20), rated = films.filter(f => f.rating).sort((a, b) => b.rating.value - a.rating.value).slice(0, 20);
     const genres = Object.entries(films.flatMap(f => f.genres || []).reduce((m, g) => ({ ...m, [g]: (m[g] || 0) + 1 }), {})).filter(([, n]) => n >= 3).sort((a, b) => b[1] - a[1]).slice(0, 5);
     const sh = (title, cards, n) => rich.shelf(title, cards, n);
