@@ -354,7 +354,12 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             .map_err(|e| e.to_string())?;
         let Some(email) = email.filter(|e| e.eq_ignore_ascii_case(&p1.email)) else { return Err(UNKNOWN.into()) };
         let fp = digest(&["pass-card", &p1.to_text()]);
-        if self.pass_session(&p1.hex).await.is_some_and(|s| s.card == fp && at - s.at < PASS_REQUEST_SECS + PASS_APPROVAL_SECS) {
+        let dir = self.accounts_dir.as_ref().ok_or("cette station ne garde pas les parts de secours de ses comptes")?.join(&email);
+        let current = share::read_share(&dir, 1);
+        if current.as_ref().is_some_and(|s| digest(&["pass-card", &s.to_text()]) != fp) {
+            return Err(UNKNOWN.into());
+        }
+        if current.is_some() && self.pass_session(&p1.hex).await.is_some_and(|s| s.card == fp && at - s.at < PASS_REQUEST_SECS + PASS_APPROVAL_SECS) {
             return Ok((p1.hex, email, fp));
         }
         {
@@ -365,7 +370,6 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             }
             checks.push(at);
         }
-        let dir = self.accounts_dir.as_ref().ok_or("cette station ne garde pas les parts de secours de ses comptes")?.join(&email);
         let uplanet = self.uplanet.clone().unwrap_or_default();
         let (hex, p1_text) = (p1.hex.clone(), p1.to_text());
         let checked = tokio::task::spawn_blocking(move || -> Result<(), String> {
@@ -1019,6 +1023,18 @@ mod tests {
         rustix::fs::fsetxattr(&file, GENERATION, &[0; 16], rustix::fs::XattrFlags::REPLACE).unwrap();
         assert!(matches!(place_staged(&tmp, &target, &fid), Err(Unfinished::Lost(_))));
         assert_eq!(std::fs::read_to_string(target).unwrap(), "482193\n");
+    }
+
+    #[tokio::test]
+    async fn replaced_card_invalidates_an_approved_reset() {
+        let (n, alice, p1, dir) = approved("pass-new-shares").await;
+        let (same, fresh) = real_card("alice@example.org");
+        assert_eq!(same, alice);
+        share::write_shares(&dir, &fresh).unwrap();
+        for card in [p1, fresh[0].to_text()] {
+            assert!(call(&n, None, json!({"op":"set", "card":card, "pass":"730518"})).await.is_err());
+        }
+        assert_eq!(std::fs::read_to_string(dir.join(".pass")).unwrap(), "482193\n");
     }
 
     async fn pending(n: &Node, owner: &str, tmp: &std::path::Path, target: &std::path::Path, fid: &str) {

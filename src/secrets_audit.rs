@@ -128,7 +128,9 @@ pub fn inventory(roots: &Roots) -> Vec<Item> {
                 let name = f.file_name().to_string_lossy().into_owned();
                 if name.starts_with(".secret") {
                     push(f.path(), "clé d'un compte", Kind::File);
-                } else if name == ".pass" {
+                } else if name == ".multipass.json" {
+                    push(f.path(), "graines et secrets MULTIPASS", Kind::File);
+                } else if name == ".pass" || name.starts_with(".pass.nouveau-") {
                     push(f.path(), "code PASS d'un compte", Kind::File);
                 }
             }
@@ -398,7 +400,7 @@ mod tests {
         let game = base.join("game");
         let acc = game.join("nostr").join("alice@example.org");
         std::fs::create_dir_all(acc.join(".ssss")).unwrap();
-        for f in [game.join("secret.june"), game.join("secret.nostr"), game.join("uplanet.CASH.dunikey"), acc.join(".secret.nostr"), acc.join(".pass"), acc.join(".ssss/1"), acc.join("HEX")] {
+        for f in [game.join("secret.june"), game.join("secret.nostr"), game.join("uplanet.CASH.dunikey"), acc.join(".secret.nostr"), acc.join(".pass"), acc.join(".multipass.json"), acc.join(".pass.nouveau-test"), acc.join(".ssss/1"), acc.join("HEX")] {
             std::fs::write(&f, "x").unwrap();
             mode(&f, 0o600);
         }
@@ -421,7 +423,7 @@ mod tests {
         let (base, roots) = station("list");
         let items = inventory(&roots);
         let names: Vec<String> = items.iter().map(|i| i.path.strip_prefix(&base).unwrap().display().to_string()).collect();
-        for want in ["game", "game/nostr", "game/secret.june", "game/uplanet.CASH.dunikey", "game/nostr/alice@example.org", "game/nostr/alice@example.org/.pass", "game/nostr/alice@example.org/.ssss", "game/nostr/alice@example.org/.ssss/1", "astroportd/station.conf", "astroportd/uplanet.db"] {
+        for want in ["game", "game/nostr", "game/secret.june", "game/uplanet.CASH.dunikey", "game/nostr/alice@example.org", "game/nostr/alice@example.org/.pass", "game/nostr/alice@example.org/.multipass.json", "game/nostr/alice@example.org/.pass.nouveau-test", "game/nostr/alice@example.org/.ssss", "game/nostr/alice@example.org/.ssss/1", "astroportd/station.conf", "astroportd/uplanet.db"] {
             assert!(names.contains(&want.to_owned()), "{want} manquant dans {names:?}");
         }
         assert!(!names.iter().any(|n| n.ends_with("HEX")), "une clé publique n'est pas un secret");

@@ -602,3 +602,10 @@ corrections, toutes reportées ici :
 
 Peuvent commencer tout de suite : P0.1 (corrections PASS oublié), P0.2 (hygiène et diagnostics non bloquants), P0.3
 (surveillance financière), P0.4 (banc d'essai). Succession, bail et révocation attendent leur spécification (P0.6).
+
+## Suivi des essais P0 sur la branche de développement
+
+- P0.1 et P0.8 sont détaillés dans [PASS_OUBLIE.md](PASS_OUBLIE.md#13-état-de-la-transition-p0). Vérifier la réimpression sur écran étroit et la confirmation entre stations avant migration des gardiens.
+- P0.2 inclut dans doctor les fichiers .multipass.json et .pass.nouveau-*. La création de comptes écrit encore le PASS initial et nsec dans .multipass.json. La récupération utilise les graines de ce fichier. Ne pas supprimer ce fichier, .pass ni les parts lors du nettoyage. Le scénario LAB_BROWSER_TEST=1 lab/lab.sh test a 41 vérifie le rendu de Chromium sous les onze options ensemble, HTTP et WebDAV. Compléter par une vraie session agent avant activation.
+- P0.5 couvre les balises, les intentions, les signatures web de compte, le profil et le DID restauré. Restent les accès directs aux clés, le déchiffrement, les autorisations de paiement et uCloud. Le contrôle dans le processus ne constitue pas un isolement.
+- P0.6 est décrit dans [SUCCESSION.md](SUCCESSION.md). P0.7 est une option expérimentale décrite dans [TRANSPORT.md](TRANSPORT.md). Aucun changement automatique des installations existantes.

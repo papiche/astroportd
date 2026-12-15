@@ -454,7 +454,7 @@ impl AccountService {
             return Err(AccountError::Invalid("rien à modifier".into()));
         }
         if name.is_some() || about.is_some() || picture.is_some() || banner.is_some() || website.is_some() || nip05.is_some() || lud16.is_some() {
-                let (mut content, tags, previous) = match self.last_event(hex, kind::METADATA).await {
+            let (mut content, tags, previous) = match self.last_event(hex, kind::METADATA).await {
                 Some((c, t, at)) => (serde_json::from_str::<Value>(&c).unwrap_or_else(|_| json!({})), serde_json::from_str::<Vec<Vec<String>>>(&t).unwrap_or_default(), at),
                 None => (json!({}), Vec::new(), 0),
             };
