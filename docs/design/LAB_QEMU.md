@@ -186,6 +186,53 @@ station, `coop_wallets::hosting_seed` ; la clé est lue dans le fichier, jamais 
 au maître. Reste à essayer : station coupée pendant un virement (issue inconnue), indexeur
 en retard, et les portefeuilles partagés entre deux stations (P0.3b).
 
-## 9. Suite
+## 9. Deux stations sœurs d'une UPlanet Ẑen, sur la vraie chaîne (2026-12-15, VM `a` et `b`, P0.3b)
+
+Une UPlanet Ẑen **de laboratoire** : `swarm.key` fictive (`astroportd swarm-key`), dont les portefeuilles ne valent que les
+quelques Ğ1 qu'on y met depuis le maître ORIGIN. Les deux VM (`--internet`) gardent ORIGIN arrêté et font tourner la couche
+Ẑen seule, relai ouvert sur le LAN du laboratoire, sans aucun relai public :
+
+```bash
+# sur chaque VM : ~/lab-zen/{swarm.key,station.conf} ; station.conf : « web = proxy » (écoute 0.0.0.0:8090)
+systemd-run --user --unit=labzen -p UMask=0077 ~/.local/bin/astroportd serve --swarm-key ~/lab-zen/swarm.key \
+  --db ~/lab-zen/uplanet.db --blobs ~/lab-zen/blobs --game-dir ~/.zen/game --no-planes --relay ws://<VM sœur>:8090 \
+  --no-public-relays --no-p2p --no-mdns --no-nightly --no-register --no-zen-reactions --no-stun --no-turn [--no-primal-init]
+# sur l'hôte : alimenter le maître de l'UPlanet de labo, puis les virements « à la main » (aucune intention)
+virement_hors_station - <maître Ẑen> 1500 --coop G1                                   # maître ORIGIN → maître Ẑen
+virement_hors_station - <TREASURY Ẑen> 100 --coop G1 --swarm-key ~/labzen/swarm.key   # le secret reste dans le fichier
+```
+
+Seule `b` fait les transactions primales (virements de la station, intentions publiées en 30859). Résultats :
+
+| Scénario | Station `a` | Station `b` |
+|---|---|---|
+| primales de `b` (maître → UPLANETNAME, SOCIETY…) | `matched` par les intentions de `b` | `matched` (ses intentions) |
+| primale que le repère de `b` ne couvre pas encore | `waiting` (« en attente de : b »), puis `matched` au crawl suivant | `matched` |
+| maître → TREASURY hors station, les deux en marche | `orphan`, une alerte | `orphan`, une alerte |
+| même chose, `b` arrêtée | `waiting` (« en attente de : b »), sans alerte | — |
+| retour de `b` (repère avancé, sans intention) | `waiting → orphan`, une alerte | `waiting → orphan`, une alerte |
+
+Une anomalie n'alerte qu'une fois par station, malgré les passages suivants et les redémarrages. Délai : jusqu'à deux
+passages de l'indexeur (15 min chacun), le crawl qui rapporte les intentions des sœurs étant lui aussi au quart d'heure.
+
+Ce que le laboratoire a trouvé, que les tests unitaires ne voyaient pas :
+
+- **Les intentions ne voyageaient pas** : le crawl demandait aux NODE des sœurs (clés du maillage) les seuls kinds
+  `[0, 3, 10002, 30800, 30857]`. Le 30859 y est ajouté, et un test garde les kinds du crawl alignés sur ceux que le relai livre
+  sans authentification.
+- **Une seule transaction primale par passage** (9 portefeuilles : 54 h) : subxt lit le nonce au dernier bloc **finalisé** ;
+  le virement suivant, signé avant la finalité du précédent, reprenait le même nonce et le nœud le refusait (« Priority is
+  too low (1014) »), rejoué 6 h plus tard. Le nonce compte désormais la file d'attente du nœud (`system_accountNextIndex`) :
+  deux virements de suite sur la vraie chaîne, 1 sur 2 avant, 3 sur 3 après ; puis `b` ouvre ses 5 derniers
+  portefeuilles **en un seul passage**. Tous les modules qui enchaînent des virements d'un même compte en profitent.
+
+**Coût : nul.** 15 Ğ1 prêtés par le maître ORIGIN (1117,23 Ğ1 avant l'essai), plus 5 centimes d'essai du nonce ; tout est
+revenu au maître (`--vider` depuis chaque portefeuille de l'UPlanet de labo, et le HOSTING de `b` depuis la VM, où vit la clé
+du Capitaine) : 1117,23 Ğ1 après, les 10 portefeuilles de l'UPlanet de labo à 0.
+
+Restent couverts par les seuls tests unitaires : `silent` (un jour d'attente) et l'indexeur en retard (on ne retarde pas le
+vrai squid).
+
+## 10. Suite
 
 - Constellation complète (`constellation`), puis les scénarios A à D au fil de P1.

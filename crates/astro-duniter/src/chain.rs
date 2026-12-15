@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use astro_g1_runtime::runtime;
 use subxt::OnlineClient;
+use subxt::backend::legacy::LegacyRpcMethods;
+use subxt::backend::rpc::RpcClient;
 use subxt::config::PolkadotConfig;
 use subxt::utils::MultiAddress;
 use tokio::sync::mpsc;
@@ -140,6 +142,8 @@ pub trait Chain: Send + Sync + 'static {
 /// Implémentation sur un nœud RPC (`wss://…` ou `ws://…`).
 pub struct SubxtChain {
     client: OnlineClient<PolkadotConfig>,
+    /// Même connexion, méthodes RPC du nœud : `system_accountNextIndex` (nonce qui compte la file d'attente du nœud).
+    rpc: LegacyRpcMethods<PolkadotConfig>,
     existential_deposit: Amount,
 }
 
@@ -150,14 +154,32 @@ fn connection(e: impl std::fmt::Display) -> ChainError {
 impl SubxtChain {
     /// Se connecte au nœud (délai de 15 s).
     pub async fn connect(url: &str) -> Result<Self, ChainError> {
-        let client = tokio::time::timeout(Duration::from_secs(15), OnlineClient::<PolkadotConfig>::from_url(url))
-            .await
-            .map_err(|_| connection("délai de connexion dépassé"))?
-            .map_err(connection)?;
+        let connect = async {
+            let rpc = RpcClient::from_url(url).await.map_err(connection)?;
+            let client = OnlineClient::<PolkadotConfig>::from_rpc_client(rpc.clone()).await.map_err(connection)?;
+            Ok::<_, ChainError>((client, LegacyRpcMethods::new(rpc)))
+        };
+        let (client, rpc) = tokio::time::timeout(Duration::from_secs(15), connect).await.map_err(|_| connection("délai de connexion dépassé"))??;
         // Dépôt existentiel lu dans le runtime, jamais codé en dur.
         let ed = client.constants().at(&runtime::constants().balances().existential_deposit()).map_err(connection)?;
-        Ok(Self { client, existential_deposit: Amount(ed) })
+        Ok(Self { client, rpc, existential_deposit: Amount(ed) })
     }
+
+    /// Nonce du prochain virement de `from`. subxt le lit au dernier bloc **finalisé** : juste après un virement inclus mais
+    /// pas encore finalisé (quelques blocs), le suivant reprendrait le même nonce et le nœud le refuserait (« priority too
+    /// low ») — un seul virement par passage pour les tâches qui en enchaînent (transactions primales). Le nœud, lui, compte
+    /// sa file d'attente (`system_accountNextIndex`) ; on garde le plus grand des deux.
+    async fn next_nonce(&self, from: &Ed25519Signer) -> Result<u64, ChainError> {
+        let id = from.account().account_id();
+        let pending = self.rpc.system_account_next_index(&id).await.map_err(connection)?;
+        let finalized = self.client.tx().account_nonce(&id).await.map_err(connection)?;
+        Ok(next_nonce(pending, finalized))
+    }
+}
+
+/// Le plus grand du nonce du nœud (file d'attente comprise) et de celui du dernier bloc finalisé.
+fn next_nonce(pending: u64, finalized: u64) -> u64 {
+    pending.max(finalized)
 }
 
 fn amount_of(v: u64) -> Result<Amount, ChainError> {
@@ -174,7 +196,7 @@ impl Chain for SubxtChain {
     async fn transfer(&self, from: &Ed25519Signer, to: &Account, amount: Amount, mode: TransferMode, memo: Option<&str>) -> Result<TxOutcome, ChainError> {
         let dest = MultiAddress::Id(to.account_id());
         // Étape 1, SANS envoi : lecture du nonce (RPC) et signature. Toute erreur ici est rejouable sur un autre nœud.
-        let params = subxt::config::DefaultExtrinsicParamsBuilder::<PolkadotConfig>::new().build();
+        let params = subxt::config::DefaultExtrinsicParamsBuilder::<PolkadotConfig>::new().nonce(self.next_nonce(from).await?).build();
         let mut tx = self.client.tx();
         let signed = match (memo, mode) {
             (None, TransferMode::AllowDeath) => tx.create_signed(&runtime::tx().balances().transfer_allow_death(dest, amount.0), from, params).await,
@@ -205,7 +227,7 @@ impl Chain for SubxtChain {
             return self.transfer(from, &to, amount, mode, memo).await;
         }
         let dests: Vec<(MultiAddress<subxt::utils::AccountId32, ()>, Amount)> = transfers.iter().map(|(to, amt)| (MultiAddress::Id(to.account_id()), *amt)).collect();
-        let params = subxt::config::DefaultExtrinsicParamsBuilder::<PolkadotConfig>::new().build();
+        let params = subxt::config::DefaultExtrinsicParamsBuilder::<PolkadotConfig>::new().nonce(self.next_nonce(from).await?).build();
         let signed = self.client.tx().create_signed(&crate::offline::atomic_batch(&dests, mode, memo), from, params).await.map_err(connection)?;
         let progress = signed.submit_and_watch().await.map_err(|e| classify_submit(&e.to_string()))?;
         let in_block = tokio::time::timeout(Duration::from_secs(120), wait_in_block(progress)).await.map_err(|_| ChainError::UnknownOutcome("délai d'inclusion dépassé".into()))??;
@@ -286,6 +308,14 @@ async fn wait_in_block(mut progress: subxt::tx::TxProgress<PolkadotConfig, Onlin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nonce_counts_the_node_queue() {
+        // Virement inclus mais pas finalisé : le nœud compte déjà le suivant (8), le bloc finalisé pas encore (7).
+        assert_eq!(next_nonce(8, 7), 8);
+        // Nœud en retard sur la finalité (redémarré, file vidée) : jamais en dessous du finalisé.
+        assert_eq!(next_nonce(5, 7), 7);
+    }
 
     #[test]
     fn spendable_keeps_the_reserve_and_never_exceeds_transferable() {
