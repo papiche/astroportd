@@ -1,3 +1,28 @@
+## 3.13.0 — Une station plus sûre, sans rien de plus à faire
+
+Rien ne change à l'installation (ni gardien, ni TPM, ni mot de passe de plus), aucune clé ni aucun portefeuille n'est
+redérivé, et une station coupée du réseau continue de tout juger seule.
+
+- **Ma carte de secours** (Moi › Sauvegarde) : en retapant son PASS, le membre réaffiche une minute le QR de sa carte
+  et peut vérifier la carte papier qu'il garde. Un gardien confirme lui-même son rôle (un accusé automatique ne suffit
+  plus) ; « PASS oublié » distingue l'accord d'un gardien de celui du Capitaine, et une carte remplacée annule une demande
+  déjà approuvée.
+- **Une seule porte pour les clés** (`docs/design/KEYOPS.md`) : chaque signature, déchiffrement, virement ou promesse est
+  demandé au nom de qui le fait (station, web, WebDAV, BRO, agent IA, plugin, ligne de commande), pour quel compte et quelle
+  UPlanet, avec un débit et, pour un membre, **1 000 Ğ1 au plus par 24 h** (le Capitaine et la station n'ont pas de plafond).
+  Un agent IA, BRO, un plugin ou WebDAV ne peuvent jamais payer. Tout est noté 30 jours ; `doctor` signale un refus.
+- **Chaque virement Ğ1 a son intention** : la station note ce qu'elle va envoyer avant de signer, et les stations sœurs
+  partagent leurs intentions. Un virement parti d'un portefeuille sans intention (clé volée) déclenche une alerte.
+- **Transactions primales en un passage** : le nonce compte la file d'attente du nœud (un virement par passage avant).
+- **Île (Ğ1 en différé)** : les promesses passent par la même porte, se jugent sans réseau et se règlent seules au retour de
+  la chaîne. Essayé sur la vraie chaîne au laboratoire.
+- **Secrets** : inventaire des fichiers de clés et `doctor --fix` (0600/0700), démon non copiable après un plantage
+  (`LimitCORE=0`, `PR_SET_DUMPABLE`), `UMask` vérifié.
+- **Réseau privé** : clé PSK libp2p indépendante en option, sans redériver aucun compte.
+- **Médiathèque** : la pastille de sauvegarde (🟢/🟡/⏳) revient sur les étagères de l'accueil.
+- **Laboratoire QEMU + swtpm** (`lab/lab.sh`, `docs/design/LAB_QEMU.md`) : démarrage, TPM, plantage, coupure de courant,
+  station isolée sans Internet ni TPM ; rapprochement Ğ1 et île essayés avec de vrais Ğ1, rendus au maître.
+
 ## 3.12.0 — Les sites des membres sur la carte, `/ipfs/` transparent
 
 - **🗺 Sur la carte des UPlanet** (Moi › Mon blog) : une case, décochée par défaut. Cochée, le site du membre et ses trois derniers articles publics paraissent dans l'onglet **Publications** de map.astroport.one. Jamais l'email, les notes, le texte ni un article réservé ; décocher le retire aussitôt.

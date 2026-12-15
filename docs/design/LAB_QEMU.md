@@ -244,6 +244,23 @@ isolée (journal des clés présent et sans refus, redémarrage sans réseau en 
 règlement par la station au retour de la chaîne) sont vérifiées par `island::tests::an_isolated_station_judges_promises_locally_and_settles_them_itself` :
 une promesse réelle demande un instantané Ğ1 pris avant la coupure.
 
+**Essai réel de l'île, sur la vraie chaîne** (VM `e`, binaire de 3.13.0, accord de Fred : Ğ1 du maître ORIGIN) :
+
+| Étape | Résultat |
+|---|---|
+| deux membres fictifs (`alice`, `bob`) ; 3 Ğ1 du maître vers `alice`, VM fermée | — |
+| réseau ouvert (lecture seule du labo) | instantané au premier passage : `alice` 2,00 Ğ1 dépensables (réserve de 1 Ğ1 déduite) |
+| réseau fermé, île ouverte par le Capitaine | `open` sans réseau |
+| `alice` promet 1,50 Ğ1 à `bob` (`POST /api/v1/island/pay`) | acceptée, visible chez `bob` ; `keyops_log` : `web`, compte d'`alice`, UPlanet ORIGIN, `g1_promise`, 150, permise |
+| `alice` promet encore 1,00 Ğ1 | refusée (« disponible insuffisant : 0.50 Ğ1 »), rien de signé ni de noté |
+| réseau rouvert | règlement en 15 s : intention `station` (`UPLANET:ISLAND:…`), `sending` dans `.island-settle.log` **avant** l'envoi, puis `paid` avec le bloc ; sur la chaîne, `bob` a 1,50 Ğ1 |
+| coupure de courant (scénario 50), redémarrage sans réseau (60) | un seul règlement, une seule intention : rien n'est repayé |
+
+Coût nul : les 3 Ğ1 sont revenus au maître (1117,23 Ğ1 avant et après). Le même jour, le binaire de 3.13.0 posé sur `a`
+et `b` (installées avant l'interface des clés) n'a changé **aucune identité** : Y-Level vérifié, MULTIPASS, empreintes des
+fichiers de clés, HOSTING épinglé, et la balise 30850 re-signée par le nouveau binaire porte les mêmes clés (station,
+HOSTING, coopérative).
+
 ## 11. Suite
 
 - Constellation complète (`constellation`), puis les scénarios A à D au fil de P1.
