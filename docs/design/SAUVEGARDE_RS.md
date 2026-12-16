@@ -25,9 +25,17 @@ dans le code à la date du document.
   État **local**, tenu par chaque station concernée (`crates/astro-db/src/schema.sql`).
 - `run_once()` (envoi nocturne, 20h12 solaire) parcourt les accords `accepted` + `enabled` dont le propriétaire est
   hébergé ici. Pour **chaque** hébergeur, il envoie :
-  1. le blob du manifeste uCloud (`manifest_item` : `kv(ucloud_manifest_cid, owner)`), s'il n'y est pas encore ;
-  2. jusqu'à `PER_PASS = 100` fichiers privés (`pending_files`) : `ucloud_entries` de type `file`, hors `/Partages/`
-     et `/Sauvegardes/`, ni dans `ucloud_sharing`, ni dans `face_shares`, ni dans une invitation active, et pas
+  0. à un gardien d'une autre station, la dernière version signée du pointeur du manifeste (30078
+     `d = ucloud:manifest`, qui porte la **clé** du manifeste) et de la liste des portefeuilles (30078
+     `d = uplanet/wallets`), si elle a changé (`op = keep`, `src/private_backup/kept.rs`, 3.13.2) : le crawl ne
+     rapatrie pas les 30078, ils n'existaient que sur la station du membre ;
+  1. le blob du manifeste uCloud (`manifest_item` : `kv(ucloud_manifest_cid, owner)`), s'il n'y est pas encore. Une
+     génération qu'un gardien tient (`backup_items`) n'est plus effacée à la publication suivante : elle reste
+     (`kv ucloud_manifest_kept`, au plus 8) jusqu'à ce que le nettoyage de nuit la retire de chez lui, sinon le
+     pointeur confié la veille désignerait un blob disparu (scénario de perte totale, 3.13.2) ;
+  2. jusqu'à `PER_PASS = 100` fichiers privés (`pending_files`) : `ucloud_entries` de type `file`, hors partages reçus
+     (`/Partages/De_<ami>/`, qui reviennent par l'ami ; un fichier que le membre range lui-même sous `/Partages/` part,
+     3.13.2) et hors `/Sauvegardes/`, ni dans `ucloud_sharing`, ni dans `face_shares`, ni dans une invitation active, et pas
      encore dans `backup_items` pour cet hébergeur ; triés par `mtime`.
   Un blob qui ferait dépasser `quota_bytes` est sauté (les plus petits passent encore).
 - **Même station** : `adopt_backup_blob` range directement `/Sauvegardes/De_<nom>/<cid>` dans le VFS de l'hébergeur
@@ -39,6 +47,11 @@ dans le code à la date du document.
   exponentielle, `MAX_TRIES = 12`, état `kv(backup_inbox_tries, <wrap id>)`), puis l'adopte comme ci-dessus.
 - Le propriétaire inscrit `backup_items(owner_hex, host_hex, cid, size, at, missing_since)` **dès l'envoi du
   message** : il n'y a **pas d'accusé de réception**. L'hébergeur tient la même table de son côté.
+- Chaque message signé par le compte porte `["home", "<PeerID>:<NODE>"]`, la station qui l'envoie (3.13.2). Le gardien
+  écarte `frag`, `item`, `keep`, `drop` et `frag-drop` quand le dernier DID signé du membre désigne un autre domicile et
+  que la station émettrice n'en a ni le PeerID ni le NODE : l'ancienne station rallumée avant d'apprendre la restauration
+  ailleurs ne remplace plus l'index ni le pointeur (alerte une fois, `kv backup_former_home`). Sans l'étiquette (version
+  antérieure) ou sans domicile connu, rien ne change.
 
 ### 1.2 Messages NIP-59 (`t = astro-backup`)
 
@@ -48,6 +61,7 @@ dans le code à la date du document.
 | `item` | propriétaire → hébergeur | un blob à garder |
 | `drop` | propriétaire → hébergeur | blobs à retirer (fichier disparu depuis `GRACE_SECS = 7 j`) |
 | `share` | propriétaire → hébergeur | part P3 de la clé de secours (Shamir 2-sur-3, `astro-lifecycle/src/share.rs`) |
+| `keep` / `kept` | propriétaire → gardien / gardien → nouvelle station | pointeur du manifeste et liste des portefeuilles, signés par le compte, confiés puis rendus à la restauration (3.13.2) |
 | `restore` / `restored` | nouvelle station ↔ hébergeur | restauration : l'hébergeur renvoie le manifeste puis les fichiers |
 | `moved` | nouvelle → ancienne Home | déménagement |
 | `rescue` / `rescued` / `rescue-denied` / `rescue-closed` | secours P3 | « J'appelle un ami » |
@@ -58,7 +72,10 @@ dans le code à la date du document.
 `backup_inbox` (table `claimed`), `backup_inbox_tries`, `backup_share_sent`, `backup_share_held`,
 `backup_restore_job` (renvoi côté ami, clé `<ami>:<propriétaire>`), `backup_rescue_out`, `backup_rescue_in`,
 `backup_rescue_asked`, `restore`, `restore_asked`, `restore_home`, `restore_old_home`, `restore_moved`,
-`restore_missing`, `moved`, et en lecture `ucloud_manifest_cid` / `ucloud_manifest_rev`.
+`restore_missing`, `moved`, `backup_kept` (côté gardien, `<gardien>:<propriétaire>:<d>` → événement signé),
+`backup_kept_sent` (côté propriétaire, empreinte de ce qui est confié), `backup_index_gen` (générations d'index gardées),
+`backup_former_home` (sauvegarde d'une ancienne station écartée),
+et en lecture `ucloud_manifest_cid` / `ucloud_manifest_rev` / `ucloud_manifest_kept`.
 
 ### 1.4 Restauration actuelle
 
@@ -238,6 +255,15 @@ Blob UENC v2, JSON, copié en entier chez chaque gardien, remplacé à chaque nu
 - Le CID courant de l'index est ajouté au `Manifest` (champ optionnel `backup_index`, `#[serde(default)]`, donc
   `manifest::VERSION` reste 1 et les anciens manifestes se lisent). Si le manifeste est trop ancien, chaque gardien
   renvoie de toute façon l'index qu'il détient ; on prend le `rev` le plus haut **qui se déchiffre**.
+- **Générations chez le gardien** (3.13.2) : le gardien ne lit pas la révision (l'index est chiffré pour le
+  propriétaire). Il garde donc le dernier index reçu (`kv backup_index_held`) **et les trois précédents**
+  (`kv backup_index_gen`, `<gardien>:<propriétaire>:<cid>`), les rend tous à une restauration (étiquetés `kind=index`),
+  et la nouvelle station garde la plus haute révision. Sans cela, une ancienne station rallumée avant d'apprendre que le
+  compte s'est rétabli ailleurs renvoyait son index et le gardien effaçait celui, plus récent, de la nouvelle station.
+- **Saut de révision après une restauration** : la révision est un compteur propre à chaque station. Le premier index
+  scellé par la station où le compte s'est rétabli (restauration terminée) saute de 2²⁰ révisions
+  (`RESTORED_REV_STRIDE`, une seule fois, `kv backup_rev_jumped`) : l'ancienne station, qui ne fait que +1 par nuit,
+  ne peut ni l'égaler ni la dépasser. Le format de l'index ne change pas.
 
 ### 4.4 Compatibilité
 

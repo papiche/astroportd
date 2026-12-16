@@ -55,6 +55,7 @@ gardiens possibles : le quorum 2 sur 3 de `a` se teste réellement) et `e` (ORIG
 | `ssh NOM [commande]` | console du compte `capitaine` |
 | `net NOM open\|closed` | ouvre ou ferme la sortie Internet (redémarre la VM) |
 | `install NOM [BINAIRE]` | binaire local installé, station ORIGIN initialisée, service activé |
+| `upgrade NOM [BINAIRE]` | nouveau binaire sur une station déjà installée (clés, comptes et réglages gardés), service redémarré |
 | `snap NOM ÉTIQUETTE` / `revert NOM ÉTIQUETTE` | photo et retour (disque, TPM, UEFI ensemble) |
 | `reset NOM` | disque et TPM neufs, même nom et mêmes ports |
 | `replace-tpm NOM` | TPM neuf, même disque (carte mère changée) |
@@ -101,9 +102,9 @@ puis `lab/lab.sh install NOM target/x86_64-unknown-linux-musl/release/astroportd
 | PASS oublié interrompu au pire moment | `crash` | un point d'arrêt d'essai dans `pass_set` (entre la transaction et le `rename`), compilé seulement pour le laboratoire |
 | B — Vol du disque | `clone-disk a voleur` | le coffre (P1.1) : sur `voleur`, aucun secret protégé ne s'ouvre |
 | Remplacement du TPM | `replace-tpm a` | P1.1 : coffre illisible → 🟡 secours, puis récupération par la carte ou les gardiens |
-| A — Panne matérielle | `destroy a`, `create a2` | P1.2 : restauration par `b`, `c`, `d` |
+| A — Panne matérielle | `lab/scenarios/perte_totale.py` | **passé** (§ 11) avec un gardien ; reste : plusieurs gardiens, P1.2 |
 | C — Vol de la machine, ancienne station réveillée | `snap`, `revert`, réseau `lan` | P1.3 : révocation A + Q, quarantaine 🔴 |
-| D — Continuité sociale | `create`, `lan` | P1.2 : écrire à un ami avant la restauration complète |
+| D — Continuité sociale | `lab/scenarios/perte_totale.py` | **passé** (§ 11) : message et réponse à 99 s, avant tout fichier |
 | Gardien indisponible | `stop c` | P1.2 : quorum 2 sur 3 avec `b` et `d` |
 | Navigateur des agents | `create --internet`, `install` | essai du scénario 40 avec un agent connecté |
 | Rapprochement Ğ1 (P0.3) | `create --internet` | mouvement autorisé, mouvement inattendu, station déconnectée, doublon d'événement, divergence base / blockchain, reconstruction ; portefeuilles ORIGIN seulement |
@@ -261,6 +262,76 @@ et `b` (installées avant l'interface des clés) n'a changé **aucune identité*
 fichiers de clés, HOSTING épinglé, et la balise 30850 re-signée par le nouveau binaire porte les mêmes clés (station,
 HOSTING, coopérative).
 
-## 11. Suite
+## 11. Perte totale d'une station (2026-12-16, VM `ra`, `rb`, `rc`, v3.13.2)
+
+Scénario `lab/scenarios/perte_totale.py all` (≈ 30 min, trois stations neuves sur le LAN du labo, sans Internet ; `a`, `b`
+et `e` intactes). Léa vit sur `ra`, Paul sur `rb` ; ils sont amis, Paul est le gardien de Léa (5 Gio, rôle confirmé). Léa a
+13 éléments dans son uCloud (documents, photos, un gros fichier, un fichier rangé sous `/Partages/Pour Paul/`, une page
+`/Public`, trois contacts, un rendez-vous), une note publique, 8 messages reçus, et un portefeuille dans chacune des
+UPlanet Ẑen de labo `zen1` et `zen2` (dérivés de son MULTIPASS, servis par `ra` et `rc`). La nuit de `ra` est jouée
+(longitude déplacée à 20h30 solaires), puis **`ra` est coupée net** (disque gardé pour la phase « revenant »). Léa présente sa
+carte P1 à `rc` ; Paul est prévenu, l'appelle, confirme.
+
+Quatre passages le même jour : chacun a trouvé ce que le précédent cachait (D10 à D15 ci-dessous). Chiffres du passage
+final, tous les correctifs en place :
+
+| Temps depuis la carte présentée à `rc` | Mesuré |
+|---|---|
+| contacts trouvés et prévenus | 39 s |
+| alerte vue chez Paul | 48 s |
+| **identité** rétablie (même clé, même email, même Ğ1) | **98 s** |
+| **test D** : Léa écrit à Paul depuis `rc`, lit sa réponse (aucun fichier encore revenu) | **99 s** |
+| la station de Paul écrit désormais à `rc` (nouvelle station découverte) | 653 s |
+| **Paul dans les amis de Léa** sur `rc` (crawl) | 964 s |
+| **données** : arborescence, trousseau, 12 éléments sur 12 identiques | **1 058 s** |
+| portefeuilles `zen1` et `zen2` rouverts | 1 059 s |
+
+L'étape lente est la découverte de la nouvelle station par le crawl (≈ 11 min puis ≈ 5 min) : les fichiers n'attendent
+qu'elle, le décodage lui-même prend moins de 2 min.
+
+**Continuité (vérifié clé par clé).** ORIGIN, `zen1`, `zen2` : mêmes clés Nostr, mêmes adresses Ğ1, même email. Les
+portefeuilles Ẑen sont dans la liste rétablie avec le compte, avant toute réouverture. Sur `rc` : **aucune naissance**,
+aucune transaction primale, aucun frais, aucun virement Ğ1 (ORIGIN, `zen1`, `zen2`). La carte P1 rendue est identique.
+
+**Retrouvé ou perdu.**
+
+| Donnée | Après restauration |
+|---|---|
+| clés, email, adresses Ğ1 (ORIGIN et Ẑen) | ✔ identiques (dérivées de la carte) |
+| contacts sociaux, profil, note publique | ✔ relus des relais |
+| documents, photos, gros fichier, `/Public`, contacts, agenda | ✔ 12/12 identiques (empreintes) |
+| fichier rangé par Léa sous `/Partages/` | ✔ (perdu avant D14) |
+| liste des portefeuilles Ẑen | ✔ (perdue avant D10) |
+| **messages privés reçus avant la perte** (8) | ✘ **perdus** : ni crawlés ni sauvegardés ; Paul garde sa conversation de son côté. À faire en P1.2 (renvoi par les amis). |
+| **liens de partage** que Léa avait donnés | ✘ à recréer (état local de la station brûlée) |
+| modifications faites après la dernière nuit | ✘ perdues par construction (la sauvegarde part à 20h12) |
+| visages nommés (FaceCloud) | non mesuré : le labo n'a pas le modèle |
+
+**Ancienne station rallumée avant d'apprendre la restauration** (cas le plus dur : sa nuit est rejouée dès le réveil, avant
+son premier crawl). `ra` envoie son index et son pointeur à t+0, n'apprend le déménagement qu'à t+118 s, lâche le compte
+en 126 s (ancienne session : 401, dossier mis de côté). **Chez Paul, rien ne recule** : l'index et le pointeur de `ra` sont
+écartés (Paul connaît le nouveau domicile par le DID signé de Léa). Les couches `zen1` et `zen2` de `ra` cessent aussi
+d'héberger Léa : pas de double facture. Paul et `rc` désignent `rc` comme domicile.
+
+**Défauts trouvés et corrigés.** Premiers passages : la caméra de `/restore` (D1) ; un compte tout juste restauré refusé
+par son propre relai (D2) ; mDNS n'appelait que la première adresse d'une station (D3) puis ne rappelait jamais une
+voisine perdue (D7) ; un lien de portefeuille offert sans adresse complète refusé (D5) ; contacts non relus après la reprise
+(D6) ; message `moved` envoyé à soi-même (D8) ; station rallumée qui continuait d'héberger le compte (D9). Puis :
+
+| # | Constat au labo | Correctif |
+|---|---|---|
+| D10 | les blobs revenaient, illisibles : le pointeur du manifeste (sa clé) et la liste des portefeuilles (30078 privés, jamais crawlés) n'existaient que sur `ra` | confiés au gardien à chaque changement (`op = keep`), rendus à la restauration (`kept`) |
+| D11 | réouverture d'un portefeuille Ẑen = nouvelle naissance (primale) quand aucune station sœur ne s'en souvient | la liste rétablie fait foi : réouverture sans naissance ; ligne d'identité remplie depuis le compte (sinon 501, adresse Ğ1 absente) |
+| D12 | le manifeste confié la nuit était effacé 4 s plus tard par la republication suivante : pointeur sans blob | la génération qu'un gardien tient reste (au plus 8) jusqu'à son retrait |
+| D13 | les couches Ẑen de l'ancienne station gardaient les comptes dérivés : double facture possible | elles suivent le départ décidé par ORIGIN (toutes les 5 min ; première facture 15 min après le démarrage) |
+| D14 | un fichier rangé par le membre sous `/Partages/` ne partait pas en sauvegarde | seuls les partages reçus (`/Partages/De_<ami>/`) sont exclus |
+| D15 | l'ancienne station rallumée remplaçait chez le gardien l'index par le sien | étiquette `home` ; le gardien écarte une station qui n'est plus le domicile du DID |
+
+Le gardien garde aussi plusieurs **générations** d'index (3) et de manifeste, sans changer le format des paquets ni de
+l'index.
+
+## 12. Suite
 
 - Constellation complète (`constellation`), puis les scénarios A à D au fil de P1.
+- Renvoi par les amis des messages reçus avant la perte ; liens de partage rétablis ; scénario « gardien indisponible »
+  (quorum avec plusieurs gardiens).

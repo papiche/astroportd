@@ -1037,6 +1037,18 @@ async fn the_secret_card_given_at_registration_restores_the_account_on_another_s
     assert!(String::from_utf8_lossy(&body).contains("carte de secours") && h["x-robots-tag"].to_str().unwrap().contains("noindex"));
     assert_eq!(call(&fresh.app, Method::GET, "/ui/restore.js", None, &[], vec![]).await.0, StatusCode::OK);
 
+    // Le secours par les gardiens a fait rapatrier sa liste de contacts AVANT le rétablissement (crawl de sa clé) : stockée,
+    // mais pas projetée, puisqu'il n'était pas encore hébergé ici.
+    let h0 = made["hex"].as_str().unwrap().to_owned();
+    let f = astro_nostr_proto::Filter { authors: Some(vec![h0.clone()]), kinds: Some(vec![3]), ..Default::default() };
+    let at = now();
+    let contacts = old.db.readers().read(move |c| astro_db::events::query_events(c, &f, at, 1)).await.unwrap();
+    assert_eq!(contacts.len(), 1, "la naissance publie sa liste de contacts");
+    let e = contacts[0].clone();
+    fresh.db.writer().transaction(move |tx| astro_db::events::insert_event(tx, &e).map(|_| ())).await.unwrap();
+    let graph = |db: Arc<Db>, h: String| async move { db.readers().read(move |c| Ok(c.query_row("SELECT COUNT(*) FROM social_graph WHERE owner_hex = ?1 AND level = 1", [h], |r| r.get::<_, i64>(0))?)).await.unwrap() };
+    assert_eq!(graph(fresh.db.clone(), h0.clone()).await, 0);
+
     // Autre station : même compte, nouveau PASS, aucune clé ni secret redonné.
     let ask = |card: &str| json!({ "card": card, "lang": "fr" }).to_string().into_bytes();
     let (s, h, body) = call(&fresh.app, Method::POST, "/api/v1/restore", None, json_post, ask(&card)).await;
@@ -1045,6 +1057,7 @@ async fn the_secret_card_given_at_registration_restores_the_account_on_another_s
     assert_eq!(h[header::CACHE_CONTROL], "no-store");
     assert_eq!((r["hex"].as_str(), r["email"].as_str(), r["restoring"].as_bool()), (made["hex"].as_str(), Some("membre@exemple.org"), Some(true)), "{r}");
     assert_ne!(r["pass"], made["pass"], "l'ancien PASS n'est pas récupérable");
+    assert!(graph(fresh.db.clone(), h0.clone()).await > 0, "rétabli avec ses amis : la liste déjà là est reprojetée (sinon la restauration attend sans fin)");
     let login = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("membre@exemple.org:{}", r["token"].as_str().unwrap())));
     let (s, me) = fresh.get("/api/v1/me", &login).await;
     assert_eq!((s, me["hex"].as_str()), (StatusCode::OK, made["hex"].as_str()), "{me}");
@@ -1502,6 +1515,7 @@ async fn a_captain_offers_a_wallet_to_a_friend_hosted_on_another_station() {
     // (On ne compte que les portefeuilles offerts : les comptes `here` viennent des guichets ouverts par d'autres tests du processus.)
     assert_eq!(h.get("/api/v1/me/wallets", &alice).await.1["wallets"].as_array().unwrap().iter().filter(|w| w["here"] != true).count(), 1, "pas de doublon dans la liste");
 
+
     // Une autre clé qui se réclame de l'adresse d'Alice, ou de celle d'un compte de M : refusé.
     let o3 = m.post("/api/v1/station/wallet-offers", &bob, json!({ "plane": "zenbons" })).await.1;
     let accept = format!("{origin}/api/v1/wallet-offer/{}/accept", o3["token"].as_str().unwrap());
@@ -1591,6 +1605,17 @@ async fn a_captain_offers_a_wallet_to_a_friend_hosted_on_another_station() {
     assert_eq!(h.post("/api/v1/me/wallets/forget", &alice, json!({ "g1pub": g1 })).await.0, StatusCode::OK);
     // (Ses comptes des UPlanet servies par ce processus, ouvertes par d'autres tests, ne sont pas des portefeuilles offerts.)
     assert!(h.get("/api/v1/me/wallets", &alice).await.1["wallets"].as_array().unwrap().iter().all(|w| w["here"] == true));
+    // Station sans adresse publique : l'offre n'a qu'un chemin (« le lien ne servira qu'ici »), et ce chemin seul suffit à un
+    // membre de CETTE station pour accepter (avant : refusé, faute de https://).
+    let (s, dora) = m.post("/api/v1/register", "", json!({ "email": "dora@example.org", "lang": "fr" })).await;
+    assert_eq!(s, StatusCode::OK, "{dora}");
+    let dora = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("dora@example.org:{}", dora["token"].as_str().unwrap())));
+    let o4 = m.post("/api/v1/station/wallet-offers", &bob, json!({ "plane": "zenbons" })).await.1;
+    let path = o4["path"].as_str().unwrap();
+    let (s, mine3) = m.post("/api/v1/me/wallets", &dora, json!({ "url": path, "confirm": true })).await;
+    assert_eq!(s, StatusCode::OK, "{mine3}");
+    assert_eq!(mine3["wallet"]["plane"], "zenbons", "{mine3}");
+    assert!(matches!(m.post("/api/v1/me/wallets", &dora, json!({ "url": "/wallet/pas-un-jeton", "confirm": true })).await.0, StatusCode::BAD_REQUEST), "un chemin sans jeton reste refusé");
     let _ = std::fs::remove_dir_all(&zdir);
 }
 

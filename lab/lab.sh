@@ -383,6 +383,15 @@ cmd_list() {
   done
 }
 
+# Mise à jour d'une station déjà installée : nouveau binaire, redémarrage ; ni `init`, ni changement de configuration.
+cmd_upgrade() {
+  local name=$1 bin=${2:-$REPO/target/release/astroportd}; need_vm "$name"
+  [[ -x $bin ]] || die "binaire absent : $bin (cargo build --release -p astroportd)"
+  # shellcheck disable=SC2046
+  scp -q $(ssh_opts "$name" | sed 's/-p /-P /') "$bin" capitaine@127.0.0.1:/tmp/astroportd
+  cmd_ssh "$name" 'set -e; export XDG_RUNTIME_DIR=/run/user/$(id -u); install -D -m 0755 /tmp/astroportd ~/.local/bin/astroportd; rm /tmp/astroportd; systemctl --user restart astroportd'
+  say "$name : binaire remplacé ($(cmd_ssh "$name" '.local/bin/astroportd --version' | tr -d '\n')), station redémarrée"
+}
 cmd_test() {
   local name=$1; shift; need_vm "$name"
   local want=("$@"); ((${#want[@]})) || want=(all)
@@ -420,6 +429,7 @@ main() {
     crash) cmd_crash "$@" ;;
     ssh) cmd_ssh "$@" ;;
     install) cmd_install "$@" ;;
+    upgrade) cmd_upgrade "$@" ;;
     net) cmd_net "$@" ;;
     snap) cmd_snap "$@" ;;
     revert) cmd_revert "$@" ;;

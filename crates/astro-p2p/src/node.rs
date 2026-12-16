@@ -31,6 +31,60 @@ pub const RELAY_MAX_CIRCUITS: usize = 256;
 /// Réservations au plus chez une station relais (une par station derrière une box, avec de la marge).
 pub const RELAY_MAX_RESERVATIONS: usize = 512;
 
+/// Une station annonce par mDNS toutes ses adresses (une par interface). Une seule composition par pair, avec **toutes** ses
+/// adresses, dans l'ordre reçu : libp2p les essaie l'une après l'autre. Ne composer que la première échouait sans recours
+/// quand c'était une adresse que toutes les machines partagent (`docker0` en 172.17.0.1, réseau NAT d'une VM en 10.0.2.15) :
+/// la station s'y appelait elle-même et ne trouvait jamais sa voisine.
+fn mdns_dials(found: impl IntoIterator<Item = (PeerId, Multiaddr)>) -> Vec<(PeerId, Vec<Multiaddr>)> {
+    let mut out: Vec<(PeerId, Vec<Multiaddr>)> = Vec::new();
+    for (peer, addr) in found {
+        match out.iter_mut().find(|(p, _)| *p == peer) {
+            Some((_, addrs)) if !addrs.contains(&addr) => addrs.push(addr),
+            Some(_) => {}
+            None => out.push((peer, vec![addr])),
+        }
+    }
+    out
+}
+
+/// Intervalle entre deux tentatives vers une station du réseau local vue par mDNS et non jointe.
+const LAN_REDIAL: Duration = Duration::from_secs(60);
+
+/// Stations du réseau local vues par mDNS, avec leurs adresses encore annoncées. mDNS ne signale une station qu'une fois, tant
+/// que ses annonces restent valables : sans cette mémoire, une composition ratée (voisine encore en train de démarrer) ou une
+/// connexion tombée (voisine redémarrée) n'était jamais refaite, et deux stations d'un même réseau local ne se voyaient plus.
+#[derive(Default)]
+struct LanPeers(HashMap<PeerId, Vec<Multiaddr>>);
+
+impl LanPeers {
+    fn discovered(&mut self, found: &[(PeerId, Vec<Multiaddr>)]) {
+        for (peer, addrs) in found {
+            let known = self.0.entry(*peer).or_default();
+            for a in addrs {
+                if !known.contains(a) {
+                    known.push(a.clone());
+                }
+            }
+        }
+    }
+
+    fn expired(&mut self, gone: impl IntoIterator<Item = (PeerId, Multiaddr)>) {
+        for (peer, addr) in gone {
+            if let Some(addrs) = self.0.get_mut(&peer) {
+                addrs.retain(|a| *a != addr);
+                if addrs.is_empty() {
+                    self.0.remove(&peer);
+                }
+            }
+        }
+    }
+
+    /// Stations à recomposer : connues, et pas jointes en ce moment.
+    fn to_redial(&self, connected: impl Fn(&PeerId) -> bool) -> Vec<(PeerId, Vec<Multiaddr>)> {
+        self.0.iter().filter(|(p, _)| !connected(p)).map(|(p, a)| (*p, a.clone())).collect()
+    }
+}
+
 /// Réglages du nœud.
 #[derive(Clone)]
 pub struct P2pConfig {
@@ -264,8 +318,16 @@ async fn run(mut swarm: Swarm<Behaviour>, mut rx: mpsc::Receiver<Command>, share
     let mut pending_listen: HashMap<libp2p::core::transport::ListenerId, oneshot::Sender<Result<Multiaddr, P2pError>>> = HashMap::new();
     let mut pending_dial: HashMap<ConnectionId, oneshot::Sender<Result<PeerId, P2pError>>> = HashMap::new();
     let mut circuit_listeners: HashSet<libp2p::core::transport::ListenerId> = HashSet::new();
+    let mut lan = LanPeers::default();
+    let mut redial = tokio::time::interval_at(tokio::time::Instant::now() + LAN_REDIAL, LAN_REDIAL);
+    redial.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
+            _ = redial.tick() => {
+                for (peer, addrs) in lan.to_redial(|p| swarm.is_connected(p)) {
+                    let _ = swarm.dial(DialOpts::peer_id(peer).addresses(addrs).build());
+                }
+            }
             cmd = rx.recv() => match cmd {
                 None | Some(Command::Shutdown) => return,
                 Some(Command::Listen(addr, reply)) => {
@@ -320,13 +382,15 @@ async fn run(mut swarm: Swarm<Behaviour>, mut rx: mpsc::Receiver<Command>, share
                 }
                 // Station du réseau local : jointe dès qu'elle est vue (une autre constellation refuse la poignée de main).
                 SwarmEvent::Behaviour(BehaviourEvent::Mdns(mdns::Event::Discovered(found))) => {
-                    let mut seen = HashSet::new();
-                    for (peer, addr) in found {
-                        if seen.insert(peer) && !swarm.is_connected(&peer) {
-                            let _ = swarm.dial(DialOpts::peer_id(peer).addresses(vec![addr]).build());
+                    let found = mdns_dials(found);
+                    lan.discovered(&found);
+                    for (peer, addrs) in found {
+                        if !swarm.is_connected(&peer) {
+                            let _ = swarm.dial(DialOpts::peer_id(peer).addresses(addrs).build());
                         }
                     }
                 }
+                SwarmEvent::Behaviour(BehaviourEvent::Mdns(mdns::Event::Expired(gone))) => lan.expired(gone),
                 SwarmEvent::OutgoingConnectionError { connection_id, error, .. } => {
                     if let Some(reply) = pending_dial.remove(&connection_id) {
                         let _ = reply.send(Err(P2pError::Dial(error.to_string())));
@@ -335,5 +399,46 @@ async fn run(mut swarm: Swarm<Behaviour>, mut rx: mpsc::Receiver<Command>, share
                 _ => {}
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_station_found_by_mdns_is_dialed_once_with_every_address_it_announced() {
+        let (a, b) = (PeerId::random(), PeerId::random());
+        let addr = |s: &str| s.parse::<Multiaddr>().unwrap();
+        // Comme dans le laboratoire : l'adresse NAT commune à toutes les VM vient en premier, celle du LAN ensuite.
+        let found = vec![
+            (a, addr("/ip4/10.0.2.15/tcp/4101")),
+            (a, addr("/ip4/10.77.0.15/tcp/4101")),
+            (b, addr("/ip4/172.17.0.1/tcp/4101")),
+            (a, addr("/ip4/10.77.0.15/tcp/4101")),
+            (b, addr("/ip4/192.168.1.20/tcp/4101")),
+        ];
+        let plan = mdns_dials(found);
+        assert_eq!(plan.len(), 2, "une composition par pair");
+        assert_eq!(plan[0], (a, vec![addr("/ip4/10.0.2.15/tcp/4101"), addr("/ip4/10.77.0.15/tcp/4101")]), "toutes ses adresses, sans doublon");
+        assert_eq!(plan[1].1.len(), 2, "l'adresse de docker0 ne masque plus celle du réseau local");
+    }
+
+    #[test]
+    fn a_lan_station_that_was_missed_or_dropped_is_dialed_again_until_its_announces_expire() {
+        let (a, b) = (PeerId::random(), PeerId::random());
+        let addr = |s: &str| s.parse::<Multiaddr>().unwrap();
+        let mut lan = LanPeers::default();
+        lan.discovered(&[(a, vec![addr("/ip4/10.77.0.15/tcp/4101")]), (b, vec![addr("/ip4/10.77.0.16/tcp/4101")])]);
+        lan.discovered(&[(a, vec![addr("/ip4/10.77.0.15/tcp/4101"), addr("/ip4/10.0.2.15/tcp/4101")])]);
+        // b est jointe ; a ne l'est pas (composition ratée au démarrage, ou a redémarré) : seule a est recomposée.
+        let again = lan.to_redial(|p| *p == b);
+        assert_eq!(again, vec![(a, vec![addr("/ip4/10.77.0.15/tcp/4101"), addr("/ip4/10.0.2.15/tcp/4101")])]);
+        // Ses annonces expirent l'une après l'autre : elle est oubliée avec la dernière.
+        lan.expired([(a, addr("/ip4/10.0.2.15/tcp/4101"))]);
+        assert_eq!(lan.to_redial(|_| false).len(), 2);
+        lan.expired([(a, addr("/ip4/10.77.0.15/tcp/4101"))]);
+        assert_eq!(lan.to_redial(|_| false), vec![(b, vec![addr("/ip4/10.77.0.16/tcp/4101")])]);
     }
 }

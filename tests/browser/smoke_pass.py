@@ -146,6 +146,18 @@ with sync_playwright() as pw:
         n = len(STATE['posts']); photo.set_input_files(str(tmp / 'qr.png')); page.wait_for_timeout(1500)
         sent = [b for p, b in STATE['posts'][n:] if p == '/api/v1/backup/pass-reset']
         check(sent == [dict(op='card-seen', card=PASS_CARD)], f'{tag} : la photo de la carte est lue (jsQR) et vérifiée')
+        # /restore (station détruite, autre Astroport) : la même carte filmée s'ajoute au champ et rouvre une demande aux gardiens.
+        page.evaluate("localStorage.removeItem('basic')")
+        page.goto(f'http://127.0.0.1:{port}/restore'); page.wait_for_selector('#card')
+        check(page.locator('#scan').is_visible(), f'{tag} : /restore propose la caméra sans BarcodeDetector')
+        n = len(STATE['posts']); page.click('#scan')
+        page.wait_for_function('document.querySelector("#card").value.length > 0', timeout=10000)
+        check(page.locator('#card').input_value() == PASS_CARD, f'{tag} : /restore lit la carte filmée (jsQR)')
+        page.wait_for_timeout(500)
+        check([b for p, b in STATE['posts'][n:] if p == '/api/v1/restore/ask'] == [dict(card=PASS_CARD, send=False)], f'{tag} : /restore relit l’état de la demande aux gardiens')
+        check(page.locator('#scan').inner_text() == 'Arrêter la caméra', f'{tag} : une seule part lue, la caméra attend la suivante')
+        page.click('#scan')
+        check(page.locator('#cam').is_hidden() and page.locator('#scan').inner_text() == 'Scanner le QR avec la caméra', f'{tag} : « Arrêter la caméra » l’éteint')
         ctx.close()
     ctx = br.new_context(viewport=dict(width=400, height=900), service_workers='block', locale='fr-FR')
     ctx.add_init_script("Object.defineProperty(window, 'isSecureContext', { value: false })")

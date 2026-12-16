@@ -95,6 +95,32 @@ async fn republishing_replaces_the_event_with_a_strictly_newer_one_and_drops_the
     assert_eq!((p.rev, p.files), (4, 8));
 }
 
+/// Scénario de perte totale (3.13.2) : la nuit annonce le manifeste au gardien, puis une écriture le republie quelques
+/// secondes plus tard. La génération que le gardien tient (ou va chercher) doit rester lisible ici jusqu'à son retrait.
+#[tokio::test]
+async fn a_generation_held_by_a_guardian_survives_republishing_until_it_is_withdrawn() {
+    let b = bench("gens").await;
+    let (a, owner) = (alice(), hex(&ALICE));
+    let mut cids = Vec::new();
+    for i in 0..3 {
+        assert_eq!(call(&b.app, "PUT", &format!("/dav/g{i}.txt"), Some(&a), &[], Body::from(format!("g {i}"))).await.status(), 201);
+        assert!(b.publisher.flush().await.is_empty());
+        let ev = manifest_events(&b, &owner).await.pop().unwrap();
+        cids.push(manifest::open_pointer(&ev, keys().as_ref()).unwrap().manifest_cid);
+        if i == 0 {
+            // Annoncé au gardien (copie complète en cours de rapatriement).
+            b.db.writer().execute("INSERT INTO backup_items(owner_hex, host_hex, cid, size, at) VALUES (?1, ?2, ?3, 1, 0)", vec![owner.clone().into(), "ab".repeat(32).into(), cids[0].clone().into()]).await.unwrap();
+        }
+    }
+    assert!(b.blobs.root().join(&cids[0]).exists(), "génération tenue par un gardien : gardée");
+    assert!(!b.blobs.root().join(&cids[1]).exists(), "génération que personne ne tient : effacée");
+    // Le nettoyage de nuit l'a retirée de chez le gardien : la publication suivante l'efface ici.
+    b.db.writer().execute("DELETE FROM backup_items WHERE cid = ?1", vec![cids[0].clone().into()]).await.unwrap();
+    assert_eq!(call(&b.app, "PUT", "/dav/g3.txt", Some(&a), &[], Body::from("g 3")).await.status(), 201);
+    assert!(b.publisher.flush().await.is_empty());
+    assert!(!b.blobs.root().join(&cids[0]).exists() && !b.blobs.root().join(&cids[2]).exists());
+}
+
 #[tokio::test]
 async fn publishing_requires_the_account_key() {
     let b = bench("nokey").await;

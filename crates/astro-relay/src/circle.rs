@@ -119,6 +119,14 @@ impl DbCircle {
         self.station_keys.write().unwrap_or_else(|e| e.into_inner()).insert(hex);
     }
 
+    /// Admet tout de suite un compte qui vient d'être hébergé ici (inscription, rétablissement) ; le prochain
+    /// [`DbCircle::refresh`] le retrouve de toute façon en base.
+    pub fn add_hosted(&self, hex: &str) {
+        let mut s = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        s.hosted.insert(hex.to_owned());
+        s.circle.insert(hex.to_owned());
+    }
+
     /// Recharge le cercle depuis la base.
     pub async fn refresh(&self, db: &Db) -> Result<(), DbError> {
         let (hosted, others, n1) = db

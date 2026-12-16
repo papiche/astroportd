@@ -1279,7 +1279,11 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
                 .with_station_domain(public_domain(&a).cloned())
                 .with_relays(public_domain(&a).map(|d| format!("wss://{d}")).into_iter().collect())
                 .with_publisher(publish, Some(activity.clone()))
-                .with_email_lookup(email_lookup.clone()),
+                .with_email_lookup(email_lookup.clone())
+                .with_on_hosted({
+                    let circle = circle.clone();
+                    Arc::new(move |hex: &str| circle.add_hosted(hex))
+                }),
         )
     };
     // Guichet de ce plan : un plan voisin du même processus peut y faire créer un compte payeur, par ce registre-ci.

@@ -316,7 +316,7 @@ impl WalletOffers {
             Some(hex) => Ok((hex, Value::Null)),
             None => match crate::hosting_payer::guichet(&plane) {
                 None => Err(OfferError::Unavailable(format!("l'UPlanet « {plane} » ne tourne pas avec ce plan"))),
-                Some(g) => match g.open_wallet(&email, lang).await {
+                Some(g) => match g.open_wallet(&email, lang, &self.known_in(signer, local_person, &plane).await).await {
                     Ok(reg) => Ok((reg.account.hex.clone(), json!({ "email": reg.account.email, "pass": reg.account.pass, "token": reg.token, "card": reg.card, "card_svg": astro_ui::qr::svg(&reg.card) }))),
                     Err(e) => Err(OfferError::Conflict(format!("ouverture du portefeuille refusée : {e}"))),
                 },
@@ -335,6 +335,15 @@ impl WalletOffers {
         let (path, h) = (target.db.clone(), hex.clone());
         let g1pub = tokio::task::spawn_blocking(move || open_read_only(&path).and_then(|c| c.query_row("SELECT g1pub_nostr FROM identities WHERE hex = ?1", [h], |r| r.get::<_, Option<String>>(0)).optional().ok().flatten().flatten())).await.ok().flatten();
         Ok(json!({ "plane": plane, "look": Self::look(&plane).await, "hex": hex, "g1pub": g1pub, "email": email, "created": created }))
+    }
+
+    /// Clés des portefeuilles de `plane` que la liste du membre hébergé ici connaît déjà (rétablie avec son MULTIPASS) : la
+    /// réouverture d'un de ceux-là n'est pas une naissance. Vide pour une personne d'une autre station ou une liste illisible.
+    async fn known_in(&self, signer: &str, local_person: bool, plane: &str) -> Vec<String> {
+        if !local_person {
+            return Vec::new();
+        }
+        self.mine(signer).await.unwrap_or_default().iter().filter(|w| w["plane"].as_str() == Some(plane)).filter_map(|w| w["hex"].as_str().map(str::to_owned)).collect()
     }
 
     // ── Station qui tient le portefeuille offert : son détenteur agit depuis chez lui ─────────────────
@@ -415,7 +424,8 @@ impl WalletOffers {
     }
 
     fn is_here(&self, origin: &str) -> bool {
-        self.public_base.as_deref() == Some(origin)
+        // « local » : portefeuille offert par cette station alors qu'elle n'avait pas d'adresse publique (voir `join`).
+        origin == "local" || self.public_base.as_deref() == Some(origin)
     }
 
     /// Le membre `member` (hébergé ici, email `email`) regarde, puis accepte si `confirm`, le portefeuille offert par le lien
@@ -425,8 +435,17 @@ impl WalletOffers {
     /// # Errors
     /// Lien invalide, offre prise, station injoignable, refus.
     pub async fn join(&self, member: &str, email: &str, name: &str, url: &str, confirm: bool, lang: &str) -> Result<Value, OfferError> {
-        let (origin, token) = parse_link(url, self.fetch.allow_private)?;
-        let local = self.is_here(&origin);
+        // Station sans adresse publique : l'offre n'a qu'un chemin, `/wallet/<jeton>` (« le lien ne servira qu'ici »). Ce chemin
+        // seul désigne cette station-ci : sans lui, un membre ne pouvait pas accepter le portefeuille offert par son propre Capitaine.
+        let bare = url.trim().strip_prefix("/wallet/").map(str::to_ascii_lowercase).filter(|t| is_token(t));
+        let (origin, token, local) = match bare {
+            Some(t) => (self.public_base.clone().unwrap_or_else(|| "local".to_owned()), t, true),
+            None => {
+                let (o, t) = parse_link(url, self.fetch.allow_private)?;
+                let here = self.is_here(&o);
+                (o, t, here)
+            }
+        };
         let preview = if local {
             self.preview(&token).await?
         } else {

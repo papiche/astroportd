@@ -287,10 +287,48 @@ pub async fn publish<B: BlobStore>(db: &Db, blobs: &B, keys: &dyn KeySource, own
     }
     kv_set(db, "ucloud_manifest_rev", owner, rev.to_string()).await?;
     kv_set(db, "ucloud_manifest_cid", owner, meta.cid.clone()).await?;
-    if let Some(old) = previous_cid.filter(|c| *c != meta.cid) {
-        let _ = blobs.remove(&old).await; // l'ancien manifeste n'est plus référencé
-    }
+    retire_generations(db, blobs, owner, previous_cid.filter(|c| *c != meta.cid)).await?;
     Ok(Published { event, pointer })
+}
+
+/// Générations du manifeste gardées ici parce qu'un gardien les tient : clé le compte, valeur leurs CID séparés par `,`.
+pub const KEPT_GENERATIONS: &str = "ucloud_manifest_kept";
+/// Au plus autant de générations retenues : au-delà, la plus ancienne part quand même.
+const MAX_GENERATIONS: usize = 8;
+
+/// Efface les anciens manifestes que plus aucun gardien ne tient (`backup_items`). Celui qu'un gardien tient, ou va venir
+/// chercher, reste : le pointeur confié à ce gardien désigne ce blob-là, et l'effacer à la publication suivante laissait,
+/// après la perte de la station, un pointeur sans manifeste (`lab/scenarios/perte_totale.py`, 3.13.2). Le nettoyage de
+/// nuit de la sauvegarde retire ces générations de chez les gardiens ; la publication d'après les efface ici.
+async fn retire_generations<B: BlobStore>(db: &Db, blobs: &B, owner: &str, previous: Option<String>) -> Result<(), DbError> {
+    let mut gens: Vec<String> = kv_get(db, KEPT_GENERATIONS, owner).await?.map(|v| v.split(',').filter(|c| is_cid(c)).map(str::to_owned).collect()).unwrap_or_default();
+    gens.extend(previous);
+    if gens.is_empty() {
+        return Ok(());
+    }
+    let (o, all) = (owner.to_owned(), gens.clone());
+    let held: HashSet<String> = db
+        .readers()
+        .read(move |c| {
+            let mut stmt = c.prepare("SELECT 1 FROM backup_items WHERE owner_hex = ?1 AND cid = ?2 LIMIT 1")?;
+            let mut held = HashSet::new();
+            for cid in all {
+                if stmt.exists(rusqlite::params![o, cid])? {
+                    held.insert(cid);
+                }
+            }
+            Ok(held)
+        })
+        .await?;
+    let (mut keep, mut drop): (Vec<String>, Vec<String>) = gens.into_iter().partition(|c| held.contains(c));
+    keep.dedup();
+    if keep.len() > MAX_GENERATIONS {
+        drop.extend(keep.drain(..keep.len() - MAX_GENERATIONS));
+    }
+    for cid in drop {
+        let _ = blobs.remove(&cid).await; // plus référencé ici ni tenu par un gardien
+    }
+    kv_set(db, KEPT_GENERATIONS, owner, keep.join(",")).await
 }
 
 /// Un événement 30078 est-il un manifeste uCloud ?

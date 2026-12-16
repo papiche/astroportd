@@ -78,8 +78,21 @@ pub(super) const INDEX_ACKED: &str = "backup_index_acked";
 pub(super) const CORRUPT: &str = "backup_corrupt";
 /// kv côté propriétaire : empreinte du contenu de l'index courant (révision exclue), pour ne le resceller que s'il change.
 const INDEX_FP: &str = "backup_index_fp";
-/// kv côté gardien : index tenu pour un ami (`<host>:<owner>` → CID), remplacé par le suivant.
+/// kv côté gardien : index tenu pour un ami (`<host>:<owner>` → CID), le dernier reçu.
 pub(super) const INDEX_HELD: &str = "backup_index_held";
+/// kv côté gardien : générations d'index antérieures gardées pour un ami (`<host>:<owner>:<cid>` → CID, date de leur
+/// remplacement). Le gardien ne lit pas la révision d'un index (il est chiffré pour le propriétaire) : s'il n'en gardait que le
+/// dernier reçu, une ancienne station rallumée qui renvoie le sien effacerait celui, plus récent, de la station où le compte
+/// s'est rétabli. Toutes sont rendues à une restauration, qui garde la plus haute révision.
+pub(super) const INDEX_GEN: &str = "backup_index_gen";
+/// Générations antérieures gardées en plus de la dernière.
+const INDEX_GENS: usize = 3;
+/// kv côté propriétaire : la révision a déjà sauté après une restauration ici (`owner` → révision atteinte).
+const REV_JUMPED: &str = "backup_rev_jumped";
+/// Saut de révision du premier index scellé par la station où un compte s'est rétabli. Une ancienne station rallumée avant
+/// d'apprendre le déménagement scelle au mieux la révision suivante de la sienne : elle ne peut ni égaler ni dépasser
+/// celle de la nouvelle station, et une restauration choisit toujours la plus haute.
+pub(super) const RESTORED_REV_STRIDE: u64 = 1 << 20;
 /// kv côté nouvelle station : index renvoyé par chaque gardien (`<owner>:<host>` → CID).
 pub(super) const RESTORE_INDEX: &str = "restore_index";
 /// kv côté nouvelle station : avancement du tirage des paquets (`owner` → JSON `state`, `rounds`, `first`, `last`, `dirty`).
@@ -364,7 +377,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
 
     /// Blobs privés de `owner` pas encore dans un paquet (seuls les CID `bafkrei…`, vérifiables, y entrent). Un fichier
     /// partagé (lien, ami, FaceCloud, invitation) n'en est plus exclu d'office : il ne reste dehors que si ses copies
-    /// vérifiées chez des amis suffisent à la cible ([`Self::covered`]) ; ce qui est reçu d'autrui (`/Partages/`) ou gardé
+    /// vérifiées chez des amis suffisent à la cible ([`Self::covered`]) ; ce qui est reçu d'autrui (`/Partages/De_<ami>/`) ou gardé
     /// pour autrui (`/Sauvegardes/`) n'entre jamais.
     pub(super) async fn pending_raw(&self, owner: &str, at: i64) -> Vec<String> {
         let o = owner.to_owned();
@@ -380,7 +393,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
                             MAX(COALESCE(e.size, 0)) >= ?3 \
                      FROM ucloud_entries e \
                      WHERE e.owner_hex = ?1 AND e.type = 'file' AND e.cid LIKE 'bafkrei%' \
-                       AND e.path NOT LIKE '/Partages/%' AND e.path NOT LIKE '/Sauvegardes/%' \
+                       AND e.path NOT LIKE '/Partages/De!_%' ESCAPE '!' AND e.path NOT LIKE '/Sauvegardes/%' \
                        AND NOT EXISTS (SELECT 1 FROM backup_blobs b WHERE b.owner_hex = e.owner_hex AND b.cid = e.cid) \
                        AND NOT EXISTS (SELECT 1 FROM kv k WHERE k.scope = ?4 AND k.key = e.owner_hex || ':' || e.cid) \
                      GROUP BY e.cid ORDER BY MIN(COALESCE(e.mtime, 0)), e.cid LIMIT ?2",
@@ -428,7 +441,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
                 let mut stmt = c.prepare(
                     "SELECT DISTINCT e.cid FROM ucloud_entries e \
                      WHERE e.owner_hex = ?1 AND e.type = 'file' AND e.cid LIKE 'bafkrei%' \
-                       AND e.path NOT LIKE '/Partages/%' AND e.path NOT LIKE '/Sauvegardes/%' \
+                       AND e.path NOT LIKE '/Partages/De!_%' ESCAPE '!' AND e.path NOT LIKE '/Sauvegardes/%' \
                        AND NOT EXISTS (SELECT 1 FROM backup_blobs b WHERE b.owner_hex = e.owner_hex AND b.cid = e.cid) \
                        AND (COALESCE(e.size, 0) >= ?3 \
                             OR EXISTS (SELECT 1 FROM ucloud_sharing s WHERE s.owner_hex = e.owner_hex AND s.cid = e.cid) \
@@ -552,7 +565,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             .read(move |c| {
                 let mut s = c.prepare(
                     "SELECT e.path, e.cid FROM ucloud_entries e WHERE e.owner_hex = ?1 AND e.type = 'file' AND e.cid IS NOT NULL \
-                       AND e.path NOT LIKE '/Partages/%' AND e.path NOT LIKE '/Sauvegardes/%' \
+                       AND e.path NOT LIKE '/Partages/De!_%' ESCAPE '!' AND e.path NOT LIKE '/Sauvegardes/%' \
                        AND (EXISTS (SELECT 1 FROM ucloud_sharing s WHERE s.owner_hex = e.owner_hex AND s.cid = e.cid) \
                             OR EXISTS (SELECT 1 FROM face_shares f WHERE f.owner_hex = e.owner_hex AND f.cid = e.cid)) LIMIT 20000",
                 )?;
@@ -906,7 +919,10 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             return Some(cid.clone());
         }
         let secret = self.keys.secret(owner)?;
-        index.rev = current.as_ref().map_or(0, |c| u64::try_from(c.0).unwrap_or(0)) + 1;
+        let base = current.as_ref().map_or(0, |c| u64::try_from(c.0).unwrap_or(0));
+        // Premier index après une restauration terminée ici : la révision saute (voir RESTORED_REV_STRIDE).
+        let jump = self.kv_get("restore", owner).await.is_some_and(|(v, _)| v == "done") && self.kv_get(REV_JUMPED, owner).await.is_none();
+        index.rev = base + 1 + if jump { RESTORED_REV_STRIDE } else { 0 };
         let sealed = match index.seal(&backup_pack::index_key(&secret), Cipher::detect()).await {
             Ok(s) => s,
             Err(e) => {
@@ -935,6 +951,9 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             return current.map(|c| c.1);
         }
         self.kv_put(INDEX_FP, owner, &fp, at).await;
+        if jump {
+            self.kv_put(REV_JUMPED, owner, &index.rev.to_string(), at).await;
+        }
         if let Some((_, old)) = current.filter(|c| c.1 != cid) {
             let o2 = old.clone();
             let used = self.db.readers().read(move |c| astro_dav::vfs::cid_in_use(c, &o2).map_err(|_| astro_db::DbError::Aborted)).await.unwrap_or(true);
@@ -1089,9 +1108,10 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             let _ = self.record_item(sender, me, cid, size).await;
             let key = format!("{me}:{sender}");
             if let Some((old, _)) = self.kv_get(INDEX_HELD, &key).await.filter(|(old, _)| old != cid) {
-                self.drop_hosted(me, sender, Some(&[old])).await; // l'index précédent est remplacé
+                self.kv_put(INDEX_GEN, &format!("{key}:{old}"), &old, at).await; // l'index précédent devient une génération
             }
             self.kv_put(INDEX_HELD, &key, cid, at).await;
+            self.prune_index_gens(me, sender, cid).await;
         } else if let (Some(packet), Some(i)) = (packet, index_no) {
             let (s, m, c) = (sender.to_owned(), me.to_owned(), cid.to_owned());
             let recorded = self
@@ -1112,6 +1132,36 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         }
         self.claim(wrap_id, at).await;
         stats.stored += 1;
+    }
+
+    /// Côté gardien : garde les [`INDEX_GENS`] générations antérieures les plus récemment remplacées (jamais l'index courant
+    /// `current`) et retire les autres.
+    async fn prune_index_gens(&self, me: &str, owner: &str, current: &str) {
+        let prefix = format!("{me}:{owner}:");
+        let p = prefix.clone();
+        let gens: Vec<String> = self
+            .db
+            .readers()
+            .read(move |c| {
+                let mut stmt = c.prepare("SELECT value FROM kv WHERE scope = ?1 AND substr(key, 1, length(?2)) = ?2 ORDER BY updated_at DESC, key")?;
+                Ok(stmt.query_map(rusqlite::params![INDEX_GEN, p], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?)
+            })
+            .await
+            .unwrap_or_default();
+        // Un index renvoyé qui redevient le dernier n'est plus une génération antérieure.
+        self.kv_del(INDEX_GEN, &format!("{prefix}{current}")).await;
+        let old: Vec<String> = gens.into_iter().filter(|g| g != current).skip(INDEX_GENS).collect();
+        for g in &old {
+            self.kv_del(INDEX_GEN, &format!("{prefix}{g}")).await;
+        }
+        if !old.is_empty() {
+            self.drop_hosted(me, owner, Some(&old)).await;
+        }
+    }
+
+    /// Côté gardien : `cid` est un index tenu pour `owner`, le dernier ou une génération antérieure.
+    pub(super) async fn is_held_index(&self, me: &str, owner: &str, cid: &str) -> bool {
+        self.kv_get(INDEX_HELD, &format!("{me}:{owner}")).await.is_some_and(|(v, _)| v == cid) || self.kv_get(INDEX_GEN, &format!("{me}:{owner}:{cid}")).await.is_some()
     }
 
     /// Côté gardien : taille de l'index tenu pour `owner` (0 s'il n'y en a pas).

@@ -137,8 +137,24 @@ impl MeshOutbox {
 
 impl Outbox for MeshOutbox {
     async fn send(&self, recipient_hex: &str, wrap: Event) -> Result<(), OutboxError> {
+        self.deliver(recipient_hex, wrap, None).await
+    }
+
+    async fn send_at(&self, recipient_hex: &str, wrap: Event, home: &str) -> Result<(), OutboxError> {
+        self.deliver(recipient_hex, wrap, Some(home)).await
+    }
+}
+
+impl MeshOutbox {
+    /// Seulement la station `home` (son PeerID) quand elle est donnée : un repli vers les autres cibles livrerait le message
+    /// ailleurs (à la nouvelle station elle-même) et le dirait parti ; sinon les cibles habituelles du destinataire.
+    async fn deliver(&self, recipient_hex: &str, wrap: Event, home: Option<&str>) -> Result<(), OutboxError> {
+        let targets = match home {
+            Some(h) => h.split_once(':').map(|(peer, _)| vec![format!("p2p://{peer}")]).unwrap_or_default(),
+            None => self.targets(recipient_hex).await,
+        };
         let mut failures = Vec::new();
-        for target in self.targets(recipient_hex).await {
+        for target in targets {
             match self.client.publish(&target, &wrap).await {
                 Ok((true, _)) => return Ok(()),
                 Ok((false, message)) => failures.push(format!("{target} : {message}")),

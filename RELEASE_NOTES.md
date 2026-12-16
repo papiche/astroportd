@@ -1,3 +1,31 @@
+## 3.13.2 — Fiabilisation de la restauration
+
+Une station détruite, son membre rétabli ailleurs avec sa carte : essayé de bout en bout au laboratoire (trois stations,
+coupure nette), mesuré, et corrigé jusqu'à ce que tout revienne. Rien ne change à l'installation, aux clés ni aux formats
+de sauvegarde ; une station d'une version antérieure ignore simplement les nouveautés.
+
+- **Ce qui revient, et quand** (`docs/design/LAB_QEMU.md` § 11) : l'identité en 98 s (mêmes clés, même email, mêmes
+  adresses Ğ1, dans ORIGIN et dans chaque UPlanet Ẑen) ; écrire à un ami et lire sa réponse en 99 s, sans attendre ses
+  fichiers ; tous les fichiers, photos, contacts et l'agenda en 18 min environ, identiques à l'octet près.
+- **Ce qui est encore perdu** : les messages privés reçus avant la perte, les liens de partage donnés, et ce qui a changé
+  depuis la dernière nuit. Ce sera la suite (P1.2).
+- **La clé du manifeste chez le gardien** : elle n'existait que sur la station du membre ; sans elle, les fichiers
+  revenaient illisibles. Le gardien en garde la dernière version, avec la liste des portefeuilles Ẑen, et la rend à la
+  restauration.
+- **Plusieurs générations** : le gardien garde les trois derniers index et le manifeste qu'on lui a confié n'est plus
+  effacé quelques secondes plus tard par une republication.
+- **L'ancienne station qui se rallume** cesse d'héberger le compte (ORIGIN et ses UPlanet Ẑen : jamais deux factures) et
+  ne peut plus remplacer chez le gardien la sauvegarde par une plus ancienne, même si elle se réveille avant d'avoir appris
+  la restauration.
+- **Portefeuilles Ẑen rouverts sans naissance** : un portefeuille connu de la liste rétablie revient avec ses clés, sans
+  seconde transaction primale, même quand aucune station sœur ne s'en souvient.
+- **Un fichier rangé par le membre sous `/Partages/` est sauvegardé** ; seuls les partages reçus d'un ami (qui reviennent
+  par lui) restent exclus.
+- **Retrouver les proches** : les stations voisines se rappellent après un redémarrage (mDNS), les contacts sont relus
+  après la reprise, et le déménagement part vers la bonne station. Le compte restauré est accepté par son propre relai,
+  la caméra de `/restore` lit la carte, et un portefeuille offert par lien sans adresse complète s'accepte.
+- **Laboratoire** : `lab/scenarios/perte_totale.py` rejoue tout le scénario ; `lab/lab.sh upgrade` pose un nouveau binaire.
+
 ## 3.13.1 — La caméra de « PASS oublié » s'ouvre partout
 
 - **PASS oublié** : le bouton « Scanner le QR avec la caméra » est toujours présent et lit la carte de secours dans

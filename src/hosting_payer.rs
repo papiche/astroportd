@@ -126,6 +126,23 @@ pub fn hosted_by_email(sibling: &Sibling, email: &str) -> Option<String> {
     c.query_row("SELECT hex FROM identities WHERE lower(email) = lower(?1) AND hosted = 1 AND role = 'multipass'", [email], |r| r.get::<_, String>(0)).optional().ok().flatten()
 }
 
+/// MULTIPASS de `sibling` (le plan ORIGIN de la station) parti vivre sur une autre station sous cet email : son nouveau
+/// domicile. Seul ORIGIN décide d'un départ (`private_backup::leave`, d'après le DID signé du compte) ; une couche Ẑen de la
+/// même station s'y range pour le compte dérivé (lecture seule, **bloquant**).
+pub fn moved_in(sibling: &Sibling, email: &str) -> Option<String> {
+    let c = open_read_only(&sibling.db)?;
+    c.query_row(
+        "SELECT k.value FROM identities i JOIN kv k ON k.scope = 'moved' AND k.key = i.hex \
+         WHERE lower(i.email) = lower(?1) AND i.hosted = 0 AND i.role = 'multipass' \
+           AND NOT EXISTS (SELECT 1 FROM identities j WHERE lower(j.email) = lower(?1) AND j.hosted = 1)",
+        [email],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+}
+
 /// Email du compte `hex` hébergé par `sibling` (lecture seule).
 pub fn email_in(sibling: &Sibling, hex: &str) -> Option<String> {
     let c = open_read_only(&sibling.db)?;
@@ -326,8 +343,8 @@ impl Guichet {
     ///
     /// # Errors
     /// Adresse invalide ou déjà prise, base injoignable.
-    pub async fn open_wallet(&self, email: &str, lang: &str) -> Result<crate::register::Registered, crate::register::RegisterError> {
-        let reg = self.registrar.register_for_captain(email, lang).await?;
+    pub async fn open_wallet(&self, email: &str, lang: &str, known: &[String]) -> Result<crate::register::Registered, crate::register::RegisterError> {
+        let reg = self.registrar.reopen_for_captain(email, lang, known).await?;
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
         let hex = reg.account.hex.clone();
         let stmts = vec![

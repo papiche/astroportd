@@ -142,7 +142,13 @@ pub struct Registrar {
     conf_file: Option<PathBuf>,
     /// Recherche de l'adresse chez les stations sœurs avant de créer un compte (voir [`Registrar::taken_anywhere`]).
     email_lookup: Option<EmailLookupSlot>,
+    /// Prévenu dès qu'un compte devient hébergé ici (création ou rétablissement) : le pare-feu du relai l'admet aussitôt,
+    /// sans attendre son prochain rechargement (sinon le premier profil publié est refusé pendant quelques secondes).
+    on_hosted: Option<HostedFn>,
 }
+
+/// Rappel « ce compte est désormais hébergé ici » (clé hexadécimale).
+pub type HostedFn = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// Résultat de [`Registrar::set_captain`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,6 +192,19 @@ fn guest_alias(raw: Option<&str>) -> String {
     if out.is_empty() { "membre".to_owned() } else { out }
 }
 
+/// Clé Nostr (hex) que donnent le SALT et le PEPPER d'un MULTIPASS ORIGIN dans l'UPlanet `uplanet` (formule isolée, la même que
+/// [`multipass::create_with`]) ; `None` si le calcul échoue.
+async fn derived_hex(salt: &Zeroizing<String>, pepper: &Zeroizing<String>, uplanet: &str) -> Option<String> {
+    let (salt, pepper, uplanet) = (salt.clone(), pepper.clone(), uplanet.to_owned());
+    tokio::task::spawn_blocking(move || {
+        let input = astro_core::formula::FormulaInput { salt: &salt, pepper: &pepper, uplanet_name: &uplanet, coop_suffix: None };
+        Some(astro_core::formula::KeyFormula::Isolated.credentials(&input).ok()?.seed().ok()?.nostr_keys().ok()?.pubkey_hex())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// 6 caractères aléatoires (minuscules et chiffres), tirés sans biais.
 fn random_suffix() -> Result<String, getrandom::Error> {
     const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
@@ -202,7 +221,13 @@ fn random_suffix() -> Result<String, getrandom::Error> {
 impl Registrar {
     /// Service d'inscription de la constellation `uplanet_name`, dossiers de comptes `nostr_root`.
     pub fn new(db: Arc<Db>, nostr_root: PathBuf, uplanet_name: String, token_of: TokenFn, limits: Limits) -> Self {
-        Self { db, nostr_root, uplanet_name, captain_hex: None, relays: Vec::new(), station_domain: None, token_of, publish: None, activity: None, limits, recent: Mutex::default(), gate: tokio::sync::Mutex::new(()), require_captain: false, player_file: None, conf_file: None, email_lookup: None }
+        Self { db, nostr_root, uplanet_name, captain_hex: None, relays: Vec::new(), station_domain: None, token_of, publish: None, activity: None, limits, recent: Mutex::default(), gate: tokio::sync::Mutex::new(()), require_captain: false, player_file: None, conf_file: None, email_lookup: None, on_hosted: None }
+    }
+
+    /// Rappel appelé dès qu'un compte devient hébergé ici (voir le champ `on_hosted`).
+    pub fn with_on_hosted(mut self, f: HostedFn) -> Self {
+        self.on_hosted = Some(f);
+        self
     }
 
     /// Inscriptions publiques (`/register`, invité) fermées tant que la station n'a pas de Capitaine. Sans cela, sur un
@@ -309,7 +334,7 @@ impl Registrar {
             return Err(RegisterError::Conflict("cette station a déjà un Capitaine".into()));
         }
         let email = multipass::normalize_email(email).map_err(|e| RegisterError::Invalid(e.to_string()))?;
-        let reg = self.create(ip, vec![email], lang, false).await?;
+        let reg = self.create(ip, vec![email], lang, false, &[]).await?;
         self.db
             .writer()
             .execute("UPDATE identities SET role = 'captain' WHERE hex = ?1", vec![reg.account.hex.clone().into()])
@@ -368,6 +393,16 @@ impl Registrar {
         self.db
             .readers()
             .read(move |c| Ok(c.query_row("SELECT COUNT(*) FROM identities WHERE hosted = 0 AND role IN ('multipass', 'captain') AND lower(email) = ?1", [&e], |r| r.get::<_, i64>(0))? > 0))
+            .await
+            .map_err(|e| RegisterError::Internal(e.to_string()))
+    }
+
+    /// L'adresse est-elle tenue, sur une autre station, par une autre clé que `hex` ?
+    async fn held_by_other(&self, email: &str, hex: &str) -> Result<bool, RegisterError> {
+        let (e, h) = (email.trim().to_ascii_lowercase(), hex.to_owned());
+        self.db
+            .readers()
+            .read(move |c| Ok(c.query_row("SELECT COUNT(*) FROM identities WHERE hosted = 0 AND role IN ('multipass', 'captain') AND lower(email) = ?1 AND hex <> ?2", [&e, &h], |r| r.get::<_, i64>(0))? > 0))
             .await
             .map_err(|e| RegisterError::Internal(e.to_string()))
     }
@@ -459,7 +494,7 @@ impl Registrar {
             return Err(RegisterError::NoCaptain);
         }
         let email = multipass::normalize_email(email).map_err(|e| RegisterError::Invalid(e.to_string()))?;
-        self.create(ip, vec![email], lang, false).await
+        self.create(ip, vec![email], lang, false, &[]).await
     }
 
     /// Crée un MULTIPASS à la demande du **Capitaine** (interface web, Membres) : même chemin que l'inscription publique, mais
@@ -467,7 +502,15 @@ impl Registrar {
     /// `+<texte>` ([`RegisterError::EmailElsewhere`]).
     pub async fn register_for_captain(&self, email: &str, lang: &str) -> Result<Registered, RegisterError> {
         let email = multipass::normalize_email(email).map_err(|e| RegisterError::Invalid(e.to_string()))?;
-        self.create(None, vec![email], lang, false).await
+        self.create(None, vec![email], lang, false, &[]).await
+    }
+
+    /// Comme [`Self::register_for_captain`], pour rouvrir le portefeuille dérivé d'un membre dont la liste (rétablie avec son
+    /// MULTIPASS) connaît déjà ces clés (`known`) : c'est le même compte qui revient, sans naissance ni seconde primale, même
+    /// quand aucune station sœur ne le connaît plus (l'ancienne a brûlé).
+    pub async fn reopen_for_captain(&self, email: &str, lang: &str, known: &[String]) -> Result<Registered, RegisterError> {
+        let email = multipass::normalize_email(email).map_err(|e| RegisterError::Invalid(e.to_string()))?;
+        self.create(None, vec![email], lang, false, known).await
     }
 
     /// Crée un MULTIPASS **invité** pour quelqu'un qui préfère ne pas donner son email : l'adresse `<alias>-<6 caractères>@<domaine>`
@@ -485,7 +528,7 @@ impl Registrar {
             let email = format!("{base}-{}@{domain}", random_suffix().map_err(|e| RegisterError::Internal(e.to_string()))?);
             candidates.push(multipass::normalize_email(&email).map_err(|e| RegisterError::Internal(e.to_string()))?);
         }
-        self.create(ip, candidates, lang, true).await
+        self.create(ip, candidates, lang, true, &[]).await
     }
 
     /// Rétablit sur cette station un MULTIPASS **existant** (panne de son ancienne station, ou déménagement) depuis sa carte
@@ -533,6 +576,20 @@ impl Registrar {
             .writer()
             .transaction(move |tx| {
                 astro_db::apply_statements(tx, &[Projector::mark_hosted(&hex, "multipass"), astro_dav::auth::bump_token_epoch(&hex)])?;
+                // Sa liste de contacts est souvent déjà là : le secours par les gardiens l'a fait rapatrier par le crawl AVANT que le
+                // compte ne soit hébergé ici, et la projection d'un kind 3 n'écrit le graphe social que d'un compte hébergé. Sans
+                // cette reprise, le compte rétabli n'avait aucun ami, et la restauration attendait sans fin « la liste d'amis ».
+                let contacts = {
+                    let mut st = tx.prepare("SELECT id, pubkey, kind, created_at, content, sig, tags FROM nostr_events WHERE pubkey = ?1 AND kind = 3 ORDER BY created_at DESC LIMIT 1")?;
+                    let mut rows = st.query([&hex])?;
+                    match rows.next()? {
+                        Some(r) => Some(astro_db::events::row_to_event(r)?),
+                        None => None,
+                    }
+                };
+                if let Some(e) = contacts {
+                    astro_db::apply_statements(tx, &Projector::plan(&e).map_err(|err| astro_db::DbError::Corrupt(err.to_string()))?)?;
+                }
                 // La génération du jeton **monte** : un compte qui revient sur une station qu'il avait quittée ne fait jamais revivre
                 // un ancien jeton (le remettre à 0 redonnerait le premier).
                 let epoch: i64 = tx.query_row("SELECT CAST(value AS INTEGER) FROM kv WHERE scope = 'token_epoch' AND key = ?1", [&hex], |r| r.get(0))?;
@@ -549,6 +606,9 @@ impl Registrar {
                 return Err(if e.contains("UNIQUE") { RegisterError::Conflict(format!("{} a déjà un MULTIPASS", account.email)) } else { RegisterError::Internal(e) });
             }
         };
+        if let Some(f) = &self.on_hosted {
+            f(&account.hex);
+        }
         if let Some(bus) = &self.activity {
             bus.publish_to(astro_core::Audience::Captain, "system", "register", format!("MULTIPASS {} rétabli depuis sa carte secrète (restauration en cours, {})", account.email, self.constellation()), None);
         }
@@ -809,7 +869,7 @@ impl Registrar {
     /// Crée le compte avec la première des adresses `emails` qui est libre. Dans une UPlanet Ẑen, le compte d'une personne qui
     /// a son MULTIPASS sur ORIGIN ici en est **dérivé** ([`Registered::derived`]) : une seule clé de secours pour toutes ses
     /// UPlanet, et restaurer son MULTIPASS ORIGIN retrouve aussi ses portefeuilles Ẑen.
-    async fn create(&self, ip: Option<IpAddr>, emails: Vec<String>, lang: &str, guest: bool) -> Result<Registered, RegisterError> {
+    async fn create(&self, ip: Option<IpAddr>, emails: Vec<String>, lang: &str, guest: bool, known: &[String]) -> Result<Registered, RegisterError> {
         let _one_at_a_time = self.gate.lock().await;
         if self.limits.max_accounts > 0 && self.hosted_accounts().await? >= self.limits.max_accounts {
             return Err(RegisterError::Full);
@@ -817,17 +877,34 @@ impl Registrar {
         // Le débit est compté avant le travail coûteux (scrypt) : un client qui insiste n'use pas le processeur.
         let at = now();
         self.throttle(ip, at)?;
-        // Une adresse déjà prise sur une autre station : on propose `+<texte>` au lieu de créer deux comptes pour un même email.
-        if let [email] = emails.as_slice() {
-            if !guest && self.taken_anywhere(email).await? {
-                return Err(RegisterError::EmailElsewhere { suggestion: self.suggest_email(email, None).await, email: email.clone() });
-            }
-        }
-
         let origin = match emails.as_slice() {
             [email] if !guest => self.origin_card(email),
             _ => None,
         };
+        // Une adresse déjà prise sur une autre station : on propose `+<texte>` au lieu de créer deux comptes pour un même email.
+        // Sauf si c'est le compte DÉRIVÉ de cette même personne qui la tient (sa station a été détruite, ou elle déménage) :
+        // mêmes clés, donc le même compte qui revient, pas un doublon. Il revient sans naissance (ni profil par défaut publié par-dessus le
+        // sien, ni seconde transaction primale), comme un MULTIPASS rétabli.
+        let mut returning = false;
+        // Portefeuille dérivé déjà inscrit dans la liste du membre : ses clés sont celles d'avant, c'est lui qui revient.
+        if let Some((_, salt, pepper)) = &origin
+            && !known.is_empty()
+            && derived_hex(salt, pepper, &self.uplanet_name).await.is_some_and(|hex| known.contains(&hex))
+        {
+            returning = true;
+        }
+        if let [email] = emails.as_slice() {
+            if !returning && !guest && self.taken_anywhere(email).await? {
+                let own = match &origin {
+                    Some((_, salt, pepper)) => derived_hex(salt, pepper, &self.uplanet_name).await,
+                    None => None,
+                };
+                match own {
+                    Some(hex) if !self.held_by_other(email, &hex).await? => returning = true,
+                    _ => return Err(RegisterError::EmailElsewhere { suggestion: self.suggest_email(email, None).await, email: email.clone() }),
+                }
+            }
+        }
         let mut created = None;
         let last = emails.len().saturating_sub(1);
         for (i, email) in emails.into_iter().enumerate() {
@@ -867,11 +944,18 @@ impl Registrar {
         let (account, shares) = created.ok_or_else(|| RegisterError::Internal("aucune adresse libre".into()))?;
 
         let captain = self.current_captain().await;
-        let events = multipass::birth_events(&account, &self.uplanet_name, captain.as_deref(), &self.relays, at).map_err(|e| RegisterError::Internal(e.to_string()))?;
-        if let Err(e) = self.store(&account.hex, &events, guest).await {
+        let events = if returning { Vec::new() } else { multipass::birth_events(&account, &self.uplanet_name, captain.as_deref(), &self.relays, at).map_err(|e| RegisterError::Internal(e.to_string()))? };
+        // Un compte qui revient ne republie rien (son profil et son DID existent déjà) : sa ligne d'identité est remplie ici,
+        // sinon elle resterait vide tant que le crawl n'a pas rapporté son DID d'une station sœur (scénario de perte totale :
+        // portefeuille Ẑen rouvert sans adresse Ğ1, 3.13.2).
+        let known_fields = returning.then(|| [account.email.clone(), account.npub.clone(), account.g1_v1.clone(), account.lang.clone()]);
+        if let Err(e) = self.store(&account.hex, &events, guest, !returning, known_fields).await {
             // Base refusée : on retire le dossier, l'adresse pourra se réinscrire.
             let _ = std::fs::remove_dir_all(&account.dir);
             return Err(if e.contains("UNIQUE") { RegisterError::Conflict(format!("{} a déjà un MULTIPASS", account.email)) } else { RegisterError::Internal(e) });
+        }
+        if let Some(f) = &self.on_hosted {
+            f(&account.hex);
         }
         if let Some(publish) = self.publish.clone() {
             let activity = self.activity.clone();
@@ -895,20 +979,30 @@ impl Registrar {
     }
 
     /// Compte hébergé, événements de naissance et leur projection : une transaction.
-    async fn store(&self, hex: &str, events: &[Event], guest: bool) -> Result<(), String> {
+    /// `born` : compte né ici (marque `member_born`, transaction primale à la première connexion) ; faux pour un compte qui revient.
+    /// `known` : `[email, npub, clé Ğ1, langue]` d'un compte qui revient sans événement de naissance.
+    async fn store(&self, hex: &str, events: &[Event], guest: bool, born: bool, known: Option<[String; 4]>) -> Result<(), String> {
         let (hex, events) = (hex.to_owned(), events.to_vec());
         self.db
             .writer()
             .transaction(move |tx| {
                 astro_db::apply_statements(tx, &[Projector::mark_hosted(&hex, "multipass")])?;
+                if let Some([email, npub, g1, lang]) = &known {
+                    tx.execute(
+                        "UPDATE identities SET email = COALESCE(email, ?2), npub = COALESCE(npub, ?3), g1pub_nostr = COALESCE(g1pub_nostr, ?4), lang = COALESCE(lang, ?5) WHERE hex = ?1",
+                        rusqlite::params![hex, email, npub, g1, lang],
+                    )?;
+                }
                 // Un compte (re)créé repart à la génération 0 du jeton (celle que `token_of` calcule).
                 tx.execute("DELETE FROM kv WHERE scope = 'token_epoch' AND key = ?1", [&hex])?;
                 if guest {
                     tx.execute("INSERT OR REPLACE INTO kv(scope, key, value, updated_at) VALUES ('guest', ?1, '1', ?2)", rusqlite::params![hex, i64::try_from(now()).unwrap_or(0)])?;
                 }
                 // Naissance ici : la transaction primale attendra la première connexion (crate::member_primo).
-                let born = i64::try_from(now()).unwrap_or(0);
-                tx.execute("INSERT OR REPLACE INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?3)", rusqlite::params![crate::member_primo::BORN_SCOPE, hex, born])?;
+                if born {
+                    let at = i64::try_from(now()).unwrap_or(0);
+                    tx.execute("INSERT OR REPLACE INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?3)", rusqlite::params![crate::member_primo::BORN_SCOPE, hex, at])?;
+                }
                 for e in &events {
                     astro_db::events::insert_event(tx, e)?;
                     astro_db::apply_statements(tx, &Projector::plan(e).map_err(|err| astro_db::DbError::Corrupt(err.to_string()))?)?;

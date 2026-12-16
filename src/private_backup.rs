@@ -1,7 +1,7 @@
 //! Sauvegarde **privée** des fichiers non partagés d'un MULTIPASS chez un proche réciproque.
 //!
 //! - le propriétaire choisit un ami et active l'option ; **l'ami doit accepter**, et fixe le volume qu'il met à disposition ;
-//! - ne partent que les fichiers « privés » : ni sous `/Partages/`, ni jamais envoyés (`ucloud_sharing`), ni dans une
+//! - ne partent que les fichiers « privés » : ni reçus d'un ami (`/Partages/De_<ami>/`, ils reviennent par lui), ni jamais envoyés (`ucloud_sharing`), ni dans une
 //!   invitation, ni partagés par FaceCloud ; les contacts (`/_/Contacts`) en font partie ;
 //! - l'ami reçoit le blob **chiffré**, sans la clé : il le range sous `/Sauvegardes/De_<nom>/<cid>`, où il compte dans son
 //!   quota, et ne peut rien lire. Les clés restent dans le trousseau du propriétaire (déjà sauvegardé par son manifeste) ;
@@ -59,6 +59,7 @@ use crate::sharing::Sharing;
 use crate::upload_worker::Notify;
 
 mod compact;
+mod kept;
 mod pass_reset;
 mod repair;
 mod rs;
@@ -70,6 +71,8 @@ pub use rs::{BIG_BLOB, BIG_BLOB_COPIES, FileCopies, Probe, RS_TARGET_PERMILLE, c
 pub const TAG: &str = "astro-backup";
 const CLAIM: &str = "backup_inbox";
 const TRIES: &str = "backup_inbox_tries";
+/// Côté gardien : sauvegarde d'un ami écartée parce qu'elle venait de son ancienne station, clé `<gardien>:<ami>` (alerte une fois).
+const FORMER_HOME: &str = "backup_former_home";
 /// Fichiers envoyés au plus par passage et par compte.
 const PER_PASS: usize = 100;
 /// Pause entre deux envois NIP-59 vers une autre station.
@@ -208,6 +211,15 @@ fn rest_is_empty(job: &Value) -> bool {
 }
 
 /// `<PeerID>:<NODE_HEX>` (même règle que le projecteur du DID).
+/// Enveloppe NIP-59 d'un message de la sauvegarde privée (`t` = [`TAG`]) de `from` pour `to`.
+fn seal(secret: &[u8; 32], from: &str, to: &str, k: u32, mut tags: Vec<Vec<String>>, content: &str) -> Result<Event, String> {
+    tags.insert(0, vec!["t".into(), TAG.into()]);
+    tags.insert(0, vec!["p".into(), to.to_owned()]);
+    let at = u64::try_from(now()).unwrap_or(0);
+    let rumor = Rumor { pubkey: from.to_owned(), created_at: at, kind: k, tags, content: content.to_owned() };
+    gift_wrap(secret, to, &rumor, at).map_err(|_| "emballage NIP-59 impossible".to_owned())
+}
+
 fn valid_home(h: &str) -> bool {
     h.split_once(':').is_some_and(|(peer, node)| (10..=64).contains(&peer.len()) && peer.bytes().all(|b| b.is_ascii_alphanumeric()) && is_hex64(node))
 }
@@ -427,18 +439,33 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
     }
 
     /// Message de contrôle (kind 14) ou blob (kind 15) emballé pour `to`.
-    async fn send_to(&self, from: &str, to: &str, k: u32, tags: Vec<Vec<String>>, content: &str) -> Result<(), String> {
+    async fn send_to(&self, from: &str, to: &str, k: u32, mut tags: Vec<Vec<String>>, content: &str) -> Result<(), String> {
         let secret = self.keys.secret(from).ok_or("clé du compte indisponible")?;
+        // La station qui envoie (`<PeerID>:<NODE>`) : le gardien écarte la sauvegarde d'une station qui n'est plus le domicile
+        // du compte ([`Self::sent_by_former_home`]). Une version antérieure ignore cette étiquette.
+        if let Some(home) = self.home.as_deref().filter(|h| valid_home(h)) {
+            tags.push(vec!["home".to_owned(), home.to_owned()]);
+        }
         self.send_with(&secret, from, to, k, tags, content).await
     }
 
+    /// Côté gardien : ce message de sauvegarde de `sender` vient-il d'une station qui n'est plus son domicile ? Vrai seulement
+    /// si le dernier DID signé du compte (rapatrié par le crawl) désigne un autre domicile, et que la station émettrice n'a ni
+    /// son PeerID ni son NODE. Cas de l'ancienne station rallumée avant d'avoir appris la restauration ailleurs : sans cette
+    /// garde, sa nuit remplaçait chez le gardien l'index et le pointeur par ceux d'avant la perte (scénario de perte totale,
+    /// 3.13.2). Sans étiquette `home` (version antérieure) ou sans domicile connu, rien ne change.
+    async fn sent_by_former_home(&self, sender: &str, rumor: &Rumor) -> bool {
+        let Some(from) = tag(&rumor.tags, "home").filter(|h| valid_home(h)) else { return false };
+        let s = sender.to_owned();
+        let known: Option<String> = self.db.readers().read(move |c| Ok(c.query_row("SELECT home_station FROM identities WHERE hex = ?1", [s], |r| r.get::<_, Option<String>>(0)).optional()?.flatten())).await.ok().flatten();
+        let Some(home) = known.filter(|h| valid_home(h)) else { return false };
+        let (Some((peer, node)), Some((from_peer, from_node))) = (home.split_once(':'), from.split_once(':')) else { return false };
+        peer != from_peer && node != from_node
+    }
+
     /// Comme [`Self::send_to`], avec une clé donnée (la clé NODE pour les messages de secours).
-    async fn send_with(&self, secret: &[u8; 32], from: &str, to: &str, k: u32, mut tags: Vec<Vec<String>>, content: &str) -> Result<(), String> {
-        tags.insert(0, vec!["t".into(), TAG.into()]);
-        tags.insert(0, vec!["p".into(), to.to_owned()]);
-        let at = u64::try_from(now()).unwrap_or(0);
-        let rumor = Rumor { pubkey: from.to_owned(), created_at: at, kind: k, tags, content: content.to_owned() };
-        let wrap = gift_wrap(secret, to, &rumor, at).map_err(|_| "emballage NIP-59 impossible".to_owned())?;
+    async fn send_with(&self, secret: &[u8; 32], from: &str, to: &str, k: u32, tags: Vec<Vec<String>>, content: &str) -> Result<(), String> {
+        let wrap = seal(secret, from, to, k, tags, content)?;
         self.outbox.send(to, wrap).await.map_err(|e| e.to_string())
     }
 
@@ -626,6 +653,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
                 }
                 match &only {
                     None => {
+                        tx.execute("DELETE FROM kv WHERE scope IN ('backup_index_gen', 'backup_kept') AND substr(key, 1, length(?1 || ':' || ?2 || ':')) = ?1 || ':' || ?2 || ':'", [&h, &o])?;
                         tx.execute("DELETE FROM backup_frags WHERE owner_hex = ?2 AND host_hex = ?1", [&h, &o])?;
                         tx.execute("DELETE FROM backup_items WHERE owner_hex = ?2 AND host_hex = ?1", [&h, &o])?
                     }
@@ -731,7 +759,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
                 let mut stmt = c.prepare(
                     "SELECT DISTINCT e.cid, COALESCE(e.size, 0) FROM ucloud_entries e \
                      WHERE e.owner_hex = ?1 AND e.type = 'file' AND e.cid IS NOT NULL \
-                       AND e.path NOT LIKE '/Partages/%' AND e.path NOT LIKE '/Sauvegardes/%' \
+                       AND e.path NOT LIKE '/Partages/De!_%' ESCAPE '!' AND e.path NOT LIKE '/Sauvegardes/%' \
                        AND NOT EXISTS (SELECT 1 FROM ucloud_sharing s WHERE s.owner_hex = e.owner_hex AND s.cid = e.cid) \
                        AND NOT EXISTS (SELECT 1 FROM face_shares f WHERE f.owner_hex = e.owner_hex AND f.cid = e.cid) \
                        AND NOT EXISTS (SELECT 1 FROM invites i WHERE i.owner_hex = e.owner_hex AND i.revoked_at IS NULL AND instr(i.items, e.cid) > 0) \
@@ -819,6 +847,10 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             let label = self.label_of(&owner).await;
             let mut used = self.used(&owner, &host).await;
             let mut stored_here = false;
+            if !local {
+                // Le pointeur du manifeste (sa clé) n'existe que sur cette station : le gardien en garde la dernière version.
+                self.send_kept(&owner, &host, now()).await;
+            }
             let mut todo: Vec<(String, u64)> = self.manifest_item(&owner, &host).await.into_iter().collect();
             let room = quota.saturating_sub(used).saturating_sub(todo.iter().map(|(_, n)| *n).sum());
             todo.extend(self.pending_files(&owner, &host, PER_PASS, coded, room).await);
@@ -1019,6 +1051,15 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
                 self.tell(me, text).await;
                 stats.control += 1;
             }
+            // Sauvegarde envoyée par l'ancienne station d'un ami rétabli ailleurs : écartée, sans rien remplacer.
+            Some("frag" | "item" | "keep" | "drop" | "frag-drop") if self.sent_by_former_home(&sender, &rumor).await => {
+                if self.kv_get(FORMER_HOME, &format!("{me}:{sender}")).await.is_none() {
+                    self.kv_put(FORMER_HOME, &format!("{me}:{sender}"), tag(&rumor.tags, "home").unwrap_or_default(), at).await;
+                    self.activity.publish_to(Audience::Captain, "alert", "backup", format!("sauvegarde de {label} écartée : elle vient de son ancienne station, alors qu'il vit désormais ailleurs"), None);
+                }
+                self.claim(&wrap.id, at).await;
+                stats.ignored += 1;
+            }
             // Mon ami retire des blobs dont les fichiers ont disparu chez lui depuis plus d'une semaine.
             Some("drop") => {
                 let cids: Vec<String> = rumor.tags.iter().filter(|t| t.first().map(String::as_str) == Some("cid")).filter_map(|t| t.get(1).cloned()).take(100).collect();
@@ -1084,6 +1125,18 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             Some("item") if rumor.kind == kind::FILE => self.store_item(me, &sender, &wrap.id, &rumor, at, stats).await,
             // La copie d'une pièce jointe de message, servie ici jusqu'à son échéance.
             Some("attachment") if rumor.kind == kind::FILE => self.store_replica(me, &sender, &wrap.id, &rumor, at, stats).await,
+            // Mon ami me confie la dernière version de ses événements privés (pointeur du manifeste, portefeuilles).
+            Some("keep") => {
+                self.store_kept(me, &sender, &rumor, at).await;
+                self.claim(&wrap.id, at).await;
+                stats.control += 1;
+            }
+            // Mon gardien me les rend : je me restaure ici.
+            Some("kept") => {
+                self.adopt_kept(me, &rumor, at).await;
+                self.claim(&wrap.id, at).await;
+                stats.control += 1;
+            }
             // Mon ami, rétabli sur une autre station, demande ce que je détiens pour lui.
             Some("restore") => {
                 self.accept_restore(me, &sender, &rumor, at).await;
@@ -1667,7 +1720,15 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         if self.kv_get("restore_moved", owner).await.is_some_and(|(state, t)| state == "sent" || at - t < RESTORE_RETRY_SECS) {
             return;
         }
-        let state = match self.control(owner, owner, "moved", vec![vec!["home".to_owned(), home]]).await {
+        // Acheminé vers l'ancienne station elle-même : la base désigne déjà la nouvelle comme domicile du compte.
+        let sent = match self.keys.secret(owner) {
+            Some(secret) => match seal(&secret, owner, owner, kind::CHAT, vec![vec!["op".to_owned(), "moved".to_owned()], vec!["home".to_owned(), home]], "sauvegarde privée") {
+                Ok(wrap) => self.outbox.send_at(owner, wrap, &old).await.map_err(|e| e.to_string()),
+                Err(e) => Err(e),
+            },
+            None => Err("clé du compte indisponible".to_owned()),
+        };
+        let state = match sent {
             Ok(()) => "sent".to_owned(),
             Err(e) => format!("injoignable ({old}) : {e}"), // station en panne, ou hors ligne : nouvel essai dans 6 h
         };
@@ -1685,18 +1746,59 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         if self.kv_get("restore", me).await.is_some_and(|(_, since)| i64::try_from(rumor.created_at).unwrap_or(0) <= since) {
             return;
         }
+        self.leave(me, home, at).await;
+    }
+
+    /// Côté ancienne station, sans message : un compte MULTIPASS hébergé ici dont le dernier DID (signé de sa clé, rapatrié par
+    /// le crawl) désigne une **autre** station comme domicile a été rétabli là-bas. Seule une restauration écrit le domicile
+    /// d'un membre dans son DID (`announce_home`) : la station éteinte pendant ce temps, rallumée, cesse donc d'héberger le
+    /// compte au lieu de le servir et de le facturer en double, ou de renvoyer à ses gardiens une sauvegarde plus ancienne que
+    /// celle de la nouvelle station. Un compte en cours de restauration ici, pas encore annoncé, n'est pas concerné. Rend le
+    /// nombre de comptes partis.
+    pub async fn left_elsewhere(&self, at: i64) -> usize {
+        let Some(here) = self.home.clone().filter(|h| valid_home(h)) else { return 0 };
+        let h = here.clone();
+        let rows: Vec<(String, String)> = self
+            .db
+            .readers()
+            .read(move |c| {
+                let mut stmt = c.prepare(
+                    "SELECT hex, home_station FROM identities WHERE hosted = 1 AND role = 'multipass' AND home_station IS NOT NULL AND home_station <> ?1 \
+                     AND hex NOT IN (SELECT key FROM kv WHERE scope = 'restore' AND key NOT IN (SELECT key FROM kv WHERE scope = 'restore_home'))",
+                )?;
+                Ok(stmt.query_map([h], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?)
+            })
+            .await
+            .unwrap_or_default();
+        let mut gone = 0;
+        for (hex, home) in rows {
+            // Même PeerID ou même NODE que cette station : son adresse a changé, le compte n'est pas parti.
+            let (peer, node) = here.split_once(':').unwrap_or_default();
+            if !valid_home(&home) || home.starts_with(&format!("{peer}:")) || home.ends_with(&format!(":{node}")) {
+                continue;
+            }
+            if self.leave(&hex, &home, at).await {
+                gone += 1;
+            }
+        }
+        gone
+    }
+
+    /// Le compte `me` habite désormais `home` : il cesse d'être hébergé ici (plus de connexion, de sauvegarde, de crawl ni de
+    /// frais d'hébergement pour lui) et son dossier est mis de côté, jamais effacé. Rend `true` si le compte est parti.
+    async fn leave(&self, me: &str, home: &str, at: i64) -> bool {
         let m = me.to_owned();
         let row: Option<(String, Option<String>)> = self.db.readers().read(move |c| Ok(c.query_row("SELECT role, email FROM identities WHERE hex = ?1 AND hosted = 1", [m], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)).await.ok().flatten();
-        let Some((role, email)) = row else { return };
+        let Some((role, email)) = row else { return false };
         if role != "multipass" {
             // Le Capitaine tient la station : un message ne le débarque pas, le Capitaine tranche.
             self.activity.publish_to(Audience::Captain, "alert", "backup", format!("{role} …{} annonce un déménagement vers {home} : non appliqué, à traiter à la main", &me[..8.min(me.len())]), None);
-            return;
+            return false;
         }
         let (m, h) = (me.to_owned(), home.to_owned());
         if let Err(e) = self.db.writer().execute("UPDATE identities SET hosted = 0, home_station = ?2 WHERE hex = ?1 AND hosted = 1", vec![m.into(), h.into()]).await {
             self.activity.publish_to(Audience::Captain, "alert", "backup", format!("déménagement de …{} non enregistré ({e})", &me[..8.min(me.len())]), None);
-            return;
+            return false;
         }
         self.kv_put("moved", me, home, at).await;
         let label = email.clone().unwrap_or_else(|| me.chars().take(8).collect());
@@ -1717,6 +1819,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             }
         }
         self.activity.publish_to(Audience::Captain, "system", "backup", format!("{label} a déménagé vers {home} : cette station n'héberge plus son compte{aside}"), None);
+        true
     }
 
     /// Après le manifeste : redemande par leur CID les fichiers dont le blob manque encore (ceux que des amis ont partagés avec le
@@ -1781,6 +1884,8 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         if self.hosted_here(owner).await {
             return; // même station : rien à renvoyer, tout est déjà ici
         }
+        // D'abord la clé du manifeste : sans elle, les blobs rendus resteraient illisibles.
+        self.return_kept(me, owner).await;
         let all = tag(&rumor.tags, "all") == Some("1");
         let mut priority = Vec::new();
         for cid in rumor.tags.iter().filter(|t| t.first().map(String::as_str) == Some("cid")).filter_map(|t| t.get(1)).take(RESTORE_WANT) {
@@ -1847,7 +1952,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             tags.push(vec!["station".into(), peer.clone()]);
         }
         // L'index des paquets se reconnaît à la restauration ; `rs` : cette station sait garder des fragments.
-        if self.kv_get(rs::INDEX_HELD, &format!("{host}:{owner}")).await.is_some_and(|(v, _)| v == cid) {
+        if self.is_held_index(host, owner, cid).await {
             tags.push(vec!["kind".into(), "index".into()]);
         }
         tags.push(vec!["rs".into(), "1".into()]);
@@ -1962,6 +2067,8 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         let is_index = tag(&rumor.tags, "kind") == Some("index");
         if is_index {
             self.kv_put(rs::RESTORE_INDEX, &format!("{me}:{sender}"), cid, at).await;
+            // Un gardien rend aussi ses générations antérieures : chacune reste candidate (la plus haute révision l'emporte).
+            self.kv_put(rs::RESTORE_INDEX, &format!("{me}:{sender}:{cid}"), cid, at).await;
         }
         if is_index || src == Some("frag") {
             self.rs_dirty(me, at).await;
@@ -2038,6 +2145,8 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
 
     /// Étape de la nuit (20h12 solaire) : envoie tout ce qui reste à sauvegarder, par lots, jusqu'à épuisement.
     pub async fn sync_night(&self) -> Result<String, String> {
+        // Une station rallumée après qu'un de ses comptes a été rétabli ailleurs ne renvoie pas son ancienne sauvegarde.
+        self.left_elsewhere(now()).await;
         self.reack_shares(now()).await;
         // Réparation d'abord : les fragments refaits partent avec l'envoi de la nuit (et l'index qui les cite).
         let repair = self.repair_night(now()).await;
@@ -2360,6 +2469,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
     pub async fn run(self: Arc<Self>, every: Duration, mut stop: watch::Receiver<bool>) {
         loop {
             let at = now();
+            self.left_elsewhere(at).await;
             self.poll_once(at).await;
             self.restore_step(at).await;
             self.serve_restores().await;
@@ -2400,7 +2510,7 @@ pub(crate) mod tests {
 
     /// Boîte d'envoi de test : garde ce qui part ; `.1` = envois encore permis avant une coupure du relais (`None` : sans fin).
     #[derive(Default)]
-    pub(super) struct Capture(pub(super) Mutex<Vec<(String, Event)>>, Mutex<Option<usize>>);
+    pub(super) struct Capture(pub(super) Mutex<Vec<(String, Event)>>, Mutex<Option<usize>>, pub(super) Mutex<Vec<String>>);
 
     impl Outbox for Capture {
         async fn send(&self, to: &str, wrap: Event) -> Result<(), OutboxError> {
@@ -2412,6 +2522,11 @@ pub(crate) mod tests {
             }
             self.0.lock().unwrap().push((to.to_owned(), wrap));
             Ok(())
+        }
+
+        async fn send_at(&self, to: &str, wrap: Event, home: &str) -> Result<(), OutboxError> {
+            self.2.lock().unwrap().push(home.to_owned());
+            self.send(to, wrap).await
         }
     }
 
@@ -2432,7 +2547,7 @@ pub(crate) mod tests {
             let ev = UnsignedEvent { created_at: 100, kind: 3, tags: vec![vec!["p".into(), hex(&ALICE)]], content: String::new() }.sign(who).unwrap();
             db.writer().transaction(move |tx| insert_event(tx, &ev).map(|_| ())).await.unwrap();
         }
-        // Alice : trois fichiers privés de 10 octets, un déjà envoyé à un ami, un dans /Partages.
+        // Alice : trois fichiers privés de 10 octets, un déjà envoyé à un ami, un reçu de Bob (/Partages/De_bob).
         for (n, path) in [(1u8, "/Docs/a.txt"), (2, "/Docs/b.txt"), (3, "/Docs/c.txt"), (4, "/Docs/shared.txt"), (5, "/Partages/De_bob/x.txt")] {
             db.writer()
                 .execute(
@@ -2459,6 +2574,8 @@ pub(crate) mod tests {
     async fn nothing_leaves_before_the_friend_accepts_then_only_unshared_files_within_his_quota() {
         let (dir, db, _, backup) = rig("local").await;
         let (alice, bob) = (hex(&ALICE), hex(&BOB));
+        // Un fichier à elle qu'Alice a rangé elle-même sous /Partages : privé, il part (il ne reviendrait de chez personne).
+        db.writer().execute("INSERT INTO ucloud_entries(owner_hex, path, parent, type, cid, mime, size, mtime, data) VALUES (?1, '/Partages/Pour Bob/souvenir.txt', '/Partages/Pour Bob', 'file', ?2, 'text/plain', 10, 6, '{}')", vec![alice.clone().into(), cid(6).into()]).await.unwrap();
         let st = backup.set(&alice, true, Some(&bob)).await.unwrap();
         assert_eq!(st["mine"]["status"], "pending");
         assert_eq!(backup.run_once().await, 0, "pas d'accord, pas d'envoi");
@@ -2471,11 +2588,11 @@ pub(crate) mod tests {
         assert_eq!(count(&db, "SELECT COUNT(*) FROM ucloud_keyring WHERE owner_hex = ?1", bob.clone()).await, 0, "l'ami n'a jamais la clé");
         assert_eq!(backup.run_once().await, 0, "volume plein : rien de plus");
 
-        // Il augmente le volume : le reste des fichiers privés part, jamais le fichier partagé.
+        // Il augmente le volume : le reste des fichiers privés part, jamais le fichier partagé ni celui reçu de Bob.
         backup.respond(&bob, &alice, true, 1000, 1000).await.unwrap();
-        assert_eq!(backup.run_once().await, 2);
+        assert_eq!(backup.run_once().await, 3);
         let stored: Vec<String> = db.readers().read(move |c| Ok(c.prepare("SELECT cid FROM backup_items ORDER BY cid")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)).await.unwrap();
-        assert!(!stored.contains(&cid(4)) && !stored.contains(&cid(5)), "{stored:?}");
+        assert!(!stored.contains(&cid(4)) && !stored.contains(&cid(5)) && stored.contains(&cid(6)), "{stored:?}");
 
         // Il révoque : ses blobs disparaissent et son quota est libéré.
         backup.respond(&bob, &alice, false, 0, 0).await.unwrap();
@@ -3022,6 +3139,119 @@ pub(crate) mod tests {
         }
     }
 
+    /// Le pointeur du manifeste (30078, privé) n'est jamais rapatrié par le crawl : quand la station d'Alice brûle, seul son
+    /// gardien en a la copie. Constat du laboratoire `perte_totale` (3.13.2) : sans lui, les blobs revenaient mais restaient
+    /// illisibles et la restauration ne finissait jamais.
+    #[tokio::test]
+    async fn the_guardian_gives_back_the_manifest_key_that_never_left_the_burned_station() {
+        let (alice, bob) = (hex(&ALICE), hex(&BOB));
+        let new_home = format!("12D3KooWNewHome:{}", "ab".repeat(32));
+        let old = node("old", &[(&ALICE, "alice@example.org")], &[(&BOB, "bob@example.org")], "12D3KooWOldStation", Some(format!("12D3KooWOldHome:{}", "cd".repeat(32))), None).await;
+        let host = node("host", &[(&BOB, "bob@example.org")], &[(&ALICE, "alice@example.org")], "12D3KooWBobStation", None, Some(old.blobs.clone())).await;
+        let new = node("new", &[(&ALICE, "alice@example.org")], &[(&BOB, "bob@example.org")], "12D3KooWNewStation", Some(new_home), Some(host.blobs.clone())).await;
+        for (n, owner, friend) in [(&old, &ALICE, &BOB), (&host, &BOB, &ALICE)] {
+            n.db.writer().execute("INSERT INTO social_graph(owner_hex, pubkey, level, updated_at) VALUES (?1, ?2, 1, 0)", vec![hex(owner).into(), hex(friend).into()]).await.unwrap();
+        }
+        give(&old.db, follows(&BOB, &[&ALICE])).await;
+        give(&host.db, follows(&ALICE, &[&BOB])).await;
+
+        let cid = put_blob(&old.backup, b"contenu chiffre de a.txt").await;
+        old.db.writer().execute("INSERT INTO ucloud_entries(owner_hex, path, parent, type, cid, mime, size, mtime, data) VALUES (?1, '/Docs/a.txt', '/Docs', 'file', ?2, 'text/plain', 20, 1, '{}')", vec![alice.clone().into(), cid.clone().into()]).await.unwrap();
+        old.db.writer().execute("INSERT INTO ucloud_keyring(owner_hex, cid, key_hex, enc) VALUES (?1, ?2, ?3, 'uenc2')", vec![alice.clone().into(), cid.clone().into(), format!("{:064x}", 1).into()]).await.unwrap();
+        manifest::publish(&old.db, &*old.blobs, &*old.backup.keys, &alice).await.unwrap();
+        // La liste de ses portefeuilles Ẑen, elle aussi privée et signée par elle.
+        let wallets = UnsignedEvent { created_at: 150, kind: kind::APP_DATA, tags: vec![vec!["d".into(), crate::wallet_offer::D_TAG.into()]], content: "liste chiffrée".into() }.sign(&ALICE).unwrap();
+        give(&old.db, wallets.clone()).await;
+
+        old.backup.set(&alice, true, Some(&bob)).await.unwrap();
+        pump(&old, &host).await;
+        host.backup.poll_once(now()).await;
+        host.backup.respond(&bob, &alice, true, 1_000_000, 1_000_000).await.unwrap();
+        pump(&host, &old).await;
+        old.backup.poll_once(now()).await;
+        old.db.writer().execute("DELETE FROM kv WHERE scope = 'backup_rs'", vec![]).await.unwrap();
+        old.backup.run_once().await;
+        pump(&old, &host).await;
+        let got = host.backup.poll_once(now()).await;
+        assert_eq!((got.stored, got.control), (2, 1), "le manifeste, le fichier, et les événements confiés");
+        assert_eq!(scalar(&host.db, "SELECT COUNT(*) FROM kv WHERE scope = 'backup_kept'", vec![]).await, 2, "pointeur et portefeuilles chez Bob");
+        assert_eq!(old.backup.run_once().await, 0);
+        pump(&old, &host).await;
+        assert_eq!(host.backup.poll_once(now()).await.control, 0, "rien de changé : rien de renvoyé");
+
+        let old_dir = old.dir.clone();
+        drop(old);
+        let _ = std::fs::remove_dir_all(old_dir);
+        new.backup.kv_put("restore", &alice, "pending", now()).await;
+        // Le crawl ne rapporte que le public : contacts et DID, pas les 30078.
+        for e in [follows(&ALICE, &[&BOB]), did_of(&ALICE, "alice@example.org"), follows(&BOB, &[&ALICE])] {
+            give(&new.db, e).await;
+        }
+        assert_eq!(new.backup.restore_step(now()).await, 1);
+        pump(&new, &host).await;
+        host.backup.poll_once(now()).await;
+        host.backup.serve_restores().await;
+        pump(&host, &new).await;
+        new.backup.poll_once(now()).await;
+        assert_eq!(new.backup.kv_get("restore", &alice).await.map(|v| v.0), Some("done".to_owned()), "le manifeste s'ouvre avec la clé rendue par Bob");
+        assert_eq!(scalar(&new.db, "SELECT COUNT(*) FROM ucloud_entries WHERE owner_hex = ?1 AND type = 'file'", vec![alice.clone()]).await, 1);
+        assert_eq!(scalar(&new.db, "SELECT COUNT(*) FROM nostr_events WHERE pubkey = ?1 AND kind = 30078 AND d_tag = ?2", vec![alice.clone(), crate::wallet_offer::D_TAG.to_owned()]).await, 1, "la liste des portefeuilles revient aussi");
+
+        // Garde-fou : un événement signé par un autre que le compte n'est ni gardé ni repris.
+        let forged = UnsignedEvent { created_at: 999, kind: kind::APP_DATA, tags: vec![vec!["d".into(), manifest::D_TAG.into()]], content: "faux".into() }.sign(&BOB).unwrap();
+        let rumor = Rumor { pubkey: bob.clone(), created_at: 1, kind: kind::CHAT, tags: vec![vec!["event".into(), serde_json::to_string(&forged).unwrap()]], content: String::new() };
+        assert!(kept::parse_for_test(&rumor, &alice).is_empty());
+
+        for n in [&new, &host] {
+            let _ = std::fs::remove_dir_all(&n.dir);
+        }
+    }
+
+    /// L'ancienne station d'Alice se rallume avant d'apprendre qu'elle vit ailleurs et rejoue sa nuit : le gardien, qui connaît
+    /// le nouveau domicile par le DID signé d'Alice, écarte ce qu'elle envoie (rien n'est remplacé, alerte une fois). Tant
+    /// que le DID désigne l'ancienne station, ses envois passent comme avant.
+    #[tokio::test]
+    async fn a_guardian_ignores_the_backup_of_a_former_home_woken_up_after_the_restoration() {
+        let (alice, bob) = (hex(&ALICE), hex(&BOB));
+        let old_home = format!("12D3KooWOldHome:{}", "cd".repeat(32));
+        let old = node("former-old", &[(&ALICE, "alice@example.org")], &[(&BOB, "bob@example.org")], "12D3KooWOldStation", Some(old_home.clone()), None).await;
+        let host = node("former-host", &[(&BOB, "bob@example.org")], &[(&ALICE, "alice@example.org")], "12D3KooWBobStation", None, Some(old.blobs.clone())).await;
+        for (n, owner, friend) in [(&old, &ALICE, &BOB), (&host, &BOB, &ALICE)] {
+            n.db.writer().execute("INSERT INTO social_graph(owner_hex, pubkey, level, updated_at) VALUES (?1, ?2, 1, 0)", vec![hex(owner).into(), hex(friend).into()]).await.unwrap();
+        }
+        give(&old.db, follows(&BOB, &[&ALICE])).await;
+        give(&host.db, follows(&ALICE, &[&BOB])).await;
+        let wallets = |at: u64| UnsignedEvent { created_at: at, kind: kind::APP_DATA, tags: vec![vec!["d".into(), crate::wallet_offer::D_TAG.into()]], content: "liste chiffrée".into() }.sign(&ALICE).unwrap();
+        give(&old.db, wallets(150)).await;
+        old.backup.set(&alice, true, Some(&bob)).await.unwrap();
+        pump(&old, &host).await;
+        host.backup.poll_once(now()).await;
+        host.backup.respond(&bob, &alice, true, 1_000_000, 1_000_000).await.unwrap();
+        pump(&host, &old).await;
+        old.backup.poll_once(now()).await;
+        let kept_at = |h: &Node| {
+            let db = h.db.clone();
+            async move { scalar(&db, "SELECT json_extract(value, '$.created_at') FROM kv WHERE scope = 'backup_kept'", vec![]).await }
+        };
+        // Le DID d'Alice désigne cette station : envoi accepté.
+        host.db.writer().execute("UPDATE identities SET home_station = ?1 WHERE hex = ?2", vec![old_home.into(), alice.clone().into()]).await.unwrap();
+        old.backup.run_once().await;
+        pump(&old, &host).await;
+        host.backup.poll_once(now()).await;
+        assert_eq!(kept_at(&host).await, 150);
+        // Alice a été rétablie ailleurs ; son ancienne station, rallumée, envoie une version plus récente : écartée.
+        host.db.writer().execute("UPDATE identities SET home_station = ?1 WHERE hex = ?2", vec![format!("12D3KooWNewHome:{}", "ab".repeat(32)).into(), alice.clone().into()]).await.unwrap();
+        give(&old.db, wallets(200)).await;
+        old.backup.run_once().await;
+        pump(&old, &host).await;
+        let got = host.backup.poll_once(now()).await;
+        assert_eq!((got.ignored, kept_at(&host).await), (1, 150), "rien de remplacé chez le gardien");
+        assert_eq!(scalar(&host.db, "SELECT COUNT(*) FROM kv WHERE scope = 'backup_former_home'", vec![]).await, 1, "alerte une fois");
+        for n in [&old, &host] {
+            let _ = std::fs::remove_dir_all(&n.dir);
+        }
+    }
+
     /// Bob, le gardien, est hors ligne plus de 3 jours : le compte d'Alice repart (elle publie de nouveau), la station relance
     /// Bob une fois par jour, et quand il revient son manifeste est FUSIONNÉ sans rien écraser ; au bout de 30 jours, abandon.
     #[tokio::test]
@@ -3240,9 +3470,13 @@ pub(crate) mod tests {
     }
 
     fn did_at(secret: &[u8; 32], email: &str, home: &str) -> Event {
+        did_dated(secret, email, home, 100)
+    }
+
+    fn did_dated(secret: &[u8; 32], email: &str, home: &str, created_at: u64) -> Event {
         let id = hex(secret);
         let doc = json!({ "id": format!("did:nostr:{id}"), "type": "DIDNostr", "metadata": { "email": email, "contractStatus": "active_rental", "language": "fr", "astroportStation": home } });
-        UnsignedEvent { created_at: 100, kind: kind::DID, tags: vec![vec!["d".into(), "did".into()], vec!["t".into(), "uplanet".into()], vec!["home_station".into(), home.to_owned()]], content: doc.to_string() }.sign(secret).unwrap()
+        UnsignedEvent { created_at, kind: kind::DID, tags: vec![vec!["d".into(), "did".into()], vec!["t".into(), "uplanet".into()], vec!["home_station".into(), home.to_owned()]], content: doc.to_string() }.sign(secret).unwrap()
     }
 
     /// Un message `moved` emballé pour `to`, signé de `from` (le compte lui-même, ou un tiers qui le contrefait).
@@ -3271,6 +3505,8 @@ pub(crate) mod tests {
         new.backup.restore_step(now()).await;
         assert_eq!(new.backup.kv_get("restore_moved", &alice).await.map(|v| v.0), Some("sent".to_owned()));
         assert_eq!(new.outbox.0.lock().unwrap().len(), 1, "un seul message `moved`, adressé au compte lui-même");
+        // … et acheminé vers l'ANCIENNE station, alors que la base désigne déjà la nouvelle comme domicile.
+        assert_eq!(*new.outbox.2.lock().unwrap(), std::slice::from_ref(&old_home));
         new.backup.restore_step(now() + 3 * 3600).await;
         assert_eq!(new.outbox.0.lock().unwrap().len(), 1, "pas renvoyé une fois parti");
 
@@ -3320,6 +3556,34 @@ pub(crate) mod tests {
         for n in [&old, &new, &station] {
             let _ = std::fs::remove_dir_all(&n.dir);
         }
+    }
+
+    #[tokio::test]
+    async fn an_old_station_switched_back_on_lets_go_of_an_account_restored_elsewhere_without_any_message() {
+        let alice = hex(&ALICE);
+        let (here, there) = (format!("12D3KooWOldHome:{}", "cd".repeat(32)), format!("12D3KooWNewHome:{}", "ab".repeat(32)));
+        let old = node("left-old", &[(&ALICE, "alice@example.org"), (&BOB, "bob@example.org")], &[], "12D3KooWOldStation", Some(here.clone()), None).await;
+        let hosted = |who: String| { let db = old.db.clone(); async move { scalar(&db, "SELECT hosted FROM identities WHERE hex = ?1", vec![who]).await } };
+        // Rallumée : aucun DID ne dit rien d'autre, ou le DID désigne cette station : rien ne bouge.
+        assert_eq!(old.backup.left_elsewhere(now()).await, 0);
+        give(&old.db, did_at(&BOB, "bob@example.org", &here)).await;
+        assert_eq!(old.backup.left_elsewhere(now()).await, 0, "le domicile désigné est cette station");
+        // Même NODE sous un autre PeerID (adresse changée) : la station est la même, le compte n'est pas parti.
+        give(&old.db, did_dated(&BOB, "bob@example.org", &format!("12D3KooWAutrePeer:{}", "cd".repeat(32)), 200)).await;
+        assert_eq!(old.backup.left_elsewhere(now()).await, 0);
+        assert_eq!(hosted(hex(&BOB)).await, 1);
+        // Le crawl rapporte le DID qu'Alice a republié depuis la station où elle s'est rétablie : elle n'est plus hébergée ici.
+        give(&old.db, did_at(&ALICE, "alice@example.org", &there)).await;
+        // … sauf tant qu'elle est en cours de restauration ICI, sans s'être encore annoncée.
+        old.backup.kv_put("restore", &alice, "pending", now()).await;
+        assert_eq!(old.backup.left_elsewhere(now()).await, 0, "restauration en cours ici");
+        old.backup.kv_del("restore", &alice).await;
+        assert_eq!(old.backup.left_elsewhere(now()).await, 1);
+        assert_eq!(hosted(alice.clone()).await, 0, "plus servie, plus sauvegardée, plus facturée ici");
+        assert_eq!(old.backup.kv_get("moved", &alice).await.map(|v| v.0), Some(there.clone()));
+        assert_eq!(hosted(hex(&BOB)).await, 1, "les autres comptes restent");
+        assert_eq!(old.backup.left_elsewhere(now()).await, 0, "une seule fois");
+        let _ = std::fs::remove_dir_all(&old.dir);
     }
 
     // ───────────────── Pièces jointes de messages copiées chez les amis hébergeurs ─────────────────
@@ -3632,7 +3896,9 @@ pub(crate) mod tests {
         rs_files(&w.owner, &["d.jpg"], 50).await;
         assert_eq!(rs_night(&w, &[0]).await, 2, "un fragment et l'index");
         assert_eq!(frag_rows(g, &alice, &g0).await, 2);
-        assert!(g.blobs.open(&old_index).await.is_err(), "l'ancien index est remplacé");
+        // L'ancien index n'est plus le dernier ; le gardien le garde comme génération antérieure (voir `rs::INDEX_GEN`).
+        assert_ne!(g.backup.kv_get(rs::INDEX_HELD, &format!("{g0}:{alice}")).await.map(|v| v.0), Some(old_index.clone()));
+        assert!(g.backup.is_held_index(&g0, &alice, &old_index).await && g.blobs.open(&old_index).await.is_ok(), "gardé en génération");
         assert_eq!(scalar(&w.owner.db, "SELECT rev FROM backup_index WHERE owner_hex = ?1", vec![alice.clone()]).await, 2);
         let a2 = alice.clone();
         let m = w.owner.db.readers().read(move |c| astro_dav::manifest::load_manifest(c, &a2, 1, 1)).await.unwrap();
@@ -4348,6 +4614,82 @@ pub(crate) mod tests {
         w.guards[0].db.writer().execute("UPDATE identities SET hosted = 1 WHERE hex = ?1", vec![alice.clone().into()]).await.unwrap();
         w.guards[0].backup.keys = Arc::new(StaticKeySource::new().with(*guard(0)).with(ALICE));
         assert_eq!(w.guards[0].backup.best_index(&alice).await.map(|(cid, _)| cid), held, "l'index gardé ici sert à la restauration");
+        cleanup(&w);
+    }
+
+    /// L'ancienne station se réveille avant d'apprendre que le compte s'est rétabli ailleurs, et renvoie son index (plus
+    /// ancien) au gardien : celui-ci ne lit pas les révisions, il garde donc les générations précédentes au lieu de les
+    /// effacer, les rend toutes à une restauration, et la révision de la station rétablie (qui a sauté) l'emporte.
+    #[tokio::test]
+    async fn an_old_station_waking_up_cannot_make_the_guardian_lose_the_newer_index_of_the_restored_account() {
+        use tokio::io::AsyncReadExt as _;
+        async fn held(w: &World) -> String {
+            w.guards[0].backup.kv_get(rs::INDEX_HELD, &format!("{}:{}", gx(0), hex(&ALICE))).await.unwrap().0
+        }
+        let w = rs_world("recul", 1).await;
+        let alice = hex(&ALICE);
+        rs_files(&w.owner, &["a.jpg", "b.jpg"], 10).await;
+        rs_pact(&w, 0, 8_000_000, true).await;
+        rs_night(&w, &[0]).await;
+        rs_night(&w, &[0]).await;
+        let old_cid = held(&w).await;
+        let old_rev: i64 = scalar(&w.owner.db, "SELECT rev FROM backup_index WHERE owner_hex = ?1", vec![alice.clone()]).await;
+
+        // Le compte est rétabli sur cette station (restauration terminée) : son premier index neuf saute de révision.
+        w.owner.backup.kv_put("restore", &alice, "done", now()).await;
+        rs_files(&w.owner, &["c.jpg"], 50).await;
+        rs_night(&w, &[0]).await;
+        rs_night(&w, &[0]).await;
+        let new_cid = held(&w).await;
+        let new_rev: i64 = scalar(&w.owner.db, "SELECT rev FROM backup_index WHERE owner_hex = ?1", vec![alice.clone()]).await;
+        assert_ne!(new_cid, old_cid);
+        assert!(new_rev > old_rev + i64::try_from(rs::RESTORED_REV_STRIDE).unwrap(), "la révision a sauté : {old_rev} → {new_rev}");
+        assert!(w.guards[0].backup.is_held_index(&gx(0), &alice, &old_cid).await, "l'index précédent reste une génération");
+
+        // L'ancienne station se réveille avec son état d'avant la perte : sa révision et son index d'alors, sur son disque.
+        let (mut r, _) = w.guards[0].blobs.open(&old_cid).await.unwrap();
+        let mut bytes = Vec::new();
+        r.read_to_end(&mut bytes).await.unwrap();
+        assert_eq!(blob_in(&w.owner, &bytes).await, old_cid);
+        w.owner.db.writer().execute("UPDATE backup_index SET rev = ?2, index_cid = ?3 WHERE owner_hex = ?1", vec![alice.clone().into(), old_rev.into(), old_cid.clone().into()]).await.unwrap();
+        w.owner.db.writer().execute("DELETE FROM kv WHERE scope = ?1", vec![rs::INDEX_ACKED.to_owned().into()]).await.unwrap();
+        w.owner.backup.kv_put("backup_rev_jumped", &alice, "fait", now()).await;
+        rs_night(&w, &[0]).await;
+        rs_night(&w, &[0]).await;
+        assert_eq!(held(&w).await, old_cid, "le gardien a reçu en dernier l'index de l'ancienne station");
+        assert!(w.guards[0].backup.is_held_index(&gx(0), &alice, &new_cid).await, "… sans effacer le plus récent");
+
+        // Une restauration reçoit toutes les générations et garde la plus haute révision : celle de la station rétablie.
+        let key = astro_dav::backup_pack::index_key(&w.owner.backup.keys.secret(&alice).unwrap());
+        let (g, a) = (w.guards[0].db.clone(), alice.clone());
+        let candidates: Vec<String> = g
+            .readers()
+            .read(move |c| {
+                let mut s = c.prepare("SELECT value FROM kv WHERE scope IN ('backup_index_held', 'backup_index_gen') AND key LIKE '%' || ?1 || '%'")?;
+                Ok(s.query_map([a], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?)
+            })
+            .await
+            .unwrap();
+        let mut best: Option<(u64, String)> = None;
+        for cid in candidates {
+            let (mut r, _) = w.guards[0].blobs.open(&cid).await.unwrap();
+            let mut bytes = Vec::new();
+            r.read_to_end(&mut bytes).await.unwrap();
+            let index = astro_dav::backup_pack::PackIndex::open(&bytes, &key, &alice).await.unwrap();
+            if best.as_ref().is_none_or(|(rev, _)| index.rev > *rev) {
+                best = Some((index.rev, cid));
+            }
+        }
+        assert_eq!(best.map(|b| b.1).as_deref(), Some(new_cid.as_str()), "l'index de la station rétablie l'emporte");
+
+        // Les générations sont bornées : au-delà de trois anciennes, les plus vieilles sont retirées.
+        for (mtime, name) in (100_i64..).zip(["d.jpg", "e.jpg", "f.jpg", "g.jpg", "h.jpg"]) {
+            rs_files(&w.owner, &[name], mtime).await;
+            rs_night(&w, &[0]).await;
+            rs_night(&w, &[0]).await;
+        }
+        let gens: i64 = scalar(&w.guards[0].db, "SELECT COUNT(*) FROM kv WHERE scope = 'backup_index_gen' AND key LIKE '%' || ?1 || '%'", vec![alice.clone()]).await;
+        assert_eq!(gens, 3);
         cleanup(&w);
     }
 

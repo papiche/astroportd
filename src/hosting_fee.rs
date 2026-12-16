@@ -60,6 +60,9 @@ pub const DEFAULT_SCOPE: &str = "hosting";
 const FEE_SCOPE: &str = "hosting_fee";
 /// Intervalle entre deux passages (le virement d'un cycle est idempotent).
 const EVERY: Duration = Duration::from_secs(6 * 3600);
+/// Suivi des départs décidés par ORIGIN (couche Ẑen), et délai avant la première facturation après le démarrage.
+const FOLLOW_EVERY: Duration = Duration::from_secs(300);
+const FIRST_BILL: Duration = Duration::from_secs(900);
 /// Plafond du prix hebdomadaire : une faute de frappe ne vide pas un compte.
 pub const MAX_WEEKLY_ZEN: u64 = 10_000;
 
@@ -194,6 +197,40 @@ impl<C: Chain> HostingFees<C> {
         }
     }
 
+    /// Couche Ẑen : un compte dérivé dont le MULTIPASS ORIGIN de cette station est parti vivre ailleurs (station rallumée
+    /// après une restauration chez une autre) n'est plus hébergé ici non plus. Sinon la station revenue le facturerait en
+    /// double avec la nouvelle, qui a rouvert le même compte (scénario `lab/scenarios/perte_totale.py`, 3.13.2). Rien n'est
+    /// effacé : le compte cesse seulement d'être hébergé (`hosted = 0`), comme côté ORIGIN.
+    async fn follow_origin_departures(&self, at: u64) {
+        let Some(origin) = self.siblings.iter().find(|s| s.origin).cloned().filter(|_| !self.origin) else { return };
+        let rows: Vec<(String, String)> = self
+            .db
+            .readers()
+            .read(|c| {
+                let mut stmt = c.prepare("SELECT hex, email FROM identities WHERE hosted = 1 AND role = 'multipass' AND email IS NOT NULL")?;
+                Ok(stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).collect_rows()?)
+            })
+            .await
+            .unwrap_or_default();
+        for (hex, email) in rows {
+            let (s, e) = (origin.clone(), email.clone());
+            let Ok(Some(home)) = tokio::task::spawn_blocking(move || crate::hosting_payer::moved_in(&s, &e)).await else { continue };
+            let stmts = vec![
+                Statement::new("UPDATE identities SET hosted = 0, home_station = ?2 WHERE hex = ?1 AND hosted = 1", vec![Value::Text(hex.clone()), Value::Text(home.clone())]),
+                Statement::new(
+                    "INSERT INTO kv(scope, key, value, updated_at) VALUES ('moved', ?1, ?2, ?3) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                    vec![Value::Text(hex.clone()), Value::Text(home.clone()), Value::Integer(i64::try_from(at).unwrap_or(i64::MAX))],
+                ),
+            ];
+            match self.db.writer().batch(stmts).await {
+                Ok(_) => {
+                    self.activity.publish_to(Audience::Captain, "system", "hosting", format!("{email} a déménagé vers {home} : ce plan n'héberge plus son compte, il n'est plus facturé ici"), None);
+                }
+                Err(e) => self.alert(format!("déménagement de {email} non suivi dans ce plan ({e})")),
+            }
+        }
+    }
+
     async fn members(&self) -> Result<Vec<Member>, String> {
         // Seule une UPlanet Ẑen voisine règle la facture d'un compte d'ici.
         let neighbours: Vec<String> = self.siblings.iter().filter(|s| !s.origin).map(|s| s.name.clone()).collect();
@@ -279,6 +316,7 @@ impl<C: Chain> HostingFees<C> {
 
     /// Un passage à l'instant `at` (secondes Unix) : évalue chaque compte facturé et fait ce que la machine ordonne.
     pub async fn run_cycles(&self, at: u64) -> Result<Report, String> {
+        self.follow_origin_departures(at).await;
         let mut report = Report::default();
         let mut tech: Option<Account> = None;
         for m in self.members().await? {
@@ -420,16 +458,21 @@ impl<C: Chain> HostingFees<C> {
         }
     }
 
-    /// Boucle de fond : un passage peu après le démarrage, puis toutes les 6 h.
+    /// Boucle de fond : les départs décidés par ORIGIN sont suivis toutes les 5 min ; la facturation passe 15 min après le
+    /// démarrage (une station rallumée apprend d'abord, par le crawl, qu'un membre vit ailleurs), puis toutes les 6 h.
     pub async fn run(self: Arc<Self>, mut stop: watch::Receiver<bool>) {
-        let mut wait = Duration::from_secs(120);
+        let mut next_bill = tokio::time::Instant::now() + FIRST_BILL;
         loop {
             tokio::select! {
-                () = tokio::time::sleep(wait) => {}
+                () = tokio::time::sleep(FOLLOW_EVERY) => {}
                 _ = stop.changed() => return,
             }
-            wait = EVERY;
             let Ok(at) = astro_core::solar::system_now_checked() else { continue };
+            self.follow_origin_departures(at).await;
+            if tokio::time::Instant::now() < next_bill {
+                continue;
+            }
+            next_bill = tokio::time::Instant::now() + EVERY;
             match self.run_cycles(at).await {
                 Ok(r) if !r.is_empty() => println!("Hébergement : {} viré(s), {} en grâce, {} suspendu(s), {} rétabli(s), {} incertain(s), {} à retenter", r.paid, r.grace, r.suspended, r.restored, r.unknown, r.retry),
                 Ok(_) => {}
@@ -728,6 +771,29 @@ pub(crate) mod tests {
         assert_eq!(o.fees.run_cycles(T0 + 23 * DAY).await.unwrap().paid, 1, "ORIGIN reprend à son rythme");
         assert_eq!(z.fees.run_cycles(T0 + 23 * DAY).await.unwrap().paid, 0, "le plan Ẑen ne facture plus Alice");
         assert_eq!(status(&o, ALICE).await.as_deref(), Some("active_rental"));
+        let _ = std::fs::remove_dir_all(&o.dir);
+        let _ = std::fs::remove_dir_all(&z.dir);
+    }
+
+    /// Station rallumée après la restauration d'Alice ailleurs (3.13.2) : ORIGIN l'a laissée partir (`moved`, plus hébergée),
+    /// la couche Ẑen de la même station cesse aussi d'héberger son compte dérivé et ne le facture plus. Bob, resté, l'est.
+    #[tokio::test]
+    async fn a_zen_layer_stops_billing_an_account_whose_origin_multipass_moved_away() {
+        let (o, z) = (rig("moved-origin").await, rig("moved-zen").await);
+        let home = "12D3KooWNouvelle:ab".to_owned();
+        let so = sibling(&o, "origin", true);
+        let z = with_planes(z, "zen1", false, vec![so]);
+        set(&z, PRICE_SCOPE, ALICE, "3", T0).await;
+        set(&z, PRICE_SCOPE, BOB, "2", T0).await;
+        z.fees.run_cycles(T0).await.unwrap();
+        // Pas de départ : rien ne change.
+        assert_eq!(z.fees.run_cycles(T0 + DAY).await.unwrap().paid, 0);
+        o.db.writer().execute("UPDATE identities SET hosted = 0, home_station = ?1 WHERE hex = ?2", vec![home.clone().into(), ALICE.to_owned().into()]).await.unwrap();
+        set(&o, "moved", ALICE, &home, T0 + 2 * DAY).await;
+        assert_eq!(z.fees.run_cycles(T0 + 8 * DAY).await.unwrap().paid, 1, "Bob seul");
+        assert!(z.node.sent.lock().unwrap().iter().all(|s| s.2.ends_with(":bb")), "Alice n'est plus prélevée ici");
+        let (hosted, moved): (i64, String) = z.db.readers().read(|c| Ok(c.query_row("SELECT (SELECT hosted FROM identities WHERE hex = 'aa'), (SELECT value FROM kv WHERE scope = 'moved' AND key = 'aa')", [], |r| Ok((r.get(0)?, r.get(1)?)))?)).await.unwrap();
+        assert_eq!((hosted, moved), (0, home));
         let _ = std::fs::remove_dir_all(&o.dir);
         let _ = std::fs::remove_dir_all(&z.dir);
     }
