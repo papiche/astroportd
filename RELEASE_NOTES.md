@@ -1,3 +1,12 @@
+## 3.13.1 — La caméra de « PASS oublié » s'ouvre partout
+
+- **PASS oublié** : le bouton « Scanner le QR avec la caméra » est toujours présent et lit la carte de secours dans
+  tous les navigateurs (lecteur partagé de la page Payer, avec repli quand le navigateur n'a pas de détecteur de QR).
+  Sans caméra possible (page non sécurisée, autorisation refusée), il dit pourquoi et propose de coller le code ; un
+  QR qui n'est pas une carte de secours est signalé.
+- **Ma carte de secours** (Moi › Sauvegarde) : la vérification par photo de la carte papier marche aussi dans ces
+  navigateurs.
+
 ## 3.13.0 — Une station plus sûre, sans rien de plus à faire
 
 Rien ne change à l'installation (ni gardien, ni TPM, ni mot de passe de plus), aucune clé ni aucun portefeuille n'est
