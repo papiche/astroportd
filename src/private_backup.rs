@@ -530,7 +530,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         let guardians = self.guardians(owner, at).await;
         let mut gjson = Vec::new();
         for (hex, enabled, same, p) in &guardians {
-            gjson.push(json!({ "label": self.label_of(hex).await, "files": enabled, "same_station": same, "availability": p }));
+            gjson.push(json!({ "hex": hex, "label": self.label_of(hex).await, "files": enabled, "same_station": same, "availability": p }));
         }
         // Clés : la carte imprimée + un gardien joignable ; fichiers : un gardien qui reçoit la copie complète.
         let remote: Vec<Option<u32>> = guardians.iter().filter(|g| !g.2).map(|g| g.3).collect();

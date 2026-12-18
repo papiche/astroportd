@@ -37,6 +37,37 @@ export function parse(text) {
 export function walletLink(text) {
   try { const u = new URL(String(text || '').trim()), m = u.pathname.match(/^\/wallet\/([0-9a-fA-F]{32})$/); return m && /^https?:$/.test(u.protocol) ? { origin: u.origin, token: m[1].toLowerCase() } : null; } catch { return null; }
 }
+// Après la rencontre, tant qu'on est face à face : les premières fois ensemble (cochées une fois faites, sur ce téléphone).
+// Deux Astroports différents : devenir gardiens l'un de l'autre (chacun survit à une panne de sa station).
+function firstTimes(K, hex, v) {
+  const { h, t, api } = K, key = 'firsts:' + hex;
+  let done; try { done = new Set(JSON.parse(localStorage.getItem(key) || '[]')); } catch { done = new Set(); }
+  const mark = id => { done.add(id); try { localStorage.setItem(key, JSON.stringify([...done])); } catch { /* coche non gardée */ } };
+  const q = `peer=${hex}&name=${encodeURIComponent(v.label)}`;
+  const step = (id, ico, label, href, run) => h('li', {}, h(href ? 'a' : 'button', { class: 'pay-first' + (done.has(id) ? ' done' : ''), ...(href ? { href } : { type: 'button' }),
+    onclick: ev => { if (run) run(ev.currentTarget); else mark(id); } }, h('span', { 'aria-hidden': 'true' }, done.has(id) ? '✓' : ico), h('span', {}, t(label))));
+  // Gardiens l'un de l'autre : j'accepte sa demande s'il l'a faite, et je lui fais la mienne ; il accepte sur son téléphone.
+  const guard = async b => {
+    b.disabled = true;
+    try {
+      const bk = await api('/api/v1/backup');
+      const asked = (bk.hosting || []).find(r => r.owner === hex && r.status === 'pending');
+      if (asked) await api('/api/v1/backup/respond', { method: 'POST', body: { owner: hex, accept: true, quota_bytes: 5 * 2 ** 30 } });
+      if (!(bk.guardians || []).some(g => g.hex === hex)) await api('/api/v1/backup', { method: 'POST', body: { enabled: true, host: hex } });
+      mark('guard'); b.classList.add('done'); b.firstChild.textContent = '✓';
+      K.toast(asked ? t('Vous êtes gardiens l\'un de l\'autre') : t('Demande envoyée : {0} accepte sur son téléphone, avec le même bouton.', v.label), 1);
+    } catch (e) { K.toast(e.message); b.disabled = false; }
+  };
+  return h('section', { class: 'pay-firsts' },
+    h('div', { class: 'pay-firsts-h' }, h('h4', {}, t('Et maintenant, ensemble')), K.tip(t('« Notre photo » ouvre votre dossier commun : ce que l\'un y dépose arrive chez l\'autre. Un toucher nomme vos visages.'), t('Pour la visio, éloignez-vous un peu : côte à côte, le son siffle.'),
+      v.here ? '' : t('Gardiens : chacun garde chez lui une copie chiffrée de l\'autre (5 Go proposés, réglables dans Moi › Sauvegarde). Si une station tombe, l\'autre a tout.'))),
+    h('ul', {},
+      step('photo', '📸', 'Notre photo, notre dossier', `#/ensemble?peer=${hex}`, () => { mark('photo'); }),
+      step('chat', '💬', 'Un premier message', `#/chat?${q}`),
+      step('call', '📹', 'Essayer la visio', null, () => { mark('call'); K.mod('m-call.js').then(m => m.call(K, hex, v.label), e => K.toast(e.message)); }),
+      v.here ? null : step('guard', '🛡️', 'Gardiens l\'un de l\'autre', null, guard),
+      v.card ? step('card', '📇', 'Sa fiche dans mon carnet', '#/people?c=' + encodeURIComponent(v.card)) : null));
+}
 const qrImg = (K, svg, alt) => K.h('img', { alt, width: 256, height: 256, src: 'data:image/svg+xml;base64,' + btoa(svg) });
 
 export default async function pay(root, K, qs) {
@@ -166,7 +197,8 @@ async function face(root, K, qs, me, meet) {
     panel.replaceChildren(h('h3', { class: 'pay-name' }, v.label), state, level,
       v.met?.verified ? h('p', { class: 'muted' }, '✓ ', t('Rencontrés en personne')) : '',
       c.m && !v.i_follow ? h('p', { class: 'muted' }, t('Code scanné face à face : votre rencontre sera vérifiée.')) : '',
-      h('p', { class: 'pay-acts' }, ...(meet ? [friendBtn, payBtn] : [payBtn, friendBtn]).filter(Boolean)), err, waiting || '', h('p', { class: 'pay-acts' }, again()));
+      h('p', { class: 'pay-acts' }, ...(meet ? [friendBtn, payBtn] : [payBtn, friendBtn]).filter(Boolean)), err, waiting || '',
+      meet && v.friends ? firstTimes(K, c.to, v) : '', h('p', { class: 'pay-acts' }, again()));
     if (waiting) {
       await myCode(waiting);
       poll = setInterval(() => api(`/api/v1/me/meet/${c.to}`).then(n => { if (n.friends) { person(c); K.toast(t('Vous êtes proches avec {0}', n.label), 1); navigator.vibrate?.([60, 60, 60]); } }, () => {}), 4000);
@@ -211,8 +243,8 @@ async function face(root, K, qs, me, meet) {
           h('strong', {}, p.label), ' ', h('small', { class: 'muted' }, p.friends ? t('votre proche') : p.here ? t('sur cette station') : t('autre station'))))) : [h('li', { class: 'muted' }, t('Personne de ce nom dans la constellation.'))]));
       } catch (e) { out.replaceChildren(h('li', { class: 'err' }, e.message)); }
     };
-    panel.replaceChildren(h('label', { for: 'meet-q' }, t('Chercher dans la constellation'), input), out,
-      h('p', { class: 'muted' }, t('Choisir quelqu\'un dans la liste le relie à vous sans rencontre vérifiée : scannez son code quand vous vous voyez.')));
+    panel.replaceChildren(h('div', { class: 'pay-firsts-h' }, h('label', { for: 'meet-q' }, t('Chercher dans la constellation')),
+      K.tip(t('Choisir quelqu\'un dans la liste le relie à vous sans rencontre vérifiée : scannez son code quand vous vous voyez.'))), input, out);
     input.focus();
   };
 
@@ -229,7 +261,7 @@ async function face(root, K, qs, me, meet) {
       if (id === 'find') return find();
       quiet();
       const box = h('div', { class: 'pay-qr' });
-      panel.replaceChildren(box, h('p', { class: 'muted pay-help' }, t('Faites scanner ce code par la personne en face de vous. Il change chaque minute : une photo envoyée au loin ne vaut pas rencontre.')));
+      panel.replaceChildren(box, h('p', { class: 'muted pay-help' }, t('Faites scanner ce code par la personne en face de vous.')));
       return myCode(box);
     };
     bar.replaceChildren(...tabs.map(([id, ico, l]) => h('button', { type: 'button', class: 'ghost', 'data-v': id, onclick: () => open(id) }, ico, t(l))));
@@ -242,7 +274,9 @@ async function face(root, K, qs, me, meet) {
         h('button', { type: 'button', onclick: () => api(`/api/v1/me/meet/${x.hex}`, { method: 'POST', body: {} }).then(() => { K.toast(t('Vous êtes proches avec {0}', x.label), 1); ask(); }, e => K.toast(e.message, 0)) }, t('Accepter')), ' ',
         h('button', { type: 'button', class: 'ghost', onclick: () => { later.add(x.hex); ask(); } }, t('Plus tard'))))));
     }, () => {});
-    root.replaceChildren(h('p', { class: 'muted' }, t('Montrez-vous vos codes, ou cherchez la personne par son nom.')), bar, asks, panel);
+    // Le mode d'emploi tient dans le « ? » : les onglets suffisent à qui l'a fait une fois.
+    root.replaceChildren(h('div', { class: 'pay-firsts-h' }, bar, K.tip(t('L\'un montre « Mon code », l\'autre le scanne ; puis on échange.'), t('Vous voilà proches, au cercle « Ami », et chacun a la fiche de l\'autre dans son carnet.'),
+      t('Le code change chaque minute : une photo envoyée au loin ne vaut pas rencontre.'))), asks, panel);
     K.every(5000, ask); ask();
     const direct = parse(`${location.origin}/#/rencontre?${qs?.toString() || ''}`);
     if (direct && direct.to !== me.hex) return person(direct);

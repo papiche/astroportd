@@ -241,6 +241,7 @@ pub(super) fn routes<B: SocialApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/me/wot", get(wot_get::<B>))
         .route("/api/v1/me/meet/code", get(meet_code::<B>))
         .route("/api/v1/me/meet/{hex}", get(meet_get::<B>).post(meet_follow::<B>))
+        .route("/api/v1/me/meet/{hex}/together", post(meet_together::<B>))
         .route("/api/v1/bro/say", post(bro_say::<B>))
         .route("/api/v1/bro/stream", post(bro_stream::<B>))
         .route("/api/v1/agents", get(agents_list::<B>).post(agents_enroll::<B>))
@@ -499,6 +500,8 @@ pub enum MeetOp {
     List(Option<String>),
     /// Où en est le lien avec cette clé : `i_follow`, `follows_me`, `friends`, `met` (rencontre attestée : `how`, `verified`).
     Status(String),
+    /// Ouvrir (ou retrouver) le dossier commun « Ensemble » avec ce proche réciproque ; rend l'état, `together` compris.
+    Together(String),
     /// Ajouter cette clé à ses proches. Avec la preuve de présence d'un code « rencontre » scanné (`qr`), sinon liaison par
     /// nomination (`named`) : Ğ1-N² ne compte, contre les faux comptes, que les rencontres prouvées.
     Add {
@@ -540,6 +543,13 @@ fn meet_target(p: &Principal, hex: &str) -> Result<String, ApiError> {
 async fn meet_get<B: SocialApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Path(hex): Path<String>) -> Response {
     match meet_target(&p, &hex) {
         Ok(h) => private(reply(st.backend.meet(&p, MeetOp::Status(h)).await)),
+        Err(e) => reply(Err(e)),
+    }
+}
+
+async fn meet_together<B: SocialApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Path(hex): Path<String>) -> Response {
+    match meet_target(&p, &hex) {
+        Ok(h) => private(reply(st.backend.meet(&p, MeetOp::Together(h)).await)),
         Err(e) => reply(Err(e)),
     }
 }

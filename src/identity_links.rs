@@ -451,6 +451,28 @@ impl<B: BlobStore> IdentityLinks<B> {
         Ok(json!({ "path": done.path, "uid": uid, "linked": linked.len() }))
     }
 
+    /// Fiche de la personne `hex` dans le carnet de `owner` (geste « Se rencontrer ») : celle déjà reliée à sa clé, sinon celle
+    /// de même nom encore sans clé (reliée aussitôt : c'est le rapprochement), sinon une nouvelle. Un homonyme relié à une
+    /// autre clé n'est jamais touché : la fiche naît à côté. Rend `(chemin, créée)`.
+    pub async fn card_for(self: &Arc<Self>, owner: &str, hex: &str, name: &str, email: Option<&str>) -> Result<(String, bool), LinkError> {
+        let (o, k) = (owner.to_owned(), hex.to_owned());
+        let linked: Option<String> = self.db.readers().read(move |c| Ok(c.query_row("SELECT path FROM identity_links WHERE owner_hex = ?1 AND pubkey = ?2 LIMIT 1", [o, k], |r| r.get(0)).optional()?)).await.map_err(internal)?;
+        if let Some(path) = linked {
+            return Ok((path, false));
+        }
+        let (o, key) = (owner.to_owned(), vcard::name_key(name));
+        let same: Option<(String, Option<String>)> = self.db.readers().read(move |c| Ok(c.query_row("SELECT path, pubkey FROM identity_links WHERE owner_hex = ?1 AND name_key = ?2 LIMIT 1", [o, key], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)).await.map_err(internal)?;
+        let (path, created) = match same {
+            Some((path, None)) => (path, false),
+            other => {
+                let made = self.create_from_person(owner, name, email, other.is_some()).await?;
+                (made["path"].as_str().ok_or_else(|| internal("fiche créée sans chemin"))?.to_owned(), true)
+            }
+        };
+        self.link(owner, &path, Some(hex)).await?;
+        Ok((path, created))
+    }
+
     /// Relie (ou délie, `target = None`) une fiche à un MULTIPASS : l'email d'un compte hébergé ici, une clé `npub…`/hex.
     pub async fn link(self: &Arc<Self>, owner: &str, path: &str, target: Option<&str>) -> Result<Value, LinkError> {
         if carddav::card_file(path).is_none() {

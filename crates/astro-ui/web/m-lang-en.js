@@ -1,6 +1,6 @@
 'use strict';
 // Dictionnaire en, phrases communes. Les écrans de `parts` ont aussi m-lang-en-<écran>.js, chargé avec eux (K.mod).
-export const parts = 'about account agents ai aiadmin members bro beta billets call contacts cosurf coop files guard media mesh swarm move options planes visio position reading screen favs start sync write island pay circles ventilation hosting services replication devices backup card plant constellation hello';
+export const parts = 'about account agents ai aiadmin members bro beta billets call contacts cosurf coop files guard media mesh swarm move options planes visio position reading screen favs start sync write island pay circles ventilation hosting services replication devices backup card plant constellation hello journey together';
 export default {
 "{0} message(s) non lu(s)": "{0} unread message(s)",
 "trouvée par ce qu’elle montre": "found by what it shows",
@@ -46,8 +46,12 @@ export default {
 "Créer mon MULTIPASS": "Create my MULTIPASS",
 "Stations proches": "Nearby stations",
 "Email ou clé": "Email or key",
-"Votre code PASS (4 à 6 chiffres) ou le jeton de la station.": "Your PASS code (4 to 6 digits) or the station token.",
-"Pas votre station ?": "Not your station?",
+"4 à 6 chiffres": "4 to 6 digits",
+"Jeton de station": "Station token",
+"Sans se connecter": "Without signing in",
+"Encaisser un Ğ1Billet": "Cash a Ğ1Billet",
+"PASS oublié : ma carte de secours": "Forgot PASS: my recovery card",
+"Rétablir mon compte sur cette station": "Restore my account on this station",
 "PASS oublié ?": "Forgot your PASS?",
 "Retrouver ma station": "Find my station",
 "Continuer": "Continue",
@@ -811,4 +815,9 @@ export default {
 "Chaque sortie d'un portefeuille de la coopérative doit avoir été voulue par une station de l'UPlanet. Rien n'est bloqué : une sortie inexpliquée s'examine entre Capitaines.": "Every outgoing transfer from a cooperative wallet must have been intended by a station of the UPlanet. Nothing is blocked: an unexplained transfer is examined among Captains.",
 "{0} rapprochée(s) · {1} en attente · {2} non jugeable(s)": "{0} reconciled · {1} waiting · {2} cannot be judged",
 "Chaque sortie examinée est expliquée.": "Every examined outgoing transfer is explained.",
+"Mon parcours": "My journey",
+"Tout le parcours": "The whole journey",
+"Avec {0}": "With {0}",
+"Ensemble": "Together",
+"Notre photo, notre dossier": "Our photo, our folder",
 };

@@ -56,7 +56,9 @@ const ok = () => { d.close(); f.reset(); step(1); loginP = null; $('#out').hidde
 const probe = async a => (await fetch('/api/v1/me', { headers: a ? { Authorization: a } : {} })).ok;
 // Deux temps : l'identifiant d'abord. Le PASS n'est demandé que si le compte vit ici ; ailleurs, on y mène le membre
 // (son PASS ne part jamais vers une station qui n'est pas la sienne).
-const step = (n, box) => { two.hidden = n !== 2; f.p.required = n === 2; away.hidden = !box; away.replaceChildren(...(box || [])); go.textContent = t(n === 2 ? 'Se connecter' : 'Continuer'); };
+const pin = on => { f.p.inputMode = on ? 'numeric' : 'text'; f.p.placeholder = on ? t('4 à 6 chiffres') : ''; $('#login-pl').textContent = t(on ? 'Code PASS' : 'Jeton'); $('#login-k').textContent = t(on ? 'Jeton de station' : 'Code PASS'); };
+$('#login-k').onclick = () => { pin(f.p.inputMode !== 'numeric'); f.p.value = ''; f.p.focus(); };
+const step = (n, box) => { if (n === 2) pin(true); two.hidden = n !== 2; f.p.required = n === 2; away.hidden = !box; away.replaceChildren(...(box || [])); go.textContent = t(n === 2 ? 'Se connecter' : 'Continuer'); };
 $('#login-h').textContent = location.host;
 er.textContent = '';
 nip.hidden = !ext();

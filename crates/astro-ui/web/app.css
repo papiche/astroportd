@@ -134,6 +134,9 @@ dialog menu { display: flex; justify-content: flex-end; gap: .5rem; padding: 0; 
 #send .send-floor { border: 1px solid var(--line); border-radius: .8rem; margin: .6rem 0; } #send .send-all { display: inline-flex; gap: .4rem; align-items: center; font-weight: 700; min-height: 44px; }
 dialog .x { position: absolute; right: .6rem; top: .4rem; background: none; border: 0; color: var(--muted); font-size: 1.6rem; line-height: 1; padding: .2rem .5rem; }
 #login { max-width: 26rem; }
+#login .login-alt { display: flex; justify-content: space-between; flex-wrap: wrap; margin: .3rem 0 0; }
+#login .linkish { background: none; border: 0; box-shadow: none; padding: 0; min-height: 0; color: var(--accent); text-decoration: underline; } #login-e:empty { display: none; }
+.login-more { border-top: 1px solid var(--line); } .login-more ul { list-style: none; padding: 0; } .login-more summary { padding: .7rem 0; cursor: pointer; } .login-more a { display: flex; gap: .5rem; align-items: center; min-height: 44px; }
 #view { max-width: 96vw; }
 #view-b img, #view-b video { max-width: 100%; max-height: 74vh; display: block; margin: 0 auto; }
 #view-b .view-txt { max-height: 70vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 1rem; background: var(--panel2); border-radius: .6rem; font-size: .85rem; }

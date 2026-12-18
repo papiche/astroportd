@@ -4,8 +4,8 @@
 //!
 //! Règle unique, fondée sur le **destinataire** : tout ce que le NODE détient au-dessus de sa réserve (1 Ğ1) est renvoyé vers
 //! le portefeuille `INTRUSION` d'**ORIGIN**. Pas d'examen de l'émetteur, de sa primale ni de son UPlanet : c'est ce qui rend la
-//! règle simple et sûre. Ce n'est **pas** une détection d'intrusion (elle ne dépend d'aucune analyse) : la coupure du
-//! déclenchement d'ORIGIN ([`crate::funds::FundsWatch::without_trigger`]) ne la touche pas.
+//! règle simple et sûre. Ce n'est **pas** une détection d'intrusion (elle ne dépend d'aucune analyse) : elle s'ajoute à la
+//! détection d'ORIGIN, qui suit la même règle que les UPlanet Ẑen.
 //!
 //! Garde-fous (ceux d'[`crate::intrusion_guard`]) :
 //! - **jamais la réserve** : le renvoi est plafonné à ce qui dépasse 1 Ğ1 (`KeepAlive`), jamais un vidage complet ;

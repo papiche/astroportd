@@ -300,9 +300,48 @@ impl<B: BlobStore> SocialApi for SocialBackend<B> {
                         ApiError::internal("rencontre non enregistrée")
                     })?;
                 }
+                // Se rencontrer, c'est devenir amis : « Ami » d'office (sans ce rang, la personne resterait « Contact » tant
+                // qu'elle ne m'a pas ajouté en retour). Un rang déjà choisi n'est jamais écrasé.
+                let (_, back) = status(who.hex.clone(), to.clone()).await.map_err(fail)?;
+                if !back {
+                    use crate::proximity as px;
+                    let (mut ranks, at) = px::load(db, invites.keys().as_ref(), &who.hex).await.map_err(|e| {
+                        eprintln!("interface : se rencontrer : cercles : {e}");
+                        ApiError::internal("cercles illisibles")
+                    })?;
+                    if !ranks.contains_key(&to) {
+                        px::set(&mut ranks, &to, Some(3), false).map_err(ApiError::bad_request)?;
+                        let now = u64::try_from(now_secs()).unwrap_or(0);
+                        let ev = px::event(invites.keys().as_ref(), &who.hex, &ranks, now, at).map_err(ApiError::internal)?;
+                        invites.store_and_publish(ev, "cercles").await.map_err(|e| {
+                            eprintln!("interface : se rencontrer : cercles : {e}");
+                            ApiError::internal("cercle non enregistré")
+                        })?;
+                    }
+                }
+                // La personne entre dans mon carnet : fiche reliée à son MULTIPASS (ou ma fiche de même nom, rapprochée).
+                if let Some(links) = self.contacts.as_ref() {
+                    let k = to.clone();
+                    let email: Option<String> = db.readers().read(move |c| Ok(c.query_row("SELECT email FROM identities WHERE hex = ?1", [k], |r| r.get(0)).optional()?.flatten())).await.map_err(fail)?;
+                    links.card_for(&who.hex, &to, &invites.display_name(&to).await, email.as_deref()).await.map_err(|e| {
+                        eprintln!("interface : se rencontrer : carnet : {e:?}");
+                        ApiError::internal("proche ajouté, mais sa fiche n'a pas pu être créée dans votre carnet")
+                    })?;
+                }
                 Ok(to)
             }
             MeetOp::Status(to) => Ok(to),
+            MeetOp::Together(to) => {
+                let (mine, back) = status(who.hex.clone(), to.clone()).await.map_err(fail)?;
+                if !(mine && back) {
+                    return Err(ApiError::bad_request("un dossier commun se partage entre proches : devenez d'abord proches l'un de l'autre"));
+                }
+                crate::together::open(db, &who.hex, &to, &invites.display_name(&to).await).await.map_err(|e| {
+                    eprintln!("interface : ensemble : {e}");
+                    ApiError::internal("dossier commun impossible à créer pour l'instant")
+                })?;
+                Ok(to)
+            }
             MeetOp::List(q) => Err(q),
         };
         let q = match q {
@@ -318,8 +357,16 @@ impl<B: BlobStore> SocialApi for SocialBackend<B> {
                 } else {
                     None
                 };
+                // Sa fiche dans mon carnet (pour l'ouvrir depuis la rencontre).
+                let (o, k) = (who.hex.clone(), to.clone());
+                let card: Option<(String, Option<String>)> = db.readers().read(move |c| Ok(c.query_row("SELECT path, uid FROM identity_links WHERE owner_hex = ?1 AND pubkey = ?2 LIMIT 1", [o, k], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)).await.map_err(fail)?;
+                // Hébergé sur cette même station ? Sinon, devenir gardiens l'un de l'autre protège chacun d'une panne de sa station.
+                let k = to.clone();
+                let here = db.readers().read(move |c| Ok(c.query_row("SELECT 1 FROM identities WHERE hex = ?1 AND hosted = 1", [k], |r| r.get::<_, i64>(0)).optional()?.is_some())).await.map_err(fail)?;
+                let together = crate::together::dir_of(db, &who.hex, &to).await;
+                let (card, card_uid) = card.map_or((None, None), |(p, u)| (Some(p), u));
                 return Ok(json!({ "hex": to, "label": invites.display_name(&to).await, "i_follow": mine, "follows_me": back, "friends": mine && back,
-                    "met": side(m), "met_back": side(theirs), "level": level }));
+                    "met": side(m), "met_back": side(theirs), "level": level, "card": card, "card_uid": card_uid, "here": here, "together": together }));
             }
             Err(q) => q,
         };

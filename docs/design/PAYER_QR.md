@@ -45,6 +45,33 @@ ouvre la même **fiche** : le nom connu ici, l'état du lien, **Devenir proches*
 - Devenir proches = suivre (liste de contacts kind 3, signée par la station du membre). L'amitié n'existe que si **les deux**
   font le geste : l'autre scanne mon code, ou accepte la demande sur son téléphone (« Léa vient de vous ajouter »,
   demandes des 30 dernières minutes). En attendant, la fiche montre mon code et se met à jour seule.
+- **Se rencontrer, c'est devenir amis** (2026-12-18) : le geste range la personne en **Ami** d'office (rang privé écrit
+  tout de suite, sans attendre son geste en retour ; un rang déjà choisi n'est jamais écrasé). Les portes par défaut
+  (écrire, sonner, recevoir un fichier) sont donc ouvertes entre deux personnes qui viennent de se rencontrer.
+- **La personne entre dans mon carnet** : le même geste crée sa fiche (vCard) reliée à son MULTIPASS, ou relie ma fiche de
+  même nom encore sans clé (rapprochement) ; un homonyme relié à une autre clé n'est pas touché, la fiche naît à côté
+  (`IdentityLinks::card_for`). L'état de la fiche (`card`) mène à la fiche dans *Proches › Carnet*.
+- **Et maintenant, ensemble** : une fois proches, la fiche propose les premières fois tant qu'on est face à face, cochées
+  une fois faites (sur ce téléphone) : **notre photo, notre dossier** (écran *Ensemble*, ci-dessous), un premier message,
+  essayer la visio, sa fiche du carnet ; et, si l'autre est sur **un autre Astroport** (`here = false`), **gardiens l'un de
+  l'autre** : j'accepte sa demande s'il l'a faite (5 Go proposés, réglables dans Moi › Sauvegarde) et je lui fais la mienne ;
+  il fait le même geste sur son téléphone. Deux comptes de la même station ne se le voient pas proposer : un gardien sur la
+  même station tomberait avec elle.
+- **Ensemble** (`#/ensemble?peer=<clé>`, `src/together.rs`, `POST /api/v1/me/meet/<clé>/together`, réservé aux proches
+  réciproques) : chacun a son dossier commun `/Ensemble/<nom de l'autre>` (`kv` portée `together`). Ce que l'un y dépose
+  (interface, WebDAV, téléphone synchronisé) part chez l'autre par l'envoi habituel aux proches (porte « Me envoyer des
+  fichiers » comprise) ; ce que l'autre envoie arrive dans ce même dossier s'il l'a ouvert (sinon `/Partages/De_<nom>/`).
+  La réception n'appelle pas le crochet de dépôt : rien ne repart en boucle. Une photo partie ainsi est notée dans
+  `face_shares` : FaceCloud ne la renvoie pas. L'écran prend la **photo de vous deux** (caméra frontale), la dépose dans le
+  dossier, attend les visages (30 × 3 s), puis demande « Touchez le visage de Léa » : un toucher la nomme (fiche du carnet,
+  sa clé), et l'autre visage d'une photo à deux, c'est moi ; à un seul visage, « Est-ce Léa ? » ou « Non, c'est moi ». Sans
+  reconnaissance sur la station, l'écran n'en parle pas.
+- Le mode d'emploi (qui montre, qui scanne, pourquoi le code change chaque minute) est replié dans le « ? » des onglets.
+- **Mon parcours** (`#/parcours`, `web/m-journey.js`), ouvert par **✨** dans tout l'espace du membre : s'installer
+  (application installée, premières photos, smartphone), se rencontrer (un proche, notre photo et notre dossier, un premier
+  message, la visio, un gardien sur un autre Astroport), aller plus loin (visages, assistant, documents cherchables), coché
+  d'après l'état réel. L'Accueil n'en montre que la prochaine étape. BRO a quitté ✨ : il est en tête de *Conversations*
+  (et dans la tuile de l'Accueil).
 - API : `GET /api/v1/me/meet[?q=]` (demandes, recherche), `GET /api/v1/me/meet/code` (mon code), `GET|POST
   /api/v1/me/meet/<clé>` (état ; ajout, corps `{ proof }` facultatif). Opérations : `astro_ui::api::MeetOp`.
 
@@ -71,7 +98,7 @@ Un lien né d'un QR scanné face à face ne pèse pas comme un lien choisi dans 
 
 Cinq cercles, du plus proche au plus lointain : **Famille** (5), **Proche** (4), **Ami** (3), **Connaissance** (2),
 **Contact** (1). Des noms, pas des chiffres. Par défaut, un ami réciproque est *Ami* et une personne suivie sans retour
-*Contact* : on ne range que les exceptions, d'un menu (écran Mes cercles, ou fiche d'une personne). On ne range que ceux que
+*Contact* (sauf rencontre par *Se rencontrer*, rangée *Ami* d'office) : on ne range que les exceptions, d'un menu (écran Mes cercles, ou fiche d'une personne). On ne range que ceux que
 l'on suit.
 
 - **Privé** (`src/proximity.rs`) : un seul événement kind 30078 `d=uplanet/proximity`, signé par le membre, contenu chiffré

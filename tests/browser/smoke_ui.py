@@ -507,7 +507,17 @@ with sync_playwright() as pw:
     page.select_option('#ai-offer', '*'); page.fill('#ai-url', 'http://127.0.0.1:11434'); page.click('section:has(#ai-url) button:has-text("Enregistrer")'); page.wait_for_selector('#ai-url', state='attached'); page.wait_for_timeout(500)
     saved = [b for p_, b in STATE['posts'] if p_ == '/api/v1/me/ai']
     check(saved and saved[-1]['ollama_url'] == 'http://127.0.0.1:11434' and 'api_key' not in saved[-1], "l'adresse d'Ollama est enregistrée, sans clé inventée")
-    check(page.locator('a.fab[href="#/bro"]').is_visible(), "une fois l'IA déclarée, le bouton ✨ de l'assistant apparaît")
+    check(page.locator('a.fab[href="#/parcours"]').is_visible(), "✨ ouvre « Mon parcours » (BRO est dans Conversations)")
+    page.goto(f'http://127.0.0.1:{port}/#/chat'); page.reload(); page.wait_for_selector('a.ab-item[href="#/bro"]', timeout=10000)
+    check(page.locator('a.ab-item[href="#/bro"]').is_visible(), "une fois l'IA déclarée, BRO est en tête des conversations")
+    # Mon parcours : trois étapes cochées d'après l'état réel ; l'Accueil n'en montre que la prochaine.
+    page.goto(f'http://127.0.0.1:{port}/#/parcours'); page.wait_for_selector('main progress')
+    titles = page.locator('main section.card h2').all_inner_texts()
+    check(len(titles) == 3 and titles[1].startswith('Se rencontrer'), f"Mon parcours : s'installer, se rencontrer, aller plus loin ({titles})")
+    check(page.locator('main a[href="#/rencontre"]').count() >= 1 and page.locator('a.fab').count() == 0, "le parcours mène à Se rencontrer ; pas de ✨ sur le parcours lui-même")
+    page.screenshot(path=str(OUT / 'parcours.png'), full_page=True)
+    page.goto(f'http://127.0.0.1:{port}/#/'); page.wait_for_selector('.hm-next')
+    check(page.locator('.hm-next a[href="#/parcours"]').is_visible(), "l'Accueil montre la prochaine étape et « Tout le parcours »")
     # Bibliothèque : fil du temps jour par jour, carte du monde hors ligne avec ses groupes, doublons sans options superflues.
     page.goto(f'http://127.0.0.1:{port}/#/library'); page.wait_for_selector('#lib-tab-time'); page.wait_for_timeout(700)
     check(page.locator('.stream h3.sticky').count() >= 1 and page.locator('.stream h4').count() >= 2, "l'affichage sur le temps groupe les photos par jour : " + str(page.locator('.stream h4').all_inner_texts()[:2]))

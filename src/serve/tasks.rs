@@ -435,9 +435,8 @@ pub(super) fn funds(p: &Parts<'_>, funds_chain: Option<Arc<RpcPool<SubxtConnecto
                     background.push(tokio::spawn(expenses.run(stop_watch.clone())));
                 }
                 funds_watch = funds_watch.with_ventilation(Arc::new(astroportd::ventilation::Ventilation::new(db.clone(), chain.clone(), keys, guard_wallets.clone(), master, a.weekly_costs, activity.clone()).with_island_slot(p.vent_island.clone())));
+                // Intrusions : même règle dans toutes les UPlanet, ORIGIN compris (primale étrangère prouvée → INTRUSION du plan).
                 if origin {
-                    // ORIGIN est un bac à sable public : les virements « venus d'ailleurs » y sont détectés et signalés, jamais renvoyés.
-                    funds_watch = funds_watch.without_trigger();
                     // Le NODE (identité de la machine, commune à tous les plans) ne reçoit pas de Ẑen : tout ce qu'il reçoit va à INTRUSION d'ORIGIN.
                     if let Some(secret) = p.node_g1_seed {
                         let sweep = Arc::new(astroportd::node_sweep::NodeSweep::new(db.clone(), chain.clone(), guard_wallets, secret, activity.clone()));

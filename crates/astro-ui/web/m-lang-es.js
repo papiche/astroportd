@@ -1,6 +1,6 @@
 'use strict';
 // Dictionnaire es, phrases communes. Les écrans de `parts` ont aussi m-lang-es-<écran>.js, chargé avec eux (K.mod).
-export const parts = 'about account agents ai aiadmin members bro beta billets call contacts cosurf coop files guard media mesh swarm move options planes visio position reading screen favs start sync write island pay circles ventilation hosting services replication devices backup card plant constellation hello';
+export const parts = 'about account agents ai aiadmin members bro beta billets call contacts cosurf coop files guard media mesh swarm move options planes visio position reading screen favs start sync write island pay circles ventilation hosting services replication devices backup card plant constellation hello journey together';
 export default {
 "{0} message(s) non lu(s)": "{0} mensaje(s) sin leer",
 "trouvée par ce qu’elle montre": "encontrada por lo que muestra",
@@ -46,9 +46,13 @@ export default {
 "Créer mon MULTIPASS": "Crear mi MULTIPASS",
 "Stations proches": "Estaciones cercanas",
 "Email ou clé": "Email o clave",
-"Votre code PASS (4 à 6 chiffres) ou le jeton de la station.": "Su código PASS (4 a 6 cifras) o el token de la estación.",
+"4 à 6 chiffres": "4 a 6 cifras",
+"Jeton de station": "Token de la estación",
+"Sans se connecter": "Sin iniciar sesión",
+"Encaisser un Ğ1Billet": "Cobrar un Ğ1Billet",
+"PASS oublié : ma carte de secours": "PASS olvidado: mi tarjeta de recuperación",
+"Rétablir mon compte sur cette station": "Restablecer mi cuenta en esta estación",
 "PASS oublié ?": "¿Olvidó su PASS?",
-"Pas votre station ?": "¿No es su estación?",
 "Retrouver ma station": "Encontrar mi estación",
 "Continuer": "Continuar",
 "Votre espace est sur {0}. Votre code PASS ne se tape que là-bas.": "Su espacio está en {0}. Escriba su código PASS solo allí.",
@@ -812,4 +816,9 @@ export default {
 "Chaque sortie d'un portefeuille de la coopérative doit avoir été voulue par une station de l'UPlanet. Rien n'est bloqué : une sortie inexpliquée s'examine entre Capitaines.": "Toda salida de un monedero de la cooperativa debe haber sido querida por una estación de la UPlanet. Nada se bloquea: una salida sin explicación se examina entre Capitanes.",
 "{0} rapprochée(s) · {1} en attente · {2} non jugeable(s)": "{0} conciliada(s) · {1} en espera · {2} sin juicio posible",
 "Chaque sortie examinée est expliquée.": "Cada salida examinada está explicada.",
+"Mon parcours": "Mi recorrido",
+"Tout le parcours": "Todo el recorrido",
+"Avec {0}": "Con {0}",
+"Ensemble": "Juntos",
+"Notre photo, notre dossier": "Nuestra foto, nuestra carpeta",
 };

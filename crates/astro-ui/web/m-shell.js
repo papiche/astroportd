@@ -108,7 +108,8 @@ export default function shell(K, me) {
   };
   const assistant = res => {
     fab?.remove(); fab = null;
-    if (me.ai && res.route.path !== '/bro' && res.space === 'me') document.body.append(fab = h('a', { class: 'fab', href: '#/bro', 'aria-label': t('Assistant'), title: t('Assistant') }, '✨'));
+    // ✨ : le parcours du membre (s'installer, se rencontrer, aller plus loin) ; BRO est dans Conversations.
+    if (res.space === 'me' && !['/parcours', '/bro'].includes(res.route.path)) document.body.append(fab = h('a', { class: 'fab', href: '#/parcours', 'aria-label': t('Mon parcours'), title: t('Mon parcours') }, '✨'));
   };
 
   return {

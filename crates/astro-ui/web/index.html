@@ -35,19 +35,27 @@
   <form method="dialog" id="login-f">
     <h2 id="login-t">Connexion</h2>
     <p class="muted"><span>Station</span> <strong id="login-h"></strong></p>
-    <label>Email ou clé <input name="u" autocomplete="username" required></label>
+    <label>Email ou clé <input name="u" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false" required></label>
     <div id="login-2" hidden>
-      <label>PASS ou jeton <input name="p" type="password" autocomplete="current-password"></label>
-      <p class="muted">Votre code PASS (4 à 6 chiffres) ou le jeton de la station.</p>
-      <p class="muted"><a href="/pass">PASS oublié ?</a></p>
+      <label><span id="login-pl">Code PASS</span> <input name="p" type="password" inputmode="numeric" autocomplete="current-password" placeholder="4 à 6 chiffres"></label>
+      <p class="muted login-alt"><a href="/pass">PASS oublié ?</a> <button type="button" class="linkish" id="login-k">Jeton de station</button></p>
     </div>
     <div id="login-x" class="card" hidden></div>
-    <p class="muted">Pas de compte ? <a href="/register">Créer mon MULTIPASS</a> · <span>Pas votre station ?</span> <a href="/stations#membre">Retrouver ma station</a></p>
     <p id="login-e" class="err" role="alert"></p>
     <menu>
       <button type="button" id="login-n" hidden>Extension Nostr</button>
       <button value="ok" id="login-ok">Continuer</button>
     </menu>
+    <p class="muted">Pas de compte ? <a href="/register">Créer mon MULTIPASS</a></p>
+    <details class="login-more">
+      <summary>Sans se connecter</summary>
+      <ul>
+        <li><a href="/scan"><span aria-hidden="true">💶</span> <span>Encaisser un Ğ1Billet</span></a></li>
+        <li><a href="/pass"><span aria-hidden="true">🔑</span> <span>PASS oublié : ma carte de secours</span></a></li>
+        <li><a href="/restore"><span aria-hidden="true">🛟</span> <span>Rétablir mon compte sur cette station</span></a></li>
+        <li><a href="/stations#membre"><span aria-hidden="true">🗺️</span> <span>Retrouver ma station</span></a></li>
+      </ul>
+    </details>
   </form>
 </dialog>
 

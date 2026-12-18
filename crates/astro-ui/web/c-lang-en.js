@@ -124,4 +124,5 @@ export default {
 "Vous lisez de nouveau {0}": "You read {0} again",
 "{0} en sourdine dans ce salon": "{0} muted in this room",
 "{0} salon(s)": "{0} room(s)",
+"Votre assistant": "Your assistant",
 };

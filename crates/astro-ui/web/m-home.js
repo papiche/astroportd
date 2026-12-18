@@ -1,6 +1,6 @@
 'use strict';
-// Accueil d'un membre : quatre gestes (photos, argent, proches, assistant ou smartphone), « Bien démarrer » coché d'après l'état réel (le seul
-// endroit où il apparaît), et une alerte
+// Accueil d'un membre : quatre gestes (photos, argent, proches, assistant ou smartphone), la prochaine étape de « Mon parcours »
+// (m-journey.js, tout le parcours sous ✨ ; `steps` reste la liste de base, testée), et une alerte
 // seulement si quelque chose le demande. Les chiffres (solde, loyer, disque…) sont dans Mes Ẑen : #/money.
 export function steps({ dash, faces, friends, backup, me, devices, reading }) {
   const files = dash?.sovereignty?.encrypted_files || 0;
@@ -51,7 +51,9 @@ export default async function home(root, K) {
   K.mod('m-beta.js').then(m => beta.replaceChildren(...m.card(K)), () => { beta.hidden = true; });
   const draw = async () => {
     const health = await fetch('/health').then(r => r.json()).catch(() => null);
-    const [me, dash, faces, friends, backup, fp, devices, shares, reading, agents] = await Promise.all([K.api('/api/v1/me'), K.api('/api/v1/dashboard'), soft('/api/v1/faces'), soft('/api/v1/friends'), soft('/api/v1/backup'), soft('/api/v1/me/footprint'), soft('/api/v1/devices'), soft('/api/v1/faces/pending-shares'), soft('/api/v1/me/reading'), soft('/api/v1/agents/requests')]);
+    const [me, dash, faces, friends, backup, fp, devices, shares, reading, agents, ensemble, J] = await Promise.all([K.api('/api/v1/me'), K.api('/api/v1/dashboard'), soft('/api/v1/faces'), soft('/api/v1/friends'), soft('/api/v1/backup'), soft('/api/v1/me/footprint'), soft('/api/v1/devices'), soft('/api/v1/faces/pending-shares'), soft('/api/v1/me/reading'), soft('/api/v1/agents/requests'), soft('/api/v1/ucloud/list?path=%2FEnsemble'), K.mod('m-journey.js')]);
+    // Le parcours complet est dans #/parcours (✨) : ici, sa prochaine étape seulement.
+    const path = J.journey({ dash, faces, friends, backup, me, devices, reading, ensemble }).flatMap(x => x[1]), next = path.find(x => !x.done), done = path.filter(x => x.done).length;
     const s = steps({ dash, faces, friends, backup, me, devices, reading }), nFriends = (friends?.friends || []).length, nDevices = (devices?.devices || []).length;
     const disk = fp?.disk, full = disk && !disk.unlimited && disk.quota_bytes && disk.used_bytes / disk.quota_bytes >= .9;
     const tile = (icon, title, line, href) => h('a', { class: 'card hm-tile', href }, h('span', { class: 'hm-ico', 'aria-hidden': 'true' }, icon), h('strong', {}, t(title)), h('span', { class: 'muted' }, line));
@@ -74,9 +76,9 @@ export default async function home(root, K) {
         tile('👥', 'Mes proches', nFriends ? t('{0} ami(s)', nFriends) : t('Retrouver vos proches'), '#/people'),
         // Sans assistant (pas de Brain), le geste mis en avant est de quitter Google et Apple : la synchro du smartphone.
         me.ai ? tile('🤖', 'Mon assistant', t('BRO vous répond'), '#/bro') : tile('📱', 'Mon smartphone', nDevices ? t('{0} appareil(s) synchronisé(s)', nDevices) : t('Quitter Google et Apple : photos, contacts, agenda'), '#/devices')),
-      s.left ? h('section', { class: 'card' }, h('h2', {}, t('Bien démarrer'), h('small', { class: 'muted' }, ` · ${s.list.length - s.left}/${s.list.length}`)),
-        h('progress', { max: s.list.length, value: s.list.length - s.left, 'aria-label': t('Étapes terminées') }),
-        h('ul', { class: 'hm-steps' }, s.list.map(x => h('li', { class: x.done ? 'done' : '' }, h('span', { 'aria-hidden': 'true' }, x.done ? '✅' : '⬜'), h('div', {}, x.done ? h('span', {}, t(x.title)) : h('a', { href: x.href }, h('strong', {}, t(x.title))), x.done ? null : h('p', { class: 'muted' }, t(x.why)))))),
+      next ? h('section', { class: 'card hm-next' }, h('h2', {}, '✨ ', t('Mon parcours'), h('small', { class: 'muted' }, ` · ${done}/${path.length}`)),
+        h('progress', { max: path.length, value: done, 'aria-label': t('Étapes terminées') }),
+        h('p', {}, h('span', { 'aria-hidden': 'true' }, next.icon, ' '), next.href ? h('a', { href: next.href }, h('strong', {}, t(next.title))) : h('strong', {}, t(next.title)), ' · ', h('a', { href: '#/parcours' }, t('Tout le parcours'))),
         // Qui arrive avec tout chez Google ou Apple n'a qu'un geste à faire : le déménagement.
         s.files ? null : h('p', {}, '🚚 ', h('a', { href: '#/move' }, t('Je viens de Google ou d’Apple')), ' · ', h('span', { class: 'muted' }, t('Photos, albums, contacts, agenda et documents en un geste, sans doublons.')))) : null,
       beta

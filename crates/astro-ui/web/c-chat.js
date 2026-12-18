@@ -52,6 +52,8 @@ export default async function chat(root, K, query) {
     const shown = s.convs.filter(c => (k ? true : !!c.archived === s.arch) && (!k || (name(c) + ' ' + c.last).toLowerCase().includes(k)));
     // Les salons des UPlanet où le membre a un portefeuille : une entrée en tête (écran à part, c-room.js).
     const top = rooms && !s.arch ? [h('li', { class: 'ch-pin' }, h('a', { class: 'ab-item', href: '#/salon' }, h('span', { class: 'ab-av' }, '🏛'), h('span', { class: 'ab-name' }, h('strong', {}, t('Salons des UPlanet')), h('small', { class: 'muted' }, t('{0} salon(s)', rooms))), roomsUnread ? h('span', { class: 'ch-meta' }, h('span', { class: 'ch-badge', 'aria-label': t('{0} non lu(s)', roomsUnread) }, String(roomsUnread))) : ''))] : [];
+    // BRO, l'assistant du membre (son IA) : une conversation à part, en tête ; ✨ ouvre le parcours.
+    if (K.me()?.ai && !s.arch) top.unshift(h('li', { class: 'ch-pin' }, h('a', { class: 'ab-item', href: '#/bro' }, h('span', { class: 'ab-av' }, '🤖'), h('span', { class: 'ab-name' }, h('strong', {}, 'BRO'), h('small', { class: 'muted' }, t('Votre assistant'))))));
     list.replaceChildren(...top, ...shown.map(c => {
       const li = h('li', { role: 'option', 'aria-selected': String(c.peer === s.peer), class: (c.peer === s.peer ? 'on' : '') + (c.station || c.pinned ? ' ch-pin' : ''),
         oncontextmenu: ev => { ev.preventDefault(); ev.stopPropagation(); convMenu(c, li); } },

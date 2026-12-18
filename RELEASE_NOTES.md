@@ -1,3 +1,28 @@
+## 3.14.0 — Se rencontrer, et vivre la première fois ensemble
+
+Retour d'un vrai embarquement (un ami inscrit sur relay.qo-op.com, rencontré face à face) : du QR scanné à la première
+photo partagée, tout se fait d'un geste. Rien ne change aux clés ni aux formats ; une station d'une version antérieure
+ignore simplement les nouveautés.
+
+- **Se rencontrer, c'est devenir amis** : la personne est rangée en **Ami** dès le premier geste (plus « Contact » en
+  attendant le sien), et **entre dans le carnet** : sa fiche est créée et reliée à son MULTIPASS, ou ma fiche de même nom
+  est rapprochée.
+- **Et maintenant, ensemble** : une fois proches, la fiche propose les premières fois : notre photo et notre dossier, un
+  premier message, essayer la visio, sa fiche ; et **gardiens l'un de l'autre** quand chacun est sur son Astroport.
+- **Ensemble** : un dossier commun `/Ensemble/<nom>` par proche ; ce que l'un y dépose arrive chez l'autre, dans le sien.
+  La photo de vous deux s'y range, et « Touchez le visage de Léa » nomme vos visages d'un toucher : la station rangera
+  seule vos prochaines photos.
+- **✨ Mon parcours** : s'installer, se rencontrer, aller plus loin, coché d'après l'état réel ; l'Accueil n'en montre que la
+  prochaine étape. BRO est désormais en tête des Conversations.
+- **Connexion** : le code PASS ouvre le clavier chiffres (bouton « Jeton de station » pour le Capitaine) ; le volet
+  « Sans se connecter » mène aux pages de la station : encaisser un Ğ1Billet, PASS oublié (carte P1), rétablir son compte,
+  retrouver sa station.
+- **Moins de texte** : le mode d'emploi de « Se rencontrer » est replié dans le « ? ».
+- **Intrusions sur ORIGIN** : la même règle que dans les UPlanet Ẑen. Un virement venu d'une primale étrangère prouvée est
+  renvoyé vers l'`INTRUSION` d'ORIGIN (avant : seulement signalé).
+- Budgets de l'interface relevés : coque 21 Ko compressés (20 Ko avant), écrans à la demande 1280 Ko bruts et 492 Ko
+  compressés (1252 Ko et 480 Ko avant).
+
 ## 3.13.2 — Fiabilisation de la restauration
 
 Une station détruite, son membre rétabli ailleurs avec sa carte : essayé de bout en bout au laboratoire (trois stations,

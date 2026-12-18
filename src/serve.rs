@@ -861,6 +861,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     let on_upload;
     let share_fn: Option<astroportd::identity_links::ShareFn>;
     let contacts_cell: astroportd::identity_links::HookCell = Arc::default();
+    let together_cell: astroportd::together::SharingCell = Arc::default();
     let thumbs_fn: Option<astroportd::ui_backend::ThumbFn>;
     let pending_fn: Option<astroportd::ui_backend::PendingShareFn>;
     // Client de relais commun (lecture, publication) : le maillage P2P d'abord, l'adresse publique en repli. Les enveloppes
@@ -915,7 +916,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
             Some(publisher.clone()),
             FaceConfig::default(),
         ));
-        on_upload = Some(astroportd::identity_links::upload_hook(contacts_cell.clone(), Some(face.upload_hook())));
+        // Dépôt : la fiche du carnet relue, la photo analysée, et ce qui tombe dans un dossier « Ensemble » part chez le proche.
+        on_upload = Some(astroportd::together::upload_hook(db.clone(), together_cell.clone(), activity.clone(), Some(astroportd::identity_links::upload_hook(contacts_cell.clone(), Some(face.upload_hook())))));
         let for_share = face.clone();
         share_fn = Some(Arc::new(move |owner: String, friend: String| {
             let face = for_share.clone();
@@ -1099,6 +1101,13 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     }
     // Envoi de fichiers aux proches et réception de ceux qu'ils envoient depuis d'autres stations (blob rapatrié par le maillage).
     let sharing = Arc::new(astroportd::sharing::Sharing::new(db.clone(), sharing_keys, mesh_outbox.clone(), Some(publisher.clone()), services_peer.clone()));
+    {
+        let s = sharing.clone();
+        let _ = together_cell.set(Arc::new(move |owner: String, paths: Vec<String>, to: Vec<String>| {
+            let s = s.clone();
+            Box::pin(async move { s.send(&owner, &paths, &to).await })
+        }));
+    }
     {
         let mut inbox = astroportd::share_inbox::ShareInbox::new(db.clone(), inbox_blobs, inbox_keys, Some(publisher.clone()), activity.clone(), notify.clone());
         if let Some(handle) = &p2p_handle {

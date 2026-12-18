@@ -45,6 +45,7 @@ pub mod forwards;
 pub mod funds;
 pub mod guardians;
 pub mod identity_links;
+pub mod together;
 pub mod init;
 pub mod first_run;
 pub mod integrity;

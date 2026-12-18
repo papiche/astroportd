@@ -405,7 +405,8 @@ RIGHTS = [('chat', 'Me écrire', 1), ('call', 'Me faire sonner', 2), ('files', '
 def meet_level(x): return MEET['ranks'].get(x, 3 if x in MEET['back'] else 1) if x in MEET['mine'] else None
 def meet_status(x):
     m = MEET['met'].get(x)
-    return dict(hex=x, label=MEET_NAMES.get(x, x[:8]), i_follow=x in MEET['mine'], follows_me=x in MEET['back'], friends=x in MEET['mine'] and x in MEET['back'], met=m, met_back=None, level=meet_level(x))
+    return dict(hex=x, label=MEET_NAMES.get(x, x[:8]), i_follow=x in MEET['mine'], follows_me=x in MEET['back'], friends=x in MEET['mine'] and x in MEET['back'], met=m, met_back=None, level=meet_level(x), card=f'/_/Contacts/{MEET_NAMES.get(x, x[:8])}.vcf' if x in MEET['mine'] else None,
+                card_uid=f'uid-{x[:4]}' if x in MEET['mine'] else None, here=x not in ('12' * 32, 'cd' * 32), together=STATE.get('together', {}).get(x))
 def circles():  # Mes cercles (m-circles.js) : ceux que je suis, du plus proche au plus lointain
     people = [dict(hex=x, label=MEET_NAMES.get(x, x[:8]), level=meet_level(x), ranked=x in MEET['ranks'], friends=x in MEET['back'], met_verified=bool(MEET['met'].get(x, {}).get('verified'))) for x in MEET['mine']]
     rights = [dict(right=k, name=n, min=MEET['rights'].get(k, d), default=d) for k, n, d in RIGHTS]
@@ -661,6 +662,11 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/station/admin/tunnels': return self.send(200, tunnels_view())
         if p.startswith('/api/v1/station/admin/'): k = p.rsplit('/', 1)[1]; return self.send(200, ADMIN[k]) if k in ADMIN else self.send(404, dict(error='non simulé'))
         if p == '/api/v1/faces/folders': return self.send(200, dict(folders=[dict(dir='/Images/2026/10', faces=12, todo=9), dict(dir='/Images/2026/09', faces=4, todo=0)]))
+        if p == '/api/v1/faces/board' and 'Ensemble' in self.path:  # deux visages par photo du dossier commun, tant qu'ils ne sont pas nommés
+            fs = [dict(id=9000 + 2 * i + k, name=None, pubkey=None, contact=None, named=False, path=path, bbox=None, x=0, y=0, group_id=None, group_size=None, suggest=None)
+                  for i, path in enumerate(q for q in STATE.setdefault('dav', {}) if q.startswith('/Ensemble/')) for k in (0, 1)]
+            for f in fs: f.update(STATE.setdefault('together_named', {}).get(f['id'], {}))
+            return self.send(200, dict(enabled=True, dav='/dav', faces=fs, people=[], unknown=0, groups_skipped=False, truncated=False))
         if p == '/api/v1/faces/board':
             import time; time.sleep(STATE.get('delay', 0))
             return self.send(200, dict(enabled=True, dav='/dav', faces=STATE['faces'], people=people(), unknown=sum(1 for f in STATE['faces'] if not f['named']), groups_skipped=False, truncated=False))
@@ -914,9 +920,17 @@ class H(BaseHTTPRequestHandler):
             res = [dict(friend=f, label={'ab' * 32: 'Léa', 'cd' * 32: 'Marc', 'ef' * 32: 'Maman'}.get(f, f[:8]), via='maillage' if f == 'ab' * 32 else 'local', sent=0 if f == 'cd' * 32 else len(body['paths']),
                         error="ce proche ne reçoit pas de fichiers de votre part pour l'instant" if f == 'cd' * 32 else None) for f in body['friends']]
             return self.send(200, dict(files=len(body['paths']), results=res))
+        if p.startswith('/api/v1/me/meet/') and p.endswith('/together'):  # Ensemble : le dossier commun (src/together.rs)
+            x = p.split('/')[-2]
+            if not (x in MEET['mine'] and x in MEET['back']): return self.send(400, dict(error="un dossier commun se partage entre proches : devenez d'abord proches l'un de l'autre"))
+            STATE.setdefault('together', {})[x] = '/Ensemble/' + MEET_NAMES.get(x, x[:8])
+            return self.send(200, meet_status(x))
+        if p == '/api/v1/backup':  # demander à un proche d'être gardien (Se rencontrer › Gardiens l'un de l'autre)
+            return self.send(200, STATE.get('backup') or dict(mine=None, friends=[], hosting=[], share=None, guardians=[]))
         if p.startswith('/api/v1/me/meet/'):
             x = p.rsplit('/', 1)[1]
             if (body.get('proof') or '').startswith('1.'): return self.send(400, dict(error="ce code a expiré : demandez à la personne de le remontrer"))
+            if x not in MEET['back'] and x not in MEET['mine']: MEET['ranks'].setdefault(x, 3)  # se rencontrer : « Ami » d'office
             MEET['mine'].add(x); MEET['met'].setdefault(x, dict(how='qr' if body.get('proof') else 'named', verified=bool(body.get('proof'))))
             return self.send(200, meet_status(x))
         if p == '/api/v1/me/zen/preview' and STATE.get('island', {}).get('open'):
@@ -1032,6 +1046,9 @@ class H(BaseHTTPRequestHandler):
             if 'plane=zen1' in p: return self.send(200, dict(recipients=[dict(to='cash', label='cash'), dict(to='f1' * 32, label='dan@example.net')], max_zen=10000))
             return self.send(200, dict(recipients=[dict(to='cash', label='cash'), dict(to='ab' * 32, label='lea@example.org')], max_zen=10000))
         if p == '/api/v1/faces/delete-photos': return self.send(200, dict(deleted=len({f['path'] for f in STATE['faces'] if f['id'] in body['ids']}), missing=0, bytes=0))
+        if p == '/api/v1/faces/assign' and all(i >= 9000 for i in body['ids']):
+            for i in body['ids']: STATE.setdefault('together_named', {})[i] = dict(name=body['name'], pubkey=body.get('pubkey'), named=True)
+            return self.send(200, dict(assigned=len(body['ids']), name=body['name']))
         if p == '/api/v1/faces/assign':
             for f in STATE['faces']:
                 if f['id'] in body['ids']: f.update(name=body['name'], pubkey=body.get('pubkey'), named=True, group_id=None, group_size=None, suggest=None)

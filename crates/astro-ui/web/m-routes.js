@@ -30,6 +30,10 @@ const R = [
   ['/cercles', 'm-circles.js', 'me', 'people', 'Cercles', null, 'Mes cercles'],
   ['/people/tri', 'm-people.js', 'me', 'people', null, '/people', 'Trier les visages'],
   ['/rencontre', 'm-pay.js', 'me', 'people', null, '/people', 'Se rencontrer'],
+  // Après la rencontre : dossier commun et photo de vous deux, visages nommés d'un geste (src/together.rs).
+  ['/ensemble', 'm-together.js', 'me', 'people', null, '/rencontre', 'Ensemble'],
+  // Le parcours d'un nouveau membre, ouvert par ✨ (s'installer, se rencontrer, aller plus loin).
+  ['/parcours', 'm-journey.js', 'me', 'home', null, '/', 'Mon parcours'],
   ['/cosurf', 'm-cosurf.js', 'me', 'people', null, '/chat', 'Naviguer ensemble'],
   // Accueillir les visiteurs de la station (« 🙋 Un coup de main ? », docs/design/ACCUEIL.md).
   ['/accueil', 'm-hello.js', 'me', 'people', 'Accueillir', null, 'Accueillir'],

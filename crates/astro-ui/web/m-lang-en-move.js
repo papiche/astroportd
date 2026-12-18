@@ -37,7 +37,6 @@ export default {
 "{0} envoyés ({1}), {2} déjà présents évités.": "{0} sent ({1}), {2} already present skipped.",
 "{0} fichiers · {1}": "{0} files · {1}",
 "événements": "events",
-"Avec {0}": "With {0}",
 "Astroport est en bêta : une archive mal lue, un oubli ?": "Astroport is in beta: an archive read wrongly, something missing?",
 "Déménagement {0} : ": "{0} move: ",
 "Dites-le-nous": "Tell us",

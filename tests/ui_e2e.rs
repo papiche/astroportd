@@ -2652,6 +2652,14 @@ async fn meeting_needs_both_gestures_and_never_exposes_an_email() {
     let (s, v) = b.post_empty(&format!("/api/v1/me/meet/{hb}"), &alice).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!((v["i_follow"].as_bool(), v["follows_me"].as_bool(), v["friends"].as_bool()), (Some(true), Some(false), Some(false)), "{v}");
+    // Se rencontrer, c'est devenir amis : « Ami » d'office (pas « Contact » en attendant son geste), et Bob entre dans le carnet d'Alice.
+    assert_eq!(v["level"], 3, "Ami dès le premier geste : {v}");
+    let card = v["card"].as_str().unwrap_or_default().to_owned();
+    assert!(!card.is_empty(), "fiche du carnet reliée à Bob : {v}");
+    let (_, book) = b.get("/api/v1/contacts", &alice).await;
+    assert!(book["contacts"].as_array().unwrap().iter().any(|c| c["path"] == card.as_str() && c["pubkey"] == hb.as_str() && c["name"] == "bob"), "{book}");
+    // Pas encore réciproques : pas de dossier commun.
+    assert_eq!(b.post_empty(&format!("/api/v1/me/meet/{hb}/together"), &alice).await.0, StatusCode::BAD_REQUEST);
     // Bob voit la demande sur son téléphone, et l'accepte d'un geste.
     let (_, v) = b.get("/api/v1/me/meet", &bob).await;
     assert!(v["requests"].as_array().unwrap().iter().any(|r| r["hex"] == ha.as_str() && r["label"] == "alice"), "{v}");
@@ -2661,8 +2669,19 @@ async fn meeting_needs_both_gestures_and_never_exposes_an_email() {
     assert_eq!(v["friends"], true, "Alice le voit aussi : {v}");
     let (_, v) = b.get("/api/v1/me/meet", &bob).await;
     assert_eq!(v["requests"].as_array().unwrap().len(), 0, "demande acceptée, plus montrée : {v}");
-    // Rejouer l'ajout ne change rien (pas de doublon dans la liste de contacts).
-    assert_eq!(b.post_empty(&format!("/api/v1/me/meet/{hb}"), &alice).await.1["friends"], true);
+    let (_, v) = b.get(&format!("/api/v1/me/meet/{ha}"), &bob).await;
+    assert_eq!((v["level"].as_u64(), v["card"].is_string()), (Some(3), true), "Bob la range aussi en Ami, avec sa fiche : {v}");
+    assert_eq!((v["here"].as_bool(), v["together"].as_str()), (Some(true), None), "même station, pas encore de dossier commun : {v}");
+    // Ensemble : le dossier commun, nommé d'après l'autre, retrouvé au second appel.
+    let (s, v) = b.post_empty(&format!("/api/v1/me/meet/{hb}/together"), &alice).await;
+    assert_eq!((s, v["together"].as_str()), (StatusCode::OK, Some("/Ensemble/bob")), "{v}");
+    assert_eq!(b.post_empty(&format!("/api/v1/me/meet/{hb}/together"), &alice).await.1["together"], "/Ensemble/bob");
+    assert!(b.get(&format!("/api/v1/me/meet/{hb}"), &alice).await.1["card_uid"].is_string());
+    // Rejouer l'ajout ne change rien (pas de doublon dans la liste de contacts, ni dans le carnet).
+    let again = b.post_empty(&format!("/api/v1/me/meet/{hb}"), &alice).await.1;
+    assert_eq!((again["friends"].as_bool(), again["card"].as_str()), (Some(true), Some(card.as_str())), "{again}");
+    let (_, book) = b.get("/api/v1/contacts", &alice).await;
+    assert_eq!(book["contacts"].as_array().unwrap().iter().filter(|c| c["pubkey"] == hb.as_str()).count(), 1, "une seule fiche : {book}");
     // Entrées hostiles.
     assert_eq!(b.post_empty(&format!("/api/v1/me/meet/{ha}"), &alice).await.0, StatusCode::BAD_REQUEST, "soi-même");
     assert_eq!(b.post_empty("/api/v1/me/meet/abc", &alice).await.0, StatusCode::BAD_REQUEST);
@@ -2712,7 +2731,7 @@ async fn proximity_levels_are_private_encrypted_and_default_to_friend_or_contact
     assert_eq!(b.post("/api/v1/me/circles", &alice, json!({ "hex": hb, "level": 5 })).await.0, StatusCode::BAD_REQUEST);
     b.post_empty(&format!("/api/v1/me/meet/{hb}"), &alice).await;
     let (_, v) = b.get("/api/v1/me/circles", &alice).await;
-    assert_eq!((v["people"][0]["level"].as_u64(), v["people"][0]["ranked"].as_bool()), (Some(1), Some(false)), "suivi sans retour : Contact par défaut ; {v}");
+    assert_eq!((v["people"][0]["level"].as_u64(), v["people"][0]["ranked"].as_bool()), (Some(3), Some(true)), "se rencontrer range en Ami d'office, même avant son geste ; {v}");
     b.post_empty(&format!("/api/v1/me/meet/{ha}"), &bob).await;
     assert_eq!(b.get("/api/v1/me/circles", &alice).await.1["people"][0]["level"], 3, "ami réciproque : Ami par défaut");
     // Alice range Bob en Famille : la fiche et la liste le disent, Bob n'en sait rien.

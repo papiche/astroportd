@@ -4,7 +4,7 @@
 //! envoyé depuis une autre station (message NIP-17 emballé en NIP-59).
 
 use astro_db::Db;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use crate::vfs::{self, VfsError, vfs_tx};
 
@@ -51,6 +51,10 @@ pub fn library_dir(dir: &str) -> Option<String> {
     ok.then_some(d)
 }
 
+/// Portée `kv` des dossiers « Ensemble » : clé `<titulaire>:<proche>` → dossier commun du titulaire avec ce proche
+/// (`/Ensemble/<nom>`). Ce que ce proche envoie s'y range, au lieu de `/Partages/De_<label>/`.
+pub const TOGETHER_SCOPE: &str = "together";
+
 /// Range `file` dans `/Partages/De_<label>/` chez `recipient` (nom suffixé par la fin du CID en cas de collision) et
 /// rend son chemin. `origin` : provenance notée dans l'entrée (`facecloud-share`, `friend-share`).
 pub async fn adopt_shared_file(db: &Db, recipient: &str, sender_hex: &str, label: &str, file: &SharedFile, origin: &str) -> Result<String, VfsError> {
@@ -65,7 +69,10 @@ pub async fn adopt_shared_file_into(db: &Db, recipient: &str, sender_hex: &str, 
     let library = library.and_then(library_dir);
     let dir = library.clone().unwrap_or_else(|| format!("/Partages/De_{}", sender_label(Some(label), &sender_hex)));
     vfs_tx(db, move |tx| {
-        if library.is_some() {
+        // Un dossier « Ensemble » avec cet expéditeur : ce qu'il envoie y arrive (hors copie de médiathèque).
+        let together: Option<String> = if library.is_some() { None } else { tx.query_row("SELECT value FROM kv WHERE scope = ?1 AND key = ?2", params![TOGETHER_SCOPE, format!("{recipient}:{sender_hex}")], |r| r.get(0)).optional()? };
+        let dir: String = together.and_then(|d: String| vfs::normalize_path(&d).ok().map(|n| n.to_string())).filter(|d| d.starts_with("/Ensemble/")).unwrap_or(dir);
+        if library.is_some() || dir.starts_with("/Ensemble/") {
             vfs::mkdir_p_tx(tx, &recipient, &dir, now())?;
         } else {
             for d in ["/Partages", dir.as_str()] {

@@ -37,3 +37,20 @@
 .pay-row input { flex: 1 1 6rem; min-width: 0; }
 /* Mes cercles : la ligne des cercles vides. */
 .ci-empty { margin-top: .8rem; }
+/* « ? » à côté d'un titre ou des onglets : la bulle s'ouvre sous la ligne. */
+.pay-firsts-h { position: relative; display: flex; align-items: center; gap: .6rem; }
+.pay-firsts-h > :first-child { flex: 1; }
+/* Après la rencontre : les premières fois ensemble, quatre grands gestes, cochés une fois faits. */
+.pay-firsts { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: .6rem; }
+.pay-firsts h4 { margin: 0; }
+.pay-firsts ul { list-style: none; padding: 0; margin: .6rem 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; }
+.pay-first { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; width: 100%; min-height: 5.5rem; padding: .6rem; border: 1px solid var(--line); border-radius: .8rem; background: var(--panel2); color: var(--ink); text-decoration: none; text-align: center; font: inherit; }
+.pay-first > span:first-child { font-size: 1.8rem; line-height: 1; }
+.pay-first.done { opacity: .7; }
+.pay-first.done > span:first-child { color: var(--ok, #2b8a3e); }
+/* Ensemble (m-together.js) : « Touchez le visage de Léa », des visages ronds au pouce. */
+.tg-faces { text-align: center; }
+.tg-row { display: flex; gap: .9rem; justify-content: center; flex-wrap: wrap; margin: .4rem 0; }
+.tg-face { width: 96px; height: 96px; padding: 0; border: 3px solid var(--line); border-radius: 50%; overflow: hidden; background: var(--panel2); box-shadow: none; }
+.tg-face img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.tg-face:hover, .tg-face:focus-visible { border-color: var(--accent); outline: none; }

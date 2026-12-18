@@ -188,7 +188,6 @@ pub struct FundsWatch<P: PrimalSource> {
     bad_wallets: Mutex<usize>,
     guard: Option<(Arc<crate::coop_wallets::Wallets>, crate::intrusion_guard::FixFn)>,
     /// `false` : on détecte et on alerte, mais on ne renvoie rien vers `INTRUSION` (ORIGIN).
-    trigger: bool,
     /// Ventilation des virements reçus ([`crate::ventilation`]).
     ventilation: Option<Arc<dyn crate::ventilation::VentHook>>,
     coop: RwLock<HashMap<Account, String>>,
@@ -210,7 +209,7 @@ fn short(ss58: &str) -> String {
 impl<P: PrimalSource> FundsWatch<P> {
     /// Surveillance pour `master` (portefeuille `UPLANETNAME_G1`). `primal` : indexeur, s'il est configuré.
     pub fn new(db: Arc<Db>, activity: ActivityBus, master: String, primal: Option<Arc<P>>, notify: Option<Notify>, nostr_dir: Option<std::path::PathBuf>) -> Self {
-        Self { db, activity, notifier: Arc::new(FundsNotifier::new([])), holders: RwLock::new(HashMap::new()), master, primal, notify, nostr_dir, bad_wallets: Mutex::new(0), guard: None, trigger: true, ventilation: None, coop: RwLock::new(HashMap::new()) }
+        Self { db, activity, notifier: Arc::new(FundsNotifier::new([])), holders: RwLock::new(HashMap::new()), master, primal, notify, nostr_dir, bad_wallets: Mutex::new(0), guard: None, ventilation: None, coop: RwLock::new(HashMap::new()) }
     }
 
     /// Surveille aussi les portefeuilles coopératifs de `wallets` et renvoie vers `INTRUSION`, par `fix`, tout virement dont
@@ -224,15 +223,6 @@ impl<P: PrimalSource> FundsWatch<P> {
     #[must_use]
     pub fn with_ventilation(mut self, hook: Arc<dyn crate::ventilation::VentHook>) -> Self {
         self.ventilation = Some(hook);
-        self
-    }
-
-    /// Détection seule : les virements étrangers sont journalisés et signalés au Capitaine, mais **aucun renvoi vers
-    /// `INTRUSION` n'est déclenché**. C'est le régime d'ORIGIN (bac à sable public, où des virements « venus d'ailleurs » sont
-    /// normaux) ; les UPlanet Ẑen gardent le déclenchement.
-    #[must_use]
-    pub fn without_trigger(mut self) -> Self {
-        self.trigger = false;
         self
     }
 
@@ -383,7 +373,7 @@ impl<P: PrimalSource> FundsWatch<P> {
         };
         let data = json!({ "g1_cents": cents, "zen_cents": zen_cents, "from": from, "block": funds.block_number, "verdict": verdict.label() });
         // Primale étrangère PROUVÉE : renvoi vers INTRUSION (jamais sur une primale inconnue ou non vérifiée).
-        if let (Verdict::Foreign(Some(primal)), Some((wallets, fix)), true) = (&verdict, &self.guard, self.trigger) {
+        if let (Verdict::Foreign(Some(primal)), Some((wallets, fix))) = (&verdict, &self.guard) {
             let label = holder.email.clone().unwrap_or_else(|| holder.hex.chars().take(12).collect());
             let signer = match holder.role.as_str() {
                 "coop" => wallets.signer_of(&label).await,
@@ -662,37 +652,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn without_the_trigger_a_foreign_transfer_is_detected_and_reported_but_never_sent_back() {
-        // ORIGIN : même détection que les UPlanet Ẑen, mais aucun renvoi vers INTRUSION.
-        let dir = std::env::temp_dir().join(format!("astroportd-funds-detect-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("nostr/alice@exemple.org")).unwrap();
-        let db = Arc::new(Db::open(&dir.join("u.db"), 2).unwrap());
-        let seed = [0x61; 32];
-        std::fs::write(dir.join("nostr/alice@exemple.org/.secret.dunikey"), astro_lifecycle::dunikey::render(&seed)).unwrap();
-        let alice = astro_duniter::Ed25519Signer::from_seed(seed).account();
-        db.writer().execute("INSERT INTO identities(hex, role, email, g1pub_nostr, hosted) VALUES (?1, 'multipass', 'alice@exemple.org', ?2, 1)", vec!["ab".repeat(32).into(), alice.ss58().into()]).await.unwrap();
-        let coop = crate::coop_wallets::Coop { node: acct(21), captain: acct(22), impot: acct(23), treasury: acct(24), rnd: acct(25), assets: acct(26) };
-        let wallets = Arc::new(crate::coop_wallets::Wallets::fixed(db.clone(), astro_duniter::Ed25519Signer::from_seed([0x44; 32]), coop).with_target("INTRUSION", acct(29)));
-        let fixes: Arc<Mutex<Vec<u64>>> = Arc::default();
-        let log = fixes.clone();
-        let fix: crate::intrusion_guard::FixFn = Arc::new(move |f| {
-            let log = log.clone();
-            Box::pin(async move { log.lock().unwrap().push(f.cents) })
-        });
-        let source = Arc::new(Primals(Mutex::new(Map::from([(acct(9).ss58(), Ok(Some(acct(8).ss58())))])), Mutex::new(0)));
-        let bus = ActivityBus::new();
-        let w = FundsWatch::new(db.clone(), bus.clone(), acct(1).ss58(), Some(source), None, Some(dir.join("nostr"))).with_guard(wallets, fix).without_trigger();
-        w.refresh_accounts().await.unwrap();
-        w.handle(IncomingFunds { account: alice, from: acct(9), amount: Amount(3_700), block_number: 1, block_hash: [0; 32] }).await;
-        assert!(fixes.lock().unwrap().is_empty(), "aucun renvoi : le déclenchement est coupé");
-        assert!(!texts(&bus, &Audience::Captain).is_empty(), "mais le Capitaine est prévenu");
-        let verdict: String = db.readers().read(|c| Ok(c.query_row("SELECT json_extract(data, '$.verdict') FROM journal WHERE stream = 'funds'", [], |r| r.get(0))?)).await.unwrap();
-        assert_eq!(verdict, "foreign", "et le virement est journalisé comme étranger");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
     async fn a_credited_transfer_is_split_for_a_holder_with_a_rule_and_a_foreign_one_is_not() {
         use astro_crypto::StaticKeySource;
         use astro_nostr_proto::pubkey_of;
@@ -717,7 +676,7 @@ mod tests {
         let primals = Map::from([(acct(9).ss58(), Ok(Some(acct(1).ss58()))), (acct(8).ss58(), Ok(Some(acct(7).ss58())))]);
         let source = Arc::new(Primals(Mutex::new(primals), Mutex::new(0)));
         let fix: crate::intrusion_guard::FixFn = Arc::new(|_| Box::pin(async {}));
-        let w = FundsWatch::new(db.clone(), ActivityBus::new(), acct(1).ss58(), Some(source), None, Some(dir.join("nostr"))).with_guard(wallets, fix).without_trigger().with_ventilation(Arc::new(vent));
+        let w = FundsWatch::new(db.clone(), ActivityBus::new(), acct(1).ss58(), Some(source), None, Some(dir.join("nostr"))).with_guard(wallets, fix).with_ventilation(Arc::new(vent));
         w.refresh_accounts().await.unwrap();
         let incoming = |from: u8, cents: u64, block: u64| IncomingFunds { account: alice, from: acct(from), amount: Amount(cents), block_number: block, block_hash: [block as u8; 32] };
         w.handle(incoming(8, 5_000, 1)).await; // primale étrangère : pas crédité en Ẑen, donc pas ventilé
