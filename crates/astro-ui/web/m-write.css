@@ -39,6 +39,13 @@
 .wr-preview blockquote { margin: 0; padding: .2em 1em; border-left: 4px solid var(--accent); color: var(--muted); font-style: italic; }
 .wr-preview pre { background: var(--bg); padding: .8em; border-radius: .5rem; overflow: auto; font-size: .85rem; }
 .wr-preview table { border-collapse: collapse; } .wr-preview th, .wr-preview td { border-bottom: 1px solid var(--line); padding: .3em .6em; }
+.wr-preview .diagram { margin: 1em 0; overflow-x: auto; text-align: center; } .wr-preview .diagram svg { max-width: 100%; height: auto; } .wr-preview .diagram .mmd-wide { min-width: 520px; } .wr-preview math { font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", math; } .wr-preview .mmd-label-bg { fill: var(--panel); }
+.wr-preview .math-block { overflow-x: auto; } .wr-preview .tex-unknown { color: #c2410c; }
+.wr-preview blockquote[class^=markdown-alert] { font-style: normal; color: inherit; background: var(--bg); border-radius: 0 .5rem .5rem 0; }
+.wr-preview blockquote[class^=markdown-alert]::before { display: block; font: 700 .78rem system-ui, sans-serif; text-transform: uppercase; color: var(--accent); }
+.wr-preview .markdown-alert-note::before { content: "ℹ️ Note"; } .wr-preview .markdown-alert-tip::before { content: "💡 Astuce"; } .wr-preview .markdown-alert-important::before { content: "❗ Important"; }
+.wr-preview .markdown-alert-warning { border-left-color: #d97706; } .wr-preview .markdown-alert-warning::before { content: "⚠️ Attention"; } .wr-preview .markdown-alert-caution { border-left-color: #dc2626; } .wr-preview .markdown-alert-caution::before { content: "⛔ Prudence"; }
+.wr-preview dt { font-weight: 700; } .wr-preview dd { margin: .2em 0 .5em 1.2em; }
 .wr-when { display: inline-flex; align-items: center; gap: .4rem; font-weight: 600; }
 .wr-when input { width: auto; }
 .wr-hint { font-size: .85rem; }

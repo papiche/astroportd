@@ -35,6 +35,7 @@ export default {
 "Annoncer mes autres comptes": "Anunciar mis otras cuentas",
 "À faire une fois sur chacun de vos comptes.": "Hay que hacerlo una vez en cada una de sus cuentas.",
 "Mes images publiques": "Mis imágenes públicas",
+"Dans un article ou une note": "En un artículo o una nota",
 "Utilisée comme bandeau": "Usada como banner",
 "Utilisée comme photo de profil": "Usada como foto de perfil",
 "Image retirée": "Imagen quitada",

@@ -36,7 +36,8 @@ export default async function write(root, K) {
   const post = (body, path = '/publish') => K.api(A + path, { method: 'POST', body });
   const publish = ev => post({ ...ev, tags: ev.tags || [] }).then(r => r.event);
 
-  // Image : réduite ici si elle est très grande, envoyée dans Public/images ; rend son adresse absolue (lisible par tout client Nostr).
+  // Image : réduite ici si elle est très grande, rangée comme image publique (`/ipfs/<cid>`) ; adresse absolue, lisible par tout client
+  // Nostr et par toute station (qui la rapatrie chez ses pairs).
   const upload = async file => {
     let blob = file;
     if (file.size > 2.5e6 && /^image\/(jpeg|png|webp)$/.test(file.type)) {
@@ -122,7 +123,7 @@ export default async function write(root, K) {
       ta.focus(); changed();
     };
     const imgPick = picker(true, async list => { for (const file of list) { try { const url = await upload(file); f.body.setRangeText(`\n![](${url})\n`, f.body.selectionStart, f.body.selectionEnd, 'end'); changed(); } catch (e) { K.toast(e.message); } } });
-    const tools = [['B', t('Gras'), wrap('**')], ['I', t('Italique'), wrap('*')], ['H2', t('Intertitre'), wrap('## ', '', true)], ['H3', t('Sous-titre'), wrap('### ', '', true)], ['❝', t('Citation'), wrap('> ', '', true)], ['•', t('Liste'), wrap('- ', '', true)], ['1.', t('Liste numérotée'), wrap('1. ', '', true)], ['🔗', t('Lien'), wrap('[', '](https://)')], ['📷', t('Image'), () => imgPick.click()], ['</>', t('Code'), wrap('`')], ['―', t('Séparateur'), wrap('\n---\n', '', true)]]
+    const tools = [['B', t('Gras'), wrap('**')], ['I', t('Italique'), wrap('*')], ['H2', t('Intertitre'), wrap('## ', '', true)], ['H3', t('Sous-titre'), wrap('### ', '', true)], ['❝', t('Citation'), wrap('> ', '', true)], ['•', t('Liste'), wrap('- ', '', true)], ['1.', t('Liste numérotée'), wrap('1. ', '', true)], ['🔗', t('Lien'), wrap('[', '](https://)')], ['📷', t('Image'), () => imgPick.click()], ['</>', t('Code'), wrap('`')], ['∑', t('Formule'), wrap('$', '$')], ['⤳', t('Schéma'), wrap(`\n\`\`\`mermaid\nflowchart TD\n  A[${t('Début')}] --> B{${t('Question ?')}}\n  B -->|${t('oui')}| C[${t('Suite')}]\n  B -->|${t('non')}| D[${t('Autre chemin')}]\n\`\`\`\n`, '')], ['―', t('Séparateur'), wrap('\n---\n', '', true)]]
       .map(([l, title, run]) => h('button', { type: 'button', class: 'ghost', title, 'aria-label': title, onclick: run }, l));
     const preview = h('div', { class: 'wr-preview prose', 'aria-live': 'polite' }), minutes = h('small', { class: 'muted' });
     let timer = 0;

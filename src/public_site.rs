@@ -59,6 +59,12 @@ fn clean(rest: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// Chemin d'un fichier du `/Public` (le dernier segment a une extension), et non d'une page du blog (flux, plan du site…).
+fn is_file(rest: &str) -> bool {
+    let last = rest.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    last.contains('.') && !matches!(last, "feed.xml" | "sitemap.xml" | "robots.txt" | "blog.json") && !rest.ends_with('/')
+}
+
 /// Sonde de joignabilité d'une station d'accueil (imposée par les tests).
 type Probe = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
@@ -122,6 +128,13 @@ impl<B: BlobStore> Site<B> {
     /// elle-même, sans renvoyer le visiteur ailleurs. Rien encore ici : on attend la réplication quelques secondes, puis, à défaut,
     /// on redirige vers sa station si elle répond, sinon la copie de secours (vide) le dit.
     async fn mirror(&self, who: &str, hex: &str, home: Option<String>, base: &str, rest: &str, headers: &HeaderMap) -> Response {
+        // Un fichier de son `/Public` (image, page, document) n'existe que chez lui : on y mène le visiteur si sa station répond.
+        if is_file(rest) {
+            return match &home {
+                Some(url) if self.reachable(url).await => secure(Redirect::temporary(&format!("{}/site/{who}/{rest}", url.trim_end_matches('/'))).into_response()),
+                _ => secure(not_found()),
+            };
+        }
         self.ask(hex, home.as_deref());
         if !self.has_blog(hex).await && self.want.is_some() {
             for _ in 0..10 {
@@ -440,37 +453,30 @@ impl<B: BlobStore> Site<B> {
         }
     }
 
-    /// Range une image d'article dans `/Public/images` (nom daté, jamais écrasé) ; rend son chemin dans le site (`images/<nom>`).
-    pub async fn save_image(&self, hex: &str, name: &str, bytes: Vec<u8>) -> Result<String, String> {
+    /// Range une image d'article comme **image publique** (`/ipfs/<cid>`, en clair, lieu et appareil retirés) : la même adresse se lit
+    /// sur toute station du maillage, qui la rapatrie chez ses pairs, et sur le réseau IPFS d'ORIGIN (miroir Kubo). Elle compte dans le
+    /// quota du membre et se retire depuis Moi › Images publiques. Rend `(cid, nom de fichier)`.
+    pub async fn save_image(&self, hex: &str, name: &str, bytes: Vec<u8>) -> Result<(String, String), String> {
         if bytes.len() > 16 * 1024 * 1024 {
             return Err("image trop lourde (16 Mo au plus)".into());
         }
         // Le type vient des octets, jamais du nom : seuls JPEG, PNG et WebP passent (ceux dont la station retire lieu et appareil).
-        let mime = if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-            "image/jpeg"
-        } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            "image/png"
-        } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
-            "image/webp"
-        } else {
-            return Err("format refusé : JPEG, PNG ou WebP".into());
-        };
-        crate::public_clean::clean(&bytes).map_err(|e| format!("image illisible : {e}"))?;
-        let stem: String = name.rsplit_once('.').map_or(name, |(a, _)| a).chars().filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_')).take(40).collect();
+        let Some(mime) = astro_dav::public::sniff(&bytes) else { return Err("format refusé : JPEG, PNG ou WebP".into()) };
+        let cleaned = crate::public_clean::clean(&bytes).map_err(|e| format!("image illisible : {e}"))?;
+        if cleaned.len() as u64 > astro_dav::public::MAX_PUBLIC_BYTES {
+            return Err("image trop lourde : 8 Mo au plus une fois nettoyée (réduisez-la)".into());
+        }
+        let stem: String = name.rsplit_once('.').map_or(name, |(a, _)| a).chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(40).collect();
         let ext = match mime {
             "image/png" => "png",
             "image/webp" => "webp",
             _ => "jpg",
         };
-        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-        let file = format!("{at}-{}.{ext}", if stem.is_empty() { "image" } else { &stem });
-        let (h, now) = (hex.to_owned(), i64::try_from(at / 1000).unwrap_or(0));
-        vfs::vfs_tx(&self.dav.db, move |tx| vfs::mkdir_p_tx(tx, &h, "/Public/images", now)).await.map_err(|e| e.to_string())?;
-        astro_dav::ingest::replace(&self.dav, hex, "/Public/images", &file, Some(mime), Cursor::new(bytes)).await.map_err(|e| e.to_string())?;
-        if let Some(p) = &self.dav.publisher {
-            p.notify(hex);
-        }
-        Ok(format!("images/{file}"))
+        let file = format!("{}.{ext}", if stem.is_empty() { "image" } else { &stem });
+        let account = astro_dav::auth::lookup_by_hex(&self.dav.db, hex).await.ok_or("compte non hébergé ici")?;
+        let quota = self.dav.config.limits_for(&account).quota_total;
+        let cid = astro_dav::public::put(&self.dav.db, self.dav.blobs.as_ref(), &cleaned, mime, Some(astro_dav::public::Owner { hex, quota })).await?;
+        Ok((cid, file))
     }
 
     /// Bulle « 🙋 Un coup de main ? » (`docs/design/ACCUEIL.md`) : si le membre l'a ouverte, l'origine de l'application qui sert
@@ -852,6 +858,10 @@ impl<B: BlobStore> Site<B> {
 
     /// Sert la requête si son nom d'hôte est `<nom>.<zone>` d'un compte de la station ; sinon `None`.
     pub async fn by_host(&self, host: &str, path: &str, headers: &HeaderMap, head: bool) -> Option<Response> {
+        // Les images publiques (`/ipfs/<cid>`) restent celles de la station, quel que soit le nom d'hôte : une page du site les y lit.
+        if path.starts_with("/ipfs/") {
+            return None;
+        }
         let zone = self.zone().await?;
         let host = host.split(':').next().unwrap_or("").to_ascii_lowercase();
         let who = host.strip_suffix(&format!(".{zone}"))?;

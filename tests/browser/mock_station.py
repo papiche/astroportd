@@ -1248,7 +1248,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, dict(html=''.join(f'<h2>{l[3:]}</h2>' if l.startswith('## ') else f'<p>{l}</p>' for l in md.split('\n') if l.strip() and not l.startswith('# ')), minutes=max(1, len(md.split()) // 220 + 1)))
         if p == '/api/v1/me/blog/publish': return self.send(200, dict(event=dict(id='ee' * 32, kind=body.get('kind'))))
         if p == '/api/v1/me/blog/settings': return self.send(200, dict(theme=body.get('theme')))
-        if p == '/api/v1/me/blog/image': return self.send(200, dict(path='/site/alice/images/x.jpg', rel='images/x.jpg'))
+        if p == '/api/v1/me/blog/image': return self.send(200, dict(path='/ipfs/bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy?filename=x.jpg', cid='bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy'))
         if p == '/api/v1/ucloud/have':
             import hashlib
             owned = {hashlib.sha256(v).hexdigest(): k for k, v in STATE.setdefault('dav', {}).items()}

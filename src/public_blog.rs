@@ -346,18 +346,101 @@ fn safe_image(u: &str) -> bool {
     l.starts_with("https://") || l.starts_with('/') || !l.contains(':')
 }
 
-/// Markdown → HTML sûr : le HTML brut devient du texte, les liens et images douteux sont neutralisés.
+/// Adresse `…/ipfs/<cid>[?…]` d'une image publique, servie par **la station qui affiche** (`/ipfs/<cid>[?…]`) : elle l'a, ou la
+/// rapatrie chez ses pairs, empreinte vérifiée. Ainsi une image d'article reste lisible sur toute station, même quand celle de
+/// l'auteur est éteinte. `None` pour toute autre adresse.
+pub fn ipfs_here(u: &str) -> Option<String> {
+    let l = u.trim();
+    if !(l.starts_with("https://") || l.starts_with("http://") || l.starts_with("/ipfs/")) {
+        return None;
+    }
+    crate::profile_image::cid_of(l)?;
+    let at = l.find("/ipfs/")?;
+    Some(l[at..].to_owned())
+}
+
+/// Adresse d'une image dans une page servie par cette station : une image publique y est lue ici, toute autre adresse reste telle quelle.
+fn img_src(u: &str) -> String {
+    ipfs_here(u).unwrap_or_else(|| u.to_owned())
+}
+
+/// Markdown → HTML sûr : le HTML brut devient du texte, les liens et images douteux sont neutralisés. Les adresses d'images restent
+/// celles de l'auteur (flux RSS, `blog.json`) ; [`markdown_here`] pour une page servie par une station.
 pub fn markdown(md: &str) -> String {
-    use pulldown_cmark::{CowStr, Event, Options, Parser, Tag};
-    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_FOOTNOTES | Options::ENABLE_TASKLISTS | Options::ENABLE_SMART_PUNCTUATION;
-    let events = Parser::new_ext(md, opts).map(|ev| match ev {
-        Event::Html(h) | Event::InlineHtml(h) => Event::Text(h),
-        Event::Start(Tag::Link { link_type, dest_url, title, id }) if !safe_link(&dest_url) => Event::Start(Tag::Link { link_type, dest_url: CowStr::Borrowed("#"), title, id }),
-        Event::Start(Tag::Image { link_type, dest_url, title, id }) if !safe_image(&dest_url) => Event::Start(Tag::Image { link_type, dest_url: CowStr::Borrowed(""), title, id }),
-        other => other,
-    });
+    render_markdown(md, false)
+}
+
+/// Comme [`markdown`], pour une page que **cette** station sert : les images publiques (`…/ipfs/<cid>`) sont lues ici.
+pub fn markdown_here(md: &str) -> String {
+    render_markdown(md, true)
+}
+
+/// Blocs de code rendus autrement que comme du code : schémas et formules.
+const RENDERED_FENCES: [&str; 4] = ["mermaid", "math", "latex", "tex"];
+
+fn render_markdown(md: &str, here: bool) -> String {
+    use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd};
+    let opts = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_SMART_PUNCTUATION
+        | Options::ENABLE_MATH
+        | Options::ENABLE_GFM
+        | Options::ENABLE_DEFINITION_LIST
+        | Options::ENABLE_HEADING_ATTRIBUTES;
+    let mut events: Vec<Event> = Vec::new();
+    // Bloc ```mermaid``` ou ```math``` en cours de lecture : (langue, texte).
+    let mut fence: Option<(String, String)> = None;
+    let mut diagrams = 0usize;
+    for ev in Parser::new_ext(md, opts) {
+        if let Some((lang, mut buf)) = fence.take() {
+            match ev {
+                Event::Text(t) => {
+                    buf.push_str(&t);
+                    fence = Some((lang, buf));
+                }
+                Event::End(TagEnd::CodeBlock) => {
+                    let html = if lang == "mermaid" {
+                        crate::md_diagram::to_svg(&buf, diagrams).map(|svg| {
+                            diagrams += 1;
+                            format!("<figure class=\"diagram\">{svg}</figure>")
+                        })
+                    } else {
+                        crate::md_math::to_mathml(&buf, true).map(|m| format!("<div class=\"math-block\">{m}</div>"))
+                    };
+                    match html {
+                        Some(h) => events.push(Event::Html(h.into())),
+                        // Illisible ou d'un autre type : montré tel quel, comme du code.
+                        None => {
+                            events.push(Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang.into()))));
+                            events.push(Event::Text(buf.into()));
+                            events.push(Event::End(TagEnd::CodeBlock));
+                        }
+                    }
+                }
+                _ => fence = Some((lang, buf)),
+            }
+            continue;
+        }
+        match ev {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(ref l))) if RENDERED_FENCES.contains(&l.trim().to_ascii_lowercase().as_str()) => {
+                fence = Some((l.trim().to_ascii_lowercase(), String::new()));
+            }
+            Event::InlineMath(t) => events.push(Event::InlineHtml(crate::md_math::to_mathml(&t, false).unwrap_or_else(|| format!("<code>{}</code>", esc(&t))).into())),
+            Event::DisplayMath(t) => events.push(Event::Html(crate::md_math::to_mathml(&t, true).map_or_else(|| format!("<pre><code>{}</code></pre>", esc(&t)), |m| format!("<div class=\"math-block\">{m}</div>")).into())),
+            Event::Html(h) | Event::InlineHtml(h) => events.push(Event::Text(h)),
+            Event::Start(Tag::Link { link_type, dest_url, title, id }) if !safe_link(&dest_url) => events.push(Event::Start(Tag::Link { link_type, dest_url: CowStr::Borrowed("#"), title, id })),
+            Event::Start(Tag::Image { link_type, dest_url, title, id }) if !safe_image(&dest_url) => events.push(Event::Start(Tag::Image { link_type, dest_url: CowStr::Borrowed(""), title, id })),
+            Event::Start(Tag::Image { link_type, dest_url, title, id }) if here && ipfs_here(&dest_url).is_some() => {
+                let local = ipfs_here(&dest_url).unwrap_or_default();
+                events.push(Event::Start(Tag::Image { link_type, dest_url: local.into(), title, id }));
+            }
+            other => events.push(other),
+        }
+    }
     let mut out = String::with_capacity(md.len() * 3 / 2);
-    pulldown_cmark::html::push_html(&mut out, events);
+    pulldown_cmark::html::push_html(&mut out, events.into_iter());
     // Liens externes : nouvel onglet, sans transmettre l'adresse ; images : chargement paresseux.
     out.replace("<a href=\"http", "<a rel=\"noopener nofollow\" target=\"_blank\" href=\"http").replace("<img ", "<img loading=\"lazy\" decoding=\"async\" ")
 }
@@ -377,7 +460,9 @@ pub fn note_html(text: &str) -> String {
             let tail = &word[w.len()..];
             if w.starts_with("https://") && w.len() > 8 {
                 let l = w.to_ascii_lowercase();
-                if [".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"].iter().any(|x| l.split('?').next().unwrap_or("").ends_with(x)) {
+                if let Some(local) = ipfs_here(w) {
+                    out.push_str(&format!("<img loading=\"lazy\" decoding=\"async\" src=\"{}\" alt=\"\">", esc(&local)));
+                } else if [".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"].iter().any(|x| l.split('?').next().unwrap_or("").ends_with(x)) {
                     out.push_str(&format!("<img loading=\"lazy\" decoding=\"async\" src=\"{}\" alt=\"\">", esc(w)));
                 } else {
                     let shown: String = w.trim_start_matches("https://").chars().take(48).collect();
@@ -614,7 +699,7 @@ fn pager(n: usize, more: bool, root: &str) -> String {
 
 fn card(ctx: &Ctx<'_>, a: &Article) -> String {
     let b = ctx.base;
-    let img = a.image.as_deref().map(|u| format!("<img class=\"cover\" loading=\"lazy\" decoding=\"async\" src=\"{}\" alt=\"\">", esc(u))).unwrap_or_else(|| format!("<div class=\"cover none\" aria-hidden=\"true\">{}</div>", esc(&a.title.chars().next().unwrap_or('·').to_string())));
+    let img = a.image.as_deref().map(|u| format!("<img class=\"cover\" loading=\"lazy\" decoding=\"async\" src=\"{}\" alt=\"\">", esc(&img_src(u)))).unwrap_or_else(|| format!("<div class=\"cover none\" aria-hidden=\"true\">{}</div>", esc(&a.title.chars().next().unwrap_or('·').to_string())));
     format!(
         "<article class=\"card\"><a class=\"card-link\" href=\"{b}/blog/{}\">{img}<div class=\"card-body\"><p class=\"meta\"><time datetime=\"{}\">{}</time> · {} min</p><h3>{}</h3><p>{}</p></div></a></article>",
         seg(&a.slug),
@@ -706,7 +791,7 @@ fn thread(ctx: &Ctx<'_>, target: &str, open: bool) -> String {
     let Some(list) = ctx.replies.get(target).filter(|l| !l.is_empty()) else { return String::new() };
     let mut o = format!("<details class=\"thread\"{}><summary>{} réponse{}</summary><ol>", if open { " open" } else { "" }, list.len(), if list.len() > 1 { "s" } else { "" });
     for r in list {
-        let face = r.picture.as_deref().map(|u| format!("<img class=\"avatar\" src=\"{}\" alt=\"\">", esc(u))).unwrap_or_else(|| format!("<span class=\"avatar letter\" aria-hidden=\"true\">{}</span>", esc(&r.name.chars().next().unwrap_or('·').to_uppercase().to_string())));
+        let face = r.picture.as_deref().map(|u| format!("<img class=\"avatar\" src=\"{}\" alt=\"\">", esc(&img_src(u)))).unwrap_or_else(|| format!("<span class=\"avatar letter\" aria-hidden=\"true\">{}</span>", esc(&r.name.chars().next().unwrap_or('·').to_uppercase().to_string())));
         let who = match &r.site {
             Some(site) => format!("<a class=\"who\" href=\"{}\">{face}<b>{}</b></a>", esc(&ctx.peer.replace("{}", site)), esc(&r.name)),
             None => format!("<span class=\"who\">{face}<b>{}</b></span>", esc(&r.name)),
@@ -741,7 +826,7 @@ fn friends_block(ctx: &Ctx<'_>) -> String {
     }
     let mut o = String::from("<section class=\"wrap\"><h2 class=\"section\">Les blogs de mes amis</h2><ul class=\"friends\">");
     for f in ctx.friends.iter().take(48) {
-        let face = f.picture.as_deref().map(|u| format!("<img class=\"avatar\" loading=\"lazy\" src=\"{}\" alt=\"\">", esc(u))).unwrap_or_else(|| format!("<span class=\"avatar letter\" aria-hidden=\"true\">{}</span>", esc(&f.name.chars().next().unwrap_or('·').to_uppercase().to_string())));
+        let face = f.picture.as_deref().map(|u| format!("<img class=\"avatar\" loading=\"lazy\" src=\"{}\" alt=\"\">", esc(&img_src(u)))).unwrap_or_else(|| format!("<span class=\"avatar letter\" aria-hidden=\"true\">{}</span>", esc(&f.name.chars().next().unwrap_or('·').to_uppercase().to_string())));
         o.push_str(&format!("<li><a href=\"{}\">{face}<span>{}</span></a></li>", esc(&ctx.peer.replace("{}", &f.site)), esc(&f.name)));
     }
     o.push_str("</ul></section>");
@@ -867,7 +952,7 @@ fn article(ctx: &Ctx<'_>, arts: &[Article], i: usize) -> String {
     let (a, b) = (&arts[i], ctx.base);
     let mut body = String::from("<article class=\"post\">");
     if let Some(u) = &a.image {
-        body.push_str(&format!("<img class=\"post-cover\" src=\"{}\" alt=\"\">", esc(u)));
+        body.push_str(&format!("<img class=\"post-cover\" src=\"{}\" alt=\"\">", esc(&img_src(u))));
     }
     body.push_str(&format!(
         "<header class=\"post-head\"><p class=\"meta\"><a href=\"{b}/blog/\">Articles</a> · <time datetime=\"{}\">{}</time> · {} min de lecture</p><h1>{}</h1>{}</header>",
@@ -880,7 +965,7 @@ fn article(ctx: &Ctx<'_>, arts: &[Article], i: usize) -> String {
     // Le titre est déjà en tête : un « # Titre » en première ligne du texte n'est pas répété.
     let content = a.content.trim_start();
     let content = if content.starts_with("# ") { content.split_once('\n').map_or("", |(_, rest)| rest) } else { content };
-    body.push_str(&format!("<div class=\"prose\">{}</div>", markdown(content)));
+    body.push_str(&format!("<div class=\"prose\">{}</div>", markdown_here(content)));
     if !a.tags.is_empty() {
         body.push_str("<p class=\"tags\">");
         for t in &a.tags {
@@ -913,7 +998,7 @@ fn avatar<'a>(ctx: &Ctx<'a>) -> Option<&'a str> {
 
 fn avatar_img(ctx: &Ctx<'_>) -> String {
     match avatar(ctx) {
-        Some(u) => format!("<img class=\"avatar\" src=\"{}\" alt=\"\">", esc(u)),
+        Some(u) => format!("<img class=\"avatar\" src=\"{}\" alt=\"\">", esc(&img_src(u))),
         None => format!("<span class=\"avatar letter\" aria-hidden=\"true\">{}</span>", esc(&name(ctx).chars().next().unwrap_or('·').to_uppercase().to_string())),
     }
 }
@@ -962,7 +1047,7 @@ fn layout(ctx: &Ctx<'_>, m: &Meta, current: &str, body: &str) -> String {
     let top = if m.hero {
         format!(
             "<header class=\"hero\">{}<div class=\"hero-in\">{}<h1>{}</h1>{}{}</div></header>",
-            banner.map(|u| format!("<img class=\"banner\" src=\"{}\" alt=\"\">", esc(u))).unwrap_or_else(|| "<div class=\"banner none\"></div>".into()),
+            banner.map(|u| format!("<img class=\"banner\" src=\"{}\" alt=\"\">", esc(&img_src(u)))).unwrap_or_else(|| "<div class=\"banner none\"></div>".into()),
             avatar_img(ctx),
             esc(&who),
             ctx.profile["about"].as_str().filter(|s| !s.trim().is_empty()).map(|s| format!("<p class=\"about\">{}</p>", note_html(s))).unwrap_or_default(),
@@ -1100,6 +1185,11 @@ main{padding:1rem 1.2rem 3rem}
 .prose code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em;background:var(--paper);padding:.1em .35em;border-radius:5px}.prose pre code{background:none;padding:0}
 .prose table{border-collapse:collapse;width:100%;font:400 .95rem var(--sans);display:block;overflow-x:auto}.prose th,.prose td{border-bottom:1px solid var(--line);padding:.5em .7em;text-align:left}
 .prose hr{border:0;height:1px;background:var(--line);margin:2.4em 0}
+.prose .diagram{margin:1.8em 0;overflow-x:auto;text-align:center;color:var(--ink)}.prose .diagram svg{max-width:100%;height:auto}.prose .diagram .mmd-wide{min-width:520px}.prose .mmd-label-bg{fill:var(--bg)}
+.prose .math-block{overflow-x:auto;padding:.3em 0}.prose math{font-size:1.08em;font-family:"STIX Two Math","Cambria Math","Latin Modern Math",math}.prose math[display=block]{margin:.2em auto}.prose .tex-unknown{color:#c2410c}
+.prose blockquote[class^=markdown-alert]{font-style:normal;color:var(--ink);background:var(--paper);border-radius:0 10px 10px 0;padding:.6em 1.1em}.prose blockquote[class^=markdown-alert]::before{display:block;font:700 .82rem var(--sans);letter-spacing:.04em;text-transform:uppercase;margin-bottom:.3em;color:var(--accent)}
+.prose .markdown-alert-note::before{content:"ℹ️ Note"}.prose .markdown-alert-tip::before{content:"💡 Astuce"}.prose .markdown-alert-important::before{content:"❗ Important"}.prose .markdown-alert-warning{border-left-color:#d97706}.prose .markdown-alert-warning::before{content:"⚠️ Attention";color:#d97706}.prose .markdown-alert-caution{border-left-color:#dc2626}.prose .markdown-alert-caution::before{content:"⛔ Prudence";color:#dc2626}
+.prose dt{font-weight:700}.prose dd{margin:.2em 0 .6em 1.4em}.prose .footnote-definition{font-size:.9rem;color:var(--soft)}.prose input[type=checkbox]{margin-right:.4em}
 .prose ul,.prose ol{padding-left:1.4em}.prose li+li{margin-top:.35em}
 .prose>p:first-of-type::first-letter{float:left;font:700 3.4em/.9 var(--serif);margin:.06em .1em 0 0;color:var(--accent)}
 .updated{color:var(--soft);font-size:.88rem;font-style:italic}
@@ -1154,6 +1244,33 @@ mod tests {
         assert!(!h.contains("<script>") && h.contains("&lt;script&gt;"));
         assert!(!h.contains("javascript:") && !h.contains("data:image"));
         assert!(h.contains("href=\"https://e.org\"") && h.contains("src=\"https://e.org/p.jpg\""));
+    }
+
+    #[test]
+    fn diagrams_formulas_and_callouts_are_drawn_without_any_script() {
+        let md = "Énergie : $E = mc^2$.\n\n$$\\int_0^1 x\\,dx = \\frac{1}{2}$$\n\n```mermaid\nflowchart LR\n  A[Écrire] --> B((Publier))\n```\n\n```mermaid\nsequenceDiagram\nA->>B: Salut\n```\n\n```math\n\\sqrt{2}\n```\n\n> [!TIP]\n> Une astuce.\n\nTerme\n: Sa définition.\n\n```rust\nfn main() {}\n```";
+        let h = markdown(md);
+        assert!(h.contains("<math><semantics>") && h.contains("<msup><mi>c</mi><mn>2</mn></msup>"), "formule dans la ligne : {h}");
+        assert!(h.contains("<div class=\"math-block\"><math display=\"block\">") && h.contains("<mfrac>") && h.contains("<msqrt>"), "formules en bloc ($$ et ```math) : {h}");
+        assert!(h.contains("<figure class=\"diagram\"><svg class=\"mmd\"") && h.contains("Écrire") && h.contains("Publier"), "schéma : {h}");
+        assert!(h.contains("language-sequenceDiagram") || h.contains("sequenceDiagram"), "un autre type de schéma reste du code : {h}");
+        assert!(h.contains("<blockquote class=\"markdown-alert-tip\">") && h.contains("<dt>Terme</dt>") && h.contains("class=\"language-rust\""), "{h}");
+        assert!(!h.contains("<script") && !h.contains("style="), "{h}");
+        // Une formule ou un schéma hostile reste inoffensif.
+        let h = markdown("$<img src=x onerror=alert(1)>$\n\n```mermaid\ngraph TD\nA[\"<script>x</script>\"]-->B\n```");
+        assert!(!h.contains("<img") && !h.contains("<script"), "{h}");
+    }
+
+    #[test]
+    fn public_images_are_read_by_the_station_that_shows_the_page() {
+        let cid = "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku";
+        let md = format!("![a](https://autre.exemple/ipfs/{cid}?filename=photo.jpg) ![b](https://e.org/b.jpg) ![c](https://autre.exemple/ipfs/pas-un-cid)");
+        let here = markdown_here(&md);
+        assert!(here.contains(&format!("src=\"/ipfs/{cid}?filename=photo.jpg\"")) && here.contains("src=\"https://e.org/b.jpg\"") && here.contains("src=\"https://autre.exemple/ipfs/pas-un-cid\""), "{here}");
+        assert!(markdown(&md).contains(&format!("src=\"https://autre.exemple/ipfs/{cid}?filename=photo.jpg\"")), "le flux garde l'adresse de l'auteur");
+        let note = note_html(&format!("Voici https://autre.exemple/ipfs/{cid}?filename=x.jpg !"));
+        assert!(note.contains(&format!("<img loading=\"lazy\" decoding=\"async\" src=\"/ipfs/{cid}?filename=x.jpg\"")), "{note}");
+        assert_eq!(img_src("https://e.org/a.png"), "https://e.org/a.png");
     }
 
     #[test]

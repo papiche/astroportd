@@ -235,6 +235,9 @@ async fn a_station_that_does_not_host_the_site_redirects_to_the_one_that_does() 
     let (s, _, page) = get(&r, &format!("/site/{name}/")).await;
     assert_eq!(s, StatusCode::OK, "lu ici, pas redirigé");
     assert!(page.contains("Bonjour d&#39;ailleurs") && !page.contains("Copie de secours") && page.contains(&format!("https://autre.exemple/site/{name}/files/")), "{page}");
+    // Un fichier de son site (l'image d'un ancien article) n'existe que chez lui : le visiteur y est mené tant qu'elle répond.
+    let resp = r.site.clone().router().oneshot(Request::builder().uri(format!("/site/{name}/images/1797-photo.png")).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!((resp.status(), resp.headers()[header::LOCATION].to_str().unwrap()), (StatusCode::TEMPORARY_REDIRECT, format!("https://autre.exemple/site/{name}/images/1797-photo.png").as_str()));
     // Sa station est tombée : une station amie sert la copie de secours de son blog, depuis ses événements répliqués (jamais ses fichiers).
     let ev = astro_nostr_proto::UnsignedEvent { created_at: 1_790_000_000, kind: 30023, tags: vec![t(&["d", "secours"]), t(&["title", "Toujours là"])], content: "Texte".into() }.sign(&[0xBB; 32]).unwrap();
     Store(r.db.clone()).publish(ev).await.unwrap();
@@ -595,4 +598,24 @@ async fn the_public_sites_directory_lists_only_members_who_asked_and_only_their_
 
     r.site.set_listed(&r.hex, false).await.unwrap();
     assert_eq!(read().await["sites"], serde_json::json!([]), "retiré dès que le membre décoche");
+}
+
+#[tokio::test]
+async fn an_article_image_is_a_public_image_readable_by_every_station() {
+    let r = rig("article-image").await;
+    let (cid, file) = r.site.save_image(&r.hex, "Mon schéma final.jpg", signed_photo()).await.unwrap();
+    assert!(cid.starts_with("bafkrei"), "{cid}");
+    assert_eq!(file, "Monschmafinal.jpg", "un nom sûr dans une adresse");
+    let (owner, mime): (String, String) = r.db.readers().read({ let c = cid.clone(); move |db| Ok(db.query_row("SELECT owner, mime FROM public_blobs WHERE cid = ?1", [c], |x| Ok((x.get(0)?, x.get(1)?)))?) }).await.unwrap();
+    assert_eq!((owner.as_str(), mime.as_str()), (r.hex.as_str(), "image/jpeg"), "elle compte dans son quota");
+    let mut bytes = Vec::new();
+    tokio::io::AsyncReadExt::read_to_end(&mut astro_dav::BlobStore::open(r.dav.blobs.as_ref(), &cid).await.unwrap().0, &mut bytes).await.unwrap();
+    assert!(!leaks(&bytes) && image::load_from_memory(&bytes).is_ok(), "rangée sans série, propriétaire ni position");
+    assert!(r.site.save_image(&r.hex, "x.gif", b"GIF89a....".to_vec()).await.is_err(), "seuls JPEG, PNG et WebP");
+    // Sous le nom d'hôte d'un membre, `/ipfs/` reste l'adresse des images publiques de la station.
+    let mut patch = BTreeMap::new();
+    patch.insert("OVH_ZONE".to_owned(), Some("coop.net".to_owned()));
+    astroportd::coop_config::save(&r.db, &Arc::new(Store(r.db.clone())), UP, &patch).await.unwrap();
+    let site = Site::new(r.dav.clone(), UP.to_owned());
+    assert!(site.by_host(&format!("{}.coop.net", r.name), &format!("/ipfs/{cid}"), &HeaderMap::new(), false).await.is_none());
 }

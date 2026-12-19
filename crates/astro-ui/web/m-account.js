@@ -118,7 +118,7 @@ export default async function account(root, K) {
     pics.replaceChildren(head(t('Mes images publiques'), t('Votre photo de profil, votre bandeau et les images que vous avez mises dans vos publications. Tout le monde peut les voir.'), t('Retirer une image libère de la place, mais elle disparaît aussi des publications où elle apparaît.')),
       r.images.length ? h('div', { class: 'ac-grid' }, r.images.map(im => h('figure', { class: 'ac-img' },
         h('img', { src: `/ipfs/${im.cid}`, alt: '', loading: 'lazy' }),
-        h('figcaption', { class: 'muted' }, K.bytes(im.size), ' · ', K.when(im.added_at), im.in_use ? [h('br'), im.in_use === 'banner' ? t('Utilisée comme bandeau') : t('Utilisée comme photo de profil')] : null),
+        h('figcaption', { class: 'muted' }, K.bytes(im.size), ' · ', K.when(im.added_at), im.in_use ? [h('br'), ({ banner: t('Utilisée comme bandeau'), article: t('Dans un article ou une note') })[im.in_use] || t('Utilisée comme photo de profil')] : null),
         h('span', { class: 'row' }, copy(`${location.origin}/ipfs/${im.cid}`, t('Adresse')), ' ',
           im.in_use ? null : K.sure(t('Retirer'), async ev => { ev.target.disabled = true; try { await K.api(`/api/v1/account/images/${im.cid}`, { method: 'DELETE' }); K.toast(t('Image retirée'), 1); picsList(); } catch (e) { K.toast(e.message); ev.target.disabled = false; } }, t('Retirer cette image ? Elle ne s’affichera plus dans vos publications.'))))))
         : h('p', { class: 'muted' }, t('Aucune image publiée pour l’instant.')));

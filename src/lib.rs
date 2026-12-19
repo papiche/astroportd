@@ -58,6 +58,8 @@ pub mod library;
 pub mod life_pack;
 pub mod media;
 pub mod friends_media;
+pub mod md_diagram;
+pub mod md_math;
 pub mod media_share;
 pub mod locate;
 pub mod privacy_watch;

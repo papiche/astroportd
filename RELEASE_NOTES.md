@@ -1,3 +1,22 @@
+## 3.14.1 — Des articles qui se lisent partout, schémas et formules compris
+
+Première décimale de π. Un article écrit sur une station se lit désormais pareil sur toutes les autres, images comprises, et il
+peut porter des schémas et des formules mathématiques, sans aucun script dans la page.
+
+- **Images d'article lisibles partout** : une image insérée dans un article ou une note devient une image publique
+  (`…/ipfs/<cid>`), lieu et appareil retirés. Toute station qui affiche l'article la sert elle-même, rapatriée chez ses pairs,
+  même quand celle de l'auteur est éteinte. Les avatars et les bandeaux suivent la même règle.
+- **Le blog d'un membre d'ailleurs** : un fichier de son site demandé à une autre station (l'image d'un ancien article) mène à
+  sa station au lieu d'une page introuvable.
+- **Schémas** : un bloc ```` ```mermaid ```` (`flowchart` ou `graph` : formes, liens pleins, pointillés ou épais, textes,
+  sous-graphes, quatre sens) est dessiné par la station en SVG statique, lisible en mode sombre et sur téléphone. Les autres
+  types de schéma restent montrés comme du code.
+- **Formules** : `$…$`, `$$…$$` ou un bloc ```` ```math ```` (fractions, racines, sommes, intégrales, matrices, lettres grecques…)
+  sont rendues en MathML, que le navigateur affiche lui-même.
+- **Encadrés** `> [!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!CAUTION]`, `[!IMPORTANT]`, listes de définitions ; boutons **∑ Formule**
+  et **⤳ Schéma** dans l'éditeur.
+- **Images publiques** : une image qui illustre un article ou une note est marquée comme telle et ne se retire pas par mégarde.
+
 ## 3.14.0 — Se rencontrer, et vivre la première fois ensemble
 
 Retour d'un vrai embarquement (un ami inscrit sur relay.qo-op.com, rencontré face à face) : du QR scanné à la première

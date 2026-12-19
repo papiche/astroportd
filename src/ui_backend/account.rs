@@ -456,20 +456,27 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
         let account = astro_dav::auth::lookup_by_hex(&db, &hex).await.ok_or_else(|| ApiError::not_found("compte non hébergé ici"))?;
         let quota = self.dav.config.limits_for(&account).quota_total;
         let h = hex.clone();
-        let (rows, used, profile) = db
+        let (rows, used, profile, posts) = db
             .readers()
             .read(move |c| {
                 let mut st = c.prepare("SELECT cid, mime, size, added_at FROM public_blobs WHERE owner = ?1 ORDER BY added_at DESC, cid LIMIT 500")?;
                 let rows = st.query_map([&h], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))?.collect::<Result<Vec<_>, _>>()?;
                 let used = astro_dav::vfs::used_bytes(c, &h).map_err(|_| astro_db::DbError::Aborted)?;
                 let profile: Option<String> = rusqlite::OptionalExtension::optional(c.query_row("SELECT content FROM nostr_events WHERE kind = 0 AND pubkey = ?1 ORDER BY created_at DESC LIMIT 1", [&h], |r| r.get(0)))?;
-                Ok((rows, used, profile))
+                // Ses notes, articles et brouillons : une image qui les illustre est « dans un article ».
+                let mut st = c.prepare("SELECT content || ' ' || tags FROM nostr_events WHERE pubkey = ?1 AND kind IN (1, 30023, 30024) ORDER BY created_at DESC LIMIT 2000")?;
+                let posts = st.query_map([&h], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+                Ok((rows, used, profile, posts))
             })
             .await
             .map_err(db_err)?;
         let profile: Value = profile.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or(Value::Null);
         let in_use = |cid: &str| -> Option<&'static str> {
-            [("picture", "picture_cid"), ("banner", "banner_cid")].into_iter().find(|(url, cidf)| profile[*cidf].as_str() == Some(cid) || profile[*url].as_str().and_then(crate::profile_image::cid_of) == Some(cid)).map(|(k, _)| k)
+            [("picture", "picture_cid"), ("banner", "banner_cid")]
+                .into_iter()
+                .find(|(url, cidf)| profile[*cidf].as_str() == Some(cid) || profile[*url].as_str().and_then(crate::profile_image::cid_of) == Some(cid))
+                .map(|(k, _)| k)
+                .or_else(|| posts.iter().any(|p| p.contains(cid)).then_some("article"))
         };
         let images: Vec<Value> = rows.iter().map(|(cid, mime, size, at)| json!({ "cid": cid, "mime": mime, "size": size, "added_at": at, "in_use": in_use(cid) })).collect();
         // Espace sans limite (Capitaine) : `null`, jamais `u64::MAX` (l'écran afficherait « 16777216 To »).
@@ -482,7 +489,11 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
         let listing = self.public_images(who).await?;
         let Some(image) = listing["images"].as_array().and_then(|a| a.iter().find(|i| i["cid"] == cid.as_str())) else { return Err(ApiError::not_found("image inconnue")) };
         if let Some(role) = image["in_use"].as_str() {
-            return Err(ApiError::bad_request(if role == "banner" { "cette image est votre bandeau : changez d'abord de bandeau" } else { "cette image est votre photo de profil : changez d'abord de photo" }));
+            return Err(ApiError::bad_request(match role {
+                "banner" => "cette image est votre bandeau : changez d'abord de bandeau",
+                "article" => "cette image illustre un de vos articles ou une note : retirez-la d'abord du texte",
+                _ => "cette image est votre photo de profil : changez d'abord de photo",
+            }));
         }
         // La ligne d'abord (le quota est libéré et la passerelle cesse de la servir), puis les octets.
         let done = self.services.db.writer().execute("DELETE FROM public_blobs WHERE cid = ?1 AND owner = ?2", vec![cid.clone().into(), who.hex.clone().into()]).await.map_err(db_err)?;
@@ -679,7 +690,7 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
                     let name = p["display_name"].as_str().or_else(|| p["name"].as_str()).filter(|s| !s.trim().is_empty()).map_or_else(|| format!("{}…", &author[..8.min(author.len())]), str::to_owned);
                     posts.push(json!({ "author": author, "name": name, "picture": p["picture"], "site": email.map(|e| format!("/site/{}/", crate::public_site::name_of(&e))),
                         "d": a.slug, "title": a.title, "summary": a.summary, "image": a.image, "tags": a.tags, "published_at": a.published, "reserved": reserved,
-                        "minutes": crate::public_blog::reading_minutes(&a.content), "html": crate::public_blog::markdown(&a.content) }));
+                        "minutes": crate::public_blog::reading_minutes(&a.content), "html": crate::public_blog::markdown_here(&a.content) }));
                 }
                 Ok(json!({ "posts": posts }))
             }
@@ -688,15 +699,15 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
                 if md.len() > 256 * 1024 {
                     return Err(ApiError::bad_request("texte trop long (256 Ko au plus)"));
                 }
-                Ok(json!({ "html": crate::public_blog::markdown(md), "minutes": crate::public_blog::reading_minutes(md) }))
+                Ok(json!({ "html": crate::public_blog::markdown_here(md), "minutes": crate::public_blog::reading_minutes(md) }))
             }
             "image" => {
                 use base64::Engine as _;
                 let data = body["data"].as_str().unwrap_or_default();
                 let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|_| ApiError::bad_request("image : base64 attendu"))?;
-                let rel = site.save_image(&who.hex, body["name"].as_str().unwrap_or("image"), bytes).await.map_err(ApiError::bad_request)?;
-                let name = crate::public_site::name_of(who.email.as_deref().unwrap_or_default());
-                Ok(json!({ "path": format!("/site/{name}/{rel}"), "rel": rel }))
+                let (cid, file) = site.save_image(&who.hex, body["name"].as_str().unwrap_or("image"), bytes).await.map_err(ApiError::bad_request)?;
+                // `?filename=` : le nom du fichier pour les passerelles IPFS et les clients Nostr qui reconnaissent une image à son extension.
+                Ok(json!({ "path": format!("/ipfs/{cid}?filename={file}"), "cid": cid }))
             }
             "settings" => {
                 // Chaque réglage est facultatif : le thème du site, et « Montrer mon site sur la carte des UPlanet ».
