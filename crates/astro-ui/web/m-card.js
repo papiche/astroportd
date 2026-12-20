@@ -99,7 +99,13 @@ export default async function card(K, { path, me, blank, groups, onSaved, onClos
           h('p', { class: 'ck-acts' }, chatKey ? h('a', { class: 'btn', href: '#/chat?peer=' + chatKey }, '💬 ' + t('Écrire')) : null, h('button', { type: 'button', class: 'ghost', onclick: () => K.mod('m-call.js').then(m => m.call(K, d.pubkey, f.name), e => K.toast(e.message)) }, '📹 ' + t('Appeler')),
             // La fiche est le pivot de la personne : payer, lire ce qu'elle écrit, la ranger, sans chercher ailleurs.
             h('button', { type: 'button', class: 'ghost', onclick: async () => (await K.mod('m-credit.js')).default(K, { mode: 'member', to: d.pubkey, label: f.name }) }, '💸 ' + t('Payer')),
-            h('a', { class: 'btn ghost', href: '#/write?tab=friends&who=' + d.pubkey }, '📰 ' + t('Ses articles'))), circle] : h('p', { class: 'muted' }, t('Pas encore reliée à un MULTIPASS'), d.faces ? ` · ${d.faces} ${t('visage(s) reconnu(s)')}` : '')));
+            h('a', { class: 'btn ghost', href: '#/write?tab=friends&who=' + d.pubkey }, '📰 ' + t('Ses articles'))), circle] : [h('p', { class: 'muted' }, t('Pas encore reliée à un MULTIPASS'), d.faces ? ` · ${d.faces} ${t('visage(s) reconnu(s)')}` : ''),
+          // Carnet importé d'un téléphone : la fiche du titulaire y est souvent, avec ses coordonnées. Elle devient « Ma fiche ».
+          d.path ? h('p', { class: 'ck-acts' }, h('button', { type: 'button', class: 'ghost', onclick: async ev => {
+            if (!confirm(t('Cette fiche est la vôtre ? Elle devient « Ma fiche », et votre fiche actuelle y est réunie.'))) return;
+            ev.target.disabled = true;
+            try { await api('/api/v1/book/me/choose', { method: 'POST', body: { path: d.path } }); K.toast(t('C\'est désormais « Ma fiche »'), 1); onSaved(d.path, true); } catch (e) { K.toast(e.message); ev.target.disabled = false; }
+          } }, '🙋 ' + t('C\'est moi')), ' ', K.tip(t('Votre carnet vient d\'un téléphone ? Votre propre fiche y est sûrement : désignez-la, ses coordonnées rejoignent votre profil sans rien perdre. Les téléphones et adresses restent privés.'))) : null]));
 
   // Comparaison avec le profil Nostr de la personne : on prend chaque valeur, une par une.
   const compare = () => {
@@ -114,7 +120,11 @@ export default async function card(K, { path, me, blank, groups, onSaved, onClos
   // Relier à un MULTIPASS (fiche d'un autre).
   const target = h('input', { placeholder: t('email du MULTIPASS ou npub…'), 'aria-label': t('email du MULTIPASS ou npub…'), autocomplete: 'off' });
   const link = isMe ? null : h('div', { class: 'ab-f' }, h('label', {}, t('Lien avec un MULTIPASS')), h('div', { class: 'ab-row' }, target,
-    h('button', { type: 'button', class: 'ghost', onclick: async () => { try { await api('/api/v1/contacts/link', { method: 'POST', body: { path: d.path, target: target.value.trim() } }); K.toast(t('Fiche reliée'), 1); onSaved(d.path, true); } catch (e) { K.toast(e.message); } } }, t('Relier')),
+    // Par email, la station cherche aussi chez ses stations sœurs : quelques secondes, dites pendant l'attente.
+    h('button', { type: 'button', class: 'ghost', onclick: async ev => {
+      const b = ev.currentTarget, v = target.value.trim(); b.disabled = true; if (v.includes('@')) b.textContent = t('Recherche dans les stations sœurs…');
+      try { await api('/api/v1/contacts/link', { method: 'POST', body: { path: d.path, target: v } }); K.toast(t('Fiche reliée'), 1); onSaved(d.path, true); } catch (e) { K.toast(e.message); } finally { b.disabled = false; b.textContent = t('Relier'); }
+    } }, t('Relier')),
     d.pubkey && d.via === 'vcard' ? h('button', { type: 'button', class: 'ghost', onclick: async () => { try { await api('/api/v1/contacts/link', { method: 'POST', body: { path: d.path, target: null } }); K.toast(t('Fiche déliée'), 1); onSaved(d.path, true); } catch (e) { K.toast(e.message); } } }, t('Délier')) : null),
     h('p', { class: 'muted' }, t('Si vous vous suivez l\'un l\'autre, ses photos où elle est seule avec vous lui seront envoyées ; une photo de groupe attend votre accord.')));
 
@@ -154,7 +164,7 @@ export default async function card(K, { path, me, blank, groups, onSaved, onClos
     const gave = list(r.sent, '{0} envoyé(s) par vous', x => h('li', {}, x.name, ' ', h('span', { class: 'muted' }, day(x.at), ' · ', x.via === 'maillage' ? t('confié à sa station') : t('déposé'))));
     ex.replaceChildren(...[ex.firstChild, doors, got, gave, got || gave ? null : h('p', { class: 'muted' }, t('Aucun fichier échangé pour l\'instant. Pour lui en envoyer : Fichiers, cochez, puis « Envoyer à des proches ».'))].filter(Boolean));
   }, e => ex.lastChild.replaceChildren(e.message));
-  box.append(head, pic, seen, ex, compare(),
+  box.append(...[head, pic, seen, ex, compare()].filter(Boolean), // append() écrirait « null » pour une partie absente
     h('fieldset', {}, h('legend', {}, t('Identité')), text('name', t('Nom affiché'), { public: true, max: 80 }), h('div', { class: 'ab-2' }, text('given', t('Prénom'), { max: 60 }), text('family', t('Nom de famille'), { max: 60 })), h('div', { class: 'ab-2' }, text('org', t('Société'), { max: 80 }), text('title', t('Fonction'), { max: 80 })), text('birthday', t('Anniversaire'), { type: 'date', max: 12 })),
     h('fieldset', {}, h('legend', {}, t('Joindre')), typedList('phones', t('Téléphones'), '+33 6 12 34 56 78', 'tel'), typedList('emails', t('Emails'), 'nom@exemple.org', 'email'), addresses(), urls(), link, keys),
     h('fieldset', {}, h('legend', {}, pub ? t('Profil public (Nostr)') : t('À propos')), text('about', t('Présentation'), { area: true, max: 500, public: true }), text('picture', t('Image (https)'), { type: 'url', max: 256, public: true }), text('nip05', t('Adresse vérifiée (nom@domaine)'), { ph: 'nom@domaine.org', max: 100, public: true }), text('lud16', t('Adresse Lightning'), { ph: 'nom@domaine.org', max: 100, public: true })),

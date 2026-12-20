@@ -3336,5 +3336,16 @@ async fn guiding_a_visitor_and_keeping_in_touch_over_http() {
     let (s, f) = b.post("/api/v1/hello/befriend", &bob, json!({ "token": token })).await;
     assert_eq!((s, f["friend"].as_str()), (StatusCode::OK, Some(hex(&ALICE).as_str())), "{f}");
     assert!(astroportd::friends::mutual(&b.db, &hex(&BOB), &hex(&ALICE)).await, "amis réciproques");
+    // La conversation d'accueil d'Alice mène à la personne : son compte est connu, sa fiche est dans le carnet de chacun.
+    let (_, o) = b.get("/api/v1/hello", &alice).await;
+    assert_eq!(o["mine"][0]["friend"].as_str(), Some(hex(&BOB).as_str()), "{o}");
+    let (_, book) = b.get("/api/v1/book", &alice).await;
+    assert!(book["contacts"].as_array().unwrap().iter().any(|c| c["pubkey"] == hex(&BOB)), "fiche de Bob chez Alice : {book}");
+    let (_, book) = b.get("/api/v1/book", &bob).await;
+    assert!(book["contacts"].as_array().unwrap().iter().any(|c| c["pubkey"] == hex(&ALICE)), "fiche d'Alice chez Bob : {book}");
+    // 📇 d'une conversation : la fiche existante, jamais une seconde.
+    let (s, card) = b.post("/api/v1/book/for-key", &alice, json!({ "hex": hex(&BOB) })).await;
+    assert_eq!((s, card["created"].as_bool()), (StatusCode::OK, Some(false)), "{card}");
+    assert_eq!(b.post("/api/v1/book/for-key", &alice, json!({ "hex": hex(&ALICE) })).await.0, StatusCode::BAD_REQUEST, "pas soi-même");
     assert_eq!(send("/api/v1/hello/leave", json!({}), visitor, None).await.0, StatusCode::OK);
 }

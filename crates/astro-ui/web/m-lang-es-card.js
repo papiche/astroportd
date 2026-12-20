@@ -66,4 +66,9 @@ export default {
 "confié à sa station": "confiado a su estación",
 "déposé": "entregado",
 "Aucun fichier échangé pour l'instant. Pour lui en envoyer : Fichiers, cochez, puis « Envoyer à des proches ».": "Ningún archivo intercambiado por ahora. Para enviarle: Archivos, marque, y luego «Enviar a allegados».",
+"Cette fiche est la vôtre ? Elle devient « Ma fiche », et votre fiche actuelle y est réunie.": "¿Esta ficha es la suya? Se convierte en «Mi ficha», y su ficha actual se une a ella.",
+"C'est désormais « Ma fiche »": "Ahora es «Mi ficha»",
+"C'est moi": "Soy yo",
+"Votre carnet vient d'un téléphone ? Votre propre fiche y est sûrement : désignez-la, ses coordonnées rejoignent votre profil sans rien perdre. Les téléphones et adresses restent privés.": "¿Su agenda viene de un teléfono? Seguramente su propia ficha está en ella: indíquela, y sus datos se unen a su perfil sin perder nada. Los teléfonos y direcciones siguen siendo privados.",
+"Recherche dans les stations sœurs…": "Buscando en las estaciones hermanas…",
 };

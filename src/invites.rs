@@ -436,6 +436,19 @@ impl<B: BlobStore> Invites<B> {
                 errs.push(e);
             }
         }
+        // Amis noués par la station : chacun trouve l'autre dans son carnet (fiche reliée à sa clé, celle qui existait sinon).
+        if let Some(links) = &self.links {
+            for (owner, other) in [(a, b), (b, a)] {
+                if self.keys.secret(owner).is_none() {
+                    continue; // compte d'une autre station : son carnet n'est pas ici
+                }
+                let o = other.to_owned();
+                let email: Option<String> = self.db.readers().read(move |c| Ok(c.query_row("SELECT email FROM identities WHERE hex = ?1", [o], |r| r.get(0)).optional()?.flatten())).await.unwrap_or_default();
+                if let Err(e) = links.card_for(owner, other, &self.display_name(other).await, email.as_deref()).await {
+                    errs.push(format!("fiche du carnet non créée : {e:?}"));
+                }
+            }
+        }
         errs
     }
 
@@ -883,6 +896,12 @@ impl<B: BlobStore> Invites<B> {
     /// `who` suit `target` : nouvelle liste de contacts (kind 3) signée avec la clé de `who`, rangée et projetée tout de
     /// suite (le double suivi doit être visible avant l'envoi des photos), puis publiée sur les relais.
     pub async fn follow(&self, who: &str, target: &str) -> Result<(), String> {
+        self.follow_many(who, &[target.to_owned()]).await.map(|_| ())
+    }
+
+    /// `who` suit d'un coup toutes les clés de `targets` : **une seule** liste de contacts signée et publiée pour le lot (le
+    /// rattrapage de l'équipage, [`crate::crew`], ne publie pas une liste par membre). Rend le nombre de clés ajoutées.
+    pub async fn follow_many(&self, who: &str, targets: &[String]) -> Result<usize, String> {
         let secret = self.keys.secret(who).ok_or("clé du compte introuvable sur cette station")?;
         let w = who.to_owned();
         let latest: Option<(String, String, i64)> = self
@@ -895,10 +914,16 @@ impl<B: BlobStore> Invites<B> {
             Some((c, t, at)) => (c, serde_json::from_str::<Vec<Vec<String>>>(&t).map_err(|e| format!("liste de contacts illisible : {e}"))?, at),
             None => (String::new(), Vec::new(), 0),
         };
-        if tags.iter().any(|t| t.first().map(String::as_str) == Some("p") && t.get(1).map(String::as_str) == Some(target)) {
-            return Ok(());
+        let mut added = 0;
+        for target in targets {
+            if !tags.iter().any(|t| t.first().map(String::as_str) == Some("p") && t.get(1) == Some(target)) {
+                tags.push(vec!["p".into(), target.clone()]);
+                added += 1;
+            }
         }
-        tags.push(vec!["p".into(), target.to_owned()]);
+        if added == 0 {
+            return Ok(0);
+        }
         let created_at = u64::try_from(now().max(previous + 1)).unwrap_or(0);
         let event = UnsignedEvent { created_at, kind: kind::CONTACTS, tags, content }.sign(&secret).map_err(|e| e.to_string())?;
         let e2 = event.clone();
@@ -920,7 +945,7 @@ impl<B: BlobStore> Invites<B> {
                 }
             }
         });
-        Ok(())
+        Ok(added)
     }
 }
 

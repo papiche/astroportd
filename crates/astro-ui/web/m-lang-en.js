@@ -820,4 +820,6 @@ export default {
 "Avec {0}": "With {0}",
 "Ensemble": "Together",
 "Notre photo, notre dossier": "Our photo, our folder",
+"Sa fiche": "Their card",
+"Fiche créée dans votre carnet": "Card created in your address book",
 };

@@ -10,6 +10,7 @@ pub mod cascade_features;
 pub mod cascade_share;
 pub mod control;
 pub mod cosurf;
+pub mod crew;
 pub mod crawl_alerts;
 pub mod friends;
 pub mod hello;

@@ -136,6 +136,16 @@ with sync_playwright() as pw:
     v.screenshot(path=str(OUT / 'hello-garder-contact-telephone.png'))
     v.locator('astro-hello .keep .go').click(); v.wait_for_timeout(400)
     check(posts('/api/v1/hello/befriend')[-1] == dict(token=f'{1:064d}') and 'amis avec Marie' in v.locator('astro-hello .keep').inner_text(), 'amitié créée avec le jeton de la salle et le compte neuf')
+    # Chez Alice, la conversation d'accueil mène à la personne : conversation privée et fiche du carnet.
+    a.wait_for_selector('.hl-friend a', timeout=5000)
+    check(a.locator('.hl-friend a').count() == 2 and a.locator('.hl-friend a').first.get_attribute('href') == '#/chat?peer=' + 'cd' * 32, 'le visiteur a gardé le contact : « Continuer en privé » et « Sa fiche »')
+    # À 400 px, la conversation d'accueil tient dans l'écran, saisie comprise.
+    p4 = open_page(400, 860, member=True); p4.goto(base + '/#/chat?hello=' + R1); p4.wait_for_selector('.hl-say textarea')
+    check(p4.evaluate('document.scrollingElement.scrollWidth') <= 400 and p4.locator('.hl-say textarea').is_visible() and p4.locator('.hl-friend a').count() == 2, 'à 400 px : conversation, outils et saisie dans l\'écran')
+    p4.screenshot(path=str(OUT / 'hello-conversation-chat-telephone.png'))
+    p4.locator('.hl-friend a', has_text='Sa fiche').click(); p4.wait_for_selector('.ab-card', timeout=5000)
+    check(posts('/api/v1/book/for-key')[-1:] == [dict(hex='cd' * 32)], '📇 ouvre sa fiche du carnet (créée si elle manque)')
+    p4.close()
     v.locator('astro-hello .x').click()
     check(v.locator('astro-hello .bubble').is_visible() and not v.locator('astro-hello .panel').is_visible(), 'réduire garde la conversation dans la bulle')
     v.locator('astro-hello .bubble').click()

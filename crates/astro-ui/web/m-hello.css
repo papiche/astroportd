@@ -13,7 +13,7 @@
 .hl-say button { min-height: 48px; }
 .hl-where { margin: .3rem 0; font-weight: 600; min-height: 1.2em; }
 .hl-where:empty { display: none; }
-.hl-tools { flex-wrap: wrap; gap: .4rem; }
+.hl-tools { display: flex; flex-wrap: wrap; gap: .4rem; }
 .hl-tools button { min-height: 48px; }
 .hl-medias { display: grid; gap: .6rem; }
 .hl-media { margin: 0; display: grid; gap: .3rem; }
@@ -21,3 +21,4 @@
 .hl-screen { cursor: crosshair; }
 .hl-snippet { display: block; padding: .6rem .8rem; border-radius: .6rem; background: var(--panel2); overflow-wrap: anywhere; user-select: all; font-size: .85rem; }
 .hl-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

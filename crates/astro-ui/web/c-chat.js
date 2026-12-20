@@ -45,6 +45,33 @@ export default async function chat(root, K, query) {
   const who = hex => s.group?.members.find(x => x.hex === hex)?.label || (hex || '').slice(0, 8);
   let rooms = 0, roomsUnread = 0;
   api('/api/v1/me/rooms').then(r => { rooms = r.rooms.length; roomsUnread = r.unread || 0; if (rooms) loadList(); }, () => {});
+  // Visiteurs de l'accueil (« 🙋 Un coup de main ? ») : ceux que j'accueille, et ceux qui attendent si je suis disponible.
+  let hello = null;
+  const loadHello = () => api('/api/v1/hello').then(o => { hello = o; loadList(); }, () => {});
+  const visitorRows = () => {
+    if (!hello || s.arch) return [];
+    const topic = r => (r.site ? '🌐 ' : '') + (r.topic || (r.msgs[0]?.text || '').slice(0, 80) || t('Sans sujet'));
+    const mine = hello.mine.map(r => {
+      const last = r.msgs[r.msgs.length - 1], waits = last?.from === 'visitor';
+      return h('li', { class: 'ch-pin' + (s.visitRoom === r.room ? ' on' : '') }, h('button', { type: 'button', class: 'ab-item', onclick: () => openVisit(r.room) },
+        h('span', { class: 'ab-av' }, '🙋'), h('span', { class: 'ab-name' }, h('strong', {}, topic(r)), h('small', { class: 'muted' }, last ? (last.from === 'helper' ? t('Vous : ') : '') + last.text : t('Visiteur'))),
+        waits ? h('span', { class: 'ch-meta' }, h('span', { class: 'ch-badge', 'aria-label': t('Le visiteur attend votre réponse') }, '1')) : ''));
+    });
+    const waiting = (hello.available || hello.site ? hello.waiting : []).map(r => h('li', { class: 'ch-pin' }, h('button', { type: 'button', class: 'ab-item', onclick: ev => take(r.room, ev.currentTarget) },
+      h('span', { class: 'ab-av' }, '🙋'), h('span', { class: 'ab-name' }, h('strong', {}, topic(r)), h('small', { class: 'muted' }, r.elsewhere ? t('station voisine') + ' · ' : '', t('Attend un coup de main'))),
+      h('span', { class: 'ch-meta' }, h('span', { class: 'btn' }, '💬 ' + t('Répondre'))))));
+    return [...waiting, ...mine];
+  };
+  async function take(room, btn) {
+    btn.disabled = true;
+    try { await api('/api/v1/hello/take', { method: 'POST', body: { room } }); await loadHello(); openVisit(room); }
+    catch (e) { K.toast(e.message); btn.disabled = false; loadHello(); }
+  }
+  async function openVisit(room) {
+    s.visit?.stop(); s.peer = null; s.visitRoom = room; main.classList.add('open');
+    try { s.visit = (await K.mod('c-visit.js')).default(K, detail, room, { close, changed: loadHello }); } catch (e) { K.toast(e.message); }
+    loadList();
+  }
   async function loadList() {
     try { const r = await api('/api/v1/chat'); s.convs = r.conversations.sort((a, b) => b.station - a.station || b.pinned - a.pinned); } catch (e) { list.replaceChildren(h('li', { class: 'err', role: 'alert' }, e.message)); return; }
     // Les archives sont rangées à part (« 🗄️ Archives (n) » en bas de la liste).
@@ -54,6 +81,7 @@ export default async function chat(root, K, query) {
     const top = rooms && !s.arch ? [h('li', { class: 'ch-pin' }, h('a', { class: 'ab-item', href: '#/salon' }, h('span', { class: 'ab-av' }, '🏛'), h('span', { class: 'ab-name' }, h('strong', {}, t('Salons des UPlanet')), h('small', { class: 'muted' }, t('{0} salon(s)', rooms))), roomsUnread ? h('span', { class: 'ch-meta' }, h('span', { class: 'ch-badge', 'aria-label': t('{0} non lu(s)', roomsUnread) }, String(roomsUnread))) : ''))] : [];
     // BRO, l'assistant du membre (son IA) : une conversation à part, en tête ; ✨ ouvre le parcours.
     if (K.me()?.ai && !s.arch) top.unshift(h('li', { class: 'ch-pin' }, h('a', { class: 'ab-item', href: '#/bro' }, h('span', { class: 'ab-av' }, '🤖'), h('span', { class: 'ab-name' }, h('strong', {}, 'BRO'), h('small', { class: 'muted' }, t('Votre assistant'))))));
+    top.push(...visitorRows());
     list.replaceChildren(...top, ...shown.map(c => {
       const li = h('li', { role: 'option', 'aria-selected': String(c.peer === s.peer), class: (c.peer === s.peer ? 'on' : '') + (c.station || c.pinned ? ' ch-pin' : ''),
         oncontextmenu: ev => { ev.preventDefault(); ev.stopPropagation(); convMenu(c, li); } },
@@ -69,7 +97,7 @@ export default async function chat(root, K, query) {
       return li;
     }), ...(k || (!arch.length && !s.arch) ? [] : [h('li', { class: 'ch-archrow' }, h('button', { type: 'button', class: 'ab-item', onclick: () => { s.arch = !s.arch; loadList(); } },
       s.arch ? '← ' + t('Conversations') : '🗄️ ' + t('Archives ({0})', arch.length)))]));
-    if (!shown.length && !arch.length) list.replaceChildren(...top, h('li', { class: 'muted ab-empty' }, k ? t('Aucune conversation ne correspond.') : t('Aucune conversation. Touchez ✏️ pour écrire à un proche.')));
+    if (!shown.length && !arch.length && !(hello?.mine.length && !k)) list.replaceChildren(...top, h('li', { class: 'muted ab-empty' }, k ? t('Aucune conversation ne correspond.') : t('Aucune conversation. Touchez ✏️ pour écrire à un proche.')));
     K.chatUnread?.(s.convs.filter(c => !c.muted).reduce((n, c) => n + c.unread, 0) + roomsUnread);
   }
   const setPref = (peer, v) => api('/api/v1/chat/prefs', { method: 'POST', body: { peer, ...v } }).then(loadList, e => K.toast(e.message));
@@ -273,7 +301,7 @@ export default async function chat(root, K, query) {
   detail.ondrop = ev => { ev.preventDefault(); detail.classList.remove('ch-drop'); sendFiles([...(ev.dataTransfer?.files || [])]); };
 
   // Effacer : pour soi seul (l'autre personne garde la sienne) ; les messages effacés ne reviennent pas.
-  const close = () => { s.peer = null; main.classList.remove('open'); hint(); loadList(); };
+  const close = () => { s.visit?.stop(); s.visit = null; s.visitRoom = null; s.peer = null; main.classList.remove('open'); hint(); loadList(); };
   async function clearPeer(peer, label) {
     if (!confirm(t('Effacer cette conversation ? Les messages disparaissent pour vous seulement : {0} garde les siens.', label))) return;
     try { await api('/api/v1/chat/clear', { method: 'POST', body: { peer } }); K.toast(t('Conversation effacée'), 1); if (peer === s.peer) close(); else loadList(); } catch (e) { K.toast(e.message); }
@@ -282,6 +310,7 @@ export default async function chat(root, K, query) {
   // Ẑen : vers tout MULTIPASS de la constellation (le serveur vérifie l'origine de son portefeuille) ; annoncé dans la conversation.
   const zen = () => K.mod('m-credit.js').then(m => m.default(K, { mode: 'member', to: s.peer, label: s.label, done: n => post({ text: t('💸 Je vous ai envoyé {0} Ẑen.', n) }).catch(e => K.toast(e.message)) }), e => K.toast(e.message));
   async function openConv(peer, label, station, stranger, at, group) {
+    s.visit?.stop(); s.visit = null; s.visitRoom = null;
     s.peer = peer; s.label = label || peer.slice(0, 8); s.station = !!station; s.stranger = !!stranger; s.group = null; s.msgs = []; s.more = false; setReply(null);
     main.classList.add('open');
     const sub = h('small', { class: 'muted' }, s.station ? t('Notifications de la station') : '');
@@ -307,6 +336,8 @@ export default async function chat(root, K, query) {
       h('span', { class: 'ab-av' }, s.station ? '📡' : group ? '👥' : initial(s.label)), h('span', { class: 'ab-name' }, h('strong', {}, s.label), s.station || group ? sub : presText),
       s.station ? null : h('small', { class: 'muted ch-e2e' }, '🔒 ' + t('Chiffré de bout en bout')),
       s.station || group ? null : h('button', { type: 'button', class: 'ch-callbtn', title: t('Appeler en visio'), 'aria-label': t('Appeler {0} en visio', s.label), onclick: callBack }, '📹'),
+      // La conversation et la fiche du carnet sont la même personne : un toucher passe de l'une à l'autre (fiche créée si elle manque).
+      s.station || group ? null : h('a', { class: 'btn ghost ch-cardbtn', href: '#/people?hex=' + peer, title: t('Sa fiche dans le carnet'), 'aria-label': t('Sa fiche dans le carnet') }, '📇'),
       kebab);
     const note = h('p', { class: 'muted ch-note' }, t('Votre station vous prévient ici (virements reçus, alertes). Elle ne lit pas les réponses.'));
     detail.replaceChildren(head, thread, s.station ? note : composer);
@@ -321,6 +352,7 @@ export default async function chat(root, K, query) {
   const hint = () => detail.replaceChildren(h('p', { class: 'muted ab-hint' }, t('Choisissez une conversation, ou touchez ✏️ pour écrire à un proche.')),
     ...(reachable ? [] : [h('p', { class: 'muted ab-hint' }, t('Vos amis ne voient pas quand vous êtes là pour un appel visio.'), ' ', h('a', { href: '#/account' }, t('Être joignable')))]));
   K.listen(ev => {
+    if (ev.kind === 'hello') loadHello();
     if (ev.source === 'chat:msg') { loadList(); if (ev.message === s.peer) refresh(true); }
     if (ev.source === 'chat:seen') { if (ev.message === s.peer) refresh(false); loadList(); }
     // « écrit… » pendant 6 s dans l'en-tête (le nom de l'auteur dans un groupe).
@@ -335,5 +367,7 @@ export default async function chat(root, K, query) {
   await Promise.all([loadList(), loadPres(), api('/api/v1/chat/settings').then(r => { s.receipts = r.receipts; }, () => {})]);
   // `?peer=` ouvre une conversation ; `&group=1&name=` un groupe pas encore écrit (le groupe des co-inscrits d'une UPlanet).
   const qs = new URLSearchParams(query || ''), want = qs.get('peer');
-  if (want) { const c = s.convs.find(x => x.peer === want); openConv(want, c ? name(c) : qs.get('name'), c?.station, false, null, c?.group ?? qs.has('group')); } else hint();
+  await loadHello();
+  if (qs.get('hello')) openVisit(qs.get('hello'));
+  else if (want) { const c = s.convs.find(x => x.peer === want); openConv(want, c ? name(c) : qs.get('name'), c?.station, false, null, c?.group ?? qs.has('group')); } else hint();
 }

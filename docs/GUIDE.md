@@ -868,7 +868,7 @@ Quelqu'un découvre votre station et bloque en créant son MULTIPASS (« quelle 
 
 1. **Proches › ⋯ › 🙋 Accueillir**, puis cochez **Je suis disponible pour accueillir**.
 2. Gardez l'application ouverte : vous êtes disponible tant qu'elle l'est. Dès qu'un visiteur demande un coup de main, une notification s'affiche avec **Répondre**.
-3. Dans **Ils attendent**, **💬 Répondre** prend la demande (la première personne qui répond l'a). Écrivez, **Entrée** envoie ; **⏹ Terminer** ferme la conversation pour vous deux.
+3. Dans **Ils attendent**, **💬 Répondre** prend la demande (la première personne qui répond l'a) et ouvre la conversation dans **Proches › Conversations**, comme avec un proche : elle y reste épinglée en tête, marquée 🙋, tant qu'elle dure. Écrivez, **Entrée** envoie ; **⏹ Terminer** ferme la conversation pour vous deux. Les visiteurs qui attendent apparaissent aussi en tête des Conversations, avec **💬 Répondre**.
 
 Le visiteur voit le **nom de votre profil**, jamais votre e-mail : sans nom dans votre profil, il voit « un membre de la station ». Ajoutez un nom pour qu'il sache à qui il parle.
 
@@ -882,11 +882,11 @@ Le visiteur voit le **nom de votre profil**, jamais votre e-mail : sans nom dans
 
 **Moments privés** : quand le visiteur tape un mot de passe ou un code, ou quand l'écran de son MULTIPASS s'affiche (code PASS, clés), vous ne voyez plus que « 🔒 Moment privé », et son écran partagé passe au noir. C'est normal : son secret reste chez lui.
 
-**Garder le contact** : son MULTIPASS créé, le visiteur voit « Marie vous a aidé. Garder le contact ? ». S'il accepte, vous devenez **amis** : il a son premier contact dans le réseau, et vous pourrez plus tard **naviguer ensemble** (navigateur prêté, réservé aux amis).
+**Garder le contact** : son MULTIPASS créé, le visiteur voit « Marie vous a aidé. Garder le contact ? ». S'il accepte, vous devenez **amis** et chacun trouve la fiche de l'autre dans son **carnet** : il a son premier contact dans le réseau, et vous pourrez plus tard **naviguer ensemble** (navigateur prêté, réservé aux amis). La conversation d'accueil propose alors **💬 Continuer en privé** et **📇 Sa fiche**. Dans toute conversation, **📇** ouvre la fiche de la personne dans le carnet (elle est créée si elle manque).
 
 **Ce que voit le visiteur** (page `/register`) : une bulle **🙋 Un coup de main ?** qui nomme qui peut l'aider. Elle n'apparaît **que si un membre est disponible**. En un toucher, il choisit un sujet ou écrit sa question, puis attend en continuant à remplir sa page. La conversation le suit s'il recharge la page, et **Terminer** l'efface.
 
-**Sur votre site** : cochez **Ouvrir la bulle sur mon site** dans la même page. Votre blog `/Public` la porte aussitôt. Pour la poser sur **un autre site**, copiez la ligne affichée (`<script src="https://<votre station>/ui/hello.js" defer data-for="…">`) et collez-la avant `</body>`. Là, les visiteurs n'écrivent **qu'à vous**. Si vous êtes absent, ils vous **laissent un mot** (avec, s'ils veulent, un moyen de leur répondre), que vous lisez dans **Mots laissés sur votre site**. Décochez : la bulle disparaît partout, sans toucher aux sites.
+**Sur votre site** : cochez **Ouvrir la bulle sur mon site** dans la même page. Votre blog `/Public` la porte aussitôt. Pour la poser sur **un autre site**, copiez la ligne affichée (`<script src="https://<votre station>/ui/hello.js" defer data-for="…">`) et collez-la avant `</body>`. Là, les visiteurs n'écrivent **qu'à vous**. Si vous êtes absent, ils vous **laissent un mot** (avec, s'ils veulent, un moyen de leur répondre), que vous lisez dans **Mots laissés sur votre site** ; **📇 Ajouter au carnet** fait d'un mot laissé avec une adresse une fiche du carnet (groupe « Visiteurs », le mot en note). Décochez : la bulle disparaît partout, sans toucher aux sites.
 
 **Quand personne n'est là.** Si aucun membre de votre station n'accueille, la demande passe aux **stations voisines de confiance** (même UPlanet, Capitaines de votre cercle) : un de leurs volontaires la voit dans **Ils attendent** avec la mention « station voisine » et répond depuis chez lui. Le visiteur reste sur votre station et ne voit aucune différence.
 

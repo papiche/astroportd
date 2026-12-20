@@ -235,6 +235,8 @@ impl<B: BlobStore> SocialApi for SocialBackend<B> {
             BookOp::MergeExact(apply, limit) => book.merge_exact(o, apply, limit).await,
             BookOp::Me => book.me(o).await,
             BookOp::SaveMe(f) => book.save_me(o, &fields(f)?).await,
+            BookOp::ChooseMe(path) => book.set_me(o, &path).await,
+            BookOp::ForKey(hex) => book.card_of_key(o, &hex).await,
         };
         out.map_err(book_error)
     }

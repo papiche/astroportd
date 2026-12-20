@@ -12,7 +12,9 @@ export default async function contacts(root, K, qs) {
   const q = h('input', { type: 'search', placeholder: t('Rechercher un nom, un numéro, une société…'), 'aria-label': t('Rechercher dans les contacts'), autocomplete: 'off', maxlength: 100 });
   const list = h('ul', { class: 'ab-list', role: 'listbox', 'aria-label': t('Contacts') }), index = h('nav', { class: 'ab-index', 'aria-label': t('Index alphabétique') });
   const chips = h('div', { class: 'ab-chips' }), count = h('span', { class: 'muted' }), detail = h('section', { class: 'ab-detail' }), tools = h('div', { class: 'bar' });
-  const main = h('div', { class: 'ab' }, h('div', { class: 'ab-side' }, h('div', { class: 'ab-search' }, q, count), chips, h('div', { class: 'ab-scroll' }, list, index)), detail);
+  // Carnet importé : la fiche qui porte votre email est sans doute la vôtre. Le serveur la propose (`me_hint`), vous décidez.
+  const meHint = h('div', { class: 'ab-mehint', role: 'status', hidden: true });
+  const main = h('div', { class: 'ab' }, h('div', { class: 'ab-side' }, h('div', { class: 'ab-search' }, q, count), meHint, chips, h('div', { class: 'ab-scroll' }, list, index)), detail);
   let timer = 0, groups = [];
   const sel = new Set(), selbar = h('div', { class: 'bar', hidden: true }), selbtn = h('button', { class: 'ghost' }, t('Sélectionner'));
   const seen = new Map(), shown = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { shown.unobserve(e.target); photo(e.target); } }), { root: null, rootMargin: '200px' });
@@ -28,6 +30,7 @@ export default async function contacts(root, K, qs) {
     const p = new URLSearchParams({ q: s.q }); if (s.group) p.set('group', s.group);
     try { s.data = await api('/api/v1/book?' + p); } catch (e) { list.replaceChildren(h('li', { class: 'err', role: 'alert' }, e.message)); return; }
     groups = s.data.groups.map(g => g.name);
+    hint(s.data.me_hint);
     count.textContent = t('{0} fiche(s)', s.data.total);
     chips.replaceChildren(h('button', { class: 'chip' + (s.group ? '' : ' on'), onclick: () => { s.group = ''; load(); } }, t('Tous')),
       ...s.data.groups.map(g => h('button', { class: 'chip' + (s.group === g.name ? ' on' : ''), onclick: () => { s.group = s.group === g.name ? '' : g.name; load(); }, ondblclick: () => rename(g.name) }, `${g.name} · ${g.count}`)));
@@ -42,6 +45,16 @@ export default async function contacts(root, K, qs) {
     }));
     index.replaceChildren(...s.data.letters.map(l => h('a', { href: '#/people', onclick: ev => { ev.preventDefault(); document.getElementById('ab-' + l)?.scrollIntoView({ block: 'start' }); } }, l)));
     if (!s.data.contacts.length) list.replaceChildren(h('li', { class: 'muted ab-empty' }, s.q || s.group ? t('Aucune fiche ne correspond.') : t('Aucune fiche. Créez-en une, importez un fichier .vcf ou synchronisez votre téléphone.')));
+  }
+  function hint(m) {
+    const no = 'ab-mehint-no:' + (m?.path || '');
+    meHint.hidden = !m || localStorage.getItem(no) === '1';
+    if (meHint.hidden) return meHint.replaceChildren();
+    meHint.replaceChildren(h('p', {}, h('strong', {}, t('Est-ce vous, {0} ?', m.name)), ' ', K.tip(t('Une fiche de votre carnet porte l\'email de votre MULTIPASS. Désignée comme la vôtre, elle devient « Ma fiche » : ses coordonnées rejoignent votre profil, téléphones et adresses restent privés.'))),
+      h('p', { class: 'ck-acts' }, h('button', { type: 'button', onclick: async ev => {
+        ev.target.disabled = true;
+        try { await api('/api/v1/book/me/choose', { method: 'POST', body: { path: m.path } }); K.toast(t('Oui, c\'est ma fiche'), 1); s.path = null; s.me = true; s.blank = false; s.open = true; await load(); show(); } catch (e) { K.toast(e.message); ev.target.disabled = false; }
+      } }, '🙋 ' + t('Oui, c\'est ma fiche')), ' ', h('button', { type: 'button', class: 'ghost', onclick: () => { localStorage.setItem(no, '1'); hint(null); } }, t('Ce n\'est pas moi'))));
   }
   function toggle(c) { if (sel.has(c.path)) sel.delete(c.path); else sel.add(c.path); load(); bar(); }
   function bar() {
@@ -155,6 +168,9 @@ export default async function contacts(root, K, qs) {
   }, () => {});
   root.replaceChildren(sas, tools, selbar, main);
   // Lien direct vers une fiche (`#/people?c=/Contacts/…vcf`, depuis la recherche).
-  const want = qs?.get?.('c');
-  if (want) select({ path: want }); else show0();
+  // `#/people?hex=<clé>` (📇 d'une conversation) : la fiche de la personne, créée si elle manque.
+  const want = qs?.get?.('c'), hex = qs?.get?.('hex');
+  if (want) select({ path: want });
+  else if (hex) api('/api/v1/book/for-key', { method: 'POST', body: { hex } }).then(r => { if (r.created) K.toast(t('Fiche créée dans votre carnet'), 1); select({ path: r.path }); }, e => { K.toast(e.message); show0(); });
+  else show0();
 }

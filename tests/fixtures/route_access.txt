@@ -186,9 +186,11 @@ POST /api/v1/billet/step/hide anon=401 member=501
 POST /api/v1/book/card anon=401 member=422
 POST /api/v1/book/delete anon=401 member=422
 POST /api/v1/book/delete-many anon=401 member=422
+POST /api/v1/book/for-key anon=401 member=422
 POST /api/v1/book/group anon=401 member=422
 POST /api/v1/book/import anon=401 member=422
 POST /api/v1/book/me anon=401 member=200
+POST /api/v1/book/me/choose anon=401 member=422
 POST /api/v1/book/merge anon=401 member=422
 POST /api/v1/book/merge-exact anon=401 member=200
 POST /api/v1/book/photo anon=401 member=422

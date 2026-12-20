@@ -197,7 +197,9 @@ live(ev => {
 if (ev.source === 'room:msg') { refreshBadge(); if (!location.hash.startsWith('#/salon')) toast(t('Nouveau message dans un salon'), 1); }
 if (ev.source === 'chat:msg') { if (/^[0-9a-f]{64}$/.test(ev.message)) lastPeer = ev.message; refreshBadge(); if (!location.hash.startsWith('#/chat')) toast(t('Nouveau message'), 1); }
 if (ev.kind === 'call') mod('m-call.js').then(m => m.signal(K, ev.data), e => toast(e.message)); // visio
-if (ev.kind === 'hello' && /^hello:(knock|msg)$/.test(ev.source) && !location.hash.startsWith('#/accueil')) toast(ev.message, 1, [t('Répondre'), () => { location.hash = '#/accueil'; }]); // accueil des visiteurs
+// Accueil des visiteurs : un nouveau message mène à sa conversation (chat), une demande à la file d'attente (Accueillir).
+if (ev.kind === 'hello' && /^hello:(knock|msg)$/.test(ev.source) && !location.hash.startsWith('#/accueil') && !location.hash.includes('hello=')) toast(ev.message, 1, [t('Répondre'), () => { location.hash = ev.source === 'hello:msg' && ev.data?.hello ? '#/chat?hello=' + encodeURIComponent(ev.data.hello) : '#/accueil'; }]);
+if (ev.source === 'hello:friend' && /^[0-9a-f]{64}$/.test(ev.data?.friend || '')) toast(ev.message, 1, [t('Sa fiche'), () => { location.hash = '#/people?hex=' + ev.data.friend; }]);
 feed.push(ev); if (feed.length > 200) feed.shift();
 listeners.forEach(l => l(ev));
 if (ev.at * 1000 > started - 5000) { if (ev.kind === 'economy' || ev.kind === 'agent' || ev.kind === 'cosurf') toast(ev.message, 1); else if (ev.source === 'bro:upload') toast(ev.message, 1); }

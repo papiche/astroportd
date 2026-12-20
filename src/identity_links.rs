@@ -69,6 +69,7 @@ pub struct IdentityLinks<B: BlobStore> {
     dav: Arc<DavState<B>>,
     share: Option<ShareFn>,
     activity: Option<ActivityBus>,
+    email_lookup: Option<crate::register::EmailLookupSlot>,
 }
 
 fn now() -> i64 {
@@ -94,7 +95,13 @@ fn new_uid(owner: &str, name: &str) -> String {
 impl<B: BlobStore> IdentityLinks<B> {
     /// `share` : partage des photos d'une personne qui vient d'être reliée (FaceCloud).
     pub fn new(db: Arc<Db>, dav: Arc<DavState<B>>, share: Option<ShareFn>, activity: Option<ActivityBus>) -> Self {
-        Self { db, dav, share, activity }
+        Self { db, dav, share, activity, email_lookup: None }
+    }
+
+    /// Recherche d'une adresse chez les stations sœurs (celle de l'inscription), pour « Relier » par email.
+    pub fn with_email_lookup(mut self, slot: crate::register::EmailLookupSlot) -> Self {
+        self.email_lookup = Some(slot);
+        self
     }
 
     /// Clé Nostr d'un MULTIPASS hébergé ici qui porte cette adresse.
@@ -106,6 +113,49 @@ impl<B: BlobStore> IdentityLinks<B> {
             .await
             .ok()
             .flatten()
+    }
+
+    /// Clé Nostr du MULTIPASS qui porte cette adresse, **dans toute la constellation** : un compte hébergé ici, sinon le DID
+    /// public d'un membre d'une station sœur déjà reçu par le crawl, sinon les stations sœurs sont interrogées (recherche de
+    /// l'inscription, quelques secondes au plus). Deux clés différentes pour une même adresse : on ne choisit pas à la place
+    /// du membre, il demande la clé publique.
+    async fn member_by_email(&self, email: &str) -> Result<String, LinkError> {
+        if let Some(hex) = self.hosted_by_email(email).await {
+            return Ok(hex);
+        }
+        let mut found = self.known_elsewhere(email).await?;
+        let mut probe = None;
+        if found.is_empty() {
+            if let Some(lookup) = self.email_lookup.as_ref().and_then(|s| s.get()).cloned() {
+                let p = lookup(email.trim().to_ascii_lowercase()).await;
+                if let Some(e) = &p.error {
+                    return Err(LinkError::Internal(format!("recherche dans la constellation : {e}")));
+                }
+                probe = Some((p.answered, p.asked));
+                found = self.known_elsewhere(email).await?;
+            }
+        }
+        match found.as_slice() {
+            [one] => Ok(one.clone()),
+            [] => Err(LinkError::NotFound(match probe {
+                Some((answered, asked)) if answered < asked => format!("aucun MULTIPASS connu ne porte cette adresse ({answered} station(s) sœur(s) sur {asked} ont répondu) : réessayez plus tard, ou demandez sa clé publique (npub…)"),
+                _ => "aucun MULTIPASS de la constellation ne porte cette adresse : demandez sa clé publique (npub…)".into(),
+            })),
+            _ => Err(LinkError::Conflict("plusieurs MULTIPASS portent cette adresse dans la constellation : demandez sa clé publique (npub…)".into())),
+        }
+    }
+
+    /// Clés des membres d'autres stations dont le DID public porte cette adresse (au plus quelques-unes).
+    async fn known_elsewhere(&self, email: &str) -> Result<Vec<String>, LinkError> {
+        let e = email.trim().to_ascii_lowercase();
+        self.db
+            .readers()
+            .read(move |c| {
+                let mut stmt = c.prepare("SELECT DISTINCT hex FROM identities WHERE hosted = 0 AND role IN ('multipass','captain') AND lower(email) = ?1 LIMIT 3")?;
+                Ok(stmt.query_map([e], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?)
+            })
+            .await
+            .map_err(internal)
     }
 
     /// Clé rattachée à une fiche : celle que la fiche déclare, sinon l'email d'un compte hébergé ici.
@@ -484,7 +534,7 @@ impl<B: BlobStore> IdentityLinks<B> {
         let updated = match target.map(str::trim).filter(|t| !t.is_empty()) {
             Some(t) => {
                 let hex = if t.contains('@') {
-                    self.hosted_by_email(t).await.ok_or_else(|| LinkError::NotFound("aucun MULTIPASS hébergé ici ne porte cette adresse : demandez sa clé publique (npub…)".into()))?
+                    self.member_by_email(t).await?
                 } else {
                     vcard::nostr_key(t).ok_or_else(|| LinkError::Invalid("clé attendue : npub1… ou 64 caractères hexadécimaux (ou l'email d'un MULTIPASS de cette station)".into()))?
                 };

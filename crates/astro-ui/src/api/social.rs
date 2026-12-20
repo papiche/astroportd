@@ -210,6 +210,8 @@ pub(super) fn routes<B: SocialApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/book/merge", post(book_merge::<B>))
         .route("/api/v1/book/merge-exact", post(book_merge_exact::<B>))
         .route("/api/v1/book/me", get(book_me::<B>).post(book_save_me::<B>))
+        .route("/api/v1/book/me/choose", post(book_choose_me::<B>))
+        .route("/api/v1/book/for-key", post(book_for_key::<B>))
         .route("/api/v1/me/links", get(my_links::<B>).post(announce_links::<B>))
         .route("/api/v1/chat", get(chat_list::<B>))
         .route("/api/v1/me/rooms", get(room_list::<B>))
@@ -391,6 +393,19 @@ async fn book_me<B: SocialApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Aut
 
 async fn book_save_me<B: SocialApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(fields): Json<Value>) -> Response {
     reply(st.backend.book(&p, BookOp::SaveMe(fields)).await)
+}
+
+async fn book_choose_me<B: SocialApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<BookPathBody>) -> Response {
+    reply(st.backend.book(&p, BookOp::ChooseMe(b.path)).await)
+}
+
+async fn book_for_key<B: SocialApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<BookKeyBody>) -> Response {
+    reply(st.backend.book(&p, BookOp::ForKey(b.hex)).await)
+}
+
+#[derive(Deserialize)]
+struct BookKeyBody {
+    hex: String,
 }
 
 #[derive(Deserialize)]

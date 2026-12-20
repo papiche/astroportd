@@ -158,6 +158,8 @@ struct RoomState {
     auto_busy: bool,
     /// Offerte aux stations sœurs (elles savent qu'elle est prise ou finie).
     offered: bool,
+    /// Compte du visiteur qui a « gardé le contact » : l'accompagnant peut ouvrir sa fiche et lui écrire.
+    friend: Option<String>,
 }
 
 struct Room {
@@ -187,7 +189,7 @@ impl Room {
     }
 
     fn summary(&self, s: &RoomState) -> Value {
-        json!({ "room": self.id, "topic": self.topic, "page": self.page, "lang": self.lang, "site": self.owner.is_some(), "since": self.opened, "until": self.until, "msgs": s.msgs, "here": s.listening > 0, "guide": s.guide.as_str() })
+        json!({ "room": self.id, "topic": self.topic, "page": self.page, "lang": self.lang, "site": self.owner.is_some(), "since": self.opened, "until": self.until, "msgs": s.msgs, "here": s.listening > 0, "guide": s.guide.as_str(), "friend": s.friend })
     }
 
     fn emit(&self, kind: &str, data: &Value) {
@@ -569,7 +571,7 @@ impl Hello {
             owner: owner.map(str::to_owned),
             opened: t,
             until: t + ROOM_SECS,
-            st: Mutex::new(RoomState { helper: None, msgs: first, ended: None, listening: 0, quiet_since: t, guide: Guide::Off, beat: (0, 0), used: Vec::new(), auto: 0, auto_seen: 0, auto_busy: false, offered: false }),
+            st: Mutex::new(RoomState { helper: None, msgs: first, ended: None, listening: 0, quiet_since: t, guide: Guide::Off, beat: (0, 0), used: Vec::new(), auto: 0, auto_seen: 0, auto_busy: false, offered: false, friend: None }),
             tx,
         });
         {
@@ -990,6 +992,7 @@ impl Hello {
                 return Err(HelloError::NotFound);
             }
             r.mark("friend");
+            locked(&r.st).friend = Some(account.to_owned());
         }
         match via {
             Some(peer) => {

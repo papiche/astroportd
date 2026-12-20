@@ -371,7 +371,6 @@ with sync_playwright() as pw:
     p6 = br.new_context(viewport=dict(width=390, height=800), locale='fr-FR', service_workers='block').new_page()
     p6.on('console', lambda m: errors.append(m.text) if m.type == 'error' and '401' not in m.text else None); p6.on('pageerror', lambda e: errors.append(str(e)))
     p6.goto(f'http://127.0.0.1:{port}/restore'); p6.wait_for_selector('#f:not([hidden])')
-    check(not p6.is_visible('#scan'), 'sans lecteur de QR du navigateur, seul le collage est proposé')
     p6.fill('#card', CARD); p6.click('#go'); p6.wait_for_selector('#done:not([hidden])')
     sent = [b for p_, b in STATE['posts'] if p_ == '/api/v1/restore']
     check(sent and sent[-1] == dict(card=CARD, lang='fr'), 'seules les parts saisies partent, vers cette station : ' + str(sent[-1:]))

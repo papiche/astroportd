@@ -821,4 +821,6 @@ export default {
 "Avec {0}": "Con {0}",
 "Ensemble": "Juntos",
 "Notre photo, notre dossier": "Nuestra foto, nuestra carpeta",
+"Sa fiche": "Su ficha",
+"Fiche créée dans votre carnet": "Ficha creada en su agenda",
 };

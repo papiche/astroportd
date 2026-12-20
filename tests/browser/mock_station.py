@@ -146,7 +146,7 @@ def tpl_post(h, p, body):
         TPL['gallery'].insert(0, m); return h.send(200, dict(cid=m['cid'], name=m['name'], url=m['demo']))
     return h.send(400, dict(error='opération inconnue'))
 def hello_room_view(r):
-    return dict(room=r['room'], topic=r['topic'], page=r['page'], lang='fr', site=bool(r.get('owner')), since=r['since'], until=r['since'] + 3600, msgs=r['msgs'], here=r['here'], guide=r['guide'], elsewhere=bool(r.get('elsewhere')))
+    return dict(room=r['room'], topic=r['topic'], page=r['page'], lang='fr', site=bool(r.get('owner')), since=r['since'], until=r['since'] + 3600, msgs=r['msgs'], here=r['here'], guide=r['guide'], elsewhere=bool(r.get('elsewhere')), friend=r.get('friend'))
 def hello_state(r):
     now = 'ended' if r['ended'] else 'joined' if r['helper'] else 'waiting'
     return now, dict(room=r['room'], state=now, helper='Marie' if r['helper'] else None, until=r['since'] + 3600, reason=r['ended'] or None, guide=r['guide'])
@@ -233,6 +233,8 @@ def hello_post(h, p, body):
         tok = body.get('token', '')
         if not h.headers.get('Authorization', '').startswith('Basic ') or not any(r['token'] == tok and r['helper'] for r in HELLO['rooms'].values()):
             return h.send(404, dict(error='conversation introuvable ou terminée'))
+        r = next(r for r in HELLO['rooms'].values() if r['token'] == tok)
+        r['friend'] = 'cd' * 32; hello_push(r, 'h', 'msg', {})  # la salle de l'accompagnant connaît le compte du visiteur
         return h.send(200, dict(friend='aa' * 32, name='Marie', warnings=[]))
     if p == '/api/v1/hello/available': HELLO['available'] = body['on']; return hello_get(h, '/api/v1/hello')
     if p == '/api/v1/hello/site': HELLO['site'] = body['on']; return hello_get(h, '/api/v1/hello')
@@ -748,8 +750,10 @@ class H(BaseHTTPRequestHandler):
             if p == '/api/v1/book': return self.send(200, dict(total=3, letters=['L', 'P'], groups=[dict(name='Famille', count=1)], contacts=[
                 dict(path='/Contacts/Moi.vcf', name='Alice', org='', title='', emails=['alice@example.org'], phones=[], groups=[], letter='A', me=True, pubkey='aa' * 32, via=None, warning=None, faces=0, picture=''),
                 dict(path='/Contacts/Lea.vcf', name='Léa Martin', org='Atelier', title='', emails=['lea@example.org'], phones=lea['phones'], groups=['Famille'], letter='L', me=False, pubkey='ab' * 32, via='vcard', warning=None, faces=12, picture=''),
-                dict(path='/Contacts/Paul.vcf', name='Paul Durand', org='', title='', emails=[], phones=[], groups=[], letter='P', me=False, pubkey=None, via=None, warning=None, faces=0, picture='')]))
+                dict(path='/Contacts/Paul.vcf', name='Paul Durand', org='', title='', emails=[], phones=[], groups=[], letter='P', me=False, pubkey=None, via=None, warning=None, faces=0, picture='')],
+                me_hint=STATE.get('me_hint')))  # forme de address_book::me_hint (smoke_book_me.py)
             if p == '/api/v1/book/me': return self.send(200, dict(path='/Contacts/Moi.vcf', me=True, pubkey='aa' * 32, fields=dict(lea, name='Alice', given='Alice', family='', org='', phones=[], emails=[dict(kind='home', value='alice@example.org')], groups=[], about='Capitaine'), faces=0, hosted_here='alice@example.org', profile=None, diff=None, drift=False))
+            if p == '/api/v1/book/card' and STATE.get('card_unlinked'): return self.send(200, dict(path='/Contacts/Alice-tel.vcf', me=False, pubkey=None, via=None, fields=dict(lea, name='Alice Martin', emails=[dict(kind='home', value='alice@example.org')], groups=[]), faces=0, hosted_here=None, profile=None, diff=None, drift=False))
             if p == '/api/v1/book/card': return self.send(200, dict(path='/Contacts/Lea.vcf', me=False, pubkey='ab' * 32, via='vcard', fields=lea, faces=12, hosted_here=None, plane='origin', keys=[dict(plane='origin', hex='ab' * 32, via='station'), dict(plane='zen1', hex='cd' * 32, via='lien')], profile=dict(name='Léa M.'), drift=True, diff=[
                 dict(key='name', label='Nom', mine='Léa Martin', theirs='Léa M.', same=False, can_take=True), dict(key='about', label='Présentation', mine='', theirs='Boulangère', same=False, can_take=True), dict(key='nip05', label='NIP-05', mine='', theirs='', same=True, can_take=False)]))
             if p == '/api/v1/book/photo': return self.send(200, dict(uri=None))

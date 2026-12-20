@@ -231,6 +231,7 @@ impl<B: BlobStore> AddressBook<B> {
                 *groups.entry(g.clone()).or_default() += 1;
             }
         }
+        let me_hint = self.me_hint(owner, &rows).await;
         let mut contacts: Vec<(String, Value)> = Vec::new();
         for r in rows {
             if !tokens.iter().all(|t| r.search.contains(t.as_str())) || group.is_some_and(|g| !r.fields.groups.iter().any(|x| x == g)) {
@@ -247,7 +248,22 @@ impl<B: BlobStore> AddressBook<B> {
         }
         contacts.sort_by(|a, b| b.1["me"].as_bool().cmp(&a.1["me"].as_bool()).then_with(|| a.0.cmp(&b.0)));
         let total = contacts.len();
-        Ok(json!({ "contacts": contacts.into_iter().map(|c| c.1).collect::<Vec<_>>(), "total": total, "letters": letters, "groups": groups.into_iter().map(|(name, count)| json!({ "name": name, "count": count })).collect::<Vec<_>>() }))
+        Ok(json!({ "contacts": contacts.into_iter().map(|c| c.1).collect::<Vec<_>>(), "total": total, "letters": letters, "groups": groups.into_iter().map(|(name, count)| json!({ "name": name, "count": count })).collect::<Vec<_>>(), "me_hint": me_hint }))
+    }
+
+    /// Carnet importé (fichier, déménagement, téléphone) : la fiche qui porte l'email du MULTIPASS connecté est sans doute la
+    /// sienne. Proposée tant que « Ma fiche » n'a encore ni téléphone ni adresse (sinon le titulaire a déjà choisi), et seulement
+    /// si elle n'est reliée à personne d'autre.
+    async fn me_hint(&self, owner: &str, rows: &[Row]) -> Option<Value> {
+        if rows.iter().any(|r| r.me && (!r.fields.phones.is_empty() || !r.fields.addresses.is_empty())) {
+            return None;
+        }
+        let o = owner.to_owned();
+        let email: String = self.db.readers().read(move |c| Ok(c.query_row("SELECT email FROM identities WHERE hex = ?1", [o], |r| r.get::<_, Option<String>>(0)).optional()?.flatten())).await.ok().flatten()?;
+        let email = email.trim().to_lowercase();
+        rows.iter()
+            .find(|r| !r.me && r.pubkey.as_deref().is_none_or(|k| k == owner) && r.fields.emails.iter().any(|e| e.value.trim().to_lowercase() == email))
+            .map(|r| json!({ "path": r.path, "name": r.fields.name }))
     }
 
     /// Une fiche en détail, avec son lien, ses visages et sa comparaison avec le profil Nostr de la personne.
@@ -738,6 +754,37 @@ impl<B: BlobStore> AddressBook<B> {
         }
     }
 
+    /// Fiche de la personne `hex` dans le carnet de `owner`, rangée dans `group` (équipage d'une station, [`crate::crew`]) : celle déjà
+    /// reliée à sa clé, sinon celle de même nom encore sans clé, sinon une nouvelle. Une fiche **née ici** reçoit les champs publics
+    /// du profil de la personne (ce que sa « Ma fiche » publie) ; une fiche qui existait garde ses valeurs : seul le groupe s'ajoute.
+    pub async fn crew_card(&self, owner: &str, hex: &str, name: &str, email: Option<&str>, group: &str) -> Result<String, BookError> {
+        let (path, created) = self.links.card_for(owner, hex, name, email).await?;
+        let (text, cid) = self.read_versioned(owner, &path).await?;
+        let mut f = vcard::read_fields(&text);
+        let mut changed = false;
+        if created {
+            if let Some(profile) = self.profile_of(hex).await {
+                for (key, _) in PROFILE_KEYS {
+                    let v = profile_value(&profile, key);
+                    if !v.is_empty() && card_value(&f, key) != v {
+                        set_card_value(&mut f, key, &v);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !f.groups.iter().any(|g| g == group) {
+            f.groups.push(group.to_owned());
+            changed = true;
+        }
+        if changed {
+            let out = vcard::apply_fields(&text, &f, now()).ok_or_else(|| BookError::Invalid("un nom est nécessaire".into()))?;
+            self.write(owner, &path, out, &cid).await?;
+            self.links.sync_owner(owner).await?;
+        }
+        Ok(path)
+    }
+
     /// « Ma fiche » : la fiche du titulaire, créée à la première visite à partir de son profil Nostr ; **le profil Nostr fait foi** pour les champs
     /// publics (la vue les montre tels que les autres les voient), et `drift` dit si la fiche chiffrée diffère encore du profil publié.
     pub async fn me(&self, owner: &str) -> Result<Value, BookError> {
@@ -777,6 +824,47 @@ impl<B: BlobStore> AddressBook<B> {
         let done = ingest::ingest(&self.dav, owner, carddav::CONTACTS_DIR, "Moi.vcf", Some("text/vcard"), std::io::Cursor::new(out.into_bytes())).await.map_err(internal)?;
         self.links.sync_owner(owner).await?;
         Ok(done.path)
+    }
+
+    /// Fiche de la personne `hex` (bouton 📇 d'une conversation) : celle reliée à sa clé, sinon une nouvelle à son nom (son profil,
+    /// sinon le début de son email). Rend `{ path, created }`.
+    pub async fn card_of_key(&self, owner: &str, hex: &str) -> Result<Value, BookError> {
+        if !astro_nostr_proto::is_hex64(hex) || hex == owner {
+            return Err(BookError::Invalid("clé de la personne attendue".into()));
+        }
+        let h = hex.to_owned();
+        let email: Option<String> = self.db.readers().read(move |c| Ok(c.query_row("SELECT email FROM identities WHERE hex = ?1", [h], |r| r.get::<_, Option<String>>(0)).optional()?.flatten())).await.map_err(internal)?;
+        let name = self.profile_of(hex).await.map(|p| profile_value(&p, "name")).filter(|n| !n.is_empty()).or_else(|| email.as_deref().and_then(|e| e.split('@').next()).map(str::to_owned)).unwrap_or_else(|| format!("…{}", &hex[56..]));
+        let (path, created) = self.links.card_for(owner, hex, &name, email.as_deref()).await?;
+        Ok(json!({ "path": path, "created": created }))
+    }
+
+    /// « C'est moi » : la fiche `path` (souvent importée d'un téléphone avec ses coordonnées) devient « Ma fiche ». L'ancienne
+    /// (celle créée d'office à la première visite, ou une autre désignée avant) y est **fusionnée** puis retirée : rien ne se
+    /// perd. Refusé pour une fiche reliée au MULTIPASS de quelqu'un d'autre. Le profil publié n'est pas touché : la vue de
+    /// « Ma fiche » montre ensuite ce qui diffère, et l'enregistrer publie.
+    pub async fn set_me(&self, owner: &str, path: &str) -> Result<Value, BookError> {
+        let (text, cid) = self.read_versioned(owner, path).await?;
+        if vcard::is_me(&text) {
+            return self.me(owner).await;
+        }
+        if let Some(k) = vcard::parse(text.as_bytes()).map_err(|e| BookError::Invalid(e.to_string()))?.nostr.filter(|k| k != owner) {
+            let who = self.profile_of(&k).await.map(|p| profile_value(&p, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| "quelqu'un d'autre".into());
+            return Err(BookError::Invalid(format!("cette fiche est reliée au MULTIPASS de {who} : déliez-la d'abord")));
+        }
+        // L'ancienne « Ma fiche » perd sa marque (une seule fiche du titulaire à la fois), puis se fond dans la nouvelle.
+        let old: Vec<String> = self.rows(owner).await?.into_iter().filter(|r| r.me && r.path != path).map(|r| r.path).collect();
+        for p in &old {
+            let (t, c) = self.read_versioned(owner, p).await?;
+            self.write(owner, p, vcard::set_property(&t, "X-ASTRO-ME", None, now()), &c).await?;
+        }
+        let marked = vcard::set_property(&vcard::set_property(&text, "X-ASTRO-ME", Some("1"), now()), "X-NOSTR-PUBKEY", Some(owner), now());
+        self.write(owner, path, vcard::set_property(&marked, "X-NOSTR-NPUB", None, now()), &cid).await?;
+        if !old.is_empty() {
+            self.merge_cards(owner, path, &old).await?;
+        }
+        self.links.sync_owner(owner).await?;
+        self.me(owner).await
     }
 
     /// Enregistre « Ma fiche » : **publie** le profil Nostr (champs publics) puis **écrit** la fiche chiffrée (tout) : une seule saisie, deux
@@ -852,6 +940,49 @@ mod tests {
         let (_, fresh) = book.read_versioned(&owner, &path).await.unwrap();
         book.write(&owner, &path, card("Léa de l'écran"), &fresh).await.unwrap();
         assert!(book.read(&owner, &path).await.unwrap().contains("Léa de l'écran"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn an_imported_card_carrying_my_email_is_proposed_then_becomes_my_card_without_loss() {
+        let dir = std::env::temp_dir().join(format!("astroportd-book-me-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let owner = astro_nostr_proto::pubkey_of(&[0xA2; 32]).unwrap();
+        let other = astro_nostr_proto::pubkey_of(&[0xA3; 32]).unwrap();
+        let db = Arc::new(Db::open(&dir.join("u.db"), 2).unwrap());
+        db.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'multipass', 'alice@example.org', 1)", vec![owner.clone().into()]).await.unwrap();
+        let blobs = Arc::new(FsBlobStore::open(dir.join("blobs")).unwrap());
+        let dav = Arc::new(DavState { db: db.clone(), blobs, replay: Arc::new(SqliteReplayStore::in_memory().unwrap()), publisher: None, config: DavConfig::new(b"secret".to_vec()), on_upload: None });
+        let links = Arc::new(IdentityLinks::new(db.clone(), dav.clone(), None, None));
+        let book = AddressBook::new(db, dav.clone(), links, None);
+        // « Ma fiche » créée d'office à la première visite, avec une note ; puis le carnet du téléphone arrive.
+        let auto = book.me(&owner).await.unwrap()["path"].as_str().unwrap().to_owned();
+        let mut f = vcard::read_fields(&book.read(&owner, &auto).await.unwrap());
+        f.note = "allergique aux noix".into();
+        book.save(&owner, Some(&auto), &f).await.unwrap();
+        let vcf = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:a1\r\nFN:Alice Martin\r\nEMAIL:Alice@Example.org\r\nTEL;TYPE=CELL:+33 6 11 22 33 44\r\nEND:VCARD\r\n\
+                   BEGIN:VCARD\r\nVERSION:3.0\r\nUID:b1\r\nFN:Bob\r\nEMAIL:bob@example.org\r\nEND:VCARD\r\n";
+        book.import(&owner, vcf).await.unwrap();
+        let hint = book.list(&owner, "", None).await.unwrap()["me_hint"].clone();
+        assert_eq!(hint["name"], "Alice Martin", "la fiche qui porte l'email du MULTIPASS est proposée : {hint}");
+        let alice = hint["path"].as_str().unwrap().to_owned();
+
+        // Une fiche reliée à quelqu'un d'autre ne devient jamais « Ma fiche ».
+        let bob = book.list(&owner, "bob", None).await.unwrap()["contacts"][0]["path"].as_str().unwrap().to_owned();
+        let (t, c) = book.read_versioned(&owner, &bob).await.unwrap();
+        book.write(&owner, &bob, vcard::set_property(&t, "X-NOSTR-PUBKEY", Some(&other), now()), &c).await.unwrap();
+        assert!(matches!(book.set_me(&owner, &bob).await, Err(BookError::Invalid(_))));
+
+        // « C'est moi » : une seule « Ma fiche », téléphone importé et note d'avant réunis, l'ancienne retirée, plus de proposition.
+        let me = book.set_me(&owner, &alice).await.unwrap();
+        assert_eq!((me["path"].as_str(), me["me"].as_bool()), (Some(alice.as_str()), Some(true)), "{me}");
+        let mine: Vec<Value> = book.list(&owner, "", None).await.unwrap()["contacts"].as_array().unwrap().iter().filter(|c| c["me"] == true).cloned().collect();
+        assert_eq!(mine.len(), 1);
+        let fields = vcard::read_fields(&book.read(&owner, &alice).await.unwrap());
+        assert!(fields.phones.iter().any(|p| p.value.contains("11 22 33 44")) && fields.note.contains("noix"), "{fields:?}");
+        assert!(book.read(&owner, &auto).await.is_err(), "l'ancienne « Ma fiche » est fondue dans la nouvelle");
+        assert!(book.list(&owner, "", None).await.unwrap()["me_hint"].is_null());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,7 +1,7 @@
 .ab{display:grid;grid-template-columns:minmax(16rem,22rem) 1fr;gap:1rem;align-items:start}
 .ab-side{position:sticky;top:3.5rem;max-height:calc(100vh - 5rem);display:flex;flex-direction:column;gap:.5rem}
 .ab-search{display:flex;gap:.5rem;align-items:center}.ab-search input{flex:1;min-width:0}.ab-search .muted{white-space:nowrap}
-.ab-chips{display:flex;flex-wrap:wrap;gap:.3rem}
+.ab-chips{display:flex;flex-wrap:wrap;gap:.3rem}.ab-mehint{border:1px solid var(--accent);border-radius:.6rem;padding:.5rem .7rem;background:var(--panel)}.ab-mehint p{margin:.2rem 0}
 .chip{padding:.15rem .6rem;border-radius:2rem;font-size:.8rem;background:var(--panel);border:1px solid var(--line);color:var(--ink);cursor:pointer}
 .chip.on{background:var(--accent);color:var(--on-accent)}
 .ab-scroll{display:flex;gap:.25rem;overflow:hidden;min-height:0}

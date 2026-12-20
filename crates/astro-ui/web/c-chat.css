@@ -62,3 +62,6 @@ body:has(.ab.open .ch-compose) .fab{display:none}
 .ch-reacts{display:flex;flex-wrap:wrap;gap:.25rem;margin:.25rem 0 .1rem}.ch-react{min-height:28px;padding:0 .45rem;border-radius:1rem;border:1px solid var(--line);background:var(--panel);color:var(--text,inherit);font-size:.85rem}
 .ch-react.mine{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 18%,var(--panel))}
 .ch-typing{color:var(--accent)!important;font-style:italic}
+.ch-cardbtn{min-width:48px;min-height:48px;border-radius:50%;font-size:1.2rem;padding:0;display:inline-flex;align-items:center;justify-content:center;flex:none;text-decoration:none}.ch-callbtn+.ch-cardbtn,.ch-cardbtn+.ch-kebab{margin-left:0}
+.hl-bar{padding:.3rem .8rem;border-bottom:1px solid var(--line);max-height:45%;overflow:auto}.hl-bar .hl-tools{margin:.2rem 0}.ch-detail .hl-log{max-height:none;margin:0}.ch-detail .hl-log li{max-width:min(34rem,85%);white-space:normal}.ch-detail .hl-log li.mine{align-self:flex-end}.hl-friend:empty{display:none}.hl-friend{display:contents}
+@media (max-width:40rem){.hl-bar .hl-tools{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:.25rem}.hl-bar .hl-tools>*,.hl-bar .hl-friend>*{flex:none;white-space:nowrap}}

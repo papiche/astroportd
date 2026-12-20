@@ -66,4 +66,9 @@ export default {
 "confié à sa station": "handed to their station",
 "déposé": "delivered",
 "Aucun fichier échangé pour l'instant. Pour lui en envoyer : Fichiers, cochez, puis « Envoyer à des proches ».": "No files exchanged yet. To send some: Files, tick them, then “Send to loved ones”.",
+"Cette fiche est la vôtre ? Elle devient « Ma fiche », et votre fiche actuelle y est réunie.": "Is this card yours? It becomes “My card”, and your current card is merged into it.",
+"C'est désormais « Ma fiche »": "This is now “My card”",
+"C'est moi": "This is me",
+"Votre carnet vient d'un téléphone ? Votre propre fiche y est sûrement : désignez-la, ses coordonnées rejoignent votre profil sans rien perdre. Les téléphones et adresses restent privés.": "Did your address book come from a phone? Your own card is probably in it: point it out, and its details join your profile without losing anything. Phone numbers and addresses stay private.",
+"Recherche dans les stations sœurs…": "Searching sister stations…",
 };

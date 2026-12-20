@@ -147,6 +147,10 @@ pub enum BookOp {
     Me,
     /// « Ma fiche » : enregistrement (publie le profil Nostr et écrit la fiche).
     SaveMe(Value),
+    /// « C'est moi » : la fiche donnée devient « Ma fiche » (l'ancienne y est fusionnée).
+    ChooseMe(String),
+    /// Fiche d'une personne par sa clé (créée si elle manque) : le pivot d'une conversation vers le carnet.
+    ForKey(String),
 }
 
 /// Opération du chat privé 1 à 1.

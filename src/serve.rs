@@ -988,7 +988,9 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     // Rangement du uCloud par type (Documents, Images, Musique, Vidéos, Archives), lancé depuis l'onglet « Ranger ».
     let organize = astroportd::organize::OrganizeService::new(dav.clone(), Some(activity.clone()));
     // Annuaire : fiches vCard de /_/Contacts ↔ visages ↔ MULTIPASS (CardDAV est servi par le routeur WebDAV).
-    let links = Arc::new(astroportd::identity_links::IdentityLinks::new(db.clone(), dav.clone(), share_fn, Some(activity.clone())));
+    // Recherche d'une adresse chez les stations sœurs : remplie par le crawl, lue par l'inscription et par « Relier » du carnet.
+    let email_lookup: astroportd::register::EmailLookupSlot = Arc::default();
+    let links = Arc::new(astroportd::identity_links::IdentityLinks::new(db.clone(), dav.clone(), share_fn, Some(activity.clone())).with_email_lookup(email_lookup.clone()));
     let _ = contacts_cell.set(links.clone());
 
 
@@ -1177,8 +1179,6 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     if !economy {
         background.push(tokio::spawn(assist.clone().run(Duration::from_secs(30), stop_watch.clone())));
     }
-    // Recherche d'une adresse chez les stations sœurs avant une inscription : remplie par le crawl, lue par l'inscription.
-    let email_lookup: astroportd::register::EmailLookupSlot = Arc::default();
     // Stations sœurs dont le crawl rapatrie les intentions de virement (tenue à jour par la constellation).
     let sister_nodes: astroportd::g1_intents::SisterNodes = Arc::default();
     let parts = tasks::Parts {
@@ -1272,6 +1272,8 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         }
         _ => None,
     };
+    // Équipage (crate::crew) : réveillé à chaque inscription pour relier le nouveau membre et le Capitaine.
+    let crew_wake = Arc::new(tokio::sync::Notify::new());
     // Inscription d'un MULTIPASS : `uplanet_name` (voir plus haut) désigne la constellation.
     let registrar = {
         let secret = station.secret.clone();
@@ -1290,8 +1292,11 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
                 .with_publisher(publish, Some(activity.clone()))
                 .with_email_lookup(email_lookup.clone())
                 .with_on_hosted({
-                    let circle = circle.clone();
-                    Arc::new(move |hex: &str| circle.add_hosted(hex))
+                    let (circle, crew_wake) = (circle.clone(), crew_wake.clone());
+                    Arc::new(move |hex: &str| {
+                        circle.add_hosted(hex);
+                        crew_wake.notify_one();
+                    })
                 }),
         )
     };
@@ -1504,6 +1509,12 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     let account_origin = public_domain(&a).map(|d| format!("https://{d}"));
     let account_svc = Arc::new(astroportd::account::AccountService::new(db.clone(), secrets_dir.clone(), account_keys, station.secret.clone(), account_publish, account_origin).with_activity(activity.clone()).with_public_images(public_images.clone()));
     let address_book = Arc::new(astroportd::address_book::AddressBook::new(db.clone(), dav.clone(), links.clone(), Some(account_svc.clone())));
+    // Équipage : Capitaine et membres amis réciproques, chacun avec la fiche de l'autre (les carnets seulement là où vivent les fichiers).
+    {
+        let book = astroportd::coop_config::hosts_files(&uplanet_name).then(|| address_book.clone());
+        let crew = Arc::new(astroportd::crew::Crew::new(db.clone(), invites.clone(), book, Some(activity.clone())));
+        background.push(tokio::spawn(crew.run(crew_wake.clone(), stop_watch.clone())));
+    }
     // Une personne, plusieurs UPlanet : les plans voisins de cette station (planes.json), lus en lecture seule.
     let people = {
         let (plane_name, siblings) = station_planes(&a.db);
