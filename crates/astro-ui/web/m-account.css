@@ -88,3 +88,16 @@ details .ai-caps li { white-space: normal; padding: .15rem 0; }
 .st-propose { border-top: 1px solid var(--line); padding-top: .75rem; }
 .st-propose select { min-height: 48px; max-width: 100%; }
 .st-box button, .st-box .btn { min-height: 48px; }
+/* Moi › Appareils : assistant « 📲 Connecter mon appareil » (m-devices-start.js) */
+.dv-start { margin-bottom: 1rem; }
+.dv-step { border-top: 1px solid var(--line); padding-top: .6rem; margin-top: .6rem; }
+.dv-step h3 { display: flex; align-items: center; gap: .5rem; margin: 0 0 .4rem; font-size: 1.02rem; }
+.dv-n { display: inline-grid; place-items: center; width: 1.7rem; height: 1.7rem; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: .9rem; flex: none; }
+.dv-step.done .dv-n { background: var(--ok, #2e7d32); }
+.dv-steps { margin: .3rem 0 .6rem; padding-left: 1.3rem; display: grid; gap: .45rem; }
+.dv-steps .btn, .dv-start .bar button { min-height: 48px; display: inline-flex; align-items: center; }
+.dv-vals { display: grid; grid-template-columns: max-content 1fr; gap: .3rem .8rem; align-items: center; margin: .4rem 0; }
+.dv-vals dd { margin: 0; overflow-wrap: anywhere; }
+.dv-foot { margin-top: .8rem; }
+@media (max-width: 480px) { .dv-vals { grid-template-columns: 1fr; } .dv-vals dt { margin-top: .3rem; } }
+.dv-start a.btn.ghost { background: transparent; color: var(--accent); border: 1px solid var(--line); }

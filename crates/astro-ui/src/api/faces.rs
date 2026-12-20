@@ -50,6 +50,15 @@ pub trait FacesApi: Auth {
     fn faces_delete_photos(&self, _who: &Principal, _ids: Vec<i64>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("suppression non disponible sur cette station")) }
     }
+    /// Visages trouvés dans une photo (visionneuse) : `{ enabled, status, queued, faces: [{ id, name, suggest, contact, bbox }] }`,
+    /// `bbox` dans le repère de la photo telle qu'on la regarde ; `status` : ce que l'analyse a conclu (`null` : jamais analysée).
+    fn faces_photo(&self, _who: &Principal, _path: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("FaceCloud non activé")) }
+    }
+    /// Relance l'analyse d'une seule photo (file d'attente, sans doublon) : `{ queued: true }`.
+    fn faces_photo_scan(&self, _who: &Principal, _path: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("FaceCloud non activé")) }
+    }
     /// « Pas à reconnaître » : oublie ces visages (les photos restent).
     fn faces_forget(&self, _who: &Principal, _ids: Vec<i64>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("FaceCloud non activé")) }
@@ -69,6 +78,8 @@ pub(super) fn routes<B: FacesApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/faces/pending-shares/confirm", post(face_shares_confirm::<B>))
         .route("/api/v1/faces/auto-share", post(face_auto_share::<B>))
         .route("/api/v1/faces/rescan", post(faces_rescan::<B>))
+        .route("/api/v1/faces/photo", get(faces_photo::<B>))
+        .route("/api/v1/faces/photo/scan", post(faces_photo_scan::<B>))
         .route("/api/v1/faces/{id}/accept", post(face_accept::<B>))
         .route("/api/v1/faces/{id}/name", post(face_name::<B>))
 }
@@ -223,6 +234,34 @@ struct RescanBody {
 
 async fn faces_rescan<B: FacesApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<RescanBody>) -> Response {
     reply(st.backend.faces_rescan(&p, body.when == "night").await)
+}
+
+#[derive(Deserialize)]
+struct PhotoPath {
+    path: String,
+}
+
+/// Chemin d'une photo du uCloud : absolu, borné.
+#[allow(clippy::result_large_err)]
+fn photo_path(path: String) -> Result<String, Response> {
+    if !path.starts_with('/') || path.len() > 1024 || path.contains('\0') {
+        return Err(reply(Err(ApiError::bad_request("chemin de photo attendu"))));
+    }
+    Ok(path)
+}
+
+async fn faces_photo<B: FacesApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Query(q): Query<PhotoPath>) -> Response {
+    match photo_path(q.path) {
+        Ok(path) => reply(st.backend.faces_photo(&p, path).await),
+        Err(r) => r,
+    }
+}
+
+async fn faces_photo_scan<B: FacesApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<PhotoPath>) -> Response {
+    match photo_path(body.path) {
+        Ok(path) => reply(st.backend.faces_photo_scan(&p, path).await),
+        Err(r) => r,
+    }
 }
 
 async fn face_auto_share<B: FacesApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<AutoShareBody>) -> Response {

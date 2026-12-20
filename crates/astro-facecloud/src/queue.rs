@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use astro_dav::{BlobStore, UploadHook};
+use astro_db::Db;
 use rusqlite::{OptionalExtension, params};
 use tokio::sync::watch;
 
@@ -25,19 +26,36 @@ pub struct QueueStats {
     pub failed: usize,
 }
 
+/// Tâche d'analyse d'une photo, telle que la file la range (une seule forme : la recherche d'une tâche en cours la compare).
+fn payload(owner: &str, path: &str) -> String {
+    serde_json::json!({ "owner": owner, "path": path }).to_string()
+}
+
+/// Met une photo en file d'attente (sans doublon tant qu'elle n'est pas traitée) : le dépôt d'un fichier, ou « Relancer »
+/// depuis la visionneuse, sans tenir le moteur.
+///
+/// # Errors
+/// Base indisponible.
+pub async fn enqueue_photo(db: &Db, owner: &str, path: &str) -> Result<(), FaceError> {
+    db.writer()
+        .execute(
+            "INSERT INTO tasks(kind, payload, status, created_at) SELECT ?1, ?2, 'pending', ?3 \
+             WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE kind = ?1 AND payload = ?2 AND status IN ('pending', 'running'))",
+            vec![KIND.to_owned().into(), payload(owner, path).into(), now().into()],
+        )
+        .await?;
+    Ok(())
+}
+
+/// L'analyse de cette photo attend-elle (ou tourne-t-elle) dans la file ?
+pub fn photo_queued(c: &rusqlite::Connection, owner: &str, path: &str) -> rusqlite::Result<bool> {
+    c.query_row("SELECT EXISTS (SELECT 1 FROM tasks WHERE kind = ?1 AND payload = ?2 AND status IN ('pending', 'running'))", params![KIND, payload(owner, path)], |r| r.get(0))
+}
+
 impl<B: BlobStore, E: FaceEngine, O: Outbox> FaceCloud<B, E, O> {
     /// Met une photo en file d'attente (sans doublon tant qu'elle n'est pas traitée).
     pub async fn enqueue(&self, owner: &str, path: &str) -> Result<(), FaceError> {
-        let payload = serde_json::json!({ "owner": owner, "path": path }).to_string();
-        self.db
-            .writer()
-            .execute(
-                "INSERT INTO tasks(kind, payload, status, created_at) SELECT ?1, ?2, 'pending', ?3 \
-                 WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE kind = ?1 AND payload = ?2 AND status IN ('pending', 'running'))",
-                vec![KIND.to_owned().into(), payload.into(), now().into()],
-            )
-            .await?;
-        Ok(())
+        enqueue_photo(&self.db, owner, path).await
     }
 
     /// Rappel à brancher sur `DavState::on_upload` : met les images déposées en file d'attente.

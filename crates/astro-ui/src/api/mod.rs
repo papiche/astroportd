@@ -429,6 +429,7 @@ mod faces;
 mod coop;
 mod social;
 mod account;
+mod apple_profile;
 mod onboarding;
 mod station;
 

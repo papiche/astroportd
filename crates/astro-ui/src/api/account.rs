@@ -204,6 +204,7 @@ pub(super) fn routes<B: AccountApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/me", get(me::<B>))
         .route("/api/v1/devices", get(devices_list::<B>).post(devices_add::<B>))
         .route("/api/v1/devices/revoke", post(devices_revoke::<B>))
+        .route("/api/v1/devices/apple.mobileconfig", get(super::apple_profile::profile))
         .route("/api/v1/me/footprint", get(footprint::<B>))
         .route("/api/v1/feedback", post(feedback::<B>).options(cors_preflight))
         .route("/api/v1/account", get(account::<B>))

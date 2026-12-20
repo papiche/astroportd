@@ -15,7 +15,6 @@ export default {
 "{0} est reconnu(e) sur la photo.": "{0} is recognised in the photo.",
 "Visages reconnus : la station rangera seule vos prochaines photos ensemble.": "Faces recognised: the station will sort your next photos together by itself.",
 "Ce visage est {0}": "This face is {0}",
-"Est-ce {0} ?": "Is this {0}?",
 "Touchez le visage de {0}": "Tap {0}'s face",
 "C'est noté : c'est vous.": "Noted: it's you.",
 "Non, c'est moi": "No, it's me",

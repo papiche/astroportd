@@ -7,8 +7,9 @@ le membre a écrit. Ordinateur et téléphone (400 px), aucun défilement horizo
 
     ~/.astro/bin/python tests/browser/smoke_plant.py [dossier-des-captures]
 """
-import sys
+import io, sys
 from pathlib import Path
+from PIL import Image
 from playwright.sync_api import sync_playwright
 from mock_station import *  # noqa: F403
 
@@ -58,6 +59,45 @@ with sync_playwright() as pw:
         b = page.locator('.pl-grid textarea').first.bounding_box(); check(b and b['height'] >= 48, f'{tag} : champs au pouce')
         noscroll('fiche')
         page.screenshot(path=str(OUT / f'plant-{tag}.png'), full_page=True)
+
+        # Visionneuse : une photo où l'on reconnaît quelqu'un n'offre pas « Fiche plante » ; « 👤 Visages » cadre et nomme.
+        # Une vraie photo de 480 × 320 (la station simulée sert sinon un pixel) : les cadres se posent dans son repère.
+        img = io.BytesIO(); Image.new('RGB', (480, 320), (120, 150, 110)).save(img, 'PNG'); STATE.setdefault('dav', {})['/Scans/scan001.jpg'] = img.getvalue()
+        STATE['photo_faces'] = {'/Scans/scan001.jpg': [dict(id=7, name='Léa', suggest=None, contact=None, bbox=[60, 50, 170, 190]), dict(id=8, name=None, suggest='Paul', contact=None, bbox=[290, 70, 390, 200]), dict(id=9, name=None, suggest=None, contact=None, bbox=[200, 200, 260, 280])]}
+        page.goto(f'http://127.0.0.1:{port}/#/find?q=electricite+lea'); page.reload(); page.wait_for_selector('.fd-best')
+        page.locator('.tile[data-path="/Scans/scan001.jpg"]').first.click(); page.wait_for_selector('#view[open]'); page.wait_for_selector('#view button:has-text("Visages (3)")')
+        check(not page.locator('#view a', has_text='Fiche plante').is_visible(), f'{tag} : visages trouvés → pas de « Fiche plante »')
+        page.locator('#view button', has_text='Visages (3)').click(); page.wait_for_selector('.vf-panel')
+        check(page.locator('.vf-panel a', has_text='Léa').count() == 1 and page.locator('.vf-panel button', has_text='Est-ce Paul ?').count() == 1, f'{tag} : le nom mène à la personne, la suggestion se confirme d’un geste')
+        page.wait_for_timeout(300)
+        check(page.locator('.vf-box').count() == 3, f'{tag} : les visages sont cadrés sur la photo')
+        # « Qui est-ce ? » : une case pour le nommer sur place, sans quitter la photo.
+        page.locator('.vf-panel button', has_text='Qui est-ce ?').click(); page.fill('.vf-name input', 'Marc'); page.locator('.vf-name button[type=submit]').click(); page.wait_for_timeout(400)
+        check(any(p == '/api/v1/faces/assign' and b == {'ids': [9], 'name': 'Marc'} for p, b in STATE['posts']), f'{tag} : « Qui est-ce ? » nomme ce visage sur place')
+        check(page.locator('.vf-panel a', has_text='Marc').count() == 1 and page.locator('.vf-name').count() == 0, f'{tag} : le nom donné s’affiche aussitôt')
+        page.locator('.vf-panel button', has_text='Relancer').click(); page.wait_for_timeout(300)
+        check(any(p == '/api/v1/faces/photo/scan' and b['path'] == '/Scans/scan001.jpg' for p, b in STATE['posts']), f'{tag} : « Relancer l’analyse » relance cette photo seule')
+        noscroll('visionneuse et visages')
+        page.screenshot(path=str(OUT / f'viewer-faces-{tag}.png'))
+        STATE['photo_faces'] = {}; STATE['dav'].pop('/Scans/scan001.jpg', None)
+        page.goto(f'http://127.0.0.1:{port}/#/find?q=electricite+lea'); page.reload(); page.wait_for_selector('.fd-best')
+        page.locator('.tile[data-path="/Scans/scan001.jpg"]').first.click(); page.wait_for_selector('#view a:has-text("Fiche plante")', state='visible')
+        check(page.locator('#view button', has_text='Visages').is_visible(), f'{tag} : sans visage, « Fiche plante » revient et « Visages » permet de chercher')
+        page.keyboard.press('Escape')
+
+        # Les plantes publiées ont leur onglet, plus la Médiathèque ; un ancien lien de la Médiathèque y mène.
+        if not any(m.get('type') == 'plant' for m in MEDIA):
+            MEDIA.append(dict(type='plant', title='Allium ursinum — Ail des ours', path='/Photos/ail.jpg', fiche='/Photos/ail.media.json', level='private',
+                              plant=dict(scientific='Allium ursinum', common=['Ail des ours'], family='Amaryllidaceae', umap='43.6,1.4', edible='Oui, les feuilles', medicinal='', dangers='Confusion avec le muguet'), commons=dict(spdx='CC-BY-SA-4.0')))
+        page.goto(f'http://127.0.0.1:{port}/#/plantes?m=pub'); page.reload(); page.wait_for_selector('.pl-card')
+        check(page.locator('.pl-card', has_text='Ail des ours').count() == 1 and page.locator('button[data-m="pub"][aria-pressed="true"]').count() == 1, f'{tag} : « Publiées » montre la fiche publiée')
+        page.locator('.pl-card', has_text='Ail des ours').click(); page.wait_for_selector('text=Amaryllidaceae')
+        check('muguet' in page.inner_text('main') and page.locator('a', has_text='Ouvrir la fiche plante').count() == 1, f'{tag} : la fiche publiée dit ce qu’on en sait et rouvre la fiche plante')
+        noscroll('plantes publiées')
+        page.goto(f'http://127.0.0.1:{port}/#/media'); page.wait_for_selector('.mm-kinds')
+        check(page.locator('.mm-kinds button', has_text='Plantes').count() == 0 and 'Ail des ours' not in page.inner_text('main'), f'{tag} : la Médiathèque ne mêle plus les plantes')
+        page.goto(f'http://127.0.0.1:{port}/#/media?k=plant'); page.wait_for_selector('.pl-card')
+        check('#/plantes?m=pub' in page.url, f'{tag} : l’ancien lien « Plantes » de la Médiathèque mène à l’onglet Plantes')
         ctx.close()
     br.close()
 srv.shutdown()

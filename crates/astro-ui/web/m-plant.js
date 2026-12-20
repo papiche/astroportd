@@ -5,15 +5,30 @@
 // cherchable depuis Fichiers. Rien ne part sans un geste du membre.
 const FIELDS = [['description', 'En bref'], ['edible', 'Comestible ?'], ['preparation', 'Préparation'], ['medicinal', 'Propriétés médicinales'], ['dangers', 'Dangers'], ['notes', 'Mes notes']];
 
-// Toutes mes plantes (#/plantes) + Atlas botanique collaboratif du cercle (#6, mailles UMAP sans GPS fin).
-async function plantList(root, K) {
+// Toutes mes plantes (#/plantes), celles que j'ai publiées dans le commun (#/plantes?m=pub : licence, soutiens, versions
+// dérivées — elles ne sont plus mêlées aux films de la Médiathèque) et l'Atlas botanique du cercle (mailles UMAP sans GPS fin).
+async function plantList(root, K, qs) {
   const { h, t } = K;
   const css = h('link', { rel: 'stylesheet', href: '/ui/m-plant.css' }); document.head.append(css); K.cleanup(() => css.remove());
-  let items = [], atlas = null, mode = 'mine', filter = '';
+  let items = [], atlas = null, pub = null, mode = ['atlas', 'pub'].includes(qs.get('m')) ? qs.get('m') : 'mine', filter = '', open = null;
+  const loadAtlas = async () => { try { atlas = (await K.api('/api/v1/ucloud/plants/atlas')).points || []; } catch (e) { note.textContent = e.message; atlas = []; } };
+  // Fiches publiées : celles de la médiathèque de type « plante » (les miennes et celles de mes amis), avec la boîte du commun.
+  let cascade = null;
+  const loadPub = async () => {
+    try {
+      // m-media.js d'abord : il charge la part de traduction « media », où sont les phrases de la boîte du commun.
+      const [r] = await Promise.all([K.api('/api/v1/ucloud/media'), K.mod('m-media.js')]);
+      const { makeCascadeUi } = await K.mod('m-media-cascade.js');
+      const mcss = h('link', { rel: 'stylesheet', href: '/ui/m-media.css' }); document.head.append(mcss); K.cleanup(() => mcss.remove());
+      cascade = makeCascadeUi(root, K, { licences: [], art: it => it.art?.poster || null, load: async () => { pub = null; await loadPub(); draw(); }, detail: it => { open = it; draw(); } });
+      pub = (r.items || []).filter(i => i.type === 'plant');
+    } catch (e) { note.textContent = e.message; pub = []; }
+  };
   const find = h('input', { type: 'search', placeholder: t('Chercher une plante'), 'aria-label': t('Chercher une plante'), maxlength: 80, oninput: () => draw() });
   const tabs = h('div', { class: 'bar' },
     h('button', { class: 'ghost', 'data-m': 'mine', onclick: () => { mode = 'mine'; draw(); } }, '🌿 ' + t('Mes plantes')),
-    h('button', { class: 'ghost', 'data-m': 'atlas', onclick: async () => { mode = 'atlas'; if (!atlas) { try { atlas = (await K.api('/api/v1/ucloud/plants/atlas')).points || []; } catch (e) { note.textContent = e.message; atlas = []; } } draw(); } }, '🗺 ' + t('Atlas du cercle')));
+    h('button', { class: 'ghost', 'data-m': 'pub', onclick: async () => { mode = 'pub'; open = null; if (!pub) await loadPub(); draw(); } }, '🌍 ' + t('Publiées')),
+    h('button', { class: 'ghost', 'data-m': 'atlas', onclick: async () => { mode = 'atlas'; if (!atlas) await loadAtlas(); draw(); } }, '🗺 ' + t('Atlas du cercle')));
   const body = h('div', {}), note = h('p', { class: 'muted', role: 'status' });
   root.replaceChildren(h('div', { class: 'bar' }, find), tabs, note, body);
   const drawAtlas = () => {
@@ -44,15 +59,41 @@ async function plantList(root, K) {
       }
       svg = el;
     }
-    const cards = pts.length ? h('div', { class: 'pl-cards' }, pts.map(p => h('a', { class: 'mm-card pl-card', href: '#/media?k=plant' },
+    const cards = pts.length ? h('div', { class: 'pl-cards' }, pts.map(p => h('a', { class: 'mm-card pl-card', href: '#/plantes?m=pub' },
       h('b', {}, p.title || p.scientific), h('small', { class: 'muted' }, [p.scientific, p.umap, p.author_label].filter(Boolean).join(' · ')),
       h('small', {}, [p.edible ? '🍽 ' + t('Comestible') : '', p.medicinal ? '💊 ' + t('Médicinale') : '', p.dangers ? '☠ ' + t('Toxique') : '', p.paid_by_me ? '✓' : ''].filter(Boolean).join(' · ')))))
       : h('p', { class: 'muted' }, t('Aucune plante partagée avec zone géographique pour l’instant.'));
     body.replaceChildren(flt, svg, cards);
   };
+  const line = (label, v) => (v ? h('p', {}, h('b', {}, t(label) + ' : '), v) : '');
+  const drawPub = () => {
+    const q = find.value.trim().toLowerCase();
+    if (open) {
+      const it = open, img = h('img', { class: 'pl-photo', alt: '' }), p = it.plant || {};
+      K.blob(it.art?.poster || it.path, true).then(u => { img.src = u; }, () => img.remove());
+      note.textContent = '';
+      return body.replaceChildren(h('p', {}, h('button', { class: 'ghost', onclick: () => { open = null; draw(); } }, '← ' + t('Publiées'))),
+        h('section', { class: 'card wide pl-head' }, img, h('div', {},
+          h('h2', {}, it.title), h('p', { class: 'muted' }, [p.scientific, p.family, it.commons?.spdx].filter(Boolean).join(' · ')),
+          line('Noms communs', (p.common || []).join(', ')), line('Comestible ?', p.edible), line('Propriétés médicinales', p.medicinal), line('Dangers', p.dangers),
+          p.umap ? h('p', { class: 'muted' }, t('Zone : {0} (arrondie à ~1 km)', p.umap)) : '',
+          it.overview ? h('p', {}, it.overview) : '',
+          cascade ? cascade.commonsBox(it, img) : '',
+          it.path ? h('p', {}, h('a', { class: 'btn ghost', href: '#/plante?path=' + encodeURIComponent(it.path) }, '🌿 ' + t('Ouvrir la fiche plante'))) : '')));
+    }
+    const shown = (pub || []).filter(i => !q || [i.title, i.plant?.scientific, ...(i.plant?.common || [])].join(' ').toLowerCase().includes(q));
+    note.textContent = pub?.length ? t('{0} fiche(s) publiée(s)', pub.length) : '';
+    body.replaceChildren(cascade?.slateBtn || '', h('div', { class: 'pl-cards' }, ...(shown.length ? shown.map(i => {
+      const img = h('img', { alt: '', loading: 'lazy' });
+      K.blob(i.art?.poster || i.path, true).then(u => { img.src = u; }, () => img.remove());
+      return h('button', { class: 'mm-card pl-card', onclick: () => { open = i; draw(); window.scrollTo?.({ top: 0 }); } }, img, h('b', {}, i.title),
+        h('small', { class: 'muted' }, [i.plant?.scientific, i.commons?.spdx, i.level === 'circle' ? t('Partagé avec mes amis') : ''].filter(Boolean).join(' · ')));
+    }) : [h('p', { class: 'muted' }, pub?.length ? t('Aucune plante ne correspond.') : t('Aucune fiche publiée : ouvrez une de vos plantes et choisissez « Publier dans le commun ».'))])));
+  };
   const draw = () => {
     tabs.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.m === mode)));
     if (mode === 'atlas') return drawAtlas();
+    if (mode === 'pub') return drawPub();
     const q = find.value.trim().toLowerCase(), shown = items.filter(i => !q || (i.name + ' ' + i.scientific).toLowerCase().includes(q));
     note.textContent = items.length ? t('{0} plante(s)', items.length) : '';
     body.replaceChildren(h('div', { class: 'pl-cards' }, ...(shown.length ? shown.map(i => {
@@ -64,11 +105,12 @@ async function plantList(root, K) {
     }) : [h('p', { class: 'muted' }, items.length ? t('Aucune plante ne correspond.') : t('Aucune fiche pour l’instant : ouvrez une photo de plante dans la visionneuse et choisissez « Fiche plante ».'))])));
   };
   try { items = (await K.api('/api/v1/ucloud/plants')).items || []; } catch (e) { note.textContent = e.message; }
+  if (mode === 'pub') await loadPub(); else if (mode === 'atlas') await loadAtlas();
   draw();
 }
 
 export default async function plant(root, K, qs) {
-  if (!qs.get('path')) return plantList(root, K);
+  if (!qs.get('path')) return plantList(root, K, qs);
   const { h, t } = K, path = qs.get('path') || '';
   const lang = (K.lang || 'fr').slice(0, 2), name = path.split('/').pop();
   root.replaceChildren(h('h2', {}, '🌿 ', t('Fiche plante')), h('p', { class: 'muted' }, t('Chargement…')));
@@ -138,8 +180,8 @@ export default async function plant(root, K, qs) {
           ...(pf ? { parent_fiche_path: pf.path, parent_share_bps: Math.round(parseFloat(shareIn.value || String(minPct)) * 100) } : { file_path: path }),
         };
         await K.api('/api/v1/ucloud/media/remix', { method: 'POST', body });
-        K.toast(t('Fiche plante publiée dans votre médiathèque'), 1);
-        done.replaceChildren(' ', h('a', { class: 'btn ghost', href: '#/media?k=plant' }, t('Ouvrir dans la médiathèque')));
+        K.toast(t('Fiche plante publiée dans le commun'), 1);
+        done.replaceChildren(' ', h('a', { class: 'btn ghost', href: '#/plantes?m=pub' }, '🌍 ' + t('Voir mes plantes publiées')));
       } catch (e) { K.toast(e.message, 0); }
       b.disabled = false;
     };

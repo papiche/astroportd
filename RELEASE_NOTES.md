@@ -1,3 +1,28 @@
+## 3.14.15 — Brancher son téléphone en deux minutes, et des photos qui se racontent
+
+Deuxième décimale de π (3,1415…). Un membre branche son téléphone ou son ordinateur sans connaître les mots WebDAV, CardDAV ou
+CalDAV ; la visionneuse dit qui est sur la photo ; les plantes ont leur onglet. Rien ne change aux clés ni aux formats.
+
+- **📲 Connecter mon appareil** (Moi › Appareils) : un assistant reconnaît la plateforme (Android, iPhone/iPad, Linux, Windows,
+  Mac), crée le jeton de l'appareil, dit quelle application libre installer et quoi taper, puis **se coche tout seul** au premier
+  contact de l'appareil. Il se montre tant qu'aucun appareil n'est branché et se masque d'un geste.
+- **Appareil 📱 « Compte complet »** : fichiers, contacts et agenda d'un seul jeton, révocable seul. Il ne voit jamais le tiroir
+  système `_` (coffre de mots de passe, index de la recherche, mémoire) : ni lu, ni listé, ni écrit, même par un déplacement. Il
+  corrige « Aucun accès possible au service CalDAV ou CardDAV » de DAVx⁵ : un jeton confiné à un dossier n'ouvrait pas les
+  contacts. C'est désormais le premier choix de « ＋ Ajouter un appareil ».
+- **Profil iPhone et Mac** (`.mobileconfig`) : contacts et agenda d'un coup, **sans mot de passe dedans** (le jeton se colle à
+  l'installation). Sur Android, un lien ouvre DAVx⁵ avec l'adresse et l'identifiant, jamais le jeton.
+- **👤 Visages dans la visionneuse** : les visages reconnus sont cadrés et nommés sur la photo ouverte ; « Est-ce X ? » se
+  confirme d'un geste, « Qui est-ce ? » se **nomme sur place**, et « Relancer l'analyse » refait cette seule photo (après un quart
+  de tour, ou un visage manqué). **Fiche plante** ne se propose que sur une photo sans visage.
+- **Plantes › 🌍 Publiées** : les fiches plantes publiées dans le commun quittent la Médiathèque pour leur propre onglet (photo,
+  famille, comestible, médicinal, dangers, carte, Wikimedia Commons). La recherche y mène aussi.
+- **Équipage** : le Capitaine et les membres de sa station deviennent amis réciproques, chacun dans le carnet de l'autre.
+  **🙋 C'est moi** désigne sa propre fiche du carnet ; « Relier » cherche dans toute la constellation ; 📇 ouvre la fiche depuis
+  une conversation ; l'accueil des visiteurs se tient dans Conversations.
+- **Docs** : APPAREILS.md (assistant, profil, copie hors connexion avec rclone), modes d'emploi pas à pas et captures refaits.
+  Le guide disait de brancher KeePass avec un jeton d'appareil : c'est le jeton principal, aucun jeton d'appareil n'ouvre le coffre.
+
 ## 3.14.1 — Des articles qui se lisent partout, schémas et formules compris
 
 Première décimale de π. Un article écrit sur une station se lit désormais pareil sur toutes les autres, images comprises, et il

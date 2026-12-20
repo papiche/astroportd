@@ -96,10 +96,12 @@ export default async function find(root, K, qs) {
     n.kind === 'article' ? (n.mine ? '#/write?tab=article&edit=' + encodeURIComponent(n.d) : `#/write?tab=friends&open=${n.author}:${encodeURIComponent(n.d)}`) : n.mine ? '#/write?tab=list' : `#/write?reply=${n.ref}&to=${n.author}`,
     n.kind === 'note' && !n.mine ? h('small', {}, t('Répondre')) : null);
   const ICON = { film: '🎬', episode: '📺', video: '🎬', music: '🎵', plant: '🌿' };
-  // Un résultat de l'index unifié, par étendue ; « Médiathèque » ouvre la Médiathèque sur ce titre.
+  // Un résultat de l'index unifié, par étendue ; « Médiathèque » ouvre la Médiathèque sur ce titre,
+  // sauf une fiche plante : elle vit dans Plantes › Publiées.
+  const mediaHref = m => (m.kind === 'plant' ? '#/plantes?m=pub' : '#/media?q=' + encodeURIComponent(m.title));
   const SECTIONS = [
     ['files', 'Fichiers', f => line(f.kind === 'image' ? '🖼' : f.kind === 'video' ? '🎬' : f.kind === 'audio' ? '🎵' : '📄', name(f.ref), [dir(f.ref), f.snippet && f.snippet !== f.title ? ' — ' + f.snippet : ''].join(''), '#/cloud?p=' + encodeURIComponent(dir(f.ref)))],
-    ['media', 'Médiathèque', m => line(ICON[m.kind] || '🎬', m.title, m.snippet && m.snippet !== m.title ? m.snippet : '', '#/media?q=' + encodeURIComponent(m.title))],
+    ['media', 'Médiathèque', m => line(ICON[m.kind] || '🎬', m.title, m.snippet && m.snippet !== m.title ? m.snippet : '', mediaHref(m))],
     ['messages', 'Conversations', m => line('💬', m.group ? m.name || t('Groupe') : m.name, (m.mine ? t('Moi') + ' · ' : '') + when(m.ts) + ' — ' + m.snippet, '#/chat?peer=' + m.peer)],
     ['contacts', 'Carnet', c => line('👤', c.title || c.ref, c.snippet || '', '#/people?c=' + encodeURIComponent(c.ref))],
     ['coffre', 'Coffre (noms de fichiers)', c => line('🔐', c.title, t('Le contenu du coffre n’est jamais cherché.'), '#/cloud?p=' + encodeURIComponent(dir(c.ref)))],

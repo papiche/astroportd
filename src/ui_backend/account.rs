@@ -240,8 +240,13 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
     }
     async fn devices_add(&self, who: &Principal, body: Value) -> Result<Value, ApiError> {
         let text = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
-        let mode = astro_dav::devices::Mode::parse(&text("mode")).ok_or_else(|| ApiError::bad_request("mode attendu : write, readwrite ou read"))?;
-        let (d, token) = astro_dav::devices::create(&self.services.db, &who.hex, &text("label"), &text("root"), mode).await.map_err(device_err)?;
+        // `account` : téléphone ou ordinateur du titulaire, qui synchronise fichiers, contacts et agenda (sauf le coffre).
+        let (d, token) = if text("mode") == "account" {
+            astro_dav::devices::create_account(&self.services.db, &who.hex, &text("label")).await.map_err(device_err)?
+        } else {
+            let mode = astro_dav::devices::Mode::parse(&text("mode")).ok_or_else(|| ApiError::bad_request("mode attendu : account, write, readwrite ou read"))?;
+            astro_dav::devices::create(&self.services.db, &who.hex, &text("label"), &text("root"), mode).await.map_err(device_err)?
+        };
         self.dav.publisher.as_ref().inspect(|p| p.notify(&who.hex));
         Ok(json!({ "id": d.id, "label": d.label, "root": d.root, "mode": d.mode.as_str(), "token": token, "note": "Ce jeton ne sera plus jamais affiché : copiez-le maintenant dans l'application de l'appareil." }))
     }

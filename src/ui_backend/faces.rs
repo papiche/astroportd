@@ -164,6 +164,64 @@ impl<B: BlobStore> FacesApi for FacesBackend<B> {
         self.services.activity.publish_to(astro_core::Audience::Owner(who.hex.clone()), "facecloud", "ui:faces", said, None);
         Ok(json!({ "state": if night { "night" } else { "queued" } }))
     }
+    async fn faces_photo(&self, who: &Principal, path: String) -> Result<Value, ApiError> {
+        if !self.faces_enabled {
+            return Ok(json!({ "enabled": false, "status": null, "queued": false, "faces": [] }));
+        }
+        let owner = who.hex.clone();
+        self.services
+            .db
+            .readers()
+            .read(move |c| {
+                let status: Option<Option<String>> =
+                    rusqlite::OptionalExtension::optional(c.query_row("SELECT faceid_status FROM ucloud_entries WHERE owner_hex = ?1 AND path = ?2 AND type = 'file'", [&owner, &path], |r| r.get(0)))?;
+                let Some(status) = status else { return Ok(json!({ "enabled": true, "missing": true, "status": null, "queued": false, "faces": [] })) };
+                let queued = astro_facecloud::photo_queued(c, &owner, &path)?;
+                // De gauche à droite, comme on lit la photo. Un visage « Inconnu_… » n'a pas encore de nom.
+                let mut s = c.prepare_cached(
+                    "SELECT face_id, name, suggest_name, contact_uid, bbox_x1, bbox_y1, bbox_x2, bbox_y2 FROM faces \
+                     WHERE owner_hex = ?1 AND ucloud_path = ?2 AND bbox_x1 IS NOT NULL ORDER BY bbox_x1 LIMIT 60",
+                )?;
+                let faces = s
+                    .query_map([&owner, &path], |r| {
+                        let name: Option<String> = r.get(1)?;
+                        Ok(json!({
+                            "id": r.get::<_, i64>(0)?,
+                            "name": name.filter(|n| !n.starts_with("Inconnu_")),
+                            "suggest": r.get::<_, Option<String>>(2)?,
+                            "contact": r.get::<_, Option<String>>(3)?,
+                            "bbox": [r.get::<_, f64>(4)?, r.get::<_, f64>(5)?, r.get::<_, f64>(6)?, r.get::<_, f64>(7)?],
+                        }))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(json!({ "enabled": true, "status": status, "queued": queued, "faces": faces }))
+            })
+            .await
+            .map_err(db_err)
+    }
+    async fn faces_photo_scan(&self, who: &Principal, path: String) -> Result<Value, ApiError> {
+        if !self.faces_enabled {
+            return Err(ApiError::unavailable("La reconnaissance des visages n'est pas activée sur cette station (le Capitaine l'active dans Options)."));
+        }
+        if astro_dav::vfs::is_system(&path) {
+            return Err(ApiError::bad_request("les fichiers du tiroir système ne sont jamais analysés"));
+        }
+        let (owner, p) = (who.hex.clone(), path.clone());
+        let image: Option<bool> = self
+            .services
+            .db
+            .readers()
+            .read(move |c| Ok(rusqlite::OptionalExtension::optional(c.query_row("SELECT mime LIKE 'image/%' FROM ucloud_entries WHERE owner_hex = ?1 AND path = ?2 AND type = 'file'", [&owner, &p], |r| r.get(0)))?))
+            .await
+            .map_err(db_err)?;
+        match image {
+            None => return Err(ApiError::not_found("photo introuvable")),
+            Some(false) => return Err(ApiError::bad_request("ce n'est pas une photo")),
+            Some(true) => {}
+        }
+        astro_facecloud::enqueue_photo(&self.services.db, &who.hex, &path).await.map_err(|e| ApiError::internal(e.to_string()))?;
+        Ok(json!({ "queued": true }))
+    }
     async fn face_auto_share(&self, who: &Principal, on: bool) -> Result<Value, ApiError> {
         if !self.faces_enabled {
             return Err(ApiError::unavailable("La reconnaissance des visages n'est pas activée sur cette station (le Capitaine l'active dans Options)."));

@@ -74,7 +74,9 @@ async function watch(K, root, it) {
 export default async function media(root, K, q) {
   const { h, t, api, toast } = K;
   const css = h('link', { rel: 'stylesheet', href: '/ui/m-media.css' }); document.head.append(css); K.cleanup(() => css.remove());
-  const KINDS = [['', 'Tout'], ['film', 'Films'], ['episode', 'Séries'], ['video', 'Vidéos'], ['music', 'Musique'], ['people', 'Personnes'], ['plant', 'Plantes'], ['friends', 'Chez mes amis'], ['earnings', 'Mes retombées']];
+  // Les plantes ont leur écran (Fichiers › Plantes, `m-plant.js`) : elles ne se mêlent plus aux films ; un ancien lien y mène.
+  if (q.get('k') === 'plant') { location.hash = '#/plantes?m=pub'; return; }
+  const KINDS = [['', 'Tout'], ['film', 'Films'], ['episode', 'Séries'], ['video', 'Vidéos'], ['music', 'Musique'], ['people', 'Personnes'], ['friends', 'Chez mes amis'], ['earnings', 'Mes retombées']];
   let items = [], kind = q.get('k') || '', open = null, friends = null, polling = false, safety = {};
   const filt = { genre: '', audio: '', sort: '' };
   const LICENCES = [['', 'Aucune licence'], ['CC-BY-4.0', 'CC BY'], ['CC-BY-SA-4.0', 'CC BY-SA'], ['CC-BY-NC-4.0', 'CC BY-NC'], ['CC-BY-NC-SA-4.0', 'CC BY-NC-SA'], ['CC0-1.0', 'CC0 (domaine public)']];
@@ -117,7 +119,7 @@ export default async function media(root, K, q) {
   async function load() {
     try {
       const [r, sf] = await Promise.all([api(A), api(A + '/safety').catch(() => null), cascade.refreshSlate()]);
-      items = r.items; safety = sf?.files || {};
+      items = r.items.filter(i => i.type !== 'plant'); safety = sf?.files || {};
       note.textContent = r.pending ? t('{0} fiche(s) en cours de lecture…', r.pending) : '';
       if (r.pending) setTimeout(() => root.isConnected && load(), 1500);
     } catch (e) { note.textContent = e.message; }
@@ -140,7 +142,7 @@ export default async function media(root, K, q) {
     if (!items.length) return body.replaceChildren(h('div', { class: 'card' }, h('h2', {}, t('Votre médiathèque est vide')),
       h('p', {}, t('Les films, séries, vidéos et morceaux ajoutés avec leur fiche (outil « media » de la station, ou « Ouvrir avec » depuis Firefox) apparaissent ici, prêts à être lus.'))));
     if (!list.length) return body.replaceChildren(h('p', { class: 'muted' }, t('Rien ne correspond à cette recherche.')));
-    const films = list.filter(i => i.type === 'film' || i.type === 'video').sort(byTitle), eps = list.filter(i => i.type === 'episode'), songs = list.filter(i => i.type === 'music'), commons = list.filter(i => ['plant', 'photo', 'document', 'article'].includes(i.type)).sort(byTitle);
+    const films = list.filter(i => i.type === 'film' || i.type === 'video').sort(byTitle), eps = list.filter(i => i.type === 'episode'), songs = list.filter(i => i.type === 'music'), commons = list.filter(i => ['photo', 'document', 'article'].includes(i.type)).sort(byTitle);
     const series = [...new Set(eps.map(i => i.series?.name || i.title))].sort();
     const albums = [...new Set(songs.map(albumKey))].sort();
     const grid = (title, cards) => cards.length ? h('section', {}, h('h2', {}, title, ' ', h('small', { class: 'muted' }, String(cards.length))), h('div', { class: 'mm-grid' }, cards)) : '';
@@ -149,7 +151,7 @@ export default async function media(root, K, q) {
       grid(t('Films et vidéos'), films.map(it => card(it.title, dot(it) + [it.year, dur(it.duration_s)].filter(Boolean).join(' · '), art(it), '🎬', () => detail(it)))),
       grid(t('Séries'), series.map(n => { const e = eps.filter(i => (i.series?.name || i.title) === n); return card(n, t('{0} épisode(s)', e.length), e.map(art).find(Boolean), '📺', () => show(n, e)); })),
       grid(t('Musique'), albums.map(k => { const s = songs.filter(i => albumKey(i) === k), [who, alb] = k.split('\n'); return card(alb || t('Morceaux'), who, s.map(art).find(Boolean), '🎵', () => album(k, s)); })),
-      grid(t('Plantes et communs'), commons.map(it => card(it.title, [it.plant?.scientific, it.commons?.spdx].filter(Boolean).join(' · '), art(it), emojiOf(it.type), () => detail(it)))));
+      grid(t('Communs'), commons.map(it => card(it.title, it.commons?.spdx || '', art(it), emojiOf(it.type), () => detail(it)))));
   }
 
   // Accueil : bandeau du soir, puis étagères (récents, mieux notés, un genre à la fois, séries, musique).

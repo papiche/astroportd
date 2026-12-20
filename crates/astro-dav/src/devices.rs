@@ -6,6 +6,10 @@
 //!   le dossier), `read` (lecture seule).
 //! - **Jeton** : `dv_` + 32 hexadécimaux, montré **une seule fois** ; seule son empreinte SHA-256 est gardée. Il se révoque
 //!   à tout moment. Il n'ouvre ni l'API de l'interface, ni les contacts, ni l'agenda : seulement ce dossier, en WebDAV.
+//! - **Compte complet** ([`create_account`]) : un jeton d'appareil qui voit tout le uCloud, les contacts et l'agenda (DAVx⁵,
+//!   Thunderbird, Contacts et Calendrier d'Apple), sauf le coffre de mots de passe ; il se révoque seul, sans toucher au jeton
+//!   principal. Il est rangé `readwrite` avec la racine `/`, que [`check_root`] refuse à un appareil ordinaire : la racine seule
+//!   le distingue, sans changer la table. Il n'ouvre pas davantage l'API de l'interface.
 //! - Le jeton principal du compte (et NIP-98) fonctionne comme avant, sans confinement.
 
 use astro_db::{Db, DbError};
@@ -76,10 +80,22 @@ pub struct Scope {
 }
 
 impl Scope {
+    /// Appareil « compte complet » : tout le uCloud, contacts et agenda, sauf le tiroir système `/_` (coffre, index, mémoire).
+    #[must_use]
+    pub fn is_account(&self) -> bool {
+        self.root == "/"
+    }
+
     /// Chemin du uCloud pour un chemin vu par le client.
     #[must_use]
     pub fn real(&self, client: &str) -> String {
-        if client == "/" { self.root.clone() } else { format!("{}{client}", self.root) }
+        if self.is_account() {
+            client.to_owned()
+        } else if client == "/" {
+            self.root.clone()
+        } else {
+            format!("{}{client}", self.root)
+        }
     }
 }
 
@@ -136,17 +152,8 @@ fn check_root(raw: &str) -> Result<String, DeviceError> {
 /// # Errors
 /// Saisie invalide, trop d'appareils ou base indisponible.
 pub async fn create(db: &Db, owner: &str, label: &str, root: &str, mode: Mode) -> Result<(Device, String), DeviceError> {
-    let label: String = label.trim().chars().filter(|c| !c.is_control()).take(60).collect();
-    if label.is_empty() {
-        return Err(DeviceError::Invalid("nom de l'appareil attendu".into()));
-    }
     let root = check_root(root)?;
-    if list(db, owner).await?.len() >= MAX_DEVICES {
-        return Err(DeviceError::Invalid(format!("{MAX_DEVICES} appareils au plus : en retirer un d'abord")));
-    }
-    let mut raw = [0u8; 20];
-    getrandom::fill(&mut raw).map_err(|e| DeviceError::Db(format!("aléa du système indisponible : {e}")))?;
-    let (id, token) = (hex::encode(&raw[..4]), format!("dv_{}", hex::encode(&raw[4..])));
+    let label = check_label(db, owner, label).await?;
     let (o, r) = (owner.to_owned(), root.clone());
     vfs_tx(db, move |tx| match vfs::get_entry(tx, &o, &r)? {
         Some(e) if e.kind == vfs::EntryKind::File => Err(vfs::VfsError::NotCollection),
@@ -155,6 +162,35 @@ pub async fn create(db: &Db, owner: &str, label: &str, root: &str, mode: Mode) -
     })
     .await
     .map_err(|e| DeviceError::Invalid(format!("dossier inutilisable : {e}")))?;
+    insert(db, owner, label, root, mode).await
+}
+
+/// Crée un appareil « compte complet » (téléphone ou ordinateur du titulaire : fichiers, contacts, agenda, sauf le tiroir système `/_`) ;
+/// rend l'appareil et son **jeton, montré cette seule fois**.
+///
+/// # Errors
+/// Nom vide, trop d'appareils ou base indisponible.
+pub async fn create_account(db: &Db, owner: &str, label: &str) -> Result<(Device, String), DeviceError> {
+    let label = check_label(db, owner, label).await?;
+    insert(db, owner, label, "/".to_owned(), Mode::ReadWrite).await
+}
+
+/// Nom d'appareil nettoyé, et place libre parmi les appareils du compte.
+async fn check_label(db: &Db, owner: &str, label: &str) -> Result<String, DeviceError> {
+    let label: String = label.trim().chars().filter(|c| !c.is_control()).take(60).collect();
+    if label.is_empty() {
+        return Err(DeviceError::Invalid("nom de l'appareil attendu".into()));
+    }
+    if list(db, owner).await?.len() >= MAX_DEVICES {
+        return Err(DeviceError::Invalid(format!("{MAX_DEVICES} appareils au plus : en retirer un d'abord")));
+    }
+    Ok(label)
+}
+
+async fn insert(db: &Db, owner: &str, label: String, root: String, mode: Mode) -> Result<(Device, String), DeviceError> {
+    let mut raw = [0u8; 20];
+    getrandom::fill(&mut raw).map_err(|e| DeviceError::Db(format!("aléa du système indisponible : {e}")))?;
+    let (id, token) = (hex::encode(&raw[..4]), format!("dv_{}", hex::encode(&raw[4..])));
     let (o, i, l, h, r, m) = (owner.to_owned(), id.clone(), label.clone(), sha(&token), root.clone(), mode.as_str());
     db.writer()
         .execute(

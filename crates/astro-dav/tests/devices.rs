@@ -138,3 +138,55 @@ async fn folders_names_and_the_number_of_devices_are_validated() {
     let stored: Vec<String> = b.db.readers().read(|c| Ok(c.prepare("SELECT token_sha256 FROM dav_tokens")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)).await.unwrap();
     assert!(stored.iter().all(|h| h.len() == 64 && !h.starts_with("dv_")));
 }
+
+#[tokio::test]
+async fn an_account_device_syncs_files_contacts_and_agenda_but_never_the_system_drawer() {
+    let b = bench("dev-account").await;
+    let owner = hex(&ALICE);
+    for d in ["/dav/_", "/dav/_/Coffre"] {
+        let _ = call(&b.app, "MKCOL", d, Some(&alice()), &[], Body::empty()).await;
+    }
+    assert_eq!(call(&b.app, "PUT", "/dav/_/Coffre/perso.kdbx", Some(&alice()), &[], Body::from("coffre")).await.status(), 201);
+    let (dev, token) = devices::create_account(&b.db, &owner, "Téléphone de Léa").await.unwrap();
+    assert_eq!(dev.root, "/");
+    let me = device_auth("alice@example.org", &token);
+
+    // Fichiers : tout le uCloud, à leur vraie adresse.
+    assert_eq!(call(&b.app, "MKCOL", "/dav/Documents", Some(&me), &[], Body::empty()).await.status(), 201);
+    assert_eq!(call(&b.app, "PUT", "/dav/Documents/a.txt", Some(&me), &[], Body::from("A")).await.status(), 201);
+    let (s, _, body) = bytes(call(&b.app, "GET", "/dav/Documents/a.txt", Some(&alice()), &[], Body::empty()).await).await;
+    assert_eq!((s, body.as_slice()), (200, b"A".as_slice()));
+    let (s, xml) = text(call(&b.app, "PROPFIND", "/dav/", Some(&me), &[("depth", "1")], Body::empty()).await).await;
+    assert!(s == 207 && xml.contains("<D:href>/dav/Documents/</D:href>"), "{xml}");
+    // Découverte CardDAV, contacts et agenda : ouverts.
+    let (s, xml) = text(call(&b.app, "PROPFIND", "/dav/", Some(&me), &[("depth", "0")], Body::empty()).await).await;
+    assert!(s == 207 && xml.contains("current-user-principal"), "le principal est annoncé : {xml}");
+    let vcf = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:lea\r\nFN:Léa\r\nEND:VCARD\r\n";
+    assert!(call(&b.app, "PUT", "/dav/addressbooks/alice@example.org/contacts/lea.vcf", Some(&me), &[("content-type", "text/vcard")], Body::from(vcf)).await.status().is_success());
+    assert_eq!(call(&b.app, "PROPFIND", "/dav/calendars/alice@example.org/default/", Some(&me), &[("depth", "0")], Body::empty()).await.status(), 207);
+    // La découverte de DAVx⁵ : racine → principal → dossiers des carnets et des agendas → carnet et agenda.
+    let (s, xml) = text(call(&b.app, "PROPFIND", "/dav/principals/alice%40example.org/", Some(&me), &[("depth", "0")], Body::empty()).await).await;
+    assert!(s == 207 && xml.contains("addressbook-home-set") && xml.contains("calendar-home-set"), "{xml}");
+    let (_, xml) = text(call(&b.app, "PROPFIND", "/dav/addressbooks/alice%40example.org/", Some(&me), &[("depth", "1")], Body::empty()).await).await;
+    assert!(xml.contains("<C:addressbook/>"), "{xml}");
+    let (_, xml) = text(call(&b.app, "PROPFIND", "/dav/calendars/alice%40example.org/", Some(&me), &[("depth", "1")], Body::empty()).await).await;
+    assert!(xml.contains("<C:calendar/>"), "{xml}");
+
+    // Le tiroir système (coffre, index…) : ni lu, ni listé, ni écrasé, ni rejoint par un déplacement ou une copie.
+    assert_eq!(call(&b.app, "GET", "/dav/_/Coffre/perso.kdbx", Some(&me), &[], Body::empty()).await.status(), 403);
+    assert_eq!(call(&b.app, "PROPFIND", "/dav/_/Coffre/", Some(&me), &[("depth", "1")], Body::empty()).await.status(), 403);
+    assert_eq!(call(&b.app, "PUT", "/dav/_/coffre/perso.kdbx", Some(&me), &[], Body::from("x")).await.status(), 403);
+    assert_eq!(call(&b.app, "PUT", "/dav/_/Recherche/index.astroidx", Some(&me), &[], Body::from("x")).await.status(), 403);
+    assert_eq!(call(&b.app, "PROPFIND", "/dav/_/", Some(&me), &[("depth", "1")], Body::empty()).await.status(), 403);
+    assert_eq!(call(&b.app, "MOVE", "/dav/Documents/a.txt", Some(&me), &[("destination", "/dav/_/Coffre/a.txt")], Body::empty()).await.status(), 403);
+    assert_eq!(call(&b.app, "COPY", "/dav/Documents/a.txt", Some(&me), &[("destination", "/dav/_/a.txt")], Body::empty()).await.status(), 403);
+    let (_, xml) = text(call(&b.app, "PROPFIND", "/dav/", Some(&me), &[("depth", "infinity")], Body::empty()).await).await;
+    assert!(!xml.contains("/dav/_/") && !xml.contains("kdbx"), "{xml}");
+    // Le jeton principal, lui, y entre toujours.
+    assert_eq!(call(&b.app, "GET", "/dav/_/Coffre/perso.kdbx", Some(&alice()), &[], Body::empty()).await.status(), 200);
+
+    // Jamais l'API de l'interface, et révocable seul : le jeton principal continue.
+    devices::revoke(&b.db, &owner, &dev.id).await.unwrap();
+    assert_eq!(call(&b.app, "PROPFIND", "/dav/", Some(&me), &[("depth", "0")], Body::empty()).await.status(), 401);
+    assert_eq!(call(&b.app, "PROPFIND", "/dav/", Some(&alice()), &[("depth", "0")], Body::empty()).await.status(), 207);
+}

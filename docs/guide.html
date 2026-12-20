@@ -74,7 +74,7 @@ details.tech[open] summary{color:var(--acc)}
 <a class="skip" href="#contenu">Aller au contenu</a>
 <header class="top">
 <p class="crumbs"><a href="index.html">Accueil</a></p>
-<p><span class="badge">Préversion 3.14.1</span> <span class="badge">AGPL-3.0</span></p>
+<p><span class="badge">Préversion 3.14.15</span> <span class="badge">AGPL-3.0</span></p>
 <h1>Guide du Capitaine</h1>
 <p class="lead">Vous ouvrez une station pour votre famille, votre association ou votre village. La partie 1 vous mène, en neuf étapes, jusqu'à une station qui tourne. Les suivantes se lisent selon vos besoins : ce que vous offrez à vos membres, où va l'argent, comment vous relier aux autres Capitaines.</p>
 <p class="lead2">Chaque étape se fait au <strong>terminal</strong> ou, quand c'est possible, au <strong>navigateur</strong>. Les détails techniques sont repliés : dépliez-les quand vous en avez besoin.</p>
@@ -1204,7 +1204,7 @@ astroportd multipass recover - --relay wss://relais.ami.example &lt; parts.txt
 <li><strong><code>/_/Coffre/perso.kdbx</code></strong> : tout ce qui compte (banque, impôts, santé) ;</li>
 <li><strong><code>/_/Coffre/agents.kdbx</code></strong> : seulement les comptes que vous confiez à un assistant (BRO ou un autre agent).</li>
 </ul>
-<p><strong>Brancher une application</strong> (mêmes serveur et identifiants que pour les contacts : <code>https://&lt;station&gt;/dav/</code>, votre email, un jeton d'appareil de <em>Moi › Appareils</em>) :</p>
+<p><strong>Brancher une application</strong> (serveur <code>https://&lt;station&gt;/dav/</code>, votre email et le <strong>jeton principal</strong> de <em>Moi › Appareils</em> : aucun jeton d'appareil, même « compte complet », n'ouvre le coffre) :</p>
 <div class="tw"><table>
 <thead>
 <tr>
@@ -1325,13 +1325,13 @@ astroportd multipass recover - --relay wss://relais.ami.example &lt; parts.txt
 </section>
 <section id="etape-8bis-f" aria-labelledby="h-22">
 <h2 id="h-22">Un jeton par appareil (téléphones, tablettes, ordinateurs)</h2>
-<p><strong>Moi › Appareils</strong> donne à chaque appareil <strong>son propre jeton WebDAV</strong>, limité à un seul dossier de votre uCloud.</p>
+<p><strong>Moi › Appareils</strong> donne à chaque appareil <strong>son propre jeton</strong> (<code>dv_…</code>, montré <strong>une seule fois</strong>), révocable seul.</p>
 <ol>
-<li><strong>Ajouter un appareil</strong> : un nom, un dossier (par défaut <code>/Photos/&lt;nom&gt;</code>) et des droits : <strong>envoi seul</strong> (le bon choix pour sauvegarder les photos d'un téléphone), <strong>lecture et écriture</strong>, ou <strong>lecture seule</strong>.</li>
-<li>Saisissez dans l'application de l'appareil l'adresse WebDAV, votre email et le <strong>jeton</strong> (<code>dv_…</code>), montré <strong>une seule fois</strong>.</li>
+<li><strong>📲 Connecter mon appareil</strong> : l'assistant reconnaît la plateforme (Android, iPhone/iPad, Linux, Windows, Mac), crée un jeton <strong>📱 Compte complet</strong> et donne les réglages pas à pas : DAVx⁵ sur Android, un <strong>profil</strong> <code>.mobileconfig</code> sur iPhone et Mac (contacts et agenda, sans mot de passe dedans), <code>davs://</code> sous Linux, Cyberduck ou Thunderbird sous Windows. L'étape <strong>Vérifier</strong> passe au vert dès la première connexion de l'appareil. Guide détaillé : <a href="APPAREILS.html">APPAREILS.md</a>.</li>
+<li><strong>＋ Ajouter un appareil</strong>, pour les autres cas : un nom et des droits. <strong>Compte complet</strong> (proposé d'abord) ; ou un jeton confiné à <strong>un dossier</strong> (par défaut <code>/Photos/&lt;nom&gt;</code>) : <strong>envoi seul</strong> (sauvegarder les photos d'un téléphone prêté), <strong>lecture et écriture</strong>, ou <strong>lecture seule</strong> (un cadre photo).</li>
 <li><strong>Révoquer</strong> coupe le jeton tout de suite.</li>
 </ol>
-<details class="tech"><summary>Détails techniques</summary><p>L'appareil ne voit ni ne touche rien d'autre que son dossier (par exemple <code>/Photos/Téléphone de Léa</code>), créé s'il manque. <strong>Envoi seul</strong> : déposer, créer des dossiers, déplacer ; ni lire, ni supprimer. <strong>Lecture seule</strong> : un écran qui montre un album. La station ne garde que l'empreinte du jeton. L'appareil voit son dossier comme la <strong>racine</strong> du WebDAV : les liens renvoyés n'indiquent jamais le chemin au-dessus. Aucun <code>..</code> ne l'en fait sortir. Contacts et agenda lui sont fermés (utilisez le jeton principal pour synchroniser le carnet d'adresses et l'agenda). Après révocation, ce que l'appareil a déjà déposé reste dans votre uCloud. Le <strong>dernier envoi</strong> de chaque appareil est affiché. 16 appareils au plus. Un jeton d'appareil n'ouvre jamais l'interface : seulement ce dossier, en WebDAV. Le jeton principal du compte (et NIP-98) fonctionne comme avant, sans confinement.</p></details>
+<details class="tech"><summary>Détails techniques</summary><p>L'appareil ne voit ni ne touche rien d'autre que son dossier (par exemple <code>/Photos/Téléphone de Léa</code>), créé s'il manque. <strong>Envoi seul</strong> : déposer, créer des dossiers, déplacer ; ni lire, ni supprimer. <strong>Lecture seule</strong> : un écran qui montre un album. La station ne garde que l'empreinte du jeton. L'appareil voit son dossier comme la <strong>racine</strong> du WebDAV : les liens renvoyés n'indiquent jamais le chemin au-dessus. Aucun <code>..</code> ne l'en fait sortir. Contacts et agenda sont fermés au jeton confiné à un dossier ; le <strong>compte complet</strong> les ouvre, avec tout le uCloud à sa vraie adresse, sauf le tiroir système <code>_</code> (coffre, index de la recherche, mémoire) : ni lu, ni listé, ni écrit, même par un déplacement. Après révocation, ce que l'appareil a déjà déposé reste dans votre uCloud. Le <strong>dernier envoi</strong> de chaque appareil est affiché. 16 appareils au plus. Un jeton d'appareil n'ouvre jamais l'interface : seulement WebDAV, CardDAV et CalDAV. Le jeton principal du compte (et NIP-98) fonctionne comme avant, sans confinement.</p></details>
 
 </section>
 <section id="fichiers-explorateur" aria-labelledby="h-23">

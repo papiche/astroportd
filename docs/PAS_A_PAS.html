@@ -279,6 +279,7 @@ details.tech[open] summary{color:var(--acc)}
 <p><strong>Ce que vous devez voir.</strong> Le compteur « à ranger » baisse ; la personne apparaît dans la liste avec son nombre de photos ; l'ami reçoit un partage.
 <strong>Si ça ne marche pas.</strong></p>
 <ul>
+<li><em>Voir qui est sur une photo.</em> Ouvrez-la dans la visionneuse et touchez <strong>👤 Visages</strong> : chaque visage est cadré et nommé ; <strong>↻ Relancer l'analyse</strong> refait la recherche sur cette seule photo (après l'avoir tournée, par exemple).</li>
 <li><em>Aucun visage proposé.</em> La reconnaissance est peut-être en pause ou pas installée sur cette station : demandez à votre Capitaine (voir <em>Ma station › Santé</em>).</li>
 <li><em>Vous vous êtes trompé de nom.</em> Rouvrez la personne dans la Table de tri et corrigez ou retirez ses photos ; rien n'est envoyé à un ami sans le partage.</li>
 </ul>
@@ -429,7 +430,7 @@ details.tech[open] summary{color:var(--acc)}
 <strong>Il faut.</strong> Une photo de la plante dans <strong>Fichiers</strong>. Pour la reconnaissance automatique, que le Capitaine ait réglé une clé Pl@ntNet (voir plus bas) ; sans elle, vous écrivez vous-même le nom.</p>
 <ol>
 <li>
-<p>Dans <strong>Fichiers › Photos</strong>, ouvrez la photo dans la visionneuse et touchez <strong>🌿 Fiche plante</strong>.</p>
+<p>Dans <strong>Fichiers › Photos</strong>, ouvrez la photo dans la visionneuse et touchez <strong>🌿 Fiche plante</strong>. Le bouton n'apparaît pas sur une photo où la station a reconnu un visage.</p>
 </li>
 <li>
 <p>Dans <strong>Quelle plante ?</strong>, touchez <strong>Reconnaître la plante (1)</strong>. La station envoie à Pl@ntNet une copie réduite de la photo, <strong>sans lieu ni date</strong>, et n'envoie rien tant que vous ne le demandez pas.</p>
@@ -451,6 +452,10 @@ details.tech[open] summary{color:var(--acc)}
 <li>
 <p>Pour partager : <strong>Publier dans le commun</strong> (un prix suggéré en Ẑen, 0 = libre, et la part du photographe). Vos notes personnelles et votre position GPS exacte ne sont <strong>jamais</strong> publiées.</p>
 </li>
+<li>
+<p>Vos fiches publiées sont dans <strong>Fichiers › Plantes › 🌍 Publiées (1)</strong> (elles ne se mêlent plus aux films de la Médiathèque) : touchez-en une <strong>(2)</strong> pour voir sa licence, ses soutiens et ses versions dérivées.</p>
+<figure><img src="img/pas/pas-plantes-3.webp" alt="Plantes › Publiées : les fiches mises en commun" loading="lazy" decoding="async"><figcaption>Plantes › Publiées : les fiches mises en commun</figcaption></figure>
+</li>
 </ol>
 <p><strong>Ce que vous devez voir.</strong> La plante dans <strong>Mes plantes</strong>, avec son nom et ses pastilles (🍽 Comestible, 💊 Médicinale, ☠ Toxique).
 <strong>Si ça ne marche pas.</strong></p>
@@ -463,28 +468,39 @@ details.tech[open] summary{color:var(--acc)}
 <hr />
 <a id="m11"></a>
 <h3 id="m11">11. Brancher mon téléphone ou mon ordinateur</h3>
-<p><strong>Pour qui.</strong> Un membre qui veut envoyer ses photos automatiquement, ou voir ses fichiers dans l'explorateur de son ordinateur.
-<strong>Il faut.</strong> Un téléphone ou un ordinateur, et l'application correspondante (le <a href="APPAREILS.html">guide par appareil</a> donne les réglages pour Android, iPhone, Windows, macOS et Linux).</p>
+<p><strong>À quoi ça sert.</strong> Retrouver vos contacts, votre agenda et vos fichiers sur votre téléphone ou votre ordinateur, synchronisés avec votre station, sans Google ni Apple au milieu.
+<strong>Pour qui.</strong> Tout membre, avec son propre téléphone ou ordinateur.
+<strong>Il faut.</strong> L'appareil à brancher, et votre MULTIPASS ouvert <strong>sur cet appareil</strong>. Deux minutes environ.</p>
 <ol>
 <li>
-<p>Ouvrez <strong>Moi › Appareils</strong> et dépliez <strong>＋ Ajouter un appareil</strong>.</p>
+<p>Ouvrez <strong>Moi › Appareils</strong>. L'assistant <strong>📲 Connecter mon appareil</strong> est en haut (s'il est masqué, touchez <strong>📲 Connecter mon appareil</strong> dans la carte <em>Appareils</em>). Il a reconnu votre appareil (<strong>1</strong>) ; touchez-en un autre s'il se trompe. Touchez <strong>🔑 Créer le jeton de cet appareil (2)</strong>.</p>
+<figure><img src="img/pas/pas-brancher-appareil-1.webp" alt="L'assistant : la plateforme reconnue, « Créer le jeton de cet appareil »" loading="lazy" decoding="async"><figcaption>L'assistant : la plateforme reconnue, « Créer le jeton de cet appareil »</figcaption></figure>
 </li>
 <li>
-<p>Donnez-lui un <strong>Nom (1)</strong> (« Mon téléphone »). Le <strong>Dossier du uCloud</strong> se remplit seul et est créé s'il manque.</p>
+<p>Le <strong>jeton (1)</strong> s'affiche <strong>une seule fois</strong> : touchez <strong>Copier</strong>. Il ouvre vos fichiers, vos contacts et votre agenda, jamais votre coffre de mots de passe.</p>
 </li>
 <li>
-<p>Choisissez les <strong>Droits (2)</strong> : <strong>⬆ Envoi seul</strong> (le plus sûr pour un téléphone qui envoie ses photos), <strong>⇅ Lecture et écriture</strong>, ou <strong>⬇ Lecture</strong>.</p>
+<p><strong>Android</strong> : installez <strong>DAVx⁵</strong> depuis <strong>F-Droid (2)</strong> (ou le Play Store), puis touchez <strong>↗ Ouvrir dans DAVx⁵ (3)</strong> : l'adresse et l'identifiant sont déjà remplis, collez le jeton comme mot de passe. Cochez <em>Contacts</em> et l'agenda.</p>
+<figure><img src="img/pas/pas-brancher-appareil-2.webp" alt="Le jeton, DAVx⁵ sur F-Droid, « Ouvrir dans DAVx⁵ »" loading="lazy" decoding="async"><figcaption>Le jeton, DAVx⁵ sur F-Droid, « Ouvrir dans DAVx⁵ »</figcaption></figure>
 </li>
 <li>
-<p>Touchez <strong>Ajouter cet appareil (3)</strong>. Le <strong>jeton de l'appareil</strong> s'affiche <strong>une seule fois</strong> : copiez-le tout de suite dans l'application de l'appareil.</p>
-<figure><img src="img/pas/pas-brancher-appareil-1.webp" alt="Ajouter un appareil : nom, droits, bouton" loading="lazy" decoding="async"><figcaption>Ajouter un appareil : nom, droits, bouton</figcaption></figure>
+<p><strong>iPhone ou iPad</strong> : touchez <strong>⬇ Installer le profil (1)</strong> ; Safari le télécharge. Ouvrez <em>Réglages › Profil téléchargé › Installer</em> ; quand le mot de passe est demandé, collez le jeton. Contacts et agenda sont branchés d'un coup. Le même profil s'installe sur un Mac (<em>Réglages Système › Profils</em>).</p>
+<figure><img src="img/pas/pas-brancher-appareil-3.webp" alt="iPhone : « Installer le profil »" loading="lazy" decoding="async"><figcaption>iPhone : « Installer le profil »</figcaption></figure>
 </li>
 <li>
-<p>Dans l'application, saisissez l'<strong>adresse</strong> et l'<strong>identifiant</strong> de la carte <strong>Accès complet (WebDAV)</strong> (boutons <strong>Copier</strong>), et le jeton à la place du mot de passe. Le lien <strong>📖 Guide pas à pas</strong> détaille chaque système.</p>
+<p><strong>Ordinateur</strong> (Linux, Windows, Mac) : l'assistant dit quoi taper dans le gestionnaire de fichiers et dans Thunderbird, avec un bouton <strong>Copier</strong> pour l'adresse et l'identifiant. Pour garder une copie hors connexion, dépliez <strong>🔄 Garder une copie hors connexion</strong>.</p>
+</li>
+<li>
+<p>L'étape <strong>Vérifier</strong> se coche toute seule quand l'appareil joint la station.</p>
 </li>
 </ol>
-<p><strong>Ce que vous devez voir.</strong> L'appareil figure dans la liste, et ses envois arrivent dans son dossier.
-<strong>Si ça ne marche pas.</strong> Jeton perdu : il ne se réaffiche jamais, ajoutez un nouvel appareil. Un appareil ne voit ni ne touche rien d'autre que son dossier.</p>
+<p><strong>Ce que vous devez voir.</strong> ✅ <em>Connecté</em> dans l'étape <strong>Vérifier</strong>, l'appareil dans la liste (📱 <em>Compte complet</em>), vos contacts dans le téléphone.
+<strong>Si ça ne marche pas.</strong></p>
+<ul>
+<li><em>DAVx⁵ dit « Aucun accès possible au service CalDAV ou CardDAV ».</em> Le mot de passe n'est pas le bon jeton, ou c'est un jeton confiné à un dossier (créé par <em>＋ Ajouter un appareil</em> avec ⬆, ⬇ ou ⇅) : ceux-là ne voient ni les contacts ni l'agenda. Créez le jeton depuis l'assistant, recopiez-le avec <strong>Copier</strong>, et vérifiez que l'adresse finit par <code>/dav/</code>.</li>
+<li><em>Jeton perdu.</em> Il ne se réaffiche jamais : révoquez l'appareil dans la liste et recréez-en un.</li>
+<li><em>Envoyer seulement les photos d'un téléphone, ou brancher un appareil prêté.</em> Dépliez <strong>＋ Ajouter un appareil</strong> et choisissez des droits confinés à un dossier (⬆ <em>Envoi seul</em> pour les photos). Le <a href="APPAREILS.html">guide par appareil</a> détaille chaque système.</li>
+</ul>
 <a id="m12"></a>
 <h3 id="m12">12. Choisir mes gardiens</h3>
 <p><strong>À quoi ça sert.</strong> Ne pas tout perdre si votre station tombe : votre clé est découpée en trois parts, dont deux suffisent à tout retrouver : la <strong>carte de secours</strong> imprimée chez vous, la <strong>station</strong>, et un <strong>ami gardien</strong>, qui héberge aussi votre sauvegarde chiffrée. Sans gardien, un compte perdu est perdu.

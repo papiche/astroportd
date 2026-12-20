@@ -15,7 +15,6 @@ export default {
 "{0} est reconnu(e) sur la photo.": "{0} aparece reconocido(a) en la foto.",
 "Visages reconnus : la station rangera seule vos prochaines photos ensemble.": "Caras reconocidas: la estación ordenará sola sus próximas fotos juntos.",
 "Ce visage est {0}": "Esta cara es {0}",
-"Est-ce {0} ?": "¿Es {0}?",
 "Touchez le visage de {0}": "Toque la cara de {0}",
 "C'est noté : c'est vous.": "Anotado: es usted.",
 "Non, c'est moi": "No, soy yo",

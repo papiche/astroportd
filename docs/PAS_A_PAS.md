@@ -131,6 +131,7 @@ Pour comprendre le « pourquoi » (constellations, Ẑen, sauvegarde), lisez le 
 **Ce que vous devez voir.** Le compteur « à ranger » baisse ; la personne apparaît dans la liste avec son nombre de photos ; l'ami reçoit un partage.
 **Si ça ne marche pas.**
 
+- *Voir qui est sur une photo.* Ouvrez-la dans la visionneuse et touchez **👤 Visages** : chaque visage est cadré et nommé ; **↻ Relancer l'analyse** refait la recherche sur cette seule photo (après l'avoir tournée, par exemple).
 - *Aucun visage proposé.* La reconnaissance est peut-être en pause ou pas installée sur cette station : demandez à votre Capitaine (voir *Ma station › Santé*).
 - *Vous vous êtes trompé de nom.* Rouvrez la personne dans la Table de tri et corrigez ou retirez ses photos ; rien n'est envoyé à un ami sans le partage.
 
@@ -276,7 +277,7 @@ Pour comprendre le « pourquoi » (constellations, Ẑen, sauvegarde), lisez le 
 **Pour qui.** Tout membre qui prend des plantes en photo.
 **Il faut.** Une photo de la plante dans **Fichiers**. Pour la reconnaissance automatique, que le Capitaine ait réglé une clé Pl@ntNet (voir plus bas) ; sans elle, vous écrivez vous-même le nom.
 
-1. Dans **Fichiers › Photos**, ouvrez la photo dans la visionneuse et touchez **🌿 Fiche plante**.
+1. Dans **Fichiers › Photos**, ouvrez la photo dans la visionneuse et touchez **🌿 Fiche plante**. Le bouton n'apparaît pas sur une photo où la station a reconnu un visage.
 2. Dans **Quelle plante ?**, touchez **Reconnaître la plante (1)**. La station envoie à Pl@ntNet une copie réduite de la photo, **sans lieu ni date**, et n'envoie rien tant que vous ne le demandez pas.
 
    ![La fiche d'une plante : « Reconnaître la plante »](img/pas/pas-plantes-2.webp)
@@ -289,6 +290,10 @@ Pour comprendre le « pourquoi » (constellations, Ẑen, sauvegarde), lisez le 
    ![Mes plantes : une fiche par photo](img/pas/pas-plantes-1.webp)
 
 7. Pour partager : **Publier dans le commun** (un prix suggéré en Ẑen, 0 = libre, et la part du photographe). Vos notes personnelles et votre position GPS exacte ne sont **jamais** publiées.
+8. Vos fiches publiées sont dans **Fichiers › Plantes › 🌍 Publiées (1)** (elles ne se mêlent plus aux films de la Médiathèque) : touchez-en une **(2)** pour voir sa licence, ses soutiens et ses versions dérivées.
+
+   ![Plantes › Publiées : les fiches mises en commun](img/pas/pas-plantes-3.webp)
+
 
 **Ce que vous devez voir.** La plante dans **Mes plantes**, avec son nom et ses pastilles (🍽 Comestible, 💊 Médicinale, ☠ Toxique).
 **Si ça ne marche pas.**
@@ -305,20 +310,32 @@ Pour comprendre le « pourquoi » (constellations, Ẑen, sauvegarde), lisez le 
 
 ### 11. Brancher mon téléphone ou mon ordinateur
 
-**Pour qui.** Un membre qui veut envoyer ses photos automatiquement, ou voir ses fichiers dans l'explorateur de son ordinateur.
-**Il faut.** Un téléphone ou un ordinateur, et l'application correspondante (le [guide par appareil](APPAREILS.md) donne les réglages pour Android, iPhone, Windows, macOS et Linux).
+**À quoi ça sert.** Retrouver vos contacts, votre agenda et vos fichiers sur votre téléphone ou votre ordinateur, synchronisés avec votre station, sans Google ni Apple au milieu.
+**Pour qui.** Tout membre, avec son propre téléphone ou ordinateur.
+**Il faut.** L'appareil à brancher, et votre MULTIPASS ouvert **sur cet appareil**. Deux minutes environ.
 
-1. Ouvrez **Moi › Appareils** et dépliez **＋ Ajouter un appareil**.
-2. Donnez-lui un **Nom (1)** (« Mon téléphone »). Le **Dossier du uCloud** se remplit seul et est créé s'il manque.
-3. Choisissez les **Droits (2)** : **⬆ Envoi seul** (le plus sûr pour un téléphone qui envoie ses photos), **⇅ Lecture et écriture**, ou **⬇ Lecture**.
-4. Touchez **Ajouter cet appareil (3)**. Le **jeton de l'appareil** s'affiche **une seule fois** : copiez-le tout de suite dans l'application de l'appareil.
+1. Ouvrez **Moi › Appareils**. L'assistant **📲 Connecter mon appareil** est en haut (s'il est masqué, touchez **📲 Connecter mon appareil** dans la carte *Appareils*). Il a reconnu votre appareil (**1**) ; touchez-en un autre s'il se trompe. Touchez **🔑 Créer le jeton de cet appareil (2)**.
 
-   ![Ajouter un appareil : nom, droits, bouton](img/pas/pas-brancher-appareil-1.webp)
+   ![L'assistant : la plateforme reconnue, « Créer le jeton de cet appareil »](img/pas/pas-brancher-appareil-1.webp)
 
-5. Dans l'application, saisissez l'**adresse** et l'**identifiant** de la carte **Accès complet (WebDAV)** (boutons **Copier**), et le jeton à la place du mot de passe. Le lien **📖 Guide pas à pas** détaille chaque système.
+2. Le **jeton (1)** s'affiche **une seule fois** : touchez **Copier**. Il ouvre vos fichiers, vos contacts et votre agenda, jamais votre coffre de mots de passe.
+3. **Android** : installez **DAVx⁵** depuis **F-Droid (2)** (ou le Play Store), puis touchez **↗ Ouvrir dans DAVx⁵ (3)** : l'adresse et l'identifiant sont déjà remplis, collez le jeton comme mot de passe. Cochez *Contacts* et l'agenda.
 
-**Ce que vous devez voir.** L'appareil figure dans la liste, et ses envois arrivent dans son dossier.
-**Si ça ne marche pas.** Jeton perdu : il ne se réaffiche jamais, ajoutez un nouvel appareil. Un appareil ne voit ni ne touche rien d'autre que son dossier.
+   ![Le jeton, DAVx⁵ sur F-Droid, « Ouvrir dans DAVx⁵ »](img/pas/pas-brancher-appareil-2.webp)
+
+4. **iPhone ou iPad** : touchez **⬇ Installer le profil (1)** ; Safari le télécharge. Ouvrez *Réglages › Profil téléchargé › Installer* ; quand le mot de passe est demandé, collez le jeton. Contacts et agenda sont branchés d'un coup. Le même profil s'installe sur un Mac (*Réglages Système › Profils*).
+
+   ![iPhone : « Installer le profil »](img/pas/pas-brancher-appareil-3.webp)
+
+5. **Ordinateur** (Linux, Windows, Mac) : l'assistant dit quoi taper dans le gestionnaire de fichiers et dans Thunderbird, avec un bouton **Copier** pour l'adresse et l'identifiant. Pour garder une copie hors connexion, dépliez **🔄 Garder une copie hors connexion**.
+6. L'étape **Vérifier** se coche toute seule quand l'appareil joint la station.
+
+**Ce que vous devez voir.** ✅ *Connecté* dans l'étape **Vérifier**, l'appareil dans la liste (📱 *Compte complet*), vos contacts dans le téléphone.
+**Si ça ne marche pas.**
+
+- *DAVx⁵ dit « Aucun accès possible au service CalDAV ou CardDAV ».* Le mot de passe n'est pas le bon jeton, ou c'est un jeton confiné à un dossier (créé par *＋ Ajouter un appareil* avec ⬆, ⬇ ou ⇅) : ceux-là ne voient ni les contacts ni l'agenda. Créez le jeton depuis l'assistant, recopiez-le avec **Copier**, et vérifiez que l'adresse finit par `/dav/`.
+- *Jeton perdu.* Il ne se réaffiche jamais : révoquez l'appareil dans la liste et recréez-en un.
+- *Envoyer seulement les photos d'un téléphone, ou brancher un appareil prêté.* Dépliez **＋ Ajouter un appareil** et choisissez des droits confinés à un dossier (⬆ *Envoi seul* pour les photos). Le [guide par appareil](APPAREILS.md) détaille chaque système.
 
 <a id="m12"></a>
 

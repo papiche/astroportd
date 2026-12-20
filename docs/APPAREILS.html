@@ -74,6 +74,64 @@ details.tech[open] summary{color:var(--acc)}
 <p class="back"><a href="index.html">Accueil</a> · <a href="guide.html">Guide du Capitaine</a></p>
 <h1>Brancher mes appareils</h1>
 <p>Trois gestes, une seule fois, et votre station travaille pour vous : vos <strong>contacts</strong> nourrissent la reconnaissance des visages, vos <strong>photos</strong> arrivent toutes seules, vos <strong>fichiers</strong> s'ouvrent comme un disque.</p>
+<h2>Le plus simple · l'assistant « 📲 Connecter mon appareil »</h2>
+<p>Ouvrez votre MULTIPASS <strong>sur l'appareil à brancher</strong> (téléphone ou ordinateur), puis <strong>Moi › Appareils</strong>. L'assistant reconnaît l'appareil (Android, iPhone, Linux, Windows, Mac ; un bouton permet d'en choisir un autre) et le guide en trois étapes, en deux minutes environ :</p>
+<ol>
+<li><strong>Un jeton pour cet appareil</strong> : un bouton le crée. Il ouvre vos fichiers, vos contacts et votre agenda, <strong>jamais votre coffre</strong> de mots de passe. Copiez-le : il n'est montré qu'une fois.</li>
+<li><strong>L'application et les réglages</strong> : l'application libre à installer, et ce qu'il faut taper (adresse, identifiant, jeton), avec un bouton « Copier » pour chacun.</li>
+<li><strong>Vérifier</strong> : l'étape se coche toute seule quand l'appareil joint la station pour la première fois.</li>
+</ol>
+<p>Chaque appareil a <strong>son propre jeton</strong> : un téléphone perdu se révoque dans la liste des appareils, sans toucher aux autres ni au jeton principal. L'assistant se masque (« Masquer l'assistant ») et revient par le bouton <strong>📲 Connecter mon appareil</strong> de la carte <em>Appareils</em>.</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Appareil</th>
+<th>📁 Fichiers</th>
+<th>👥 Contacts</th>
+<th>📅 Agenda</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Android</strong></td>
+<td>DAVx⁵ (montage WebDAV)</td>
+<td>DAVx⁵</td>
+<td>DAVx⁵</td>
+</tr>
+<tr>
+<td><strong>iPhone / iPad</strong></td>
+<td>Documents (Readdle) ou FE File Explorer</td>
+<td>Réglages (CardDAV)</td>
+<td>Réglages (CalDAV)</td>
+</tr>
+<tr>
+<td><strong>Linux</strong> (Mint, Ubuntu, KDE)</td>
+<td>Nemo, Nautilus, Dolphin</td>
+<td>Thunderbird (ou Evolution, Kontact)</td>
+<td>Thunderbird</td>
+</tr>
+<tr>
+<td><strong>Windows</strong></td>
+<td>Explorateur ou Cyberduck</td>
+<td>Thunderbird</td>
+<td>Thunderbird</td>
+</tr>
+<tr>
+<td><strong>Mac</strong></td>
+<td>Finder</td>
+<td>Contacts</td>
+<td>Calendrier</td>
+</tr>
+<tr>
+<td><strong>Partout</strong></td>
+<td>l'interface web de la station</td>
+<td>l'interface web</td>
+<td>l'interface web</td>
+</tr>
+</tbody>
+</table></div>
+<p>DAVx⁵, Thunderbird, Cyberduck et rclone sont des logiciels libres. Les applications d'Apple et les explorateurs de fichiers de l'iPhone ne le sont pas : ils fonctionnent parce que la station parle les protocoles ouverts.</p>
+<h2>À la main</h2>
 <p>Tout se trouve dans <strong>Moi › Appareils</strong> :</p>
 <div class="tw"><table>
 <thead>
@@ -93,7 +151,7 @@ details.tech[open] summary{color:var(--acc)}
 </tr>
 <tr>
 <td><strong>Mot de passe</strong></td>
-<td>le <strong>jeton principal</strong> (bouton « Afficher ») ou un <strong>jeton d'appareil</strong></td>
+<td>un <strong>jeton d'appareil</strong> (« Ajouter un appareil ») ou le <strong>jeton principal</strong> (bouton « Afficher »)</td>
 </tr>
 </tbody>
 </table></div>
@@ -120,11 +178,16 @@ details.tech[open] summary{color:var(--acc)}
 <tr>
 <td>⇅ <strong>Les deux</strong></td>
 <td>synchronisation</td>
-<td>contacts, agenda, dossier de travail sur l'ordinateur</td>
+<td>un dossier de travail partagé avec un ordinateur</td>
+</tr>
+<tr>
+<td>📱 <strong>Compte complet</strong></td>
+<td>tout, sauf le coffre et le tiroir système <code>_</code></td>
+<td>votre téléphone ou votre ordinateur : fichiers, contacts, agenda</td>
 </tr>
 </tbody>
 </table></div>
-<div class="box note"><p><span class="lbl">Jeton principal ou jeton d'appareil ?</span> Le jeton principal ouvre tout votre uCloud, contacts et agenda compris : gardez-le pour vos propres appareils. Un jeton d'appareil ne voit qu'un dossier et se révoque d'un geste : idéal pour l'envoi des photos d'un téléphone, ou pour un appareil prêté.</p></div>
+<div class="box note"><p><span class="lbl">Quel jeton ?</span> Pour <strong>votre</strong> téléphone ou <strong>votre</strong> ordinateur : un appareil <strong>📱 Compte complet</strong> (c'est ce que crée l'assistant). Il voit tout votre uCloud, vos contacts et votre agenda, mais jamais le coffre ni le reste du tiroir système <code>_</code> (index de la recherche, mémoire), et se révoque seul. Pour un appareil prêté ou un cadre photo : un jeton confiné à <strong>un dossier</strong> (⬆, ⬇ ou ⇅). Le <strong>jeton principal</strong> ouvre tout, coffre compris, et ne se révoque qu'en le remplaçant partout : gardez-le pour les cas où rien d'autre ne marche.</p></div>
 <hr />
 <h2>Avant tout · Je viens de Google ou d'Apple 🚚</h2>
 <p><strong>Fichiers › Déménager</strong> (ou « Bien démarrer » dans <strong>Moi</strong>) : choisissez toutes les parties de votre archive Google Takeout (takeout.google.com : Google Photos, Contacts, Agenda, Drive, en « .zip ») ou de votre export iCloud (privacy.apple.com). Photos avec leurs dates, lieux et albums, contacts, agenda et documents arrivent chiffrés ; ce que vous avez déjà n'est pas renvoyé. Faites-le de préférence sur un ordinateur, page ouverte : vous pouvez interrompre et reprendre.</p>
@@ -144,9 +207,10 @@ details.tech[open] summary{color:var(--acc)}
 </ol>
 <h3>Mieux : synchroniser en continu</h3>
 <ul>
-<li><strong>Android</strong> : installez <strong>DAVx⁵</strong> (F-Droid ou Play Store) › <em>＋</em> › <em>Connexion avec une URL et un nom d'utilisateur</em> › adresse, identifiant, <strong>jeton principal</strong>. Cochez le carnet <em>contacts</em> (et l'agenda). Vos contacts vont et viennent entre le téléphone et la station.</li>
-<li><strong>iPhone</strong> : <em>Réglages › Contacts › Comptes › Ajouter un compte › Autre › Ajouter un compte CardDAV</em>. Serveur : le nom de la station seul (ex. <code>qo-op.com</code>) ; utilisateur : votre identifiant ; mot de passe : le jeton principal. Pour l'agenda, même chemin avec <em>Ajouter un compte CalDAV</em>.</li>
-<li><strong>Ordinateur</strong> : Thunderbird › <em>Nouveau carnet d'adresses CardDAV</em> › adresse de la station.</li>
+<li><strong>Android</strong> : installez <strong>DAVx⁵</strong> (<a href="https://f-droid.org/packages/at.bitfire.davdroid/">F-Droid</a> ou Play Store) › <em>＋</em> › <em>Connexion avec une URL et un nom d'utilisateur</em> › adresse, identifiant, <strong>jeton de l'appareil</strong> (📱 Compte complet). Cochez le carnet <em>contacts</em> (et l'agenda). Vos contacts vont et viennent entre le téléphone et la station. Depuis l'assistant, le bouton « Ouvrir dans DAVx⁵ » préremplit l'adresse et l'identifiant ; le jeton, lui, se colle (il ne passe jamais dans une adresse).</li>
+<li><strong>iPhone</strong> (le plus simple) : dans l'assistant, choisissez <em>🍎 iPhone / iPad</em> puis <strong>⬇ Installer le profil</strong> : Safari télécharge un profil de la station (contacts et agenda d'un coup). <em>Réglages › Profil téléchargé › Installer</em> ; quand le mot de passe est demandé, collez le jeton de l'appareil. Le profil ne contient aucun mot de passe. Il marche aussi sur Mac (<em>Réglages Système › Profils</em>).</li>
+<li><strong>iPhone</strong> (à la main) : <em>Réglages › Contacts › Comptes › Ajouter un compte › Autre › Ajouter un compte CardDAV</em>. Serveur : le nom de la station seul (ex. <code>qo-op.com</code>) ; utilisateur : votre identifiant ; mot de passe : le jeton de l'appareil. Pour l'agenda, même chemin avec <em>Ajouter un compte CalDAV</em>.</li>
+<li><strong>Ordinateur</strong> : <a href="https://www.thunderbird.net/">Thunderbird</a> › <em>Nouveau carnet d'adresses › CardDAV</em> › adresse de la station ; <em>Nouvel agenda › Sur le réseau</em> pour l'agenda. Sur Mac : <em>Réglages Système › Comptes Internet › Ajouter un autre compte › CardDAV</em> (puis <em>CalDAV</em>), type <em>Manuel</em>.</li>
 </ul>
 <h2>Étape 2 · Mes photos ⬆</h2>
 <p>Créez d'abord un <strong>jeton d'appareil</strong> dans <strong>Moi › Appareils</strong> : nom « Téléphone de Léa », dossier <code>/Photos/Téléphone de Léa</code>, droits <strong>⬆ Envoi seul</strong>. Copiez-le : il n'est montré qu'une fois.</p>
@@ -157,13 +221,23 @@ details.tech[open] summary{color:var(--acc)}
 </ul>
 <h2>Étape 3 · Mes fichiers comme un disque ⇅</h2>
 <ul>
-<li><strong>Windows</strong> : <em>Explorateur › Ce PC › Ajouter un emplacement réseau</em> › adresse <code>https://&lt;votre station&gt;/dav</code> › identifiant et jeton principal.</li>
+<li><strong>Windows</strong> : <em>Explorateur › Ce PC › Ajouter un emplacement réseau</em> › adresse <code>https://&lt;votre station&gt;/dav</code> › identifiant et jeton de l'appareil. Ou <a href="https://cyberduck.io/">Cyberduck</a>, libre : nouvelle connexion <em>WebDAV (HTTPS)</em>.</li>
 <li><strong>macOS</strong> : <em>Finder › Aller › Se connecter au serveur</em> (⌘K) › <code>https://&lt;votre station&gt;/dav</code>. Voir aussi <a href="MACOS.html">le guide macOS</a>.</li>
-<li><strong>Linux</strong> : gestionnaire de fichiers › <em>Autres emplacements</em> › <code>davs://&lt;votre station&gt;/dav</code>.</li>
+<li><strong>Linux</strong> : gestionnaire de fichiers (Nemo, Nautilus) › <code>Ctrl + L</code> › <code>davs://&lt;votre station&gt;/dav/</code> › identifiant et jeton ; <code>Ctrl + D</code> le garde en favori. Dolphin (KDE) : <code>webdavs://&lt;votre station&gt;/dav/</code>.</li>
 <li><strong>Android</strong> : DAVx⁵ ajoute aussi le uCloud dans l'application <em>Fichiers</em> (onglet <em>Montages WebDAV</em>).</li>
 <li><strong>iPhone</strong> : l'application <em>Fichiers</em> ne sait pas monter WebDAV ; utilisez <strong>Documents</strong> (Readdle) ou <strong>FE File Explorer</strong>, qui s'y ajoutent ensuite comme emplacement.</li>
 </ul>
 <p>Le dossier <strong>Public</strong> est votre site : ce que vous y déposez est lisible par tous.</p>
+<a id="hors-connexion"></a>
+<h2>Hors connexion · une copie locale avec rclone 🔄</h2>
+<p>Un montage WebDAV lit les fichiers <strong>à distance</strong> : sans réseau, plus rien. Là où la connexion va et vient, gardez sur l'ordinateur une <strong>copie synchronisée</strong> des dossiers importants avec <a href="https://rclone.org/">rclone</a> (libre ; Linux, Windows, Mac).</p>
+<ol>
+<li>Créez un appareil <strong>📱 Compte complet</strong> (ou ⇅ confiné au dossier à synchroniser) dans <strong>Moi › Appareils</strong>.</li>
+<li><code>rclone config</code> › <em>n</em> (nouveau) › nom <code>ucloud</code> › type <code>webdav</code> › url <code>https://&lt;votre station&gt;/dav/</code> › vendor <code>other</code> › user : votre identifiant › mot de passe : le jeton (rclone le range chiffré dans sa configuration ; ne le tapez jamais dans une ligne de commande).</li>
+<li>Première fois : <code>rclone bisync ucloud:Documents ~/uCloud/Documents --resync</code>.</li>
+<li>Ensuite, à la main ou programmé (cron, Planificateur de tâches) : <code>rclone bisync ucloud:Documents ~/uCloud/Documents</code>.</li>
+</ol>
+<p>Un fichier modifié des deux côtés entre deux passages n'est pas écrasé : rclone garde les deux versions (suffixes <code>.conflict1</code>, <code>.conflict2</code>) et vous choisissez. Une suppression se propage : commencez par <code>--dry-run</code> pour voir ce qui va bouger. La corbeille de la station garde 30 jours ce qui est supprimé côté uCloud.</p>
 <h2>Bonus · Publier depuis « Partager » ✍️</h2>
 <p>Ajoutez la station à l'écran d'accueil (menu du navigateur › <em>Ajouter à l'écran d'accueil</em> ou <em>Installer l'application</em>). Ensuite, depuis la galerie, le navigateur ou n'importe quelle application : <strong>Partager › Astroport</strong>. Vous choisissez alors : <strong>🔒 Ranger en privé</strong> (un lien devient un favori de <strong>Fichiers › Favoris</strong>, les photos et textes vont dans le dossier de votre choix, chiffrés) ou <strong>📰 Publier sur mon blog</strong> (une note). Rien ne part sans votre geste.</p>
 <ul>
@@ -173,7 +247,9 @@ details.tech[open] summary{color:var(--acc)}
 <h2>Si ça ne marche pas</h2>
 <ul>
 <li><strong>« Identifiant ou mot de passe refusé »</strong> : recopiez le jeton avec le bouton « Copier » ; s'il a été remplacé, l'ancien ne marche plus.</li>
-<li><strong>Le jeton d'appareil ne voit pas mes contacts</strong> : normal, il ne voit que son dossier. Les contacts et l'agenda demandent le jeton principal.</li>
+<li><strong>Le jeton d'appareil ne voit pas mes contacts</strong> : un jeton confiné à un dossier ne voit que ce dossier. Créez un appareil <strong>📱 Compte complet</strong> (l'assistant le fait pour vous).</li>
+<li><strong>L'étape « Vérifier » ne se coche pas</strong> : l'appareil n'a pas encore joint la station. Vérifiez l'adresse (avec <code>/dav</code> à la fin), recopiez le jeton avec « Copier », puis lancez une synchronisation dans l'application.</li>
+<li><strong>Le coffre n'apparaît pas</strong> : voulu. Le coffre de mots de passe ne s'ouvre qu'avec le jeton principal.</li>
 <li><strong>Rien n'arrive</strong> : regardez dans <strong>Moi › Appareils</strong> la date du « dernier envoi » de l'appareil.</li>
 <li>Toujours bloqué ? Votre Capitaine est là pour ça.</li>
 </ul>

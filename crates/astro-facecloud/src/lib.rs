@@ -21,4 +21,4 @@ pub mod scrfd;
 
 pub use engine::{AnyFaceEngine, BBox, DIM, DetectedFace, EngineError, FaceEngine, HttpFaceEngine, SwitchableEngine, embedding_hash, l2_normalize, unknown_name};
 pub use pipeline::{Decision, FaceCloud, FaceConfig, FaceError, FaceReport, Outbox, OutboxError, PhotoReport, ShareReport, ShareVia, Skipped};
-pub use queue::QueueStats;
+pub use queue::{QueueStats, enqueue_photo, photo_queued};

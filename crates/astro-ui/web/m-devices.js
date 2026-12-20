@@ -18,22 +18,29 @@ export default async function devicesPage(root, K) {
   // ── Mes appareils : un jeton par appareil, son envoi arrive dans le dossier choisi, il ne voit ni ne touche rien d'autre ──
   const devices = h('section', { class: 'card' }, head('Appareils', 'Un jeton par appareil : son envoi WebDAV arrive dans le dossier de votre choix, et il ne voit ni ne touche rien d\'autre. Révocable à tout moment.'));
   // Le sens des échanges en un signe : ⬆ l'appareil envoie, ⬇ il lit, ⇅ les deux.
-  const MODES = { write: 'Envoi seul', readwrite: 'Lecture et écriture', read: 'Lecture seule' }, SIGN = { write: '⬆', readwrite: '⇅', read: '⬇' };
+  // `account` : le téléphone ou l'ordinateur du membre, qui synchronise tout (fichiers, contacts, agenda), sauf le coffre ; rangé
+  // `readwrite` avec la racine `/` (astro_dav::devices::create_account).
+  const MODES = { account: 'Compte complet : fichiers, contacts, agenda', write: 'Envoi seul', readwrite: 'Lecture et écriture', read: 'Lecture seule' }, SIGN = { account: '📱', write: '⬆', readwrite: '⇅', read: '⬇' };
+  const modeOf = d => (d.root === '/' ? 'account' : d.mode);
   const way = m => h('span', { class: 'ac-way ac-way-' + m, title: t(MODES[m]), 'aria-hidden': 'true' }, SIGN[m]);
   const shownToken = h('div');
   const label = h('input', { id: 'dv-label', placeholder: 'Mon téléphone', maxlength: 60 }), dir = h('input', { id: 'dv-root', placeholder: '/Photos/Mon téléphone' });
-  const mode = h('select', { id: 'dv-mode' }, Object.entries(MODES).map(([v, n]) => h('option', { value: v }, SIGN[v] + ' ' + t(n))));
+  // « Compte complet » d'abord (le téléphone ou l'ordinateur du membre) : sans dossier à choisir ; les autres droits en demandent un.
+  const syncDir = () => dirRow.forEach(e => { e.hidden = mode.value === 'account'; });
+  const mode = h('select', { id: 'dv-mode', onchange: syncDir }, Object.entries(MODES).map(([v, n]) => h('option', { value: v }, SIGN[v] + ' ' + t(n))));
+  const dirRow = [h('label', { for: 'dv-root' }, 'Dossier du uCloud (créé s\'il manque)'), dir];
+  syncDir();
   const rows = h('div');
   const form = h('details', { class: 'fold ac-add' }, h('summary', {}, '＋ ' + t('Ajouter un appareil')),
-    h('label', { for: 'dv-label' }, 'Nom'), label, h('label', { for: 'dv-root' }, 'Dossier du uCloud (créé s\'il manque)'), dir, h('label', { for: 'dv-mode' }, 'Droits'), mode,
+    h('label', { for: 'dv-label' }, 'Nom'), label, h('label', { for: 'dv-mode' }, 'Droits'), mode, ...dirRow,
     h('p', {}, h('button', { type: 'button', onclick: async ev => {
       ev.target.disabled = true;
       try {
-        const r = await K.api('/api/v1/devices', { method: 'POST', body: { label: label.value, root: dir.value || `/Photos/${label.value.trim()}`, mode: mode.value } });
+        const r = await K.api('/api/v1/devices', { method: 'POST', body: { label: label.value, root: dir.value || `/Photos/${label.value.trim()}`, mode: mode.value } }), m = modeOf(r);
         const inp = h('input', { value: r.token, readOnly: true, 'aria-label': 'Jeton', onfocus: () => inp.select() });
         shownToken.replaceChildren(h('div', { class: 'card wide', role: 'status' }, h('h3', {}, t('Appareil « {0} » ajouté', r.label)),
           h('p', { class: 'warn', role: 'note' }, r.note),
-          h('dl', {}, h('dt', {}, 'Serveur'), h('dd', {}, code(davUrl), ' ', copy(davUrl, 'adresse')), h('dt', {}, 'Identifiant'), h('dd', {}, code(a.dav.login)), h('dt', {}, 'Mot de passe (jeton)'), h('dd', {}, inp, ' ', copy(r.token, 'jeton')), h('dt', {}, 'Dossier du uCloud'), h('dd', {}, code(r.root), ' · ', SIGN[r.mode], ' ', t(MODES[r.mode])))));
+          h('dl', {}, h('dt', {}, 'Serveur'), h('dd', {}, code(davUrl), ' ', copy(davUrl, 'adresse')), h('dt', {}, 'Identifiant'), h('dd', {}, code(a.dav.login)), h('dt', {}, 'Mot de passe (jeton)'), h('dd', {}, inp, ' ', copy(r.token, 'jeton')), h('dt', {}, 'Dossier du uCloud'), h('dd', {}, m === 'account' ? '' : [code(r.root), ' · '], SIGN[m], ' ', t(MODES[m])))));
         K.toast(t('Appareil ajouté'), 1); label.value = ''; dir.value = ''; form.open = false;
         refresh();
       } catch (e) { K.toast(e.message); } finally { ev.target.disabled = false; }
@@ -42,13 +49,27 @@ export default async function devicesPage(root, K) {
     const l = await K.api('/api/v1/devices');
     // Sans appareil, le formulaire est ouvert : c'est la seule chose à faire ici.
     if (!l.devices.length) form.open = true;
-    rows.replaceChildren(...(l.devices.length ? l.devices.map(d => h('div', { class: 'row' }, way(d.mode),
-      h('div', { class: 't' }, h('b', {}, d.label), h('span', { class: 'muted' }, ` · ${t(MODES[d.mode])} · `), code(d.root), h('br'), h('span', { class: 'muted' }, d.last_used ? t('Dernier envoi : {0}', K.when(d.last_used)) : t('Jamais utilisé'))),
+    rows.replaceChildren(...(l.devices.length ? l.devices.map(d => h('div', { class: 'row' }, way(modeOf(d)),
+      h('div', { class: 't' }, h('b', {}, d.label), h('span', { class: 'muted' }, ` · ${t(MODES[modeOf(d)])}`), modeOf(d) === 'account' ? '' : [h('span', { class: 'muted' }, ' · '), code(d.root)], h('br'), h('span', { class: 'muted' }, d.last_used ? t('Dernier envoi : {0}', K.when(d.last_used)) : t('Jamais utilisé'))),
       K.sure('Révoquer', async ev => { ev.target.disabled = true; try { await K.api('/api/v1/devices/revoke', { method: 'POST', body: { id: d.id } }); K.toast(t('Appareil révoqué'), 1); } catch (e) { K.toast(e.message); } refresh(); }, t('Révoquer « {0} » ? Son jeton cesse de fonctionner tout de suite ; ce qu\'il a déposé reste dans votre uCloud.', d.label))))
       : [h('p', { class: 'muted' }, t('Aucun appareil branché pour l’instant.'))]));
+    return l.devices.length;
   };
-  devices.append(rows, shownToken, form, guide);
-  try { await refresh(); } catch (e) { devices.append(h('p', { class: 'muted' }, e.message)); }
+  // Assistant de départ « 📲 Connecter mon appareil » (m-devices-start.js) : en tête tant qu'il est voulu, sinon un bouton le rappelle.
+  const startSlot = h('div'), startBtn = h('button', { type: 'button', class: 'ghost', hidden: true }, '📲 ' + t('Connecter mon appareil'));
+  devices.append(rows, shownToken, form, h('p', {}, startBtn), guide);
+  let count = 0;
+  try { count = await refresh(); } catch (e) { devices.append(h('p', { class: 'muted' }, e.message)); }
+  const st = await K.mod('m-devices-start.js').catch(e => { startSlot.append(h('p', { class: 'err', role: 'alert' }, e.message)); return null; });
+  const showStart = on => {
+    startBtn.hidden = on || !st;
+    if (!st) return;
+    startSlot.replaceChildren(on ? st.default(K, { davUrl, login: a.dav.login, refresh, onHide: () => showStart(false) }) : '');
+  };
+  startBtn.onclick = () => { st?.setStarter(true); showStart(true); startSlot.scrollIntoView?.({ block: 'start' }); };
+  // Le formulaire s'ouvre tout seul sans appareil, sauf si l'assistant est là pour ça.
+  if (st?.starterWanted(count)) form.open = false;
+  showStart(!!st?.starterWanted(count));
 
   // ── Accès complet (WebDAV) : le jeton principal ouvre tout l'uCloud ; on peut le réafficher sans le changer (route tracée) ──
   const shown = h('div', {});
@@ -90,7 +111,7 @@ export default async function devicesPage(root, K) {
   const agentsCard = h('section', { class: 'card' }, head(t('Mes agents'), t('Des assistants (IA, robots) peuvent agir pour vous sur un site où vous êtes inscrit : vous vous connectez vous-même, puis vous leur prêtez le navigateur, le temps choisi.')),
     h('p', {}, h('a', { class: 'btn', href: '#/agents' }, '🤖 ' + t('Gérer mes agents'))));
 
-  root.replaceChildren(h('div', { class: 'grid' }, devices, dav),
+  root.replaceChildren(startSlot, h('div', { class: 'grid' }, devices, dav),
     h('h2', { class: 'ac-sec' }, t('Assistants')), h('div', { class: 'grid' }, ai, reading, agentsCard));
 
   // Arrivée depuis un lien qui vise une carte (« Documents et photos cherchables » depuis la recherche) : on l'amène sous les yeux.

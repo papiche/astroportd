@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tests' / 'browser'
 import mock_station as M  # noqa: E402
 
 SCENE = dict(who='alice', ask='none')
-ALICE = dict(hex='aa' * 32, email='alice@exemple.org', captain=False, ai=False)
+ALICE = dict(hex='aa' * 32, email='alice@exemple.org', captain=False, ai=False, plants=True)  # plants : la coopérative a une clé Pl@ntNet (sous-onglet Fichiers › Plantes)
 LEA = dict(hex='ab' * 32, email='lea@exemple.org', captain=False, ai=False)
 
 # Ce que la station simulée répond en plus (ou autrement) pour les besoins du récit.
@@ -20,6 +20,8 @@ def extra_get(p):
     if p == '/api/v1/faces': return dict(enabled=True, unknown=0 if SCENE.get('calm') else 6, suggestions=[] if SCENE.get('calm') else [dict(name='Léa', score=0.74)], people=[dict(name='Léa')])
     if p == '/api/v1/friends': return dict(friends=[dict(hex='ab' * 32, label='Léa', hosted=False)])
     if p == '/api/v1/devices': return dict(devices=[], max=16)
+    # Une fiche plante publiée dans le commun (onglet Plantes › Publiées).
+    if p == '/api/v1/ucloud/media': return dict(items=[*M.MEDIA, PLANT_PUB], pending=0)
     if p == '/api/v1/faces/pending-shares': return dict(pending=[] if SCENE.get('calm') else [dict(name='Léa', count=2)], auto_share=True)
     if p == '/api/v1/backup' and SCENE.get('nohost'):
         return dict(mine=None, friends=[dict(hex='ab' * 32, label='Léa')], share=None, hosting=[], guardians=[], safety={}, rescue=None)
@@ -89,9 +91,23 @@ def _open_add(pg):
     pg.wait_for_selector('button:has-text("＋ Ajouter")'); pg.click('button:has-text("＋ Ajouter")')
 
 
-def _open_add_device(pg):
-    pg.wait_for_selector('#dv-label', state='attached'); pg.evaluate("document.querySelector('#dv-label').closest('details').open = true")
-    pg.wait_for_selector('#dv-label')
+PLANT_PUB = dict(type='plant', title='Allium ursinum — Ail des ours', path='/Photos/ail.jpg', fiche='/Photos/ail.media.json', level='circle',
+                 plant=dict(scientific='Allium ursinum', common=['Ail des ours'], family='Amaryllidaceae', umap='43.6,1.4', edible='Oui, les feuilles', medicinal='', dangers='Confusion avec le muguet'),
+                 commons=dict(spdx='CC-BY-SA-4.0'))
+
+
+def _starter(chip):
+    """Assistant « 📲 Connecter mon appareil » sur la plateforme `chip` (aucun appareil branché : il s'ouvre de lui-même)."""
+    def prep(pg):
+        pg.wait_for_selector('.dv-start'); pg.locator('.dv-start button', has_text=chip).click()
+    return prep
+
+
+def _starter_token(pg):
+    _starter('Android')(pg)
+    pg.locator('.dv-start button', has_text='Créer le jeton de cet appareil').click(); pg.wait_for_selector('.dv-start input.ac-token')
+    pg.locator('.dv-start button', has_text='Android').click()
+    pg.evaluate("document.querySelectorAll('#toasts .toast').forEach(t => t.remove())")
 
 
 def _open_folds(pg):
@@ -244,7 +260,9 @@ PROCEDURES = {
         dict(url='/#/chat', prep=_new_chat, marks=['input[placeholder^="Nom ou email"]', 'button:has-text("Léa")']),
     ],
     'brancher-appareil': [
-        dict(url='/#/devices', prep=_open_add_device, hold=500, marks=['#dv-label', '#dv-mode', 'button:has-text("Ajouter cet appareil")']),
+        dict(url='/#/devices', prep=_starter('Android'), hold=500, region='.dv-start', marks=['.dv-start button[aria-pressed="true"]', 'button:has-text("Créer le jeton de cet appareil")']),
+        dict(url='/#/devices', prep=_starter_token, hold=500, region='.dv-start', marks=['.dv-start input.ac-token', '.dv-start a:has-text("F-Droid")', '.dv-start a:has-text("Ouvrir dans DAVx⁵")']),
+        dict(url='/#/devices', prep=_starter('iPhone'), hold=500, region='.dv-start', marks=['.dv-start a:has-text("Installer le profil")']),
     ],
     'etre-a-labri': [
         dict(url='/#/backup', wait='h2:has-text("Suis-je à l’abri")', marks=['button:has-text("Mon compte")', 'button:has-text("Ma carte de secours")']),
@@ -322,5 +340,7 @@ PROCEDURES = {
     'plantes': [
         dict(url='/#/plantes', wait='.pl-card', marks=['.pl-card >> nth=0']),
         dict(url='/#/plante?path=%2FPhotos%2Fail.jpg', wait='button:has-text("Reconnaître la plante")', hold=900, marks=['button:has-text("Reconnaître la plante")']),
+
+        dict(url='/#/plantes?m=pub', wait='.pl-card', hold=600, marks=['button[data-m="pub"]', '.pl-card >> nth=0']),
     ],
 }

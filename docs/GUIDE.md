@@ -907,7 +907,7 @@ Votre uCloud accueille un **coffre KeePass** (`.kdbx`) dans `/_/Coffre`. Il est 
 - **`/_/Coffre/perso.kdbx`** : tout ce qui compte (banque, impôts, santé) ;
 - **`/_/Coffre/agents.kdbx`** : seulement les comptes que vous confiez à un assistant (BRO ou un autre agent).
 
-**Brancher une application** (mêmes serveur et identifiants que pour les contacts : `https://<station>/dav/`, votre email, un jeton d'appareil de *Moi › Appareils*) :
+**Brancher une application** (serveur `https://<station>/dav/`, votre email et le **jeton principal** de *Moi › Appareils* : aucun jeton d'appareil, même « compte complet », n'ouvre le coffre) :
 
 | Plateforme | Application | Branchement |
 |---|---|---|
@@ -1003,13 +1003,13 @@ Votre site peut changer d'allure sans une ligne de code. Dans **Moi › Compte �
 
 ## Un jeton par appareil (téléphones, tablettes, ordinateurs)
 
-**Moi › Appareils** donne à chaque appareil **son propre jeton WebDAV**, limité à un seul dossier de votre uCloud.
+**Moi › Appareils** donne à chaque appareil **son propre jeton** (`dv_…`, montré **une seule fois**), révocable seul.
 
-1. **Ajouter un appareil** : un nom, un dossier (par défaut `/Photos/<nom>`) et des droits : **envoi seul** (le bon choix pour sauvegarder les photos d'un téléphone), **lecture et écriture**, ou **lecture seule**.
-2. Saisissez dans l'application de l'appareil l'adresse WebDAV, votre email et le **jeton** (`dv_…`), montré **une seule fois**.
+1. **📲 Connecter mon appareil** : l'assistant reconnaît la plateforme (Android, iPhone/iPad, Linux, Windows, Mac), crée un jeton **📱 Compte complet** et donne les réglages pas à pas : DAVx⁵ sur Android, un **profil** `.mobileconfig` sur iPhone et Mac (contacts et agenda, sans mot de passe dedans), `davs://` sous Linux, Cyberduck ou Thunderbird sous Windows. L'étape **Vérifier** passe au vert dès la première connexion de l'appareil. Guide détaillé : [APPAREILS.md](APPAREILS.md).
+2. **＋ Ajouter un appareil**, pour les autres cas : un nom et des droits. **Compte complet** (proposé d'abord) ; ou un jeton confiné à **un dossier** (par défaut `/Photos/<nom>`) : **envoi seul** (sauvegarder les photos d'un téléphone prêté), **lecture et écriture**, ou **lecture seule** (un cadre photo).
 3. **Révoquer** coupe le jeton tout de suite.
 
-> **Détails techniques.** L'appareil ne voit ni ne touche rien d'autre que son dossier (par exemple `/Photos/Téléphone de Léa`), créé s'il manque. **Envoi seul** : déposer, créer des dossiers, déplacer ; ni lire, ni supprimer. **Lecture seule** : un écran qui montre un album. La station ne garde que l'empreinte du jeton. L'appareil voit son dossier comme la **racine** du WebDAV : les liens renvoyés n'indiquent jamais le chemin au-dessus. Aucun `..` ne l'en fait sortir. Contacts et agenda lui sont fermés (utilisez le jeton principal pour synchroniser le carnet d'adresses et l'agenda). Après révocation, ce que l'appareil a déjà déposé reste dans votre uCloud. Le **dernier envoi** de chaque appareil est affiché. 16 appareils au plus. Un jeton d'appareil n'ouvre jamais l'interface : seulement ce dossier, en WebDAV. Le jeton principal du compte (et NIP-98) fonctionne comme avant, sans confinement.
+> **Détails techniques.** L'appareil ne voit ni ne touche rien d'autre que son dossier (par exemple `/Photos/Téléphone de Léa`), créé s'il manque. **Envoi seul** : déposer, créer des dossiers, déplacer ; ni lire, ni supprimer. **Lecture seule** : un écran qui montre un album. La station ne garde que l'empreinte du jeton. L'appareil voit son dossier comme la **racine** du WebDAV : les liens renvoyés n'indiquent jamais le chemin au-dessus. Aucun `..` ne l'en fait sortir. Contacts et agenda sont fermés au jeton confiné à un dossier ; le **compte complet** les ouvre, avec tout le uCloud à sa vraie adresse, sauf le tiroir système `_` (coffre, index de la recherche, mémoire) : ni lu, ni listé, ni écrit, même par un déplacement. Après révocation, ce que l'appareil a déjà déposé reste dans votre uCloud. Le **dernier envoi** de chaque appareil est affiché. 16 appareils au plus. Un jeton d'appareil n'ouvre jamais l'interface : seulement WebDAV, CardDAV et CalDAV. Le jeton principal du compte (et NIP-98) fonctionne comme avant, sans confinement.
 
 <a id="fichiers-explorateur"></a>
 

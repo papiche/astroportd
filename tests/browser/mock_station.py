@@ -830,7 +830,12 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, dict(points=[dict(lat=43.6, lon=1.44, n=12, t0=1, t1=2), dict(lat=35.68, lon=139.69, n=3, t0=1, t1=2), dict(lat=-33.9, lon=151.2, n=1, t0=1, t1=2)], months=[dict(ym='2026-09', n=6), dict(ym='2026-10', n=10)], geotagged=16, photos=40))
         if p == '/api/v1/ucloud/duplicates': return self.send(200, dict(exact=[], similar=[]))
         if p == '/api/v1/replication': return self.send(200, REPL)
-        if p == '/api/v1/devices': return self.send(200, dict(devices=[dict(id='d1', label='Téléphone de Léa', root='/Photos/Léa', mode='write', created_at=1790000000, last_used=None)], max=16))
+        if p == '/api/v1/devices': return self.send(200, dict(devices=[dict(id='d1', label='Téléphone de Léa', root='/Photos/Léa', mode='write', created_at=1790000000, last_used=None)] + STATE.get('devices', []), max=16))
+        # Visages de la photo ouverte (visionneuse) : forme de `FacesBackend::faces_photo` ; `photo_faces` : chemin → visages.
+        if p == '/api/v1/faces/photo':
+            path = _pq(self.path.split('?', 1)[1] if '?' in self.path else '').get('path', [''])[0]
+            fs = STATE.get('photo_faces', {}).get(path)
+            return self.send(200, dict(enabled=True, status='faces' if fs else None, queued=False, faces=fs or []))
         if p == '/api/v1/organize': return self.send(200, dict(folders=[], job=None, runs=[dict(run_id='r1', at=1790000000, moved=7, undone=False, options={})]))
         if p == '/api/v1/pull': return self.send(200, dict(sources=[dict(id='s1', label='Mon Nextcloud', url='https://nc.example/remote.php/dav/files/fred', username='fred', remote_path='Photos', dest_prefix='/Imports/Mon Nextcloud', private_ok=False,
             job=dict(state='running', dry_run=False, started=1, finished=None, progress=dict(done=40, total=100, imported=30, skipped=8, errors=2), report=None, error=None), last=None),
@@ -1054,11 +1059,17 @@ class H(BaseHTTPRequestHandler):
             for i in body['ids']: STATE.setdefault('together_named', {})[i] = dict(name=body['name'], pubkey=body.get('pubkey'), named=True)
             return self.send(200, dict(assigned=len(body['ids']), name=body['name']))
         if p == '/api/v1/faces/assign':
+            for f in [f for fs in STATE.get('photo_faces', {}).values() for f in fs if f['id'] in body['ids']]: f.update(name=body['name'], suggest=None)
             for f in STATE['faces']:
                 if f['id'] in body['ids']: f.update(name=body['name'], pubkey=body.get('pubkey'), named=True, group_id=None, group_size=None, suggest=None)
             return self.send(200, dict(assigned=len(body['ids']), name=body['name']))
         if p == '/api/v1/station/coop': return self.send(200, COOP)
-        if p == '/api/v1/devices': return self.send(200, dict(id='d2', label=body['label'], root=body['root'], mode=body['mode'], token='dv_' + 'ab' * 16, note='Ce jeton ne sera plus jamais affiché : copiez-le maintenant.'))
+        if p == '/api/v1/devices':
+            full = body['mode'] == 'account'  # « compte complet » : rangé readwrite à la racine (devices::create_account)
+            d = dict(id='d2', label=body['label'], root='/' if full else body['root'], mode='readwrite' if full else body['mode'], created_at=1790000000, last_used=1790000100 if full else None)
+            STATE.setdefault('devices', []).append(d)
+            return self.send(200, dict(d, token='dv_' + 'ab' * 16, note='Ce jeton ne sera plus jamais affiché : copiez-le maintenant.'))
+        if p == '/api/v1/faces/photo/scan': return self.send(200, dict(queued=True))
         if p == '/api/v1/cosurf':
             STATE.setdefault('cosurf_created', []).append(body)
             return self.send(200, dict(COSURF['c1'], url='https://' + body['url'].split('://')[-1].split('/')[0] + '/'))

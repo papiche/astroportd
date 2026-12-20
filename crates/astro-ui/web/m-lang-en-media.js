@@ -75,7 +75,7 @@ export default {
 "Aucune licence": "No licence",
 "CC0 (domaine public)": "CC0 (public domain)",
 "Plantes": "Plants",
-"Plantes et communs": "Plants and commons",
+"Communs": "Commons",
 "Montant en Ẑen": "Amount in Ẑen",
 "Indiquez un montant d'au moins 0,10 Ẑen.": "Enter an amount of at least 0.10 Ẑen.",
 "Certains bénéficiaires ne peuvent pas recevoir ce versement ({0}).": "Some recipients cannot receive this payment ({0}).",

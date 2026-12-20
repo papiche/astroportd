@@ -36,6 +36,8 @@ use crate::vfs::{self, EntryKind, Limits, NewFile, VfsError, normalize_path, vfs
 use crate::xml;
 
 const GIB: u64 = 1 << 30;
+/// Refus opposé à un appareil « compte complet » qui vise le tiroir système `/_`.
+const SYSTEM_CLOSED: &str = "le tiroir système (coffre, index) ne s'ouvre qu'avec le jeton principal";
 
 /// Réglages du serveur WebDAV.
 pub struct DavConfig {
@@ -233,7 +235,7 @@ pub(crate) struct Auth {
 impl Auth {
     /// Racine vue comme `/` par le client (vide sans confinement).
     pub(crate) fn root(&self) -> &str {
-        self.scope.as_ref().map_or("", |s| s.root.as_str())
+        self.scope.as_ref().filter(|s| !s.is_account()).map_or("", |s| s.root.as_str())
     }
 }
 
@@ -338,8 +340,15 @@ async fn dispatch<B: BlobStore>(State(st): State<Arc<DavState<B>>>, req: Request
         Ok(a) => a,
         Err(r) => return r,
     };
+    // Appareil « compte complet » : tout, sauf le tiroir système `/_` (coffre de mots de passe, index de la recherche,
+    // mémoire…) : ni lu, ni listé, ni écrasé. Contacts et agenda passent par `/addressbooks` et `/calendars`.
+    let path = if let Some(scope) = auth.scope.as_ref().filter(|s| s.is_account()) {
+        if vfs::is_system(&path) {
+            return reply(StatusCode::FORBIDDEN, SYSTEM_CLOSED);
+        }
+        scope.real(&path)
     // Jeton d'appareil : mode permis, ni contacts ni agenda, et tous les chemins replacés sous sa racine.
-    let path = if let Some(scope) = &auth.scope {
+    } else if let Some(scope) = &auth.scope {
         if !scope.mode.allows(&method) {
             return reply(StatusCode::FORBIDDEN, "ce jeton d'appareil n'autorise pas cette opération");
         }
@@ -366,6 +375,8 @@ async fn dispatch<B: BlobStore>(State(st): State<Arc<DavState<B>>>, req: Request
     let headers = req.headers().clone();
     let dest = if matches!(method.as_str(), "MOVE" | "COPY") {
         match destination(&st, &headers) {
+            // Un appareil « compte complet » ne dépose ni ne déplace rien dans le tiroir système.
+            Ok(d) if auth.scope.as_ref().is_some_and(|s| s.is_account()) && vfs::is_system(&d) => return reply(StatusCode::FORBIDDEN, SYSTEM_CLOSED),
             Ok(d) => Some(auth.scope.as_ref().map_or(d.clone(), |s| s.real(&d))),
             Err(r) => return r,
         }
@@ -672,7 +683,11 @@ async fn propfind<B: BlobStore>(st: &DavState<B>, auth: &Auth, path: &str, heade
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:error xmlns:D=\"DAV:\"><D:propfind-finite-depth/></D:error>\n".to_owned(),
         )
             .into_response(),
-        Ok(Some(entries)) => {
+        Ok(Some(mut entries)) => {
+            // Le tiroir système n'apparaît pas même par son nom à un appareil « compte complet ».
+            if auth.scope.as_ref().is_some_and(|s| s.is_account()) {
+                entries.retain(|e| !vfs::is_system(&e.path));
+            }
             let mut body = xml::multistatus_in(&st.config.mount, auth.root(), &entries, &active, now_secs());
             if path == "/" {
                 // Découverte CardDAV : où est mon principal, donc mon carnet d'adresses.
