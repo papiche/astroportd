@@ -62,6 +62,6 @@ export default async function options(root, K) {
     d.addEventListener('toggle', () => (d.open ? opened.add(key) : opened.delete(key)));
     return d;
   };
-  root.replaceChildren(h('h2', {}, t('Options de la station')), h('p', { class: 'muted' }, t('Les services partagés avec les autres Capitaines et l\'entraide sont dans Réseau ›'), ' ', h('a', { href: '#/services' }, t('Partages')), '.'), h('div', { class: 'grid' },
+  root.replaceChildren(h('h2', {}, t('Options de la station')), h('p', { class: 'muted' }, t('Les services partagés avec les autres Capitaines et l\'entraide sont dans Réseau ›'), ' ', h('a', { href: '#/services' }, t('Services réseau')), '.'), h('div', { class: 'grid' },
     fold(tasksCard, tasksSummary, !!tk?.failed.length), fold(faceCard, t(MODE[face.mode] || '')), fold(visioCard, t('STUN, TURN, essai d\'appel'))));
 }

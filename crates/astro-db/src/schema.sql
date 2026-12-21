@@ -1109,6 +1109,48 @@ CREATE TABLE IF NOT EXISTS plant_fiches (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS plant_fiches_sha ON plant_fiches(owner_hex, sha);
 
+-- uPl@ntNet, ce que le membre a déjà vu (CACHE LOCAL, rejouable, `src/uplantnet.rs`) : un exemple par photo dont il a confirmé
+-- l'espèce dans sa fiche — la vérité reste la fiche `/_/Plantes/…` et sa photo ; une base rejouée recalcule ces lignes peu à peu
+-- (`uplantnet::catch_up`). `vec` = vecteur d'image de la zone de la plante, réduit en octets signés (768 octets) ; `model` =
+-- modèle qui l'a calculé : deux modèles ne se comparent jamais.
+CREATE TABLE IF NOT EXISTS plant_seen (
+  owner_hex  TEXT NOT NULL,
+  sha        TEXT NOT NULL,
+  scientific TEXT NOT NULL,
+  common     TEXT NOT NULL,
+  model      TEXT NOT NULL,
+  vec        BLOB NOT NULL,
+  at         INTEGER NOT NULL,
+  PRIMARY KEY (owner_hex, sha)
+) STRICT, WITHOUT ROWID;
+
+-- uPl@ntNet, ce que le cercle a appris (PROJECTION des kind 30860, `astro-sync` `plant_example`) : un exemple partagé par un
+-- membre qui l'a choisi — espèce et vecteur seulement, jamais la photo ni le lieu ; `d` ne révèle pas l'empreinte de la photo.
+-- `scientific` vide = exemple retiré par son auteur (gardé pour que l'ordre d'arrivée ne compte pas).
+CREATE TABLE IF NOT EXISTS plant_circle (
+  author_hex TEXT NOT NULL,
+  d          TEXT NOT NULL,
+  scientific TEXT NOT NULL,
+  common     TEXT NOT NULL,
+  model      TEXT NOT NULL,
+  vec        BLOB NOT NULL,
+  at         INTEGER NOT NULL,
+  src_event  TEXT NOT NULL,
+  PRIMARY KEY (author_hex, d)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS plant_circle_model ON plant_circle(model);
+
+-- uPl@ntNet, essais (état LOCAL) : à chaque espèce confirmée, ce qu'uPl@ntNet aurait dit avant (`guess`, vide = rien) — de quoi
+-- montrer au membre s'il voit juste de plus en plus souvent.
+CREATE TABLE IF NOT EXISTS plant_trials (
+  owner_hex TEXT NOT NULL,
+  sha       TEXT NOT NULL,
+  guess     TEXT NOT NULL,
+  chosen    TEXT NOT NULL,
+  at        INTEGER NOT NULL,
+  PRIMARY KEY (owner_hex, sha)
+) STRICT, WITHOUT ROWID;
+
 -- Lecture des documents décidée par le Capitaine (état LOCAL) : une ligne par MULTIPASS dont il a changé le réglage ; sans ligne,
 -- le réglage par défaut de la station (`kv` options/search_index : { enabled, default }) s'applique. 0 = rien de ce compte n'est lu.
 CREATE TABLE IF NOT EXISTS index_members (

@@ -94,10 +94,10 @@ else d.showModal();
 });
 return loginP;
 }
-async function req(path, { method = 'GET', body, headers } = {}) {
+async function req(path, { method = 'GET', body, headers, signal } = {}) {
 for (let i = 0; i < 3; i++) {
 const url = new URL(path, location.origin).href, a = await authHeader(method, url);
-const r = await fetch(url, { method, cache: 'no-store', headers: { ...(a && { Authorization: a }), ...(body && { 'Content-Type': 'application/json' }), ...headers }, body: body && JSON.stringify(body) });
+const r = await fetch(url, { method, cache: 'no-store', headers: { ...(a && { Authorization: a }), ...(body && { 'Content-Type': 'application/json' }), ...headers }, body: body && JSON.stringify(body), signal });
 if (r.status !== 401) return r;
 await login();
 }
@@ -132,9 +132,10 @@ const it = items[at], box = $('#view-b');
 box.replaceChildren(h('p', { class: 'muted' }, 'Déchiffrement…'));
 const k = kindOf(it.mime) === 'text' && it.size > 5e6 ? 'file' : kindOf(it.mime), isImg = k === 'image', name = lastName(it.path); // un très gros texte se télécharge
 $('#view-p').hidden = $('#view-n').hidden = items.length < 2;
-$('#view-t').replaceChildren(h('span', {}, `${at + 1} / ${items.length} · ${lastName(it.path)} · ${when(it.taken_at || it.mtime)} `),
-h('button', { class: 'ghost', onclick: () => share([it.path]) }, 'Partager'));
-photos().then(m => { if (items[at] === it) $('#view-t').append(...m.actions(it, isImg)); });
+const shareB = h('button', { class: 'ghost', onclick: () => share([it.path]) }, t('Partager'));
+$('#view-t').replaceChildren(h('span', {}, `${at + 1} / ${items.length} · ${lastName(it.path)} · ${when(it.taken_at || it.mtime)} `), shareB);
+// Visages, Partager, Plus : le reste (tourner, texte, plante, communs, supprimer) est rangé dans Plus.
+photos().then(m => { if (items[at] !== it) return; const a = m.actions(it, isImg); shareB.before(...a.lead); shareB.after(...a.rest); });
 try {
 // Texte : lu tel quel (200 000 caractères au plus), jamais interprété. PDF : la page n'accepte pas de cadre (CSP) ; il s'ouvre
 // dans un onglet, ou se télécharge. Le reste se télécharge.
@@ -143,8 +144,8 @@ const el = k === 'text' ? h('pre', { class: 'view-txt' }, (await (await req(dav 
     : k === 'audio' ? h('div', { class: 'view-doc' }, h('p', { class: 'view-ic' }, '🎵'), h('audio', { src: u, controls: true, autoplay: true }))
       : k === 'image' ? h('img', { src: u, alt: name })
         : h('div', { class: 'view-doc' }, h('p', { class: 'view-ic' }, k === 'pdf' ? '📕' : '📄'), h('p', {}, name), h('p', { class: 'bar' }, k === 'pdf' ? h('a', { class: 'btn', href: u, target: '_blank', rel: 'noopener' }, t('Ouvrir le PDF')) : null, h('a', { class: 'btn ghost', href: u, download: name }, t('Télécharger')))));
-if (items[at] === it) box.replaceChildren(el);
-} catch (e) { box.replaceChildren(h('p', { class: 'err' }, e.message)); }
+if (items[at] === it && viewer.open) box.replaceChildren(el);
+} catch (e) { if (items[at] === it && viewer.open) box.replaceChildren(h('p', { class: 'err' }, e.message)); } // l'erreur d'une photo quittée n'efface pas la suivante
 }
 function open(list, i) { items = list; viewer.showModal(); show(i); }
 $('#view-x').onclick = () => viewer.close();

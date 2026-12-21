@@ -52,7 +52,8 @@ const R = [
   ['/circule', 'm-ventilation.js', 'me', 'me', null, '/money', 'Mon Ẑ circule'],
   ['/payer', 'm-pay.js', 'me', 'me', null, '/money', 'Payer'],
   ['/recevoir', 'm-pay.js', 'me', 'me', null, '/money', 'Recevoir'],
-  ['/agents', 'm-agents.js', 'me', 'me', null, '/account', 'Mes agents'],
+  // Mes agents s'ouvre depuis Moi › Appareils › Assistants et services : le retour y ramène (audit C20).
+  ['/agents', 'm-agents.js', 'me', 'me', null, '/devices', 'Mes agents'],
   ['/constellation', 'm-constellation.js', 'both', null, null, null, 'Constellation'],
   ['/cockpit', 'm-cockpit.js', 'station', 'health', 'État', null, 'Santé'],
   ['/alerts', 'm-alerts.js', 'station', 'health', null, '/cockpit', 'Alertes'],
@@ -61,9 +62,10 @@ const R = [
   ['/options', 'm-options.js', 'station', 'health', 'Réglages', null, 'Réglages'],
   ['/members', 'm-members.js', 'station', 'members', null, null, 'Membres'],
   ['/mesh', 'm-mesh.js', 'station', 'net', 'Essaim', null, 'Essaim et pairs'],
-  // Tous les services entre stations, dans les deux sens, et l'entraide : un seul écran. Sans l'UPlanet Â (`me.astro`), il ne
+  // Tous les services entre stations, dans les deux sens, et l'entraide : un seul écran, « Services réseau » (le mot
+  // « Partages » désigne les fichiers partagés). Sans l'UPlanet Â (`me.astro`), il ne
   // garde que le SSH d'inspection et l'entraide, et s'appelle « Inspection » (voir `ALT`).
-  ['/services', 'm-services.js', 'station', 'net', 'Partages', null, 'Partages'],
+  ['/services', 'm-services.js', 'station', 'net', 'Services réseau', null, 'Services réseau'],
   ['/planes', 'm-planes.js', 'station', 'net', 'UPlanet', null, 'Mes UPlanet'],
   // Économie : Caisse (`/constellation`), Coopérative et Île Ğ1 de l'UPlanet choisie au-dessus des sous-onglets (`?plane=`,
   // une UPlanet Ẑen de la station dont le Capitaine tient la barre ; sans lui, ORIGIN).

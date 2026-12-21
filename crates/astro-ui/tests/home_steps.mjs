@@ -9,31 +9,32 @@ import assert from 'node:assert/strict';
 const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../web/m-home.js'), 'utf8');
 const tmp = join(mkdtempSync(join(tmpdir(), 'home-')), 'm-home.mjs');
 writeFileSync(tmp, src);
-const { steps, news } = await import(pathToFileURL(tmp));
+const { news } = await import(pathToFileURL(tmp));
+// Un seul modèle d'étapes pour l'accueil et Mon parcours (web/m-journey.js).
+const jsrc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../web/m-journey.js'), 'utf8');
+const jtmp = join(dirname(tmp), 'm-journey.mjs');
+writeFileSync(jtmp, jsrc);
+const { journey, phone } = await import(pathToFileURL(jtmp));
+const flat = d => journey(d).flatMap(x => x[1]), step = (d, w) => flat(d).find(s => s.title.includes(w));
 
-// Compte neuf : rien de fait, tout est à proposer.
-let r = steps({ dash: { sovereignty: { encrypted_files: 0 } }, faces: { enabled: true, people: [] }, friends: { friends: [] }, backup: { mine: null }, me: { ai: false } });
-assert.equal(r.list.length, 6); assert.equal(r.left, 6); assert.equal(r.files, 0);
-// Sans assistant, l'étape smartphone vient tout de suite après les photos (quitter Google et Apple).
-assert.equal(r.list[1].title, 'Synchroniser votre smartphone');
-
-// Tout fait : plus rien à proposer.
-r = steps({ dash: { sovereignty: { encrypted_files: 12 } }, faces: { enabled: true, people: [{}] }, friends: { friends: [{ hex: 'a' }] }, backup: { mine: { status: 'accepted' } }, me: { ai: true }, devices: { devices: [{}] } });
-assert.equal(r.left, 0); assert.equal(r.files, 12);
-
-// Sauvegarde seulement demandée (pas acceptée) : pas cochée.
-r = steps({ dash: {}, faces: { enabled: true, people: [] }, friends: {}, backup: { mine: { status: 'pending' } }, me: {} });
-assert.equal(r.list.find(s => s.title.startsWith('Mettre')).done, false);
-
+// Compte neuf : rien de fait ; appels en échec (null) : jamais d'exception.
+let r = flat({ dash: { sovereignty: { encrypted_files: 0 } }, faces: { enabled: true, people: [] }, friends: { friends: [] }, backup: { mine: null }, me: { ai: false } });
+assert.ok(r.every(s => !s.done));
+assert.ok(flat({}).every(s => !s.done));
 // Reconnaissance des visages absente de la station : l'étape n'existe pas.
-r = steps({ dash: {}, faces: { enabled: false }, friends: {}, backup: null, me: {} });
-assert.equal(r.list.length, 5); assert.ok(!r.list.some(s => s.title.includes('visage')));
-
-// Appels qui échouent (null) : jamais d'exception.
-r = steps({}); assert.equal(r.list.length, 5); assert.equal(r.left, 5);
+assert.ok(!flat({ faces: { enabled: false } }).some(s => s.title.includes('visage')));
 // Lecture des documents : l'étape n'existe que si la station sait lire ; cochée quand elle lit (ici ou chez un ami).
-r = steps({ reading: { state: 'off' } }); assert.equal(r.list.at(-1).href, '#/devices?card=reading'); assert.equal(r.list.at(-1).done, false);
-assert.equal(steps({ reading: { state: 'friend' } }).list.at(-1).done, true);
+assert.equal(step({}, 'documents'), undefined);
+assert.equal(step({ reading: { state: 'off' } }, 'documents').done, false);
+assert.equal(step({ reading: { state: 'friend' } }, 'documents').done, true);
+// Le téléphone (audit B16) : un jeton créé ne suffit pas ; un dossier seul ne vaut pas contacts et agenda.
+assert.equal(phone({ devices: [{ root: '/', last_used: null }] }).done, false, 'jeton jamais servi');
+assert.match(phone({ devices: [{ root: '/', last_used: null }] }).why, /premier contact/);
+assert.equal(phone({ devices: [{ root: '/Photos', last_used: 1 }] }).done, false, 'un dossier seul');
+assert.equal(phone({ devices: [{ root: '/', last_used: 1 }] }).done, true);
+assert.equal(step({ devices: { devices: [{ root: '/', last_used: 1 }] } }, 'smartphone').done, true);
+// L'assistant ne promet plus que rien ne part ailleurs (audit A06).
+assert.ok(!step({}, 'assistant').why.includes('rien envoyer'));
 console.log('accueil : étapes OK');
 
 // « Pour vous » : rien à faire = encart vide ; partages en attente d'abord, puis ressemblances (avant les visages inconnus).

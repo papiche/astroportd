@@ -16,6 +16,7 @@ export function analyze({ health, cs, ec, ac, tun, tk, dash, dns, en, al, up, pl
   // Alertes enregistrées (elles attendent le Capitaine, même absent au moment où elles sont arrivées).
   const pending = al?.pending?.length || 0, alerts = al?.alerts || [];
   if (pending) add('down', 'economy', ['{0} virement(s) à l\'issue inconnue', pending], 'La station s\'est arrêtée pendant un envoi : vérifiez le solde avant de rejouer quoi que ce soit.', 'Voir les alertes', '#/alerts');
+  // La liste des alertes mène chacune à son réglage (m-alerts.js).
   if (alerts.length) add('degraded', 'station', ['{0} alerte(s) à traiter', alerts.length], alerts[0].message, 'Voir les alertes', '#/alerts');
   // Constellation
   if (dash?.p2p && dash.p2p.enabled === false) add('degraded', 'mesh', 'Le maillage P2P est arrêté', 'Sans lui, aucune station ne peut vous joindre ni partager Ollama ou ComfyUI. Démarrez avec --p2p-listen.', 'Voir l\'essaim', '#/mesh');

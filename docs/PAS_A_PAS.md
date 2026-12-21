@@ -275,17 +275,18 @@ Pour comprendre le « pourquoi » (constellations, Ẑen, sauvegarde), lisez le 
 
 **À quoi ça sert.** Photographier une plante, savoir ce que c'est, garder sa fiche (comestible ? médicinale ? dangereuse ?) retrouvable dans votre recherche, et la partager avec vos proches, sans jamais révéler l'endroit exact où vous l'avez trouvée.
 **Pour qui.** Tout membre qui prend des plantes en photo.
-**Il faut.** Une photo de la plante dans **Fichiers**. Pour la reconnaissance automatique, une clé Pl@ntNet : la vôtre (gratuite, dans **Moi › Appareils**, carte « Intelligence artificielle ») ou celle de la coopérative (voir plus bas) ; sans clé, vous écrivez vous-même le nom.
+**Il faut.** Une photo de la plante dans **Fichiers**. Pour la reconnaissance automatique, une clé Pl@ntNet : la vôtre (gratuite, dans **Moi › Appareils**, carte « Intelligence artificielle ») ou celle de la coopérative (voir plus bas) ; sans clé, **uPl@ntNet** propose déjà les plantes que vous ou votre cercle avez confirmées, ou vous écrivez vous-même le nom.
 
-1. Dans **Fichiers › Photos**, ouvrez la photo dans la visionneuse et touchez **🌿 Fiche plante**. Le bouton n'apparaît pas sur une photo où la station a reconnu un visage.
-2. Dans **Quelle plante ?**, touchez **Reconnaître la plante (1)**. La station envoie à Pl@ntNet une copie réduite de la photo, **sans lieu ni date**, et n'envoie rien tant que vous ne le demandez pas.
+1. Dans **Fichiers › Photos**, ouvrez la photo dans la visionneuse, touchez **Plus**, puis **🌿 Fiche plante**. Si une personne est visible sur la photo, la fiche s'ouvre sur **✂ Choisir la partie à envoyer** : glissez le doigt pour entourer la plante, rien ne part avant.
+2. Dans **Quelle plante ?**, touchez **Reconnaître la plante (1)**. La station envoie à Pl@ntNet une copie réduite de la photo, **sans lieu ni date**, et n'envoie rien tant que vous ne le demandez pas. Pour n'en envoyer qu'une partie (une feuille sur une photo de groupe), ouvrez **✂ Choisir la partie à envoyer** et entourez-la : le bouton devient **Reconnaître la zone entourée**.
 
    ![La fiche d'une plante : « Reconnaître la plante »](img/pas/pas-plantes-2.webp)
 
-3. Pl@ntNet propose des espèces, la plus probable en tête : choisissez la bonne. Sans clé, écrivez le **nom latin** (ou celui que vous connaissez).
+   **🌱 Déjà vu ?** demande à **uPl@ntNet**, la reconnaissance de votre station : il compare la photo avec les fiches déjà confirmées, les vôtres et celles de votre cercle, **sans rien envoyer sur Internet**. Il dit sur combien de fiches il s'appuie et ne choisit jamais à votre place ; « rien vu de semblable » veut dire qu'il ne connaît pas encore cette plante.
+3. Pl@ntNet (ou uPl@ntNet) propose des espèces, la plus probable en tête : choisissez la bonne. Sans proposition, écrivez le **nom latin** (ou celui que vous connaissez).
 4. **Compléter depuis Wikipédia** remplit les rubriques vides : *Comestible ?*, *Préparation*, *Propriétés médicinales*, *Dangers*. Relisez et corrigez : c'est votre fiche. Ajoutez vos notes.
-5. Touchez **Enregistrer la fiche**. Elle est chiffrée dans votre espace et entre dans votre recherche (« plante », le nom, « comestible »…).
-6. Toutes vos fiches sont dans **Fichiers › Plantes** (la liste de **Mes plantes**), avec l'**Atlas du cercle** qui montre les plantes partagées par vos proches, à un kilomètre près.
+5. Touchez **Enregistrer la fiche**. Elle est chiffrée dans votre espace et entre dans votre recherche (« plante », le nom, « comestible »…). uPl@ntNet apprend l'espèce que vous avez confirmée (sur la zone entourée, s'il y en a une) : la prochaine fois, il la reconnaîtra.
+6. Toutes vos fiches sont dans **Fichiers › Plantes** (la liste de **Mes plantes**), avec l'**Atlas du cercle** qui montre les plantes partagées par vos proches, à un kilomètre près. En tête de la liste, **🌱 uPl@ntNet** dit combien de fiches il a apprises, combien viennent du cercle, et combien de fois il a vu juste. Cochez **Apprendre avec mon cercle** pour que vos amis profitent de vos plantes et vous des leurs : seuls partent le nom de l'espèce et une empreinte de l'image, jamais la photo, ni le lieu, ni vos notes ; décocher retire tout.
 
    ![Mes plantes : une fiche par photo](img/pas/pas-plantes-1.webp)
 

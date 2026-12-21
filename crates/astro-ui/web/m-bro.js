@@ -3,7 +3,8 @@
 export default async function bro(root, K) {
   const { h, t, api, feed, listeners } = K;
   const css = h('link', { rel: 'stylesheet', href: '/ui/m-bro.css' }); document.head.append(css); K.cleanup(() => css.remove());
-  let priv = false, seq = 0;
+  // `gen` : numéro de la conversation. Une réponse, une erreur ou un accord d'une conversation remise à zéro est ignoré.
+  let priv = false, seq = 0, gen = 0, ctl = null;
   const turns = []; // ce que BRO relit : { id, role, content }, dans l'ordre
   const thread = h('ol', { class: 'bro-thread', 'aria-live': 'polite', 'aria-label': t('Conversation avec BRO') });
   const empty = h('p', { class: 'muted' }, t('Demandez par exemple : « Retrouve les photos de Léa à Toulouse », « Résume ma dernière facture », « Quel est mon solde ? »'));
@@ -28,8 +29,8 @@ export default async function bro(root, K) {
     return id;
   };
 
-  const stream = async (body, on) => {
-    const r = await K.req('/api/v1/bro/stream', { method: 'POST', body });
+  const stream = async (body, on, signal) => {
+    const r = await K.req('/api/v1/bro/stream', { method: 'POST', body, signal });
     if (!r.ok || !r.body) { const j = await r.json().catch(() => ({})); throw new Error(j.error || r.statusText); }
     const rd = r.body.getReader(), dec = new TextDecoder();
     let buf = '';
@@ -48,31 +49,35 @@ export default async function bro(root, K) {
 
   let busy = false;
   const send = async (text, allowCloud, mine) => {
+    const g = gen;
     busy = true; go.disabled = true;
-    try { await answer(text, allowCloud, mine); } finally { busy = false; go.disabled = false; }
+    try { await answer(text, allowCloud, mine, g); } finally { if (g === gen) { busy = false; go.disabled = false; } }
   };
-  const answer = async (text, allowCloud, mine) => {
+  const answer = async (text, allowCloud, mine, g) => {
     const history = turns.filter(x => x.id !== mine).slice(-20).map(({ role, content }) => ({ role, content }));
     const p = h('p', { class: 'muted' }, t('BRO réfléchit…')), meta = h('small', { class: 'muted bro-where' });
     const live = h('li', { class: 'bro-bro bro-wait' }, p, meta);
     thread.append(live); scroll();
     let shown = '', r = null;
+    ctl = new AbortController();
     try {
       await stream({ text, history, private: priv, allow_cloud: !!allowCloud }, ev => {
+        if (g !== gen) return;
         if (ev.type === 'route') meta.replaceChildren(ev.where === 'cloud' ? '🌐 ' : '🏠 ', ev.via || '', ev.model ? ' · ' + ev.model : '');
         else if (ev.type === 'turn') { shown = ''; p.textContent = t('BRO réfléchit…'); p.className = 'muted'; }
         else if (ev.type === 'tool') { p.textContent = t('BRO cherche dans vos données…'); p.className = 'muted'; }
         else if (ev.type === 'delta') { shown += ev.text; p.textContent = shown; p.className = ''; scroll(); }
         else if (ev.type === 'done') r = ev;
         else if (ev.type === 'error') throw new Error(ev.error);
-      });
-    } catch (e) { live.remove(); return bubble('err', e.message); }
+      }, ctl.signal);
+    } catch (e) { if (g !== gen) return; live.remove(); return bubble('err', e.message); }
+    if (g !== gen) return; // la conversation a été remise à zéro pendant la réponse
     live.remove();
     if (!r) return bubble('err', t('La réponse a été interrompue.'));
     if (r.refused === 'private' && r.cloud) {
       // Données privées, pas d'IA chez soi : on demande l'accord, pour cette fois seulement.
       const ok = h('button', { type: 'button' }, t('Envoyer à {0} pour cette fois', r.cloud));
-      ok.onclick = () => { ok.closest('li').remove(); send(text, true, mine); };
+      ok.onclick = () => { ok.closest('li').remove(); if (g === gen) send(text, true, mine); }; // l'accord vaut pour ce message, dans ce fil
       return bubble('bro', r.reply, h('p', {}, ok));
     }
     if (r.private) { priv = true; lock.hidden = false; }
@@ -91,15 +96,26 @@ export default async function bro(root, K) {
   };
   input.onkeydown = ev => { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); form.requestSubmit(); } };
   const reset = h('button', { type: 'button', class: 'ghost' }, t('Nouvelle conversation'));
-  reset.onclick = () => { turns.length = 0; priv = false; lock.hidden = true; thread.replaceChildren(); empty.hidden = false; input.focus(); };
+  const stop = () => { gen++; ctl?.abort(); ctl = null; busy = false; go.disabled = false; };
+  K.cleanup(stop);
+  reset.onclick = () => { stop(); turns.length = 0; priv = false; lock.hidden = true; thread.replaceChildren(); empty.hidden = false; input.focus(); };
 
   // Activité de la station, repliée : le fil d'avant.
   const log = h('ol', { id: 'log', 'aria-label': t('Activité de la station'), 'data-empty': t('Rien pour l\'instant.') });
   const add = ev => log.append(h('li', {}, h('span', { class: 'k' }, ev.kind), ev.message));
   feed.forEach(add); listeners.add(add); K.cleanup(() => listeners.delete(add));
 
+  // Avant toute saisie : où part un message (chez soi, ou par Internet et chez qui). Les données privées ne sortent qu'avec accord.
+  const route = h('p', { class: 'muted bro-route', 'aria-live': 'polite' });
+  K.api('/api/v1/me/ai').then(p => {
+    const [first] = p.next || [], cloud = (p.next || []).find(x => x.where === 'cloud');
+    route.replaceChildren(...(!first ? [t('Aucune IA ne vous répond pour l\'instant.')]
+      : first.where === 'ucloud' ? ['🏠 ', t('Vos messages restent sur votre station ({0}).', first.via), cloud ? ' ' + t('Un long texte peut partir chez {0}, jamais vos données privées sans votre accord.', cloud.via) : '']
+        : ['🌐 ', t('Vos messages partent par Internet, chez {0}{1}.', first.via, first.mine ? ' (' + t('votre clé') + ')' : ''), ' ', t('Vos données privées ne partent qu\'avec votre accord.')]));
+  }, () => route.replaceChildren(t('Destination des messages inconnue : voyez « Quelle IA me répond ? ».')));
+
   root.replaceChildren(h('section', { class: 'card wide bro-card' },
-    h('div', { class: 'bro-head' }, h('h2', {}, 'BRO'), reset), empty, thread, lock, form,
+    h('div', { class: 'bro-head' }, h('h2', {}, 'BRO'), reset), empty, thread, lock, route, form,
     h('p', {}, h('a', { href: '#/devices?card=ai' }, t('Quelle IA me répond ?'))),
     h('details', { class: 'fold' }, h('summary', {}, t('Activité de la station')), log)));
   input.focus();

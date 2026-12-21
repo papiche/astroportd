@@ -159,7 +159,7 @@ export default async function members(root, K, q) {
   const indexBody = ix => {
     const lend = ix.lend === 'off' || ix.lend === 'friends'
       ? sw('ix-lend', ix.lend === 'friends', t('Prêter la puissance de cette station à mes Capitaines amis'), (on, el) => setIndex({ lend: on ? 'friends' : 'off' }, el))
-      : ix.lend ? h('p', { class: 'muted' }, t('Prêt aux amis : réglage particulier ({0}), voir Réseau › Partages.', ix.lend)) : null;
+      : ix.lend ? h('p', { class: 'muted' }, t('Prêt aux amis : réglage particulier ({0}), voir Réseau › Services réseau.', ix.lend)) : null;
     return [h('p', { class: 'muted' }, ix.engine.length ? t('Cette station lit elle-même le texte des images et des PDF de ses membres.') : t('Pas de moteur sur cette station : chaque membre peut confier la lecture à une station amie, s’il le souhaite (Mon compte).')),
       h('p', {}, sw('ix-on', ix.enabled, t('Lecture des documents sur cette station'), (on, el) => setIndex({ enabled: on }, el))),
       h('p', {}, sw('ix-def', ix.default, t('Activée pour les comptes que je n’ai pas réglés un par un'), (on, el) => setIndex({ default: on }, el), !ix.enabled)),

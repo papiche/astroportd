@@ -6,13 +6,14 @@ export const span = (K, a, b) => {
   const o = { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }, A = new Date(a * 1000), B = new Date(b * 1000);
   return ymd(a) === ymd(b) ? A.toLocaleDateString(K.lang, o) : K.t('du {0} au {1}', A.toLocaleDateString(K.lang, A.getUTCFullYear() === B.getUTCFullYear() ? { day: 'numeric', month: 'long', timeZone: 'UTC' } : o), B.toLocaleDateString(K.lang, o));
 };
-export const personHref = n => '#/person?n=' + encodeURIComponent(n);
+// La fiche du carnet suit le lien : deux homonymes mènent à deux pages (audit B11).
+export const personHref = (n, uid) => '#/person?n=' + encodeURIComponent(n) + (uid ? '&uid=' + encodeURIComponent(uid) : '');
 export function tripCard(K, tr, grid) {
   const { h, t } = K, when = span(K, tr.from, tr.to);
   return h('section', { class: 'card wide trip' },
     h('h3', {}, tr.name || t('Voyage {0}', when)),
     h('p', { class: 'muted' }, [tr.name ? when : '', t('{0} jour(s) · {1} photo(s) · à {2} km de chez vous', tr.days, tr.photos, tr.km)].filter(Boolean).join(' · ')),
-    tr.people.length ? h('p', { class: 'fd-chips' }, t('Avec'), ' ', tr.people.map(p => h('a', { class: 'pill', href: personHref(p.name) }, p.name))) : null,
+    tr.people.length ? h('p', { class: 'fd-chips' }, t('Avec'), ' ', tr.people.map(p => h('a', { class: 'pill', href: personHref(p.name, p.uid) }, p.name))) : null,
     grid(tr.covers),
     h('p', {}, h('a', { class: 'btn ghost', href: `#/find?from=${ymd(tr.from)}&to=${ymd(tr.to)}` }, t('Toutes les photos de ce voyage'))));
 }

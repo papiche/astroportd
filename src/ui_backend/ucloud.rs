@@ -25,6 +25,8 @@ pub struct UcloudBackend<B: BlobStore> {
     pub(super) zen_credit: Option<BilletFn>,
     /// Paramètres d'IA du membre : ils portent aussi sa clé Pl@ntNet.
     pub(super) ai: Option<Arc<crate::member_ai::MemberAi>>,
+    /// uPl@ntNet : reconnaissance par ce que la station et le cercle ont déjà vu.
+    pub(super) plants: Arc<crate::uplantnet::Learner<B>>,
 }
 
 impl_auth!(UcloudBackend);
@@ -757,11 +759,30 @@ impl<B: BlobStore> UcloudApi for UcloudBackend<B> {
     }
     async fn plant_edit(&self, who: &Principal, path: String, edit: Value, lang: String) -> Result<Value, ApiError> {
         let edit: crate::plant_fiche::Edit = serde_json::from_value(edit).map_err(|e| ApiError::bad_request(format!("fiche illisible : {e}")))?;
-        crate::plant_fiche::edit(&self.dav, &who.hex, &path, edit, &lang).await.map_err(ApiError::bad_request)
+        let out = crate::plant_fiche::edit(&self.dav, &who.hex, &path, edit, &lang).await.map_err(ApiError::bad_request)?;
+        // uPl@ntNet apprend de l'espèce confirmée, en tâche de fond (regarder la photo prend un instant) ; un échec est dit au membre.
+        let (plants, hex) = (self.plants.clone(), who.hex.clone());
+        tokio::spawn(async move {
+            if let Err(e) = plants.learn(&hex, &path).await {
+                plants.activity.publish_to(astro_core::Audience::Owner(hex), "alert", "uplantnet", format!("uPl@ntNet n'a pas pu apprendre de cette plante ({e})"), None);
+            }
+        });
+        Ok(out)
     }
-    async fn plant_identify(&self, who: &Principal, path: String, lang: String) -> Result<Value, ApiError> {
+    async fn plant_local(&self, who: &Principal, path: String, crop: Option<[u16; 4]>) -> Result<Value, ApiError> {
+        let crop = crop.map(|[x, y, w, h]| crate::plantnet::Crop { x, y, w, h });
+        self.plants.recognize(&who.hex, &path, crop).await.map_err(ApiError::bad_request)
+    }
+    async fn plant_learning(&self, who: &Principal) -> Result<Value, ApiError> {
+        self.plants.status(&who.hex).await.map_err(ApiError::internal)
+    }
+    async fn plant_share(&self, who: &Principal, share: bool) -> Result<Value, ApiError> {
+        self.plants.set_sharing(&who.hex, share).await.map_err(ApiError::bad_request)
+    }
+    async fn plant_identify(&self, who: &Principal, path: String, lang: String, crop: Option<[u16; 4]>) -> Result<Value, ApiError> {
         let key = self.plant_key(&who.hex).await.map(|k| k.0);
-        crate::plant_fiche::recognize(&self.dav, key, &who.hex, &path, &lang).await.map_err(ApiError::bad_request)
+        let crop = crop.map(|[x, y, w, h]| crate::plantnet::Crop { x, y, w, h });
+        crate::plant_fiche::recognize(&self.dav, key, &who.hex, &path, &lang, crop).await.map_err(ApiError::bad_request)
     }
     async fn public_move(&self, who: &Principal, paths: Vec<String>, publish: bool) -> Result<Value, ApiError> {
         let site = self.site.as_ref().ok_or_else(|| ApiError::unavailable("site public non activé sur cette station"))?;

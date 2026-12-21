@@ -127,8 +127,21 @@ pub fn parse(body: &[u8]) -> Result<Vec<Match>, String> {
 }
 
 /// Copie réduite (petit côté ≤ [`SIDE`]) et ré-encodée en JPEG 90 % : aucune métadonnée de l'original ne part.
-pub fn prepare(photo: &[u8]) -> Result<Vec<u8>, String> {
-    let img = image::ImageReader::new(Cursor::new(photo)).with_guessed_format().map_err(|e| e.to_string())?.decode().map_err(|_| "cette image ne se lit pas (JPEG, PNG ou WebP attendu)".to_owned())?;
+pub fn prepare(photo: &[u8], crop: Option<Crop>) -> Result<Vec<u8>, String> {
+    let unreadable = |_| "cette image ne se lit pas (JPEG, PNG ou WebP attendu)".to_owned();
+    let mut decoder = image::ImageReader::new(Cursor::new(photo)).with_guessed_format().map_err(|e| e.to_string())?.into_decoder().map_err(unreadable)?;
+    // Redressée comme le membre la voit : la zone choisie se lit sur l'image affichée (rotation EXIF appliquée).
+    let orientation = image::ImageDecoder::orientation(&mut decoder).unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(decoder).map_err(unreadable)?;
+    img.apply_orientation(orientation);
+    let img = match crop {
+        Some(c) => {
+            let (w, h) = (u64::from(img.width()), u64::from(img.height()));
+            let part = |v: u16, side: u64| u32::try_from(u64::from(v) * side / 1000).unwrap_or(0);
+            img.crop_imm(part(c.x, w), part(c.y, h), part(c.w, w).max(1), part(c.h, h).max(1))
+        }
+        None => img,
+    };
     let small = img.width().min(img.height());
     let img = if small > SIDE {
         let k = f64::from(SIDE) / f64::from(small);
@@ -139,6 +152,31 @@ pub fn prepare(photo: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90).encode_image(&img.to_rgb8()).map_err(|e| e.to_string())?;
     Ok(out)
+}
+
+/// Partie de la photo à envoyer, en millièmes de l'image redressée : seule cette zone quitte la station (une plante sur une
+/// photo de groupe, sans les visages).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Crop {
+    /// Bord gauche.
+    pub x: u16,
+    /// Bord haut.
+    pub y: u16,
+    /// Largeur.
+    pub w: u16,
+    /// Hauteur.
+    pub h: u16,
+}
+
+impl Crop {
+    /// Une zone qui tient dans l'image et n'est pas minuscule (5 % de côté au moins).
+    ///
+    /// # Errors
+    /// Zone hors de l'image ou trop petite.
+    pub fn checked(self) -> Result<Self, String> {
+        let fits = |a: u16, l: u16| l >= 50 && u32::from(a) + u32::from(l) <= 1000;
+        if fits(self.x, self.w) && fits(self.y, self.h) { Ok(self) } else { Err("zone choisie hors de la photo, ou trop petite".into()) }
+    }
 }
 
 /// Corps `multipart/form-data` : une image, organe `auto`. Rend `(type de contenu, corps)`.
@@ -269,12 +307,18 @@ mod tests {
         let img = image::RgbImage::from_pixel(3000, 2000, image::Rgb([30, 140, 40]));
         let mut src = Vec::new();
         image::DynamicImage::ImageRgb8(img).write_to(&mut Cursor::new(&mut src), image::ImageFormat::Png).unwrap();
-        let out = prepare(&src).unwrap();
+        let out = prepare(&src, None).unwrap();
         let back = image::load_from_memory(&out).unwrap();
         assert_eq!((back.width(), back.height()), (1920, 1280));
         assert_eq!(&out[..2], &[0xFF, 0xD8]);
         assert!(!out.windows(4).any(|w| w == b"Exif"), "aucun EXIF ne part");
-        assert!(prepare(b"pas une image").is_err());
+        assert!(prepare(b"pas une image", None).is_err());
+        // Une zone choisie : seule elle part (ici le quart haut gauche, 1500 × 1000).
+        let part = prepare(&src, Some(Crop { x: 0, y: 0, w: 500, h: 500 })).unwrap();
+        let back = image::load_from_memory(&part).unwrap();
+        assert_eq!((back.width(), back.height()), (1500, 1000));
+        assert!(Crop { x: 900, y: 0, w: 200, h: 500 }.checked().is_err(), "hors de la photo");
+        assert!(Crop { x: 0, y: 0, w: 10, h: 500 }.checked().is_err(), "trop petite");
     }
 
     async fn fake_plantnet(status: u16) -> String {
@@ -318,7 +362,7 @@ mod tests {
     async fn real_plantnet_call() {
         let key = std::fs::read_to_string(std::env::var("PLANTNET_KEY_FILE").unwrap()).unwrap().trim().to_owned();
         let photo = std::fs::read(std::env::var("PLANTNET_PHOTO").unwrap()).unwrap();
-        let jpeg = prepare(&photo).unwrap();
+        let jpeg = prepare(&photo, None).unwrap();
         let mut url = url::Url::parse(API).unwrap();
         url.query_pairs_mut().append_pair("api-key", &key).append_pair("lang", "fr").append_pair("nb-results", "5").append_pair("include-related-images", "false");
         let (ctype, body) = multipart(&jpeg);

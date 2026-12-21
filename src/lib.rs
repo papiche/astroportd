@@ -118,6 +118,7 @@ pub mod plane_room;
 pub mod wallet_offer;
 pub mod plane;
 pub mod plant_fiche;
+pub mod uplantnet;
 pub mod plantnet;
 pub mod systemd_unit;
 pub mod presence;

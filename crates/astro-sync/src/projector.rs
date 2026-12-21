@@ -36,7 +36,7 @@ pub struct Projector;
 
 impl Projector {
     /// Kinds projetés.
-    pub const KINDS: [u32; 8] = [kind::CONTACTS, kind::DID, kind::ECONOMIC_HEALTH, kind::ZEN_ISSUANCE, kind::LEDGER_N2, kind::ISLAND_CREDIT, kind::MEETING, kind::APP_PARAMS];
+    pub const KINDS: [u32; 9] = [kind::CONTACTS, kind::DID, kind::ECONOMIC_HEALTH, kind::ZEN_ISSUANCE, kind::LEDGER_N2, kind::ISLAND_CREDIT, kind::MEETING, kind::APP_PARAMS, kind::PLANT_EXAMPLE];
 
     /// Requêtes à exécuter dans la transaction d'insertion de `e`. Vide si le kind n'est pas projeté.
     pub fn plan(e: &Event) -> Result<Vec<Statement>, ProjectError> {
@@ -50,6 +50,7 @@ impl Projector {
             kind::ECONOMIC_HEALTH => Ok(economic_health(e)),
             kind::ZEN_ISSUANCE => zen_issuance(e),
             kind::APP_PARAMS => Ok(app_params(e)),
+            kind::PLANT_EXAMPLE => plant_example(e),
             kind::DELETION => Ok(deletion(e)),
             _ => Ok(Vec::new()),
         }
@@ -110,6 +111,7 @@ impl Projector {
             "DELETE FROM kv WHERE scope = 'agents'",
             "DELETE FROM kv WHERE scope = 'member_ai'",
             "DELETE FROM key_links",
+            "DELETE FROM plant_circle",
         ]
         .into_iter()
         .map(|sql| Statement::new(sql, vec![]))
@@ -152,6 +154,7 @@ fn deletion(e: &Event) -> Vec<Statement> {
     for id in tags_named(e, "e").filter(|v| astro_nostr_proto::is_hex64(v)) {
         out.push(Statement::new("DELETE FROM meetings WHERE src_event = ?1 AND owner_hex = ?2", vec![text(id), text(&e.pubkey)]));
         out.push(Statement::new("DELETE FROM key_links WHERE src_event = ?1 AND a = ?2", vec![text(id), text(&e.pubkey)]));
+        out.push(Statement::new("DELETE FROM plant_circle WHERE src_event = ?1 AND author_hex = ?2", vec![text(id), text(&e.pubkey)]));
     }
     for address in tags_named(e, "a") {
         let mut parts = address.splitn(3, ':');
@@ -164,6 +167,7 @@ fn deletion(e: &Event) -> Vec<Statement> {
                 "DELETE FROM meetings WHERE owner_hex = ?1 AND target_hex = ?2 AND at <= ?3",
                 vec![text(author), text(target), int(e.created_at)],
             )),
+            (kind::PLANT_EXAMPLE, d) => out.push(Statement::new("DELETE FROM plant_circle WHERE author_hex = ?1 AND d = ?2 AND at <= ?3", vec![text(author), text(&d.to_ascii_lowercase()), int(e.created_at)])),
             (kind::APP_PARAMS, PLANE_LINK) => out.push(Statement::new("DELETE FROM key_links WHERE a = ?1 AND at <= ?2", vec![text(author), int(e.created_at)])),
             _ => {}
         }
@@ -481,6 +485,34 @@ fn tag_map(e: &Event) -> Json {
 /// Kind 31903 : paramètres applicatifs (un `d` par usage). Sont projetés : le registre des agents (`d = agents`, voir
 /// `src/agents.rs`), les paramètres IA du membre et le lien entre deux clés (`plane-link`). La plus récente remplace
 /// l'ancienne, quel que soit l'ordre d'arrivée.
+/// Dimension des vecteurs d'image d'uPl@ntNet (SigLIP 2) : un exemple en porte autant d'octets signés.
+pub const PLANT_DIM: usize = 768;
+
+/// Kind 30860 : exemple uPl@ntNet d'un membre du cercle, rangé dans `plant_circle` (le plus récent l'emporte, quel que soit
+/// l'ordre d'arrivée). Sans `name`, l'exemple est retiré. Tout est borné : `d` en hexadécimal (16 à 64), nom latin ≤ 120
+/// caractères, nom commun ≤ 80, modèle ≤ 80 caractères imprimables, vecteur d'exactement [`PLANT_DIM`] octets.
+fn plant_example(e: &Event) -> Result<Vec<Statement>, ProjectError> {
+    let d = e.tag_value("d").filter(|d| (16..=64).contains(&d.len()) && d.bytes().all(|c| c.is_ascii_hexdigit())).ok_or(ProjectError::MissingTag("d"))?;
+    let (sci, common, model, vec) = match e.tag_value("name").map(str::trim).filter(|n| !n.is_empty()) {
+        None => (String::new(), String::new(), String::new(), Vec::new()),
+        Some(name) => {
+            let model = e.tag_value("model").filter(|m| !m.is_empty() && m.len() <= 80 && m.bytes().all(|c| c.is_ascii_graphic())).ok_or(ProjectError::MissingTag("model"))?;
+            let vec = hex::decode(e.content.trim()).ok().filter(|v| v.len() == PLANT_DIM).ok_or(ProjectError::MissingTag("content"))?;
+            if name.chars().count() > 120 {
+                return Err(ProjectError::MissingTag("name"));
+            }
+            let common: String = e.tag_value("common").unwrap_or_default().trim().chars().take(80).collect();
+            (name.to_owned(), common, model.to_owned(), vec)
+        }
+    };
+    Ok(vec![Statement::new(
+        "INSERT INTO plant_circle(author_hex, d, scientific, common, model, vec, at, src_event) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+         ON CONFLICT(author_hex, d) DO UPDATE SET scientific = excluded.scientific, common = excluded.common, model = excluded.model, vec = excluded.vec, at = excluded.at, src_event = excluded.src_event \
+         WHERE excluded.at > plant_circle.at OR (excluded.at = plant_circle.at AND excluded.src_event < plant_circle.src_event)",
+        vec![text(&e.pubkey), text(&d.to_ascii_lowercase()), text(&sci), text(&common), text(&model), Value::Blob(vec), int(e.created_at), text(&e.id)],
+    )])
+}
+
 fn app_params(e: &Event) -> Vec<Statement> {
     // Registre des agents du membre : contenu chiffré pour lui seul, gardé tel quel (le plus récent l'emporte).
     // Même principe pour les paramètres IA du membre (`d = ai`) : chiffrés pour lui seul, gardés tels quels.

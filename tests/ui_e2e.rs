@@ -2827,6 +2827,18 @@ async fn a_plant_sheet_is_written_by_the_member_kept_in_the_ucloud_and_searchabl
     let (_, r) = b.post("/api/v1/ucloud/plant/fiche", &alice, json!({ "path": "/Photos/ail.jpg", "fiche": { "species": { "scientific": "Colchicum autumnale" } } })).await;
     assert!(r["fiche"]["dangers"].as_str().unwrap().contains("Colchique"), "{r}");
     assert_eq!(b.post("/api/v1/ucloud/plant/fiche", &alice, json!({ "path": "/Photos/ail.jpg", "fiche": "texte" })).await.0, StatusCode::BAD_REQUEST);
+    // La zone entourée est gardée dans la fiche (uPl@ntNet en apprendra) ; une zone hors de la photo est refusée.
+    let (s, r) = b.post("/api/v1/ucloud/plant/fiche", &alice, json!({ "path": "/Photos/ail.jpg", "fiche": { "species": { "scientific": "Allium ursinum" }, "crop": { "x": 100, "y": 200, "w": 500, "h": 400 } } })).await;
+    assert_eq!((s, r["fiche"]["crop"].clone()), (StatusCode::OK, json!({ "x": 100, "y": 200, "w": 500, "h": 400 })), "{r}");
+    let bad = json!({ "path": "/Photos/ail.jpg", "fiche": { "species": null, "crop": { "x": 900, "y": 0, "w": 500, "h": 500 } } });
+    assert_eq!(b.post("/api/v1/ucloud/plant/fiche", &alice, bad).await.0, StatusCode::BAD_REQUEST, "zone hors de la photo");
+    // uPl@ntNet sans modèle de vision : il le dit, ne prétend rien reconnaître, et l'écran ne le propose pas.
+    let (s, r) = b.get("/api/v1/ucloud/plant/learn", &alice).await;
+    assert_eq!((s, r["available"].as_bool(), r["mine"].as_i64()), (StatusCode::OK, Some(false), Some(0)), "{r}");
+    let (s, r) = b.post("/api/v1/ucloud/plant/local", &alice, json!({ "path": "/Photos/ail.jpg" })).await;
+    assert!(s == StatusCode::BAD_REQUEST && r.to_string().contains("modèle de vision"), "{s} {r}");
+    assert_eq!(b.post("/api/v1/ucloud/plant/local", &alice, json!({ "path": "/Photos/ail.jpg", "crop": [900, 0, 500, 500] })).await.0, StatusCode::BAD_REQUEST, "zone hors de la photo");
+    assert_eq!(b.post("/api/v1/ucloud/plant/local", &alice, json!({ "path": "photo" })).await.0, StatusCode::BAD_REQUEST, "chemin relatif");
 }
 
 /// Le Capitaine d'ORIGIN prend la barre d'une UPlanet Ẑen ajoutée à sa station (sans code d'installation), puis y émet des

@@ -53,7 +53,7 @@ export default {
 "Injoignables : {0}": "Unreachable: {0}",
 "Les services que d'autres stations vous ouvrent : une IA, un bureau à distance, des films… « Utiliser » crée une adresse sur cette station (127.0.0.1), fermée seule après 8 heures.": "Services other stations open to you: an AI, a remote desktop, films… “Use” creates an address on this station (127.0.0.1), closed on its own after 8 hours.",
 "C'est la station amie qui décide de ce qu'elle vous ouvre.": "The friend's station decides what it opens to you.",
-"Aucun ami ne vous ouvre de service pour l'instant. Un Capitaine ami le fait depuis son écran Réseau › Partages.": "No friend opens a service to you yet. A friend Captain does it from their Network › Sharing screen.",
+"Aucun ami ne vous ouvre de service pour l'instant. Un Capitaine ami le fait depuis son écran Réseau › Services réseau.": "No friend opens a service to you yet. A friend Captain does it from their Network › Network services screen.",
 "Sur cette machine": "On this machine",
 "Qui peut utiliser {0}": "Who can use {0}",
 "Qui :": "Who:",

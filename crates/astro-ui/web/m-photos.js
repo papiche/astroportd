@@ -2,6 +2,13 @@
 // Actions sur des photos : quart de tour (JPEG sans perte par l'EXIF) et suppression (corbeille de 30 jours, avec « Annuler »).
 // Chargé à la demande par la visionneuse et la bibliothèque.
 
+// État partagé par toutes les photos : la fabrique est rappelée à chaque photo montrée, l'instance précédente (cadres,
+// surveillance de taille, écouteurs, menu) doit donc s'arrêter d'ici (audit C18). Textes lus : un appel par photo (C19).
+let stopFaces = null, stopMenu = null;
+const texts = new Map();
+// Les enrichissements (texte lu, visages) attendent que l'on s'arrête sur la photo : défiler vite ne lance rien (C19).
+const settle = (here, go) => setTimeout(() => { if (here()) go(); }, 350);
+
 export default c => {
   const { api, toast, t, h, blobs, trash, picker, mark, viewer, cur, show } = c, names = p => p.split('/').pop();
   // Recharge les vignettes d'une photo modifiée (la miniature est refaite en arrière-plan : on revient un peu plus tard).
@@ -30,22 +37,42 @@ export default c => {
     mark();
     return ok.size > 0;
   }
-  // Boutons de la visionneuse pour la photo `it`. « Fiche plante » attend de savoir s'il y a des visages : une photo où l'on
-  // reconnaît quelqu'un n'est pas une photo de plante, le bouton ne s'y montre pas.
+  // Barre de la visionneuse pour `it` : « 👤 Visages » (`lead`, posé avant Partager) puis « Plus » (`rest`), qui range les
+  // gestes moins fréquents ; la suppression y est à part et dit sa portée. « Fiche plante » est toujours là : quand une
+  // personne est visible (ou que la détection n'a pas répondu), la fiche demande d'entourer la plante avant tout envoi.
   const actions = (it, isImg) => {
+    stopMenu?.();
     const pl = isImg ? plant(it) : null;
-    return [
-      ...(isImg ? [[-1, '↺', 'Tourner vers la gauche'], [1, '↻', 'Tourner vers la droite']].map(([q, g, l]) => h('button', { class: 'ghost', 'aria-label': t(l), title: t(l), onclick: () => turn([it.path], q) }, g)) : []),
-      copyText(it),
-      ...(isImg ? [faces(it, pl), pl, publishCommon(it)] : []),
-      h('button', { class: 'ghost danger', onclick: () => remove([it.path]) }, t('Supprimer'))];
+    const item = (label, run, cls) => h('button', { type: 'button', role: 'menuitem', class: 'ghost' + (cls ? ' ' + cls : ''), onclick: run }, label);
+    const menu = h('details', { class: 'vt-more' }, h('summary', { class: 'btn ghost', 'aria-haspopup': 'menu' }, t('Plus')),
+      h('div', { class: 'vt-menu', role: 'menu' },
+        ...(isImg ? [item('↺ ' + t('Tourner vers la gauche'), () => turn([it.path], -1)), item('↻ ' + t('Tourner vers la droite'), () => turn([it.path], 1))] : []),
+        copyText(it),
+        ...(isImg ? [pl, item('✦ ' + t('Publier dans les communs…'), () => publishCommon(it))] : []),
+        h('hr'),
+        item('🗑 ' + t('Supprimer (corbeille, 30 jours)'), () => remove([it.path]), 'danger')));
+    // Un choix, Échap ou un geste ailleurs referme le menu (Échap ne ferme pas la visionneuse).
+    const ac = new AbortController(), o = { signal: ac.signal };
+    menu.addEventListener('click', e => { if (e.target.closest('[role=menuitem], a')) menu.open = false; }, o);
+    // Le menu s'ouvre du côté où la visionneuse a le plus de place, et ne la dépasse jamais (il défile au besoin).
+    menu.addEventListener('toggle', () => {
+      if (!menu.open) return;
+      const list = menu.lastElementChild, v = viewer.getBoundingClientRect(), b = menu.firstElementChild.getBoundingClientRect();
+      const above = b.top - v.top - 8, below = v.bottom - b.bottom - 8, down = below > above;
+      menu.classList.toggle('down', down);
+      list.style.maxHeight = Math.max(120, down ? below : above) + 'px';
+    }, o);
+    menu.addEventListener('keydown', e => { if (e.key === 'Escape' && menu.open) { e.preventDefault(); e.stopPropagation(); menu.open = false; menu.querySelector('summary').focus(); } }, o);
+    viewer.addEventListener('pointerdown', e => { if (!menu.contains(e.target)) menu.open = false; }, o);
+    stopMenu = () => ac.abort();
+    viewer.addEventListener('close', stopMenu, o);
+    return { lead: isImg ? [faces(it, pl)] : [], rest: [menu] };
   };
   // ── « 👤 Visages » : qui la station a reconnu dans cette photo, cadré sur l'image. Chaque cadre est un bouton : il ouvre UN
   // panneau pour ce visage (le nommer avec les fiches du carnet, confirmer ou corriger une ressemblance, ne plus le proposer).
   // Sans cadre choisi, le panneau résume et propose « Relancer l'analyse ». C'est aussi ce qu'ouvre le tri des visages : une
   // photo dont l'élément porte `face` (l'id d'un visage) s'ouvre visages affichés, ce visage choisi. ──
   if (!document.getElementById('css-photos-view')) document.head.append(h('link', { id: 'css-photos-view', rel: 'stylesheet', href: '/ui/m-photos.css' }));
-  let stopFaces = null; // l'instance de la photo précédente : sa surveillance de taille, ses cadres et son attente s'arrêtent
   function faces(it, pl) {
     stopFaces?.();
     const P = '/api/v1/faces/photo', q = '?path=' + encodeURIComponent(it.path), here = () => viewer.open && cur().items[cur().at] === it;
@@ -118,7 +145,7 @@ export default c => {
     }
     const paint = () => {
       const n = data.faces.length;
-      if (pl) pl.hidden = n > 0;
+      if (pl) pl.href = plantHref(it, n > 0 || data.failed);
       b.hidden = !data.enabled;
       b.textContent = '👤 ' + (n ? t('Visages ({0})', n) : t('Visages'));
       b.setAttribute('aria-expanded', String(on));
@@ -127,36 +154,65 @@ export default c => {
       if (data.queued && tries++ < 40) setTimeout(() => { if (alive && here()) load(); }, 3000);
     };
     async function load() {
-      try { data = await api(P + q); } catch { data = { enabled: false, faces: [] }; }
+      try { data = await api(P + q); } catch { data = { enabled: false, faces: [], failed: true }; }
       if (alive && here()) paint();
     }
     // Échap avec un visage choisi revient au résumé au lieu de fermer la visionneuse.
     const esc = e => { if (on && sel) { e.preventDefault(); pick(null); } };
     viewer.addEventListener('cancel', esc);
-    stopFaces = () => { alive = false; on = false; clear(); viewer.removeEventListener('cancel', esc); };
-    viewer.addEventListener('close', stopFaces, { once: true });
+    const stop = () => { alive = false; on = false; clear(); viewer.removeEventListener('cancel', esc); viewer.removeEventListener('close', stop); };
+    stopFaces = stop;
+    viewer.addEventListener('close', stop, { once: true });
     b.onclick = () => { on = !on; if (!on) sel = null; b.setAttribute('aria-expanded', String(on)); if (on) draw(); else clear(); };
-    if (pl) pl.hidden = true;
-    load();
+    settle(here, load);
     return b;
   }
   // « Copier le texte » : seulement si la station a lu un texte dans ce fichier (OCR).
   function copyText(it) {
-    const b = h('button', { class: 'ghost', hidden: true }, t('Copier le texte'));
+    const b = h('button', { type: 'button', role: 'menuitem', class: 'ghost', hidden: true }, '📋 ' + t('Copier le texte'));
     b.onclick = () => navigator.clipboard.writeText(b.dataset.text).then(() => toast(t('Texte copié')), () => toast(t('Copie impossible')));
-    api('/api/v1/ucloud/text?path=' + encodeURIComponent(it.path)).then(r => { if (r.text) { b.dataset.text = r.text; b.hidden = false; } }, () => {});
+    const here = () => viewer.open && cur().items[cur().at] === it, k = it.path;
+    const fill = r => { if (r?.text) { b.dataset.text = r.text; b.hidden = false; } };
+    if (texts.has(k)) fill(texts.get(k));
+    else settle(here, () => api('/api/v1/ucloud/text?path=' + encodeURIComponent(k)).then(r => { if (texts.size > 200) texts.clear(); texts.set(k, r); fill(r); }, () => {}));
     return b;
   }
-  // « Fiche plante » : ouvre la fiche de la photo (reconnaissance, ce qu'on en sait, notes).
-  const plant = it => h('a', { class: 'btn ghost', href: '#/plante?path=' + encodeURIComponent(it.path), onclick: () => viewer.close() }, '🌿 ' + t('Fiche plante'));
-  // « Publier en commun » : crée la fiche signée CC-BY-SA-4.0 (remix autorisé, part minimale 40 %) dans la médiathèque.
-  const publishCommon = it => h('button', { class: 'ghost', onclick: async ev => {
-    const b = ev.target; b.disabled = true;
-    const title = names(it.path).replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || names(it.path);
-    try {
-      await api('/api/v1/ucloud/media/remix', { method: 'POST', body: { title, kind: 'photo', spdx: 'CC-BY-SA-4.0', allow_remix: true, remix_min_bps: 4000, pricing: { mode: 'hat', suggested_deci_zen: 10 }, file_path: it.path } });
-      toast(t('Photo publiée dans la médiathèque (CC-BY-SA)'), 1);
-    } catch (e) { toast(e.message, 0); b.disabled = false; }
-  } }, '✦ ' + t('Publier en commun'));
+  // « Fiche plante » : ouvre la fiche de la photo. `visage=1` tant qu'on ne sait pas qu'aucune personne n'y est visible.
+  const plantHref = (it, faced) => '#/plante?path=' + encodeURIComponent(it.path) + (faced ? '&visage=1' : '');
+  const plant = it => h('a', { class: 'btn ghost', role: 'menuitem', href: plantHref(it, true), onclick: () => viewer.close() }, '🌿 ' + t('Fiche plante'));
+  // « Publier dans les communs » (audit A05) : rien ne part avant d'avoir vu la photo, le titre, la licence et ses conditions,
+  // et les visages qu'elle montre. Un double clic ne publie qu'une fois. Ce n'est pas un lien privé (c'est Partager).
+  function publishCommon(it) {
+    const base = names(it.path).replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || names(it.path);
+    const title = h('input', { id: 'pc-title', value: base, maxLength: 200, required: true });
+    const thumb = h('img', { class: 'pc-thumb', alt: '' }), shown = document.querySelector('#view-b > img');
+    if (shown?.src) thumb.src = shown.src; else thumb.remove();
+    const who = h('p', { class: 'muted', role: 'status' });
+    api('/api/v1/faces/photo?path=' + encodeURIComponent(it.path)).then(d => { const n = (d.faces || []).length;
+      if (n) { who.className = 'pc-warn'; who.textContent = '⚠ ' + t('{0} visage(s) sur cette photo : ces personnes sont-elles d’accord ?', n); } },
+    () => { who.textContent = t('Visages non vérifiés : regardez qui apparaît sur la photo.'); });
+    const go = h('button', { type: 'submit' }, t('Publier dans les communs'));
+    const form = h('form', { method: 'dialog' }, h('h3', { id: 'pc-h' }, '✦ ', t('Publier dans les communs')), thumb,
+      h('label', { for: 'pc-title' }, t('Titre')), title,
+      h('ul', { class: 'pc-terms' },
+        h('li', {}, t('Lisible et copiable par tous, avec votre nom comme auteur.')),
+        h('li', {}, t('Licence CC BY-SA 4.0 : chacun peut la reprendre en vous citant, et partage à l’identique.')),
+        h('li', {}, t('Remix autorisé : au moins 40 % de ce qu’il rapporte vous revient.')),
+        h('li', {}, t('Pour l’envoyer à quelques personnes seulement, utilisez plutôt Partager (lien privé).'))),
+      who, h('p', { class: 'bar' }, h('button', { type: 'button', class: 'ghost', onclick: () => dlg.close() }, t('Annuler')), go));
+    const dlg = h('dialog', { class: 'pc-dlg', 'aria-labelledby': 'pc-h' }, form);
+    form.onsubmit = async e => {
+      e.preventDefault();
+      if (go.disabled) return;
+      go.disabled = true;
+      try {
+        await api('/api/v1/ucloud/media/remix', { method: 'POST', body: { title: title.value.trim() || base, kind: 'photo', spdx: 'CC-BY-SA-4.0', allow_remix: true, remix_min_bps: 4000, pricing: { mode: 'hat', suggested_deci_zen: 10 }, file_path: it.path } });
+        toast(t('Photo publiée dans la médiathèque (CC-BY-SA)'), 1);
+        dlg.close();
+      } catch (err) { toast(err.message, 0); go.disabled = false; }
+    };
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg); dlg.showModal(); title.focus();
+  }
   return { turn, remove, actions };
 };

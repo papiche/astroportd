@@ -2,8 +2,18 @@
 // Mon parcours (#/parcours, ouvert par ✨ partout dans l'espace du membre) : trois étapes, cochées d'après l'état réel —
 // s'installer, se rencontrer (face à face : proche, dossier commun et photo, message, visio, gardien sur un autre Astroport),
 // aller plus loin. L'Accueil n'en montre que la prochaine étape (journey()). BRO reste dans Conversations.
-const firsts = id => { try { return Object.keys(localStorage).some(k => k.startsWith('firsts:') && JSON.parse(localStorage.getItem(k) || '[]').includes(id)); } catch { return false; } };
-const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const firsts = id => { try { if (typeof localStorage === 'undefined') return false; return Object.keys(localStorage).some(k => k.startsWith('firsts:') && JSON.parse(localStorage.getItem(k) || '[]').includes(id)); } catch { return false; } };
+const installed = () => typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches || globalThis.navigator?.standalone === true;
+
+/** Le téléphone : coché seulement quand un appareil « compte complet » (fichiers, contacts, agenda) a joint la station.
+ * Un jeton jamais servi, ou un appareil limité à un dossier, ne déclare pas contacts et agenda synchronisés. */
+export function phone(devices) {
+  const list = devices?.devices || [], full = list.filter(d => d.root === '/');
+  if (full.some(d => d.last_used)) return { done: true, why: '' };
+  if (full.length) return { done: false, why: 'Jeton créé : saisissez-le dans le téléphone, l\'étape se coche à son premier contact.' };
+  if (list.some(d => d.last_used)) return { done: false, why: 'Un dossier est déjà relié : ajoutez le compte complet pour les contacts et l\'agenda.' };
+  return { done: false, why: 'Photos, contacts et agenda quittent Google et Apple pour votre station.' };
+}
 
 /** Les trois étapes : `[[titre, [{ icon, done, title, why, href? , app? }]]]`. Toute donnée absente (null) = pas faite. */
 export function journey({ dash, faces, friends, backup, me, devices, reading, ensemble } = {}) {
@@ -12,7 +22,7 @@ export function journey({ dash, faces, friends, backup, me, devices, reading, en
     ['S\'installer', [
       { icon: '📲', done: installed(), title: 'Installer l\'application', why: 'Une icône sur votre écran d\'accueil, comme une vraie application.', app: true },
       { icon: '🖼️', done: files > 0, title: 'Envoyer vos premières photos', why: 'Elles sont chiffrées avant de quitter votre appareil.', href: '#/cloud' },
-      { icon: '📱', done: (devices?.devices || []).length > 0, title: 'Synchroniser votre smartphone', why: 'Photos, contacts et agenda quittent Google et Apple pour votre station.', href: '#/devices' }]],
+      { icon: '📱', ...phone(devices), title: 'Synchroniser votre smartphone', href: '#/devices' }]],
     ['Se rencontrer', [
       { icon: '🤝', done: (friends?.friends || []).length > 0, title: 'Rencontrer un proche', why: 'Montrez-vous vos codes : vous voilà amis, chacun dans le carnet de l\'autre.', href: '#/rencontre' },
       { icon: '📸', done: (ensemble?.entries || []).length > 0, title: 'Notre photo, notre dossier', why: 'Un dossier commun : ce que l\'un y dépose arrive chez l\'autre.', href: '#/rencontre' },
@@ -21,7 +31,7 @@ export function journey({ dash, faces, friends, backup, me, devices, reading, en
       { icon: '🛡️', done: (backup?.guardians || []).some(g => !g.same_station), title: 'Un gardien sur un autre Astroport', why: 'Si votre station tombe, votre compte et vos fichiers sont retrouvés.', href: '#/backup' }]],
     ['Aller plus loin', [
       ...(faces?.enabled ? [{ icon: '🫂', done: (faces.people || []).length > 0, title: 'Reconnaître un visage', why: 'Nommez une personne : ses photos se rangent toutes seules.', href: '#/people' }] : []),
-      { icon: '🤖', done: !!me?.ai, title: 'Brancher un assistant', why: 'BRO répond avec votre propre IA, sans rien envoyer ailleurs.', href: '#/devices?card=ai' },
+      { icon: '🤖', done: !!me?.ai, title: 'Brancher un assistant', why: 'BRO répond avec l\'IA de votre station ou la vôtre ; il dit où part chaque message.', href: '#/devices?card=ai' },
       ...(reading?.state ? [{ icon: '🔎', done: reading.state === 'local' || reading.state === 'friend', title: 'Rendre vos documents cherchables', why: 'Retrouvez une photo ou un papier par le texte qu\'il contient.', href: '#/devices?card=reading' }] : [])]],
   ];
 }

@@ -53,7 +53,7 @@ export default {
 "Injoignables : {0}": "Inalcanzables: {0}",
 "Les services que d'autres stations vous ouvrent : une IA, un bureau à distance, des films… « Utiliser » crée une adresse sur cette station (127.0.0.1), fermée seule après 8 heures.": "Los servicios que otras estaciones te abren: una IA, un escritorio remoto, películas… «Usar» crea una dirección en esta estación (127.0.0.1), que se cierra sola tras 8 horas.",
 "C'est la station amie qui décide de ce qu'elle vous ouvre.": "Es la estación amiga la que decide lo que te abre.",
-"Aucun ami ne vous ouvre de service pour l'instant. Un Capitaine ami le fait depuis son écran Réseau › Partages.": "Ningún amigo te abre un servicio por ahora. Un Capitán amigo lo hace desde su pantalla Red › Compartidos.",
+"Aucun ami ne vous ouvre de service pour l'instant. Un Capitaine ami le fait depuis son écran Réseau › Services réseau.": "Ningún amigo te abre un servicio por ahora. Un Capitán amigo lo hace desde su pantalla Red › Servicios de red.",
 "Sur cette machine": "En esta máquina",
 "Qui peut utiliser {0}": "Quién puede usar {0}",
 "Qui :": "Quién:",

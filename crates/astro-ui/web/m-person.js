@@ -20,7 +20,7 @@ export default async function person(root, K, qs) {
     h('p', { class: 'muted' }, t('{0} photo(s), du {1} au {2}', r.photos, day(r.first), day(r.last))),
     h('section', { class: 'card wide' }, h('h3', {}, t('Au fil des années')),
       h('ul', { class: 'years' }, r.years.map(y => h('li', {}, h('span', {}, String(y.year)), h('meter', { min: 0, max, value: y.photos, 'aria-label': t('{0} photo(s)', y.photos) }), h('small', {}, String(y.photos)))))),
-    r.with.length ? h('section', { class: 'card wide' }, h('h3', {}, t('Souvent avec')), h('p', { class: 'fd-chips' }, r.with.map(p => h('a', { class: 'pill', href: personHref(p.name) }, `${p.name} · ${p.photos}`)))) : null,
+    r.with.length ? h('section', { class: 'card wide' }, h('h3', {}, t('Souvent avec')), h('p', { class: 'fd-chips' }, r.with.map(p => h('a', { class: 'pill', href: personHref(p.name, p.uid) }, `${p.name} · ${p.photos}`)))) : null,
     h('section', { class: 'card wide' }, h('h3', {}, t('Dernières photos')), grid(r.items),
       h('p', {}, h('a', { class: 'btn ghost', href: '#/find?q=' + encodeURIComponent(name) }, t('Toutes les photos de {0}', name)))),
     ...(r.trips.length ? [h('h3', {}, t('Voyages ensemble')), ...r.trips.map(tr => tripCard(K, tr, grid))] : []),

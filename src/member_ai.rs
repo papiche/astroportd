@@ -343,6 +343,11 @@ impl MemberAi {
     pub async fn view_for(&self, owner: &str, captain: bool) -> Result<Value, AiError> {
         let mut v = self.get(owner).await?.view();
         let (rights, set) = self.rights_of(owner).await?;
+        // Où partira un message ordinaire de BRO, dans l'ordre où il les essaie (`bro_chat::order`) : chez soi d'abord, puis
+        // par Internet (sa propre clé avant celle que prête la station). Montré avant la saisie, jamais la clé ni l'adresse.
+        let (local, mut cloud): (Vec<Route>, Vec<Route>) = self.routes(owner, captain).await?.into_iter().partition(|r| r.family == Family::UCloud);
+        cloud.sort_by_key(|r| r.source != "own");
+        let next: Vec<Value> = local.into_iter().chain(cloud).map(|r| json!({ "where": if r.family == Family::Cloud { "cloud" } else { "ucloud" }, "via": r.label, "model": r.model, "mine": r.source == "own" })).collect();
         let shared = self.shared().await;
         let referrals = match &self.rights {
             Some(r) => r.referrals().await.map_err(rights_error)?,
@@ -360,6 +365,7 @@ impl MemberAi {
             obj.insert("tests".into(), Value::Object(self.tests_of(owner).await?));
             obj.insert("providers".into(), PRESETS.iter().map(|p| json!({ "id": p.0, "label": p.1 })).collect());
             obj.insert("referrals".into(), Value::Object(referrals));
+            obj.insert("next".into(), Value::Array(next));
         }
         Ok(v)
     }
@@ -657,6 +663,9 @@ mod tests {
         assert_eq!(sources(ai.routes(&me, false).await.unwrap()), ["station", "own"], "l'IA prêtée, puis la sienne");
         let mine = ai.view_for(&me, false).await.unwrap();
         assert!(mine["has_plantnet_key"].as_bool().unwrap() && !mine.to_string().contains("PLANTSECRET") && !mine.to_string().contains("sk-or-"), "aucune clé renvoyée");
+        // Avant la saisie, BRO dit où partira un message : deux fournisseurs par Internet, le sien d'abord (comme `bro_chat::order`).
+        let next: Vec<(&str, &str, bool)> = mine["next"].as_array().unwrap().iter().map(|r| (r["where"].as_str().unwrap(), r["via"].as_str().unwrap(), r["mine"].as_bool().unwrap())).collect();
+        assert_eq!(next, [("cloud", "OpenRouter", true), ("cloud", "MixRoute", false)]);
         assert_eq!(ai.plantnet_key(&me).await.as_deref(), Some("2b10PLANTSECRET"));
         // Changer de fournisseur sans sa clé : refusé, la clé d'OpenRouter ne part jamais chez Mistral.
         assert!(matches!(ai.set(&me, &json!({ "provider": "mistral" })).await, Err(AiError::Invalid(m)) if m.contains("collez la clé")));

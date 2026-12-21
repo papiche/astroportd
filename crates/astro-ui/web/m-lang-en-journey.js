@@ -17,4 +17,7 @@ export default {
 "Si votre station tombe, votre compte et vos fichiers sont retrouvés.": "If your station fails, your account and files are recovered.",
 "S'installer": "Settle in",
 "Aller plus loin": "Go further",
+"Jeton créé : saisissez-le dans le téléphone, l'étape se coche à son premier contact.": "Token created: enter it in the phone, this step is ticked at its first contact.",
+"Un dossier est déjà relié : ajoutez le compte complet pour les contacts et l'agenda.": "A folder is already linked: add the full account for contacts and calendar.",
+"BRO répond avec l'IA de votre station ou la vôtre ; il dit où part chaque message.": "BRO answers with your station's AI or your own; it tells you where each message goes.",
 };

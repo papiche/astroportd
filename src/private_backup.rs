@@ -523,6 +523,14 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
             }
             hosting_json.push(entry);
         }
+        // Dernière copie partie chez un ami (fichier entier ou paquet du flux) : montrée à part de la carte et des gardiens.
+        let o = owner.to_owned();
+        let last_copy: Option<i64> = self
+            .db
+            .readers()
+            .read(move |c| Ok(c.query_row("SELECT MAX(at) FROM (SELECT at FROM backup_items WHERE owner_hex = ?1 UNION ALL SELECT at FROM backup_packets WHERE owner_hex = ?1 AND staged = 0)", [&o], |r| r.get(0))?))
+            .await
+            .unwrap_or(None);
         let o = owner.to_owned();
         let rescue = self.db.readers().read(move |c| Ok(c.query_row("SELECT COUNT(*) FROM kv WHERE scope = ?1 AND key LIKE ?2", rusqlite::params![SHARE_SENT, format!("{o}:%")], |r| r.get::<_, i64>(0))?)).await.unwrap_or(0);
         let friends = self.guardian_candidates(owner).await?;
@@ -540,7 +548,7 @@ impl<O: Outbox, B: BlobStore> PrivateBackup<O, B> {
         // PASS oublié : ma demande en cours (que je peux annuler) et celles que je dois confirmer (gardien ou Capitaine).
         let (pass_reset, pass_confirm) = self.pass_status(owner, at).await;
         let card_seen = self.kv_get("card_seen", owner).await.map(|(_, at)| at);
-        Ok(json!({ "card_seen": card_seen, "mine": mine, "hosting": hosting_json, "friends": friends, "rescue_friends": rescue, "guardians": gjson, "safety": safety, "coded": self.coded_view(owner, at).await, "restore": self.restore_view(owner, at).await, "pass_reset": pass_reset, "pass_confirm": pass_confirm }))
+        Ok(json!({ "card_seen": card_seen, "last_copy": last_copy, "mine": mine, "hosting": hosting_json, "friends": friends, "rescue_friends": rescue, "guardians": gjson, "safety": safety, "coded": self.coded_view(owner, at).await, "restore": self.restore_view(owner, at).await, "pass_reset": pass_reset, "pass_confirm": pass_confirm }))
     }
 
     /// Active la sauvegarde chez `host` (un proche réciproque : la demande lui est envoyée) ou la suspend (`host` absent).

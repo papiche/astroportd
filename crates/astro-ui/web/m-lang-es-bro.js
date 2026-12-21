@@ -20,4 +20,11 @@ export default {
 "Supprimer ce message": "Eliminar este mensaje",
 "BRO cherche dans vos données…": "BRO está buscando en tus datos…",
 "La réponse a été interrompue.": "La respuesta se interrumpió.",
+"Aucune IA ne vous répond pour l'instant.": "Ninguna IA te responde por ahora.",
+"Vos messages restent sur votre station ({0}).": "Tus mensajes se quedan en tu estación ({0}).",
+"Un long texte peut partir chez {0}, jamais vos données privées sans votre accord.": "Un texto largo puede ir a {0}, nunca tus datos privados sin tu permiso.",
+"Vos messages partent par Internet, chez {0}{1}.": "Tus mensajes salen por Internet, hacia {0}{1}.",
+"votre clé": "tu clave",
+"Vos données privées ne partent qu'avec votre accord.": "Tus datos privados solo salen con tu permiso.",
+"Destination des messages inconnue : voyez « Quelle IA me répond ? ».": "Destino de los mensajes desconocido: mira «¿Qué IA me responde?».",
 };

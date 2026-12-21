@@ -927,8 +927,12 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
         self.services.activity.publish_to(astro_core::Audience::Owner(who.hex.clone()), "system", "ui:token", "jeton de connexion changé : l'ancien ne fonctionne plus".to_owned(), None);
         Ok(v)
     }
-    async fn account_export_keys(&self, who: &Principal, confirm: bool) -> Result<Value, ApiError> {
-        let v = self.account_service()?.export_keys(&who.hex, confirm).await.map_err(account_error)?;
+    async fn account_export_keys(&self, who: &Principal, confirm: bool, ip: Option<std::net::IpAddr>, pass: Option<String>) -> Result<Value, ApiError> {
+        let svc = self.account_service()?;
+        if let Some(pass) = pass {
+            svc.check_pass(&who.hex, ip, &pass).await.map_err(account_error)?;
+        }
+        let v = svc.export_keys(&who.hex, confirm).await.map_err(account_error)?;
         self.services.activity.publish_to(astro_core::Audience::Owner(who.hex.clone()), "alert", "ui:keys", "vos clés secrètes viennent d'être exportées".to_owned(), None);
         Ok(v)
     }

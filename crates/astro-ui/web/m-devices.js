@@ -111,13 +111,17 @@ export default async function devicesPage(root, K) {
   const agentsCard = h('section', { class: 'card' }, head(t('Mes agents'), t('Des assistants (IA, robots) peuvent agir pour vous sur un site où vous êtes inscrit : vous vous connectez vous-même, puis vous leur prêtez le navigateur, le temps choisi.')),
     h('p', {}, h('a', { class: 'btn', href: '#/agents' }, '🤖 ' + t('Gérer mes agents'))));
 
-  root.replaceChildren(startSlot, h('div', { class: 'grid' }, devices, dav),
-    h('h2', { class: 'ac-sec' }, t('Assistants')), h('div', { class: 'grid' }, ai, reading, agentsCard));
+  // Un seul parcours pour brancher un appareil (assistant, ajout, liste) ; le jeton principal, qui ouvre tout, est rangé dans
+  // « Avancé ». Puis « Assistants et services » : l'IA de BRO et la clé Pl@ntNet (m-ai.js), la lecture des documents, les agents.
+  const advanced = h('details', { class: 'fold ac-adv', id: 'dav' }, h('summary', {}, '⚙ ', t('Avancé : le jeton principal')), dav);
+  agentsCard.id = 'agents';
+  root.replaceChildren(startSlot, devices, advanced,
+    h('h2', { class: 'ac-sec' }, t('Assistants et services')), h('div', { class: 'grid' }, ai, reading, agentsCard));
 
   // Arrivée depuis un lien qui vise une carte (« Documents et photos cherchables » depuis la recherche) : on l'amène sous les yeux.
   // Les cartes du dessus finissent de se charger après coup et la repousseraient : on la garde en vue 2 s au plus, sauf si le
   // membre fait défiler lui-même.
-  const aim = new URLSearchParams(location.hash.split('?')[1] || '').get('card'), target = { reading, ai }[aim];
+  const aim = new URLSearchParams(location.hash.split('?')[1] || '').get('card'), target = { reading, ai, agents: agentsCard }[aim];
   if (target) {
     const keep = () => target.scrollIntoView({ block: 'start' });
     const ro = new ResizeObserver(keep), stop = () => { ro.disconnect(); ['wheel', 'touchstart', 'keydown'].forEach(e => removeEventListener(e, stop)); };

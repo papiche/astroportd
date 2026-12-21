@@ -47,8 +47,9 @@ export default async function money(root, K, q) {
   };
   const draw = async () => {
     const [d, fp, me, isle, wl] = await Promise.all([api('/api/v1/dashboard'), api('/api/v1/me/footprint'), api('/api/v1/me'), api('/api/v1/island').catch(() => null), api('/api/v1/me/wallets').catch(() => null)]);
-    // Île : réseau Ğ1 coupé, ou des promesses encore à régler. Rien à voir sinon.
-    const pending = (isle?.promises || []).filter(p => p.state === 'accepted' && p.settled !== 'paid').length;
+    // Île : les promesses Ğ1 avec le portefeuille, en trois états (promises, en attente de règlement, réglées) ; la carte
+    // n'apparaît que si le réseau Ğ1 est coupé ou qu'il y a des promesses. La gestion de l'île reste au Capitaine (#/ile).
+    const promises = isle?.promises || [], IS = promises.length || isle?.open ? await K.mod('m-island.js') : null;
     // Une partie absente (station plus ancienne, service coupé) n'éteint pas tout l'écran : sa carte dit « — ».
     const b = d.balance || {}, e = d.energy || {}, w = d.sovereignty || {}, k = fp.disk || {}, ox = fp.opex || {}, cx = { assets: [], ...fp.capex };
     const pct = k.quota_bytes ? k.used_bytes / k.quota_bytes : 0;
@@ -76,9 +77,12 @@ export default async function money(root, K, q) {
         x.here ? h('a', { class: 'ck-btn', href: '#/recevoir?plane=' + encodeURIComponent(x.plane) }, '📲 ' + t('Recevoir')) : null,
         h('button', { type: 'button', class: 'ck-btn', onclick: () => showHistory(x) }, '🧾 ' + t('Historique'))) : null);
     root.replaceChildren(
-      ...(isle?.open || pending ? [h('section', { class: 'card' },
-        h('p', { class: isle.open ? 'degraded' : 'muted', role: 'status' }, '🏝️ ', isle.open ? t('Réseau Ğ1 coupé : vos envois deviennent des promesses, réglées en Ğ1 dès son retour.') : t('{0} promesse(s) en attente de règlement en Ğ1.', pending)),
+      ...(IS ? [h('section', { class: 'card wide', id: 'mz-promises' }, h('h2', {}, '🏝️ ', t('Mes promesses Ğ1')),
+        isle.open ? h('p', { class: 'degraded', role: 'status' }, t('Réseau Ğ1 coupé : vos envois deviennent des promesses, réglées en Ğ1 dès son retour.')) : null,
         isle.open && isle.credit ? h('p', {}, t('Vous pouvez encore promettre {0} Ẑen.', isle.available_zen)) : null,
+        h('ol', { class: 'mz-steps' }, IS.STEPS.map(([k, l]) => { const n = promises.filter(p => IS.stepOf(p)[0] === k).length;
+          return h('li', { class: n ? 'on' : '' }, h('strong', {}, String(n)), ' ', t(l)); })),
+        (n => (n ? h('p', { class: 'err' }, t('{0} promesse(s) refusée(s).', n)) : null))(promises.filter(p => IS.stepOf(p)[0] === 'refused').length),
         h('p', {}, h('a', { class: 'ck-btn', href: '#/island' }, t('Voir mes promesses'))))] : []),
       // Un seul endroit pour tous les portefeuilles : une ligne par monnaie, les mêmes gestes dans le même ordre (Payer, Recevoir, Historique).
       h('section', { class: 'card wide', id: 'mz-wallets-card' }, K.head(t('Mes portefeuilles'), t('Chaque monnaie a son portefeuille, avec les mêmes gestes : payer, recevoir, historique.')),

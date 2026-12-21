@@ -15,7 +15,6 @@ export default {
 "À vérifier par le Capitaine": "A verificar por el Capitán",
 "Règlement en cours": "Pago en curso",
 "À régler au retour du réseau": "Se pagará cuando vuelva la red",
-"En vérification": "En verificación",
 "garantie par une station inconnue d'ici": "garantizada por una estación desconocida aquí",
 "Aucune promesse.": "Ninguna promesa.",
 "Duniter injoignable depuis le {0}": "Duniter inalcanzable desde el {0}",
@@ -42,4 +41,8 @@ export default {
 "{0} membre(s), {1} promesse(s)": "{0} miembro(s), {1} promesa(s)",
 "Aucune autre station vue en île.": "Ninguna otra estación vista en modo isla.",
 "Une coupure touche souvent plusieurs stations : leurs promesses arrivent avec le crédit signé de leur station. Une station inconnue ne vaut que sa parole.": "Un corte suele afectar a varias estaciones: sus promesas llegan con el crédito firmado de su estación. Una estación desconocida solo vale su palabra.",
+"Promises": "Prometidas",
+"En attente de règlement": "Pendientes de pago",
+"Réglées en Ğ1": "Pagadas en Ğ1",
+"Promise, en vérification": "Prometida, en verificación",
 };

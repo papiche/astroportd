@@ -86,6 +86,10 @@ pub mod kind {
     /// (`["to", ss58, centimes]`) ; ou repère `d` = `upto:<swarm_id>` (tag `upto` : tout ce qui précède est publié). Public :
     /// émetteur, destinataire, montant et mémo sont déjà publics sur la chaîne. 30858 est réservé (avis, `DU_G1N2.md`).
     pub const G1_INTENT: u32 = 30859;
+    /// Exemple uPl@ntNet (`astroportd::uplantnet`) : une espèce confirmée par un membre qui a choisi d'apprendre avec son cercle.
+    /// `d` = empreinte opaque (jamais celle de la photo), tags `name` (nom latin), `common`, `model` ; `content` = vecteur d'image
+    /// de la plante en octets signés, en hexadécimal. Ni photo ni lieu. Sans `name` : exemple retiré. Lu par le cercle.
+    pub const PLANT_EXAMPLE: u32 = 30860;
     /// Paramètres applicatifs utilisateur (un `d` par usage).
     pub const APP_PARAMS: u32 = 31903;
 }

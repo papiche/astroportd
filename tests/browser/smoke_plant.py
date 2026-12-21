@@ -32,10 +32,27 @@ with sync_playwright() as pw:
         READING.update(state='local', local=['ocr', 'vision'], photos=dict(seen=3, waiting=0, more=False))
         page.goto(f'http://127.0.0.1:{port}/#/find?q=electricite+lea'); page.wait_for_selector('.fd-best')
         page.locator('.tile[data-path="/Scans/scan001.jpg"]').first.click(); page.wait_for_selector('#view[open]'); page.wait_for_timeout(300)
-        link = page.locator('#view a', has_text='Fiche plante')
-        check(link.count() == 1, f'{tag} : la visionneuse propose « 🌿 Fiche plante »')
+        check(page.locator('#view-t > button', has_text='Partager').count() == 1 and page.locator('#view-t > .vt-more').count() == 1, f'{tag} : la barre montre Partager et « Plus »')
+        page.click('#view .vt-more > summary')
+        link = page.locator('#view .vt-menu a', has_text='Fiche plante')
+        check(link.count() == 1 and link.is_visible(), f'{tag} : « Plus » propose « 🌿 Fiche plante »')
+        check(page.locator('#view .vt-menu button.danger', has_text='corbeille, 30 jours').count() == 1, f'{tag} : la suppression est à part et dit sa portée')
         link.click(); page.wait_for_selector('.pl-warn')
         check('#/plante?path=' in page.url and not page.locator('#view[open]').count(), f'{tag} : la fiche s’ouvre, la visionneuse se ferme')
+
+        # « Publier dans les communs » (audit A05) : rien ne part sans voir ce qui part ; Annuler ne publie rien ; deux clics, une publication.
+        page.goto(f'http://127.0.0.1:{port}/#/find?q=electricite+lea'); page.reload(); page.wait_for_selector('.fd-best')
+        page.locator('.tile[data-path="/Scans/scan001.jpg"]').first.click(); page.wait_for_selector('#view[open]')
+        pubs = lambda: [b for p_, b in STATE['posts'] if p_ == '/api/v1/ucloud/media/remix']
+        n0 = len(pubs())
+        page.click('#view .vt-more > summary'); page.locator('#view .vt-menu button', has_text='Publier dans les communs').click(); page.wait_for_selector('dialog.pc-dlg[open]')
+        check('CC BY-SA 4.0' in page.inner_text('dialog.pc-dlg') and 'Partager' in page.inner_text('dialog.pc-dlg'), f'{tag} : la publication dit sa licence et la distingue d’un lien privé')
+        page.locator('dialog.pc-dlg button', has_text='Annuler').click(); page.wait_for_selector('dialog.pc-dlg', state='detached', timeout=3000)
+        check(len(pubs()) == n0 and page.locator('dialog.pc-dlg').count() == 0, f'{tag} : Annuler ne publie rien ({len(pubs()) - n0} publication(s), {page.locator("dialog.pc-dlg").count()} dialogue(s))')
+        page.click('#view .vt-more > summary'); page.locator('#view .vt-menu button', has_text='Publier dans les communs').click(); page.wait_for_selector('dialog.pc-dlg[open]')
+        page.fill('#pc-title', 'Ail au jardin'); page.evaluate("() => { const f = document.querySelector('dialog.pc-dlg form'); f.requestSubmit(); f.requestSubmit(); }"); page.wait_for_timeout(500)
+        check(len(pubs()) == n0 + 1 and pubs()[-1]['title'] == 'Ail au jardin', f'{tag} : deux clics, une seule publication, avec le titre choisi')
+        page.keyboard.press('Escape'); page.wait_for_timeout(200)
 
         # Sans clé : on écrit le nom soi-même.
         PLANT.update(available=False, fiche=None)
@@ -66,7 +83,7 @@ with sync_playwright() as pw:
         STATE['photo_faces'] = {'/Scans/scan001.jpg': [dict(id=7, name='Léa', suggest=None, contact=None, bbox=[60, 50, 170, 190]), dict(id=8, name=None, suggest='Paul', contact=None, bbox=[290, 70, 390, 200]), dict(id=9, name=None, suggest=None, contact=None, bbox=[200, 200, 260, 280])]}
         page.goto(f'http://127.0.0.1:{port}/#/find?q=electricite+lea'); page.reload(); page.wait_for_selector('.fd-best')
         page.locator('.tile[data-path="/Scans/scan001.jpg"]').first.click(); page.wait_for_selector('#view[open]'); page.wait_for_selector('#view button:has-text("Visages (3)")')
-        check(not page.locator('#view a', has_text='Fiche plante').is_visible(), f'{tag} : visages trouvés → pas de « Fiche plante »')
+        check('visage=1' in page.locator('#view .vt-menu a', has_text='Fiche plante').get_attribute('href'), f'{tag} : visages trouvés → la fiche plante demandera d’entourer la plante')
         page.locator('#view button', has_text='Visages (3)').click(); page.wait_for_selector('.vf-panel'); page.wait_for_timeout(300)
         check(page.locator('button.vf-box').count() == 3 and page.locator('.vf-panel button', has_text='Qui est-ce').count() == 0, f'{tag} : un cadre-bouton par visage, pas une rangée de « Qui est-ce ? »')
         check('3 visage(s)' in page.inner_text('.vf-panel'), f'{tag} : le résumé invite à toucher un cadre')
@@ -93,9 +110,72 @@ with sync_playwright() as pw:
         page.screenshot(path=str(OUT / f'viewer-faces-{tag}.png'))
         STATE['photo_faces'] = {}; STATE['dav'].pop('/Scans/scan001.jpg', None)
         page.goto(f'http://127.0.0.1:{port}/#/find?q=electricite+lea'); page.reload(); page.wait_for_selector('.fd-best')
-        page.locator('.tile[data-path="/Scans/scan001.jpg"]').first.click(); page.wait_for_selector('#view a:has-text("Fiche plante")', state='visible')
-        check(page.locator('#view button', has_text='Visages').is_visible(), f'{tag} : sans visage, « Fiche plante » revient et « Visages » permet de chercher')
+        page.locator('.tile[data-path="/Scans/scan001.jpg"]').first.click(); page.wait_for_selector('#view button:has-text("Visages")', state='visible')
+        check('visage=1' not in page.locator('#view .vt-menu a', has_text='Fiche plante').get_attribute('href'), f'{tag} : sans visage, la fiche plante s’ouvre sans détour')
         page.keyboard.press('Escape')
+
+        # Une personne visible (audit B13) : rien ne part tant que la plante n'est pas entourée, puis seule la zone part.
+        img = io.BytesIO(); Image.new('RGB', (480, 320), (90, 160, 80)).save(img, 'PNG'); STATE.setdefault('dav', {})['/Photos/ail.jpg'] = img.getvalue()
+        PLANT.update(available=True, fiche=None)
+        page.goto(f'http://127.0.0.1:{port}/#/plante?path=%2FPhotos%2Fail.jpg&visage=1'); page.reload(); page.wait_for_selector('.pl-crop[open] .pl-cw img')
+        page.wait_for_function("document.querySelector('.pl-cw img').naturalWidth > 1")
+        rec = page.locator('button[data-label]')
+        check(rec.is_disabled() and 'entourez seulement la plante' in page.inner_text('.pl-crop'), f'{tag} : une personne visible → rien ne part avant la zone')
+        b = page.locator('.pl-cw img').bounding_box()
+        page.mouse.move(b['x'] + b['width'] * .5, b['y'] + b['height'] * .25); page.mouse.down()
+        page.mouse.move(b['x'] + b['width'] * .9, b['y'] + b['height'] * .75, steps=5); page.mouse.up()
+        check(not rec.is_disabled() and 'zone entourée' in rec.inner_text(), f'{tag} : la zone entourée débloque la reconnaissance')
+        page.screenshot(path=str(OUT / f'plant-crop-{tag}.png'))
+        rec.click(); page.wait_for_selector('.pl-prop')
+        crop = [b for p_, b in STATE['posts'] if p_ == '/api/v1/ucloud/plant'][-1].get('crop')
+        check(crop and len(crop) == 4 and 450 <= crop[0] <= 550 and crop[2] >= 300 and all(isinstance(v, int) for v in crop), f'{tag} : seule la zone part, en millièmes entiers : {crop}')
+        STATE['dav'].pop('/Photos/ail.jpg', None)
+
+        # uPl@ntNet, sans clé Pl@ntNet : « Déjà vu ? » propose d'après les fiches déjà vues (ici et dans le cercle), ⚠ sur le
+        # muguet, rien n'est choisi à la place du membre ; la zone entourée part avec la question et avec la fiche enregistrée.
+        img = io.BytesIO(); Image.new('RGB', (480, 320), (90, 160, 80)).save(img, 'PNG'); STATE.setdefault('dav', {})['/Photos/ail.jpg'] = img.getvalue()
+        PLANT.update(available=False, fiche=None); UPLANT.update(available=True, share=False, last=None)
+        page.goto(f'http://127.0.0.1:{port}/#/plante?path=%2FPhotos%2Fail.jpg'); page.reload(); page.wait_for_selector('.pl-warn')
+        seen = page.locator('button', has_text='Déjà vu ?')
+        check(seen.count() == 1 and page.locator('button[data-label]').count() == 0, f'{tag} : sans clé Pl@ntNet, uPl@ntNet propose « Déjà vu ? »')
+        page.locator('.pl-crop > summary').click(); page.wait_for_function("document.querySelector('.pl-cw img').naturalWidth > 1")
+        check('uPl@ntNet' in page.inner_text('.pl-crop') and 'Pl@ntNet, sans' not in page.inner_text('.pl-crop'), f'{tag} : sans clé, la zone sert à uPl@ntNet, rien ne « part »')
+        page.locator('.pl-cw img').scroll_into_view_if_needed(); b = page.locator('.pl-cw img').bounding_box()
+        page.mouse.move(b['x'] + b['width'] * .1, b['y'] + b['height'] * .1); page.mouse.down()
+        page.mouse.move(b['x'] + b['width'] * .6, b['y'] + b['height'] * .7, steps=5); page.mouse.up()
+        seen.click(); page.wait_for_selector('.pl-guess .pl-prop')
+        q = UPLANT['last']
+        check(q and q['path'] == '/Photos/ail.jpg' and len(q.get('crop') or []) == 4 and set(q) == {'path', 'crop'}, f'{tag} : la question ne porte qu’un chemin et la zone : {q}')
+        check(page.locator('.pl-guess .pl-prop').count() == 2 and not any(page.locator('.pl-guess .pl-prop input').nth(i).is_checked() for i in range(2)), f'{tag} : deux propositions, aucune choisie d’office')
+        g = page.inner_text('.pl-guess')
+        check('D’après 42 fiche(s)' in g and '82 %' in g and 'avec le cercle' in g and page.locator('.pl-guess .pl-bad').count() == 1, f'{tag} : d’où vient la proposition, sa part des votes, ⚠ sur le muguet')
+        page.locator('.pl-guess .pl-prop input').first.check()
+        check(page.input_value('#pl-sci') == 'Allium ursinum' and page.input_value('#pl-common') == 'Ail des ours', f'{tag} : choisir remplit le nom, rien de plus')
+        noscroll('uPl@ntNet')
+        page.screenshot(path=str(OUT / f'uplantnet-{tag}.png'), full_page=True)
+        page.locator('button', has_text='Enregistrer la fiche').click(); page.wait_for_timeout(400)
+        e = UPLANT['last']['fiche']
+        check(e['species']['scientific'] == 'Allium ursinum' and set(e.get('crop') or {}) == {'x', 'y', 'w', 'h'} and e['crop']['w'] >= 300, f'{tag} : la fiche enregistrée garde la zone, uPl@ntNet en apprendra')
+        UPLANT['guesses'], keep = [], UPLANT['guesses']
+        page.locator('button', has_text='Déjà vu ?').click(); page.wait_for_selector('.pl-guess p[role=status]:has-text("rien vu de semblable")')
+        check(True, f'{tag} : rien de semblable → uPl@ntNet le dit et invite à nommer la plante')
+        UPLANT['guesses'] = keep
+        STATE['dav'].pop('/Photos/ail.jpg', None)
+
+        # Mes plantes : ce qu'uPl@ntNet a appris, combien de fois il a vu juste, et le choix d'apprendre avec le cercle.
+        page.goto(f'http://127.0.0.1:{port}/#/plantes'); page.reload(); page.wait_for_selector('.pl-learn #pl-share')
+        l = page.inner_text('.pl-learn')
+        check('12 fiche(s) apprises, 30 venues du cercle, 9 espèce(s)' in l and 'a vu juste 5 fois sur 7' in l, f'{tag} : Mes plantes dit ce qu’uPl@ntNet a appris et ses essais')
+        check(not page.locator('#pl-share').is_checked(), f'{tag} : le partage avec le cercle n’est pas choisi d’office')
+        page.locator('label[for=pl-share]').click(); page.wait_for_timeout(300)
+        check(UPLANT['share'] is True and page.locator('#pl-share').is_checked(), f'{tag} : cocher partage avec le cercle')
+        page.locator('label[for=pl-share]').click(); page.wait_for_timeout(300)
+        check(UPLANT['share'] is False, f'{tag} : décocher retire tout')
+        noscroll('Mes plantes, uPl@ntNet')
+        page.screenshot(path=str(OUT / f'uplantnet-list-{tag}.png'))
+        UPLANT['available'] = False; page.reload(); page.wait_for_selector('.pl-card')
+        check(page.locator('.pl-learn').inner_text().strip() == '', f'{tag} : station sans modèle de vision → rien d’uPl@ntNet')
+        UPLANT['available'] = True
 
         # Les plantes publiées ont leur onglet, plus la Médiathèque ; un ancien lien de la Médiathèque y mène.
         if not any(m.get('type') == 'plant' for m in MEDIA):

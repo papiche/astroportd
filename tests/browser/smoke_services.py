@@ -1,4 +1,4 @@
-"""Test navigateur de l'écran Partages (Ma station › Réseau › Partages, m-services.js) sur la station simulée.
+"""Test navigateur de l'écran Services réseau (Ma station › Réseau › Services réseau, m-services.js) sur la station simulée.
 
 Ce qu'on m'ouvre (Utiliser / Fermer), ce que je prête (qui peut l'utiliser, amis ajoutés), l'ajout d'un service choisi parmi
 les ports TCP qui écoutent sur la machine ou saisi à la main, et l'entraide (accepter puis ouvrir l'accès d'un bouton, sans
@@ -24,7 +24,7 @@ with sync_playwright() as pw:
     ctx.add_init_script("localStorage.setItem('basic', btoa('alice@example.org:jeton')); localStorage.setItem('space', JSON.stringify('station'))")
     page.goto(f'http://127.0.0.1:{port}/#/services'); page.wait_for_selector('.sv-sum'); page.wait_for_timeout(300)
     segs = page.locator('.strip nav.segs a').all_inner_texts()
-    check(segs == ['Essaim', 'Partages', 'UPlanet'], f'Réseau : sous-onglets {segs}')
+    check(segs == ['Essaim', 'Services réseau', 'UPlanet'], f'Réseau : sous-onglets {segs} (« Partages » reste aux fichiers)')
     heads = page.locator('.sv-head h2').all_inner_texts()
     check(heads == ["S'entraider", 'Chez mes amis', 'Sur cette machine'], f'une demande d\'aide en attente passe en tête : {heads}')
     page.screenshot(path=str(OUT / 'services-desktop.png'), full_page=True)
@@ -84,9 +84,9 @@ with sync_playwright() as pw:
     # Réglages a quitté Réseau pour Santé, et ne parle plus de tunnels.
     page.goto(f'http://127.0.0.1:{port}/#/options'); page.wait_for_selector('details.fold', state='attached'); page.wait_for_timeout(200)
     check(page.locator('.strip nav.segs a').all_inner_texts() == ['État', 'Réglages'], 'Santé : État · Réglages')
-    check('Tunnels' not in page.inner_text('main') and page.locator('main a[href="#/services"]').count() == 1, 'Réglages renvoie vers Partages')
+    check('Tunnels' not in page.inner_text('main') and page.locator('main a[href="#/services"]').count() == 1, 'Réglages renvoie vers Services réseau')
     page.goto(f'http://127.0.0.1:{port}/#/tunnels'); page.wait_for_selector('.sv-sum')
-    check(page.url.endswith('#/services'), 'l\'ancienne adresse #/tunnels mène à Partages')
+    check(page.url.endswith('#/services'), 'l\'ancienne adresse #/tunnels mène à Services réseau')
 
     # Station sans l'UPlanet Â : l'écran devient « Inspection » — le SSH de la station et l'entraide, rien d'autre.
     STATE['astro'] = False

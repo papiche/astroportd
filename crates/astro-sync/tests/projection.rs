@@ -405,3 +405,65 @@ async fn the_agents_registry_is_projected_as_is_and_the_newest_wins_in_any_order
     db.writer().batch(Projector::plan(&newer).unwrap()).await.unwrap();
     assert_eq!(read(&db).await, "chiffre-recent");
 }
+
+/// uPl@ntNet (kind 30860) : l'exemple d'un membre du cercle est rangé tel quel, le plus récent l'emporte dans tout ordre, un
+/// exemple sans nom est retiré, et rien d'invalide ne passe (vecteur de mauvaise taille, `d` qui ne serait pas opaque, nom
+/// démesuré, modèle absent).
+#[tokio::test]
+async fn plant_examples_of_the_circle_are_bounded_and_the_newest_wins() {
+    let dir = TempDir::new("plants");
+    let db = open_db(&dir);
+    let vec_hex = |b: u8| hex::encode(vec![b; astro_sync::projector::PLANT_DIM]);
+    let example = |at: u64, d: &str, name: Option<&str>, content: &str| {
+        let mut tags = vec![t(&["d", d]), t(&["model", "siglip2-base:abcd"]), t(&["common", "Ail des ours"])];
+        if let Some(n) = name {
+            tags.push(t(&["name", n]));
+        }
+        ev(&ALICE, 30_860, at, tags, content)
+    };
+    let d = "0123456789abcdef0123";
+    let (older, newer) = (example(100, d, Some("Allium ursinum"), &vec_hex(3)), example(200, d, Some("Convallaria majalis"), &vec_hex(7)));
+    db.writer().batch(Projector::plan(&newer).unwrap()).await.unwrap();
+    db.writer().batch(Projector::plan(&older).unwrap()).await.unwrap();
+    let read = |db: &Db| {
+        let db = db.readers().clone();
+        async move {
+            db.read(|c| {
+                let mut s = c.prepare("SELECT scientific, length(vec), hex(substr(vec, 1, 1)) FROM plant_circle")?;
+                let rows = s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))?.collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(read(&db).await, [("Convallaria majalis".to_owned(), 768, "07".to_owned())], "le plus récent l'emporte");
+    // Retrait par l'auteur : l'exemple ne compte plus, et une version plus ancienne arrivée après ne le ressuscite pas.
+    db.writer().batch(Projector::plan(&example(300, d, None, "")).unwrap()).await.unwrap();
+    db.writer().batch(Projector::plan(&older).unwrap()).await.unwrap();
+    assert_eq!(read(&db).await, [(String::new(), 0, String::new())]);
+    // Hostile : rien de tout cela n'est projeté.
+    let long = "x".repeat(121);
+    for bad in [
+        example(400, "e1e2e3e4e5e6e7e8", Some("Urtica"), &hex::encode(vec![1u8; 767])),
+        example(400, "e1e2e3e4e5e6e7e8", Some("Urtica"), &hex::encode(vec![1u8; 769])),
+        example(400, "e1e2e3e4e5e6e7e8", Some("Urtica"), "zz"),
+        example(400, "photo/sha", Some("Urtica"), &vec_hex(1)),
+        example(400, "abc", Some("Urtica"), &vec_hex(1)),
+        example(400, "e1e2e3e4e5e6e7e8", Some(&long), &vec_hex(1)),
+        ev(&ALICE, 30_860, 400, vec![t(&["d", "e1e2e3e4e5e6e7e8"]), t(&["name", "Urtica"])], &vec_hex(1)),
+    ] {
+        assert!(Projector::plan(&bad).is_err(), "{:?}", bad.tags);
+    }
+    // Une suppression NIP-09 de l'auteur (adieu d'un compte supprimé) retire l'exemple ; celle d'un autre ne retire rien.
+    let other = "aaaaaaaaaaaaaaaaaaaa";
+    db.writer().batch(Projector::plan(&example(500, other, Some("Urtica dioica"), &vec_hex(2))).unwrap()).await.unwrap();
+    let addr = format!("30860:{}:{other}", hex(&ALICE));
+    db.writer().batch(Projector::plan(&ev(&BOB, 5, 600, vec![t(&["a", &addr])], "")).unwrap()).await.unwrap();
+    assert_eq!(read(&db).await.len(), 2, "Bob ne retire pas l'exemple d'Alice");
+    db.writer().batch(Projector::plan(&ev(&ALICE, 5, 600, vec![t(&["a", &addr])], "")).unwrap()).await.unwrap();
+    assert_eq!(read(&db).await.len(), 1);
+    // Le replay vide la table puis la reconstruit.
+    db.writer().batch(Projector::reset()).await.unwrap();
+    assert!(read(&db).await.is_empty());
+}

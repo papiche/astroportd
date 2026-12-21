@@ -162,7 +162,7 @@ const wipe = ids => {
   if (!confirm(`Supprimer définitivement ${paths.size} photo(s) de votre uCloud, celles où apparaissent ces ${ids.length} visage(s) ?\nCette action est irréversible.`)) return;
   return act(r => `${r.deleted} photo(s) supprimée(s)`, () => K.api('/api/v1/faces/delete-photos', { method: 'POST', body: { ids } }));
 };
-// « Nouvelle personne… » : la même case que la visionneuse (m-facepick.js), qui complète avec les fiches du carnet.
+// « Chercher ou créer… » : la même case que la visionneuse (m-facepick.js), qui complète avec les fiches du carnet.
 async function ask(ids) {
   const d = root.querySelector('.pe-name'), fp = (await import('/ui/m-facepick.js')).default(K, { onPick: tg => { d.close(); assign(ids, tg); } });
   d.querySelector('p').textContent = K.t('{0} visage(s) · une fiche du carnet, ou une nouvelle.', ids.length);
@@ -205,7 +205,7 @@ function trayDraw() {
   const pick = K.h('select', { 'aria-label': 'Personne' }, K.h('option', { value: '' }, 'Ranger dans…'), S.people.slice(0, 200).map((p, i) => K.h('option', { value: i }, `${p.name} (${p.photos})`)));
   pick.onchange = () => { const p = S.people[+pick.value]; if (pick.value && p) assign(ids, into(p)); };
   tray.replaceChildren(K.h('strong', {}, `${ids.length} visage(s)`), pick,
-    K.h('button', { onclick: () => ask(ids) }, 'Nouvelle personne…'), K.h('button', { class: 'ghost', onclick: () => forget(ids) }, 'Pas à reconnaître'), K.h('button', { class: 'ghost danger', onclick: () => wipe(ids) }, 'Supprimer les photos'),
+    K.h('button', { onclick: () => ask(ids) }, 'Chercher ou créer…'), K.h('button', { class: 'ghost', onclick: () => forget(ids) }, 'Pas à reconnaître'), K.h('button', { class: 'ghost danger', onclick: () => wipe(ids) }, 'Supprimer les photos'),
     ids.length === 1 && K.h('button', { class: 'ghost', onclick: () => photo(ids[0]) }, 'Voir la photo'), K.h('button', { class: 'ghost', onclick: () => select([]) }, 'Annuler'));
 }
 

@@ -14,7 +14,7 @@ use crate::SyncError;
 /// `island-settle:`) : un règlement n'est cru que si la promesse et le crédit de son NODE sont déjà là. Chaque kind de
 /// [`Projector::KINDS`] doit y figurer (test `every_projected_kind_is_replayed`) : un kind oublié a sa table vidée par
 /// [`Projector::reset`] sans jamais être reconstruite.
-const PHASES: [&[u32]; 5] = [&[30_800], &[3, 30_855], &[30_850], &[30_854], &[30_852, 30_851, 31_903]];
+const PHASES: [&[u32]; 5] = [&[30_800], &[3, 30_855], &[30_850], &[30_854], &[30_852, 30_851, 31_903, 30_860]];
 
 /// Bilan d'un replay.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]

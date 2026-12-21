@@ -99,6 +99,9 @@ pub struct Fiche {
     /// Source du préremplissage.
     #[serde(default)]
     pub source: Option<Source>,
+    /// Zone de la plante sur la photo (millièmes), si le membre l'a entourée : uPl@ntNet apprend de cette zone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop: Option<plantnet::Crop>,
     /// Dernière modification (secondes).
     #[serde(default)]
     pub updated_at: i64,
@@ -529,10 +532,14 @@ pub struct Edit {
     /// Préremplir depuis Wikipédia ?
     #[serde(default)]
     pub wiki: bool,
+    /// Zone de la plante entourée par le membre (millièmes), gardée pour uPl@ntNet.
+    #[serde(default)]
+    pub crop: Option<plantnet::Crop>,
 }
 
 /// Applique l'édition du membre (bornée), préremplit si demandé, et enregistre.
 pub async fn edit<B: BlobStore>(dav: &Arc<DavState<B>>, owner: &str, path: &str, e: Edit, lang: &str) -> Result<Value, String> {
+    let crop = e.crop.map(plantnet::Crop::checked).transpose()?;
     let (sha, _, _) = plantnet::photo(&dav.db, owner, path).await?;
     sync(dav, owner).await?;
     let mut f = find(&dav.db, owner, &sha, path).await?.unwrap_or_default();
@@ -547,6 +554,9 @@ pub async fn edit<B: BlobStore>(dav: &Arc<DavState<B>>, owner: &str, path: &str,
     (f.description, f.edible, f.preparation, f.medicinal, f.dangers, f.notes) = (clip(&e.description, MAX_FIELD), clip(&e.edible, MAX_FIELD), clip(&e.preparation, MAX_FIELD), clip(&e.medicinal, MAX_FIELD), clip(&e.dangers, MAX_FIELD), clip(&e.notes, MAX_FIELD));
     if renamed {
         f.source = None; // une autre plante : l'ancienne source ne vaut plus
+    }
+    if crop.is_some() {
+        f.crop = crop;
     }
     let mut warn = None;
     if e.wiki
@@ -568,14 +578,15 @@ pub async fn edit<B: BlobStore>(dav: &Arc<DavState<B>>, owner: &str, path: &str,
 
 /// Reconnaissance par Pl@ntNet, à la demande du membre : les propositions entrent dans la fiche ; la plus probable devient
 /// l'espèce si aucune n'était retenue, et les rubriques vides sont préremplies depuis Wikipédia.
-pub async fn recognize<B: BlobStore>(dav: &Arc<DavState<B>>, key: Option<String>, owner: &str, path: &str, lang: &str) -> Result<Value, String> {
+pub async fn recognize<B: BlobStore>(dav: &Arc<DavState<B>>, key: Option<String>, owner: &str, path: &str, lang: &str, crop: Option<plantnet::Crop>) -> Result<Value, String> {
+    let crop = crop.map(plantnet::Crop::checked).transpose()?;
     let key = key.ok_or("pas de clé Pl@ntNet : ajoutez la vôtre dans Moi › Appareils, ou demandez à la coopérative d'activer la sienne")?;
     let (sha, _, size) = plantnet::photo(&dav.db, owner, path).await?;
     if u64::try_from(size).unwrap_or(u64::MAX) > plantnet::MAX_PHOTO {
         return Err("photo trop lourde".into());
     }
     let bytes = astro_dav::carddav::read_file(dav, owner, path).await.ok_or("photo illisible")?;
-    let jpeg = tokio::task::spawn_blocking(move || plantnet::prepare(&bytes)).await.map_err(|e| e.to_string())??;
+    let jpeg = tokio::task::spawn_blocking(move || plantnet::prepare(&bytes, crop)).await.map_err(|e| e.to_string())??;
     let matches = plantnet::identify(plantnet::API, &key, lang, &jpeg, &plantnet::limits()).await?;
     sync(dav, owner).await?;
     let mut f = find(&dav.db, owner, &sha, path).await?.unwrap_or_default();
@@ -592,6 +603,7 @@ pub async fn recognize<B: BlobStore>(dav: &Arc<DavState<B>>, key: Option<String>
         }
     }
     f.proposals = matches;
+    f.crop = crop;
     f.add_known_danger();
     (f.v, f.sha, f.photo, f.updated_at) = (1, sha, path.to_owned(), now());
     save(dav, owner, &f).await?;

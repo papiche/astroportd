@@ -1,5 +1,5 @@
 'use strict';
-// Partages (Capitaine) : UN écran pour les services entre stations, rangé par tâche et non par mécanisme.
+// Services réseau (Capitaine) : UN écran pour les services entre stations, rangé par tâche et non par mécanisme.
 //  1. « Chez mes amis » : ce que les stations de la constellation et les Capitaines amis vous ouvrent → Utiliser / Fermer.
 //  2. « Sur cette machine » : ce que vous partagez → qui peut l'utiliser, amis ajoutés ; et l'ajout d'un service choisi
 //     parmi les ports TCP qui écoutent ici (lus par la station, sans les siens) ou saisi à la main.
@@ -51,7 +51,7 @@ export default async function services(root, K) {
   const inbound = h('section', { class: 'card wide' }, head(t('Chez mes amis'), t('Les services que d\'autres stations vous ouvrent : une IA, un bureau à distance, des films… « Utiliser » crée une adresse sur cette station (127.0.0.1), fermée seule après 8 heures.'), t('C\'est la station amie qui décide de ce qu\'elle vous ouvre.')),
     rt.error ? h('p', { class: 'degraded', role: 'alert' }, rt.error)
       : !rt.mesh ? h('p', { class: 'degraded' }, t('Maillage coupé : relancez la station sans --no-p2p pour rejoindre les autres stations.'), ' ', h('a', { href: '#/mesh' }, t('Essaim')))
-      : !rows.length ? h('p', { class: 'muted', role: 'status' }, t('Aucun ami ne vous ouvre de service pour l\'instant. Un Capitaine ami le fait depuis son écran Réseau › Partages.'))
+      : !rows.length ? h('p', { class: 'muted', role: 'status' }, t('Aucun ami ne vous ouvre de service pour l\'instant. Un Capitaine ami le fait depuis son écran Réseau › Services réseau.'))
       : [h('ul', { class: 'sv-list' }, rows.map(theirs)),
         several.length ? h('p', { class: 'sv-chips' }, h('span', { class: 'muted' }, t('Au plus puissant :')), ' ', several.map(n => h('button', { class: 'ghost', onclick: busy(async () => K.toast(t('Ouvert : {0}', how(n, await connect(n))), 1)) }, nm(n)))) : null],
     down.length ? h('p', { class: 'muted' }, t('Injoignables : {0}', down.map(x => x.name).join(', '))) : null);

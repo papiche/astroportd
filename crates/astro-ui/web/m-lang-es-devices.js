@@ -87,4 +87,6 @@ export default {
 "Sans profil, à la main": "Sin perfil, a mano",
 "Contacts et agenda d’un coup : « Installer le profil », puis Réglages Système › Profils (ou Confidentialité et sécurité › Profils) › Installer ; le mot de passe est le jeton.": "Contactos y agenda de una vez: «Instalar el perfil», luego Ajustes del Sistema › Perfiles (o Privacidad y seguridad › Perfiles) › Instalar; la contraseña es el token.",
 "Installer le profil": "Instalar el perfil",
+"Avancé : le jeton principal": "Avanzado: el token principal",
+"Assistants et services": "Asistentes y servicios",
 };

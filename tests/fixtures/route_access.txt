@@ -139,6 +139,7 @@ GET /api/v1/ucloud/memories anon=401 member=200
 GET /api/v1/ucloud/person anon=401 member=400
 GET /api/v1/ucloud/photos anon=401 member=200
 GET /api/v1/ucloud/plant anon=401 member=400
+GET /api/v1/ucloud/plant/learn anon=401 member=200
 GET /api/v1/ucloud/plants anon=401 member=200
 GET /api/v1/ucloud/plants/atlas anon=401 member=200
 GET /api/v1/ucloud/recent anon=401 member=200
@@ -363,6 +364,8 @@ POST /api/v1/ucloud/media/slate anon=401 member=400
 POST /api/v1/ucloud/media/slate/settle anon=401 member=501
 POST /api/v1/ucloud/plant anon=401 member=422
 POST /api/v1/ucloud/plant/fiche anon=401 member=422
+POST /api/v1/ucloud/plant/learn anon=401 member=422
+POST /api/v1/ucloud/plant/local anon=401 member=422
 POST /api/v1/ucloud/rotate anon=401 member=422
 POST /api/v1/ucloud/send anon=401 member=422
 POST /api/v1/ucloud/share anon=422 member=422

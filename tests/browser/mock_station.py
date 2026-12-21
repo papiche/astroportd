@@ -284,6 +284,14 @@ PLANT_WIKI = dict(description="L'ail des ours est une plante herbacée vivace de
                   preparation='Alimentation humaine — On peut manger ses feuilles comme légume ou condiment.', medicinal="Thérapeutique — L'ail des ours est une plante médicinale très ancienne.",
                   dangers="Confusions possibles avec d'autres plantes — Avant floraison, l'ail des ours peut être confondu avec l'arum tacheté, le colchique d'automne, le muguet de mai.",
                   source=dict(title='Ail des ours', url='https://fr.wikipedia.org/wiki/Ail_des_ours', license='CC BY-SA 4.0'))
+# uPl@ntNet (`uplantnet::Learner`) : statut du membre, propositions par vote des fiches déjà vues, choix du partage. Le dernier
+# corps reçu est gardé pour que le test vérifie ce qui est parti (jamais la photo : un chemin et une zone).
+UPLANT = dict(available=True, share=False, mine=12, circle=30, species=9, hits=5, trials=7, guesses=[
+    dict(scientific='Allium ursinum', common='Ail des ours', score=82, votes=5, near=91, circle=True),
+    dict(scientific='Convallaria majalis', common='Muguet', score=18, votes=1, near=74, circle=False, danger="Muguet : toxique, feuilles confondues avec l'ail des ours.")], last=None)
+def uplant_status():
+    return {k: UPLANT[k] for k in ('available', 'share', 'mine', 'circle', 'species', 'hits', 'trials')}
+
 def plant_fiche(path):
     return PLANT['fiche'] or dict(v=1, sha='ab' * 32, photo=path, species=None, proposals=[], description='', edible='', preparation='', medicinal='', dangers='', notes='', source=None, updated_at=0)
 
@@ -307,7 +315,7 @@ ADMIN['index'] = dict(enabled=True, default=True, engine=[], lend=None, members=
 
 # Agents (m-agents.js) : un agent déclaré, une demande en mode navigateur ; l'écran prêté est une page de connexion dessinée.
 # IA du membre (m-ai.js) : l'Ollama de la station testé, OpenRouter testé (clé refusée).
-AI_VIEW = dict(can_local=True, ollama_url='http://127.0.0.1:11434', provider='openrouter', has_key=True, model='llama3.2:3b', captain=True, can_own=True,
+AI_VIEW = dict(next=[dict(where='ucloud', via='Ollama de cette station', model='llama3.2:3b', mine=True), dict(where='cloud', via='OpenRouter', model=None, mine=True)], can_local=True, ollama_url='http://127.0.0.1:11434', provider='openrouter', has_key=True, model='llama3.2:3b', captain=True, can_own=True,
                rights=dict(mode='station', quota_tokens_week=200000, price_zen_week=2, own=False),
                station=dict(family='cloud', provider='MixRoute', model='deepseek-v3'), referrals=dict(mixroute='https://console.mixroute.ai/register?aff=COOP'),
                offers=[dict(url='http://127.0.0.1:11434', service='ollama', label='Ollama de cette station', friend=False), dict(url='http://127.0.0.1:24017', service='vllm', label="vLLM d'une station amie", friend=True)],
@@ -652,6 +660,7 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/account/images': return self.send(200, dict(images=[], used=0, quota=1000000))
         if p == '/api/v1/contacts': return self.send(200, CONTACTS)
         if p == '/api/v1/me/links': return self.send(200, dict(plane='origin', siblings=['zen1'], keys=[dict(plane='origin', hex='aa' * 32, via='fiche'), dict(plane='zen1', hex='ee' * 32, via='station')]))
+        if p == '/api/v1/station/alerts': return self.send(200, dict(alerts=STATE.get('alerts', []), pending=[]))
         if p == '/api/v1/island': return self.send(200, STATE.setdefault('island', island_state()))
         if p == '/api/v1/me/zen/history' and 'plane=zen1' in self.path:  # le compte du membre dans zen1 : un virement reçu
             return self.send(200, dict(items=[_H(9, 'in', 50, name='Dan')], next=None, indexer=True))
@@ -827,6 +836,7 @@ class H(BaseHTTPRequestHandler):
             counts = {}
             for i in items: counts[i['scope']] = counts.get(i['scope'], 0) + 1
             return self.send(200, dict(items=items, counts=counts, terms=[]))
+        if p == '/api/v1/ucloud/plant/learn': return self.send(200, uplant_status())
         if p == '/api/v1/ucloud/plants': return self.send(200, dict(available=True, items=[dict(photo='/Photos/ail.jpg', name='Ail des ours', scientific='Allium ursinum', edible=True, medicinal=True, toxic=False, updated_at=1), dict(photo='/Photos/muguet.jpg', name='Muguet', scientific='Convallaria majalis', edible=False, medicinal=False, toxic=True, updated_at=2)]))
         if p == '/api/v1/ucloud/plant': return self.send(200, dict(available=PLANT['available'], exists=PLANT['fiche'] is not None, fiche=plant_fiche(_uq(self.path.split('path=', 1)[1]))))
         if p == '/api/v1/ucloud/text': return self.send(200, dict(text='FACTURE N° 2026-117\nÉlectricité du hameau des Écluses' if 'scan001' in self.path else None))
@@ -995,8 +1005,14 @@ class H(BaseHTTPRequestHandler):
             if not f['species']: f.update({k: v for k, v in PLANT_WIKI.items() if not f.get(k)}, species=dict(scientific=best['scientific'], common=best['common'], family=best['family'], gbif=best['gbif']))
             f['proposals'] = PLANT_PROPS; PLANT['fiche'] = f
             return self.send(200, dict(fiche=f, warning=None))
+        if p == '/api/v1/ucloud/plant/local':
+            UPLANT['last'] = body
+            return self.send(200, dict(guesses=UPLANT['guesses'], status=uplant_status()))
+        if p == '/api/v1/ucloud/plant/learn':
+            UPLANT['share'] = bool(body['share'])
+            return self.send(200, dict(share=UPLANT['share'], published=UPLANT['mine']))
         if p == '/api/v1/ucloud/plant/fiche':
-            f = plant_fiche(body['path']); e = body['fiche']
+            f = plant_fiche(body['path']); e = body['fiche']; UPLANT['last'] = body
             f.update({k: e.get(k, '') for k in ('description', 'edible', 'preparation', 'medicinal', 'dangers', 'notes')}, species=e.get('species'))
             if e.get('wiki'): f.update({k: v for k, v in PLANT_WIKI.items() if not f.get(k)})
             PLANT['fiche'] = f
@@ -1283,6 +1299,8 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/ucloud/import-meta': STATE.setdefault('meta', []).extend(body['items']); return self.send(200, dict(updated=len(body['items'])))
         if p == '/api/v1/account/token/show': return self.send(200, dict(login='alice@example.org', token='jeton'))
         if p == '/api/v1/account/token': return self.send(200, dict(login='alice@example.org', token='NOUVEAU-JETON', generation=1))
+        if p == '/api/v1/ucloud/media/remix': return self.send(200, dict(ok=True, path=body.get('file_path')))
+        if p == '/api/v1/account/keys' and body.get('pass') not in (None, '1234'): return self.send(403, dict(error='PASS incorrect'))
         if p == '/api/v1/account/keys': return self.send(200, dict(nsec='nsec1secret', npub='npub1test', dunikey='sec: x', dunikey_error=None))
         if p == '/api/v1/account/profile': return self.send(200, ACCOUNT)
         if p == '/api/v1/faces/forget':

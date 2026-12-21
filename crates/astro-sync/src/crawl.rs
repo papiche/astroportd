@@ -115,7 +115,7 @@ impl Default for CrawlConfig {
     fn default() -> Self {
         Self {
             relays: Vec::new(),
-            kinds: vec![0, 1, 3, 5, 1063, 10_002, 30_023, 30_800, 30_850, 30_851, 30_852, 30_856, 30_857, 30_859],
+            kinds: vec![0, 1, 3, 5, 1063, 10_002, 30_023, 30_800, 30_850, 30_851, 30_852, 30_856, 30_857, 30_859, 30_860],
             n2_kinds: vec![0, 3, 5, 10_002, 30_800, 30_852, 30_857],
             hosted_kinds: vec![31_903],
             // 30859 : intentions de virement Ğ1 des stations sœurs (leur NODE est une clé du maillage), pour le rapprochement.

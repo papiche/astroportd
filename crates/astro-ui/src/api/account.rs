@@ -171,8 +171,9 @@ pub trait AccountApi: Auth {
     fn account_token_rotate(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("Mon compte n'est pas disponible sur cette station")) }
     }
-    /// Exporte les clés secrètes du compte (confirmation explicite).
-    fn account_export_keys(&self, _who: &Principal, _confirm: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
+    /// Exporte les clés secrètes du compte (confirmation explicite). `pass` : le PASS retapé, vérifié s'il est donné (l'écran
+    /// Sauvegarde le demande toujours ; une application qui s'authentifie par jeton peut s'en passer).
+    fn account_export_keys(&self, _who: &Principal, _confirm: bool, _ip: Option<std::net::IpAddr>, _pass: Option<String>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("Mon compte n'est pas disponible sur cette station")) }
     }
     /// Retour d'un utilisateur (`POST /api/v1/feedback`) : issue Git de la coopérative, ou gardé sur la station.
@@ -616,10 +617,17 @@ async fn account_delete<B: AccountApi>(State(st): State<Arc<UiState<B>>>, header
 struct KeysBody {
     #[serde(default)]
     confirm: bool,
+    #[serde(default)]
+    pass: Option<String>,
 }
 
-async fn account_keys<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(body): Json<KeysBody>) -> Response {
-    any_origin(reply(st.backend.account_export_keys(&p, body.confirm).await))
+async fn account_keys<B: AccountApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, req: axum::extract::Request) -> Response {
+    let ip = req.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip());
+    let Ok(bytes) = axum::body::to_bytes(req.into_body(), 1024).await else { return any_origin(reply(Err(ApiError::bad_request("requête trop grande")))) };
+    let Ok(body) = serde_json::from_slice::<KeysBody>(&bytes) else { return any_origin(reply(Err(ApiError::bad_request("JSON attendu : { \"confirm\": true }")))) };
+    let mut r = any_origin(reply(st.backend.account_export_keys(&p, body.confirm, ip, body.pass).await));
+    r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    r
 }
 
 /// Retour d'un utilisateur : authentifié (le jeton Git de la coopérative n'est jamais offert à un anonyme).

@@ -20,4 +20,11 @@ export default {
 "Supprimer ce message": "Delete this message",
 "BRO cherche dans vos données…": "BRO is searching your data…",
 "La réponse a été interrompue.": "The answer was interrupted.",
+"Aucune IA ne vous répond pour l'instant.": "No AI answers you yet.",
+"Vos messages restent sur votre station ({0}).": "Your messages stay on your station ({0}).",
+"Un long texte peut partir chez {0}, jamais vos données privées sans votre accord.": "A long text may go to {0}, never your private data without your consent.",
+"Vos messages partent par Internet, chez {0}{1}.": "Your messages go over the Internet, to {0}{1}.",
+"votre clé": "your key",
+"Vos données privées ne partent qu'avec votre accord.": "Your private data only leaves with your consent.",
+"Destination des messages inconnue : voyez « Quelle IA me répond ? ».": "Message destination unknown: see “Which AI answers me?”.",
 };

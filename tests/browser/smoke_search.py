@@ -58,6 +58,7 @@ with sync_playwright() as pw:
         noscroll('résultats')
         page.screenshot(path=str(OUT / f'search-{tag}.png'), full_page=True)
         grid.locator('.tile:has(.badge.txt)').first.click(); page.wait_for_selector('#view[open]'); page.wait_for_timeout(400)
+        page.click('#view .vt-more > summary'); page.wait_for_timeout(100)
         copy = page.locator('#view-t button', has_text='Copier le texte')
         check(copy.count() == 1 and copy.is_visible(), f'{tag} : « Copier le texte » dans la visionneuse du scan')
         copy.click(); page.wait_for_timeout(200)

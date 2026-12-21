@@ -1,7 +1,7 @@
 'use strict';
 // Maillage et Capitaines amis (Capitaine) : l'essaim (stations vues et leurs Capitaines, fiche et suivi : m-swarm.js), les
 // stations jointes (ajout à chaud, gardées comme bootstrap), sa station dans le maillage. Les services échangés avec les amis
-// sont dans Partages (m-services.js).
+// sont dans Services réseau (m-services.js).
 export default async function mesh(root, K) {
   const { h, t } = K, api = p => K.api('/api/v1/station/admin/' + p), post = (p, body) => K.api('/api/v1/station/admin/' + p, { method: 'POST', body });
   root.replaceChildren(h('p', { class: 'muted' }, t('Chargement…')));

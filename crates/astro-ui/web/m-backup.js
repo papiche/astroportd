@@ -146,18 +146,28 @@ export default async function backupPage(root, K) {
   // ── Mes clés : l'identité et l'export, repliés (action délibérée, tracée) ──
   const code = v => h('code', {}, v || '—'), out = h('div', {});
   const copy = (text, what) => h('button', { class: 'ghost', type: 'button', onclick: () => navigator.clipboard?.writeText(text).then(() => K.toast(t('{0} copié', what), 1), e => K.toast(e.message)) }, 'Copier');
+  // Export (audit B17) : le PASS retapé, puis les clés masquées ; « Afficher » les montre une à une, refermer efface tout.
+  const kpass = h('input', { type: 'password', id: 'ac-kpass', inputmode: 'numeric', maxlength: 6, autocomplete: 'off' });
+  const secret = (label, value, rows) => {
+    const box = h('textarea', { rows, readOnly: true, 'aria-label': label, hidden: true }, value);
+    const eye = h('button', { type: 'button', class: 'ghost', onclick: () => { box.hidden = !box.hidden; eye.textContent = box.hidden ? '👁 ' + t('Afficher') : t('Masquer'); } }, '👁 ' + t('Afficher'));
+    return [h('p', {}, h('strong', {}, label), ' ', eye, ' ', copy(value, label)), box];
+  };
   const ok = h('input', { type: 'checkbox', id: 'ac-ok' }), exp = h('button', { class: 'ghost', disabled: true, onclick: async ev => {
     ev.target.disabled = true;
+    const pass = kpass.value; kpass.value = '';
     try {
-      const k = await K.api('/api/v1/account/keys', { method: 'POST', body: { confirm: true } });
-      out.replaceChildren(h('p', { class: 'degraded', role: 'alert' }, 'Ces clés donnent le contrôle total du compte : ne les copiez que dans un gestionnaire de mots de passe.'),
-        h('label', {}, 'Clé secrète Nostr (nsec)'), h('textarea', { rows: 2, readOnly: true, 'aria-label': 'nsec' }, k.nsec),
-        ...(k.dunikey ? [h('label', {}, 'Clé Ğ1 (.dunikey)'), h('textarea', { rows: 4, readOnly: true, 'aria-label': 'dunikey' }, k.dunikey)] : [h('p', { class: 'err', role: 'alert' }, t('Clé Ğ1 non exportée : {0}', k.dunikey_error))]),
-        h('p', {}, h('button', { class: 'ghost', onclick: () => out.replaceChildren() }, 'Masquer')));
+      const k = await K.api('/api/v1/account/keys', { method: 'POST', body: { confirm: true, pass } });
+      if (!keys.open) return;
+      out.replaceChildren(h('p', { class: 'degraded', role: 'alert' }, t('Ces clés donnent le contrôle total du compte : ne les copiez que dans un gestionnaire de mots de passe.')),
+        ...secret(t('Clé secrète Nostr (nsec)'), k.nsec, 2),
+        ...(k.dunikey ? secret(t('Clé Ğ1 (.dunikey)'), k.dunikey, 4) : [h('p', { class: 'err', role: 'alert' }, t('Clé Ğ1 non exportée : {0}', k.dunikey_error))]),
+        h('p', {}, h('button', { class: 'ghost', onclick: () => out.replaceChildren() }, t('Tout effacer de l’écran'))));
     } catch (e) { K.toast(e.message); }
-    ok.checked = false;
-  } }, 'Exporter mes clés');
-  ok.onchange = () => { exp.disabled = !ok.checked; };
+    ok.checked = false; sync();
+  } }, t('Exporter mes clés'));
+  const sync = () => { exp.disabled = !ok.checked || !/^\d{4,6}$/.test(kpass.value); };
+  ok.onchange = sync; kpass.oninput = sync;
   const keys = h('details', { class: 'card wide fold', id: 'bk-keys' }, h('summary', {}, t('Mes clés et mon identité'), ' ', h('small', { class: 'muted' }, t('pour reprendre votre compte ailleurs'))),
     h('dl', { class: 'stack' },
       h('dt', {}, 'Compte'), h('dd', {}, a.email || '—'),
@@ -166,7 +176,9 @@ export default async function backupPage(root, K) {
       h('dt', {}, 'Station d\'accueil'), h('dd', {}, code(a.home_station)),
       h('dt', {}, 'Relais où vous publiez'), h('dd', {}, a.relays.length ? a.relays.map(r => h('div', {}, code(r.url), ` ${r.read && r.write ? '' : r.read ? t('(lecture)') : t('(écriture)')}`)) : h('span', { class: 'muted' }, t('aucun')))),
     h('p', { class: 'muted' }, t('Votre station garde vos clés. Vous pouvez les récupérer pour reprendre le contrôle de votre identité ailleurs (3 exports par heure ; chaque export est tracé).')),
-    h('p', {}, ok, h('label', { for: 'ac-ok' }, ' ' + t('Je comprends que quiconque possède ces clés possède mon compte.'))), h('p', {}, exp), out);
+    h('p', {}, ok, h('label', { for: 'ac-ok' }, ' ' + t('Je comprends que quiconque possède ces clés possède mon compte.'))),
+    h('label', { for: 'ac-kpass' }, t('Retapez votre PASS')), kpass, h('p', {}, exp), out);
+  keys.addEventListener('toggle', () => { if (!keys.open) { out.replaceChildren(); kpass.value = ''; ok.checked = false; sync(); } });
 
   // ── Bilan : trois réponses à « suis-je à l'abri ? », chacune mène à la carte qui permet d'agir ──
   const n = (bk?.guardians || []).filter(g => !g.same_station).length, sf = bk?.safety || {}, sp = fp?.disk?.spread, m = rep?.mine;
@@ -178,13 +190,18 @@ export default async function backupPage(root, K) {
   const acct = bk?.guardians
     ? [n ? (sf.permille != null ? t('{0} % de chances d\'être retrouvé', Math.floor(sf.permille / 10)) : t('{0} gardien(s) hors de cette station', n)) : t('Aucun gardien : si votre station tombe, votre compte est perdu.'), n >= 2 ? 'ok' : n ? 'degraded' : 'down']
     : mine?.status === 'accepted' ? [t('Sauvegardé chez {0}', mine.label), 'ok'] : [t('Aucun ami ne garde encore vos données.'), 'down'];
+  // La carte imprimée : vérifiée (QR ou ligne relue) il y a moins de six mois, plus anciennement, ou jamais.
+  const now = Date.now() / 1000, seenAt = bk?.card_seen;
+  const card = !seenAt ? [t('Jamais vérifiée : relisez son QR pour être sûr qu’elle sert.'), 'down']
+    : now - seenAt < 180 * 86400 ? [t('Vérifiée {0}', K.when(seenAt)), 'ok'] : [t('Vérifiée {0} : à revérifier', K.when(seenAt)), 'degraded'];
   const pcFiles = sp?.total ? Math.round(100 * sp.safe / sp.total) : null, pcPub = m?.events ? Math.round(100 * m.replicated / m.events) : null;
   const summary = h('section', { class: 'card wide bk-sum' }, head(t('Suis-je à l’abri ?'), t('Une panne, un vol ou un incendie ne doivent rien vous faire perdre. Chaque ligne mène à ce qui l’améliore.')),
     h('ul', { class: 'bk-lines' },
       line('🗝️', t('Mon compte'), acct[0], acct[1], guard || own),
       pcFiles != null ? line('📁', t('Mes fichiers'), t('{0} % à l’abri chez vos amis', pcFiles), pcFiles >= 90 ? 'ok' : pcFiles ? 'degraded' : 'down', spread) : null,
       pcPub != null ? line('📣', t('Mes publications'), t('{0} % copiées sur d’autres stations', pcPub), pcPub >= 90 ? 'ok' : pcPub ? 'degraded' : 'down', copies) : null,
-      line('🖨️', t('Ma carte de secours'), t('Imprimée à la création du compte : rangez-la chez vous.'), 'disabled', rescue)));
+      bk ? line('💾', t('Dernière copie'), bk.last_copy ? t('Partie chez vos amis {0}', K.when(bk.last_copy)) : t('Aucune copie partie pour l’instant.'), !bk.last_copy ? 'down' : now - bk.last_copy < 3 * 86400 ? 'ok' : 'degraded', guard || own) : null,
+      line('🖨️', t('Ma carte de secours'), card[0], card[1], rescue)));
 
   root.replaceChildren(...alerts, back ? h('div', { class: 'grid' }, back) : '', h('div', { class: 'grid' }, summary, guard || own, rescue, spread, hosting, copies, keys));
   // Arrivée par #/backup?open=copies (ancienne adresse de la réplication) : la carte des copies s'ouvre.

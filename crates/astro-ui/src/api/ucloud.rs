@@ -105,9 +105,23 @@ pub trait UcloudApi: Auth {
     fn plant_edit(&self, _who: &Principal, _path: String, _edit: Value, _lang: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("fiches plantes non disponibles sur cette station")) }
     }
-    /// Lance la reconnaissance de la plante de la photo `path`, à la demande du membre ; rend `{ fiche, warning }`.
-    fn plant_identify(&self, _who: &Principal, _path: String, _lang: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
+    /// Lance la reconnaissance de la plante de la photo `path`, à la demande du membre ; rend `{ fiche, warning }`. `crop` :
+    /// la seule zone à envoyer, `[x, y, largeur, hauteur]` en millièmes de la photo redressée.
+    fn plant_identify(&self, _who: &Principal, _path: String, _lang: String, _crop: Option<[u16; 4]>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("reconnaissance des plantes non disponible sur cette station")) }
+    }
+    /// uPl@ntNet : reconnaît la plante de la photo `path` (zone `crop`) d'après ce que la station et le cercle du membre ont
+    /// déjà vu, sans appel extérieur ; rend `{ guesses: [{ scientific, common, score, votes, near, circle }], status }`.
+    fn plant_local(&self, _who: &Principal, _path: String, _crop: Option<[u16; 4]>) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("uPl@ntNet non disponible sur cette station")) }
+    }
+    /// uPl@ntNet : `{ available, share, mine, circle, species, hits, trials }` du membre.
+    fn plant_learning(&self, _who: &Principal) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("uPl@ntNet non disponible sur cette station")) }
+    }
+    /// uPl@ntNet : le membre apprend avec son cercle (`share`) ou plus ; ses exemples sont publiés ou retirés. Rend `{ share, published }`.
+    fn plant_share(&self, _who: &Principal, _share: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("uPl@ntNet non disponible sur cette station")) }
     }
     /// Tourne des photos d'un quart de tour (`turn` : 1 vers la droite, -1 vers la gauche) ; rend `{ rotated, failed: [{path, error}] }`.
     fn rotate_photos(&self, _who: &Principal, _paths: Vec<String>, _turn: i8) -> impl Future<Output = Result<Value, ApiError>> + Send {
@@ -268,6 +282,8 @@ pub(super) fn routes<B: UcloudApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/ucloud/rotate", post(library_rotate::<B>))
         .route("/api/v1/ucloud/plant", get(plant_fiche::<B>).post(plant_identify::<B>))
         .route("/api/v1/ucloud/plant/fiche", post(plant_edit::<B>))
+        .route("/api/v1/ucloud/plant/local", post(plant_local::<B>))
+        .route("/api/v1/ucloud/plant/learn", get(plant_learning::<B>).post(plant_share::<B>))
         .route("/api/v1/ucloud/plants", get(plant_list::<B>))
         .route("/api/v1/ucloud/plants/atlas", get(plants_atlas::<B>))
         .route("/api/v1/ucloud/list", get(ucloud_list::<B>))
@@ -671,6 +687,8 @@ struct PlantBody {
     lang: String,
     #[serde(default)]
     fiche: Value,
+    #[serde(default)]
+    crop: Option<[u16; 4]>,
 }
 
 /// Langue des noms communs et de Wikipédia : deux lettres minuscules, français sinon.
@@ -693,7 +711,27 @@ async fn plant_identify<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(
     if !b.path.starts_with('/') || b.path.len() > 4096 {
         return reply(Err(ApiError::bad_request("chemin attendu")));
     }
-    reply(st.backend.plant_identify(&p, b.path, plant_lang(b.lang)).await)
+    reply(st.backend.plant_identify(&p, b.path, plant_lang(b.lang), b.crop).await)
+}
+
+async fn plant_local<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<PlantBody>) -> Response {
+    if !b.path.starts_with('/') || b.path.len() > 4096 {
+        return reply(Err(ApiError::bad_request("chemin attendu")));
+    }
+    reply(st.backend.plant_local(&p, b.path, b.crop).await)
+}
+
+async fn plant_learning<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {
+    reply(st.backend.plant_learning(&p).await)
+}
+
+#[derive(Deserialize)]
+struct PlantShareBody {
+    share: bool,
+}
+
+async fn plant_share<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<PlantShareBody>) -> Response {
+    reply(st.backend.plant_share(&p, b.share).await)
 }
 
 async fn plant_edit<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<PlantBody>) -> Response {

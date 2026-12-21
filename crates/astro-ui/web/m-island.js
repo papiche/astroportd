@@ -7,6 +7,15 @@
 const ago = s => (s ? new Date(s * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 const short = x => (x ? `${x.slice(0, 8)}…` : '—');
 const SETTLE = { paid: ['ok', 'Réglée en Ğ1'], short: ['degraded', 'En attente de fonds'], unknown: ['degraded', 'À vérifier par le Capitaine'], sending: ['muted', 'Règlement en cours'] };
+// Trois états seulement pour le membre (Mes Ẑen, Ğ1 en différé) : promise (en vérification), en attente de règlement (acceptée,
+// pas encore réglée en Ğ1, quelle qu'en soit la raison), réglée. Une promesse refusée est à part. Rend [étape, classe, détail].
+export const STEPS = [['promised', 'Promises'], ['waiting', 'En attente de règlement'], ['paid', 'Réglées en Ğ1']];
+export function stepOf(p) {
+  if (p.state === 'refused') return ['refused', 'err', 'Refusée'];
+  if (p.settled === 'paid') return ['paid', 'ok', 'Réglée en Ğ1'];
+  if (p.state === 'accepted') return ['waiting', ...(p.settled ? SETTLE[p.settled] || ['muted', p.settled] : ['muted', 'À régler au retour du réseau'])];
+  return ['promised', 'muted', 'Promise, en vérification'];
+}
 
 export default async function island(root, K, q) {
   const { h, t, api } = K;
@@ -30,7 +39,7 @@ export default async function island(root, K, q) {
     root.replaceChildren(h('h2', {}, t('Ğ1 en différé')), head,
       h('section', { class: 'card' }, h('h2', {}, t('Promesses')),
         rows.length ? h('ul', { class: 'files' }, rows.map(p => {
-          const [cls, label] = p.settled ? SETTLE[p.settled] || ['muted', p.settled] : p.state === 'accepted' ? ['muted', 'À régler au retour du réseau'] : p.state === 'refused' ? ['err', 'Refusée'] : ['muted', 'En vérification'];
+          const [, cls, label] = stepOf(p);
           return h('li', {},
             h('strong', {}, p.sent ? t('À {0}', who(p.dest)) : t('De {0}', who(p.author))),
             h('span', {}, ` ${p.amount_zen} Ẑen (${p.amount} Ğ1) · ${ago(p.at)} · `),

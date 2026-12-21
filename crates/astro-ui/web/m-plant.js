@@ -1,6 +1,6 @@
 'use strict';
-// Fiche plante d'une photo (#/plante?path=/Photos/x.jpg), comme la fiche d'un film : l'espèce (proposée par Pl@ntNet si la
-// coopérative a une clé, ou tapée à la main), puis ce qu'on en sait — comestible ?, préparation, propriétés médicinales,
+// Fiche plante d'une photo (#/plante?path=/Photos/x.jpg), comme la fiche d'un film : l'espèce (proposée par uPl@ntNet d'après
+// ce que la station et le cercle ont déjà vu, par Pl@ntNet si le membre ou la coopérative a une clé, ou tapée à la main), puis ce qu'on en sait — comestible ?, préparation, propriétés médicinales,
 // dangers, notes —, prérempli depuis Wikipédia et toujours modifiable. Rangée chiffrée dans l'uCloud du membre (/_/Plantes),
 // cherchable depuis Fichiers. Rien ne part sans un geste du membre.
 const FIELDS = [['description', 'En bref'], ['edible', 'Comestible ?'], ['preparation', 'Préparation'], ['medicinal', 'Propriétés médicinales'], ['dangers', 'Dangers'], ['notes', 'Mes notes']];
@@ -29,8 +29,9 @@ async function plantList(root, K, qs) {
     h('button', { class: 'ghost', 'data-m': 'mine', onclick: () => { mode = 'mine'; draw(); } }, '🌿 ' + t('Mes plantes')),
     h('button', { class: 'ghost', 'data-m': 'pub', onclick: async () => { mode = 'pub'; open = null; if (!pub) await loadPub(); draw(); } }, '🌍 ' + t('Publiées')),
     h('button', { class: 'ghost', 'data-m': 'atlas', onclick: async () => { mode = 'atlas'; if (!atlas) await loadAtlas(); draw(); } }, '🗺 ' + t('Atlas du cercle')));
-  const body = h('div', {}), note = h('p', { class: 'muted', role: 'status' });
-  root.replaceChildren(h('div', { class: 'bar' }, find), tabs, note, body);
+  const body = h('div', {}), note = h('p', { class: 'muted', role: 'status' }), learn = h('div', { class: 'pl-learn' });
+  root.replaceChildren(h('div', { class: 'bar' }, find), tabs, note, learn, body);
+  learnBox(learn, K);
   const drawAtlas = () => {
     const q = find.value.trim().toLowerCase();
     const pts = (atlas || []).filter(p => {
@@ -109,13 +110,38 @@ async function plantList(root, K, qs) {
   draw();
 }
 
+// uPl@ntNet (Mes plantes) : ce que la station a appris des fiches confirmées, ce que le cercle lui apporte, combien de fois elle a
+// vu juste, et le choix d'apprendre avec le cercle (espèce et empreinte d'image seulement).
+async function learnBox(box, K) {
+  const { h, t } = K;
+  let s;
+  try { s = await K.api('/api/v1/ucloud/plant/learn'); } catch { return; }
+  if (!s.available) return;
+  const share = h('input', { type: 'checkbox', id: 'pl-share', checked: !!s.share });
+  share.onchange = async () => {
+    share.disabled = true;
+    try { const r = await K.api('/api/v1/ucloud/plant/learn', { method: 'POST', body: { share: share.checked } });
+      K.toast(r.share ? t('{0} plante(s) partagée(s) avec votre cercle', r.published) : t('Vos plantes ne sont plus partagées'), 1); }
+    catch (e) { share.checked = !share.checked; K.toast(e.message); }
+    share.disabled = false;
+  };
+  const seen = s.mine || s.circle ? t('{0} fiche(s) apprises, {1} venues du cercle, {2} espèce(s)', s.mine, s.circle, s.species) : t('Rien appris pour l’instant : chaque espèce que vous confirmez lui apprend à la reconnaître.');
+  box.replaceChildren(h('p', {}, h('b', {}, '🌱 uPl@ntNet'), ' · ', seen,
+    s.trials ? h('span', {}, ' · ', t('a vu juste {0} fois sur {1}', s.hits, s.trials)) : null, ' ',
+    K.tip(t('uPl@ntNet reconnaît une plante d’après les fiches déjà confirmées, ici et dans votre cercle, sans rien envoyer sur Internet. Il apprend chaque fois que vous enregistrez l’espèce d’une fiche.'))),
+    h('p', { class: 'pl-share' }, share, ' ', h('label', { for: 'pl-share' }, t('Apprendre avec mon cercle')), ' ',
+      K.tip(t('Vos amis profitent de vos plantes reconnues, et vous des leurs. Seuls partent le nom de l’espèce et une empreinte de l’image : jamais la photo, ni le lieu, ni vos notes. Décocher retire tout.'))));
+}
+
 export default async function plant(root, K, qs) {
   if (!qs.get('path')) return plantList(root, K, qs);
   const { h, t } = K, path = qs.get('path') || '';
   const lang = (K.lang || 'fr').slice(0, 2), name = path.split('/').pop();
   root.replaceChildren(h('h2', {}, '🌿 ', t('Fiche plante')), h('p', { class: 'muted' }, t('Chargement…')));
   let v;
-  try { v = await K.api('/api/v1/ucloud/plant?path=' + encodeURIComponent(path)); } catch (e) { root.lastChild.replaceWith(h('p', { class: 'err', role: 'alert' }, e.message)); return; }
+  let learn = null;
+  try { [v, learn] = await Promise.all([K.api('/api/v1/ucloud/plant?path=' + encodeURIComponent(path)), K.api('/api/v1/ucloud/plant/learn').catch(() => null)]); } catch (e) { root.lastChild.replaceWith(h('p', { class: 'err', role: 'alert' }, e.message)); return; }
+  const local = !!learn?.available;
   const css = h('link', { rel: 'stylesheet', href: '/ui/m-plant.css' }); document.head.append(css); K.cleanup(() => css.remove());
   const img = h('img', { class: 'pl-photo', alt: name });
   K.blob(path, true).then(u => { img.src = u; }, () => img.remove());
@@ -128,19 +154,51 @@ export default async function plant(root, K, qs) {
   };
   const val = id => root.querySelector('#pl-' + id)?.value.trim() || '';
   let gbif = null;
+  // Seule une partie de la photo peut partir (audit B13) : une plante sur une photo de groupe, sans les visages. `zone` :
+  // [x, y, largeur, hauteur] en millièmes de la photo telle qu'on la voit. La visionneuse ouvre avec `visage=1` quand une
+  // personne est visible (ou que la détection n'a pas répondu) : alors rien ne part tant que la zone n'est pas entourée.
+  const faced = qs.get('visage') === '1';
+  let zone = null;
+  const cropBox = recog => {
+    const full = h('img', { alt: name, draggable: false });
+    K.blob(path, false).then(u => { full.src = u; }, () => {});
+    const z = h('div', { class: 'pl-zone', hidden: true }), wrap = h('div', { class: 'pl-cw' }, full, z);
+    const say = h('p', { class: 'muted', role: 'status' });
+    const place = () => {
+      z.hidden = !zone;
+      if (zone) Object.assign(z.style, { left: zone[0] / 10 + '%', top: zone[1] / 10 + '%', width: zone[2] / 10 + '%', height: zone[3] / 10 + '%' });
+      say.textContent = !v.available ? t('Entourez la plante : uPl@ntNet la reconnaît mieux seule, et apprend de cette zone.')
+        : zone ? t('Seule la zone entourée partira vers Pl@ntNet, sans les informations de la photo.')
+        : faced ? t('Une personne est visible : entourez seulement la plante, rien ne part avant.') : t('Toute la photo partira, sans ses informations (lieu, appareil). Glissez sur l’image pour n’en envoyer qu’une partie.');
+      if (recog) { recog.disabled = faced && !zone; recog.textContent = zone ? t('Reconnaître la zone entourée') : recog.dataset.label; }
+    };
+    let a = null;
+    const at = e => { const r = full.getBoundingClientRect(), c = v => Math.min(1000, Math.max(0, Math.round(v * 1000)));
+      return [c((e.clientX - r.left) / r.width), c((e.clientY - r.top) / r.height)]; };
+    wrap.onpointerdown = e => { e.preventDefault(); wrap.setPointerCapture(e.pointerId); a = at(e); };
+    wrap.onpointermove = e => { if (!a) return; const b = at(e); zone = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])]; place(); };
+    wrap.onpointerup = () => { a = null; if (zone && (zone[2] < 50 || zone[3] < 50)) zone = null; place(); };
+    place();
+    return h('details', { class: 'pl-crop', open: faced || !!zone }, h('summary', {}, '✂ ', v.available ? t('Choisir la partie à envoyer') : t('Entourer la plante')), say, wrap,
+      h('p', {}, h('button', { type: 'button', class: 'ghost', onclick: () => { zone = null; place(); } }, t('Effacer la zone'))));
+  };
 
   const paint = (f, warning) => {
     const sp = f.species || {};
     gbif = sp.gbif || null;
     const choose = m => () => {
-      root.querySelector('#pl-sci').value = m.scientific; root.querySelector('#pl-common').value = m.common.join(', '); root.querySelector('#pl-family').value = m.family; gbif = m.gbif;
+      root.querySelector('#pl-sci').value = m.scientific; root.querySelector('#pl-common').value = [].concat(m.common || []).join(', '); root.querySelector('#pl-family').value = m.family || ''; gbif = m.gbif || null;
     };
     const props = f.proposals.length ? h('fieldset', { class: 'pl-props' }, h('legend', {}, t('Propositions de Pl@ntNet')),
       f.proposals.map((m, i) => h('label', { class: 'pl-prop' }, h('input', { type: 'radio', name: 'pl-prop', checked: m.scientific === sp.scientific, onchange: choose(m) }),
         ' ', h('span', {}, h('strong', {}, m.common[0] || m.scientific), ' ', h('em', {}, m.scientific), ` · ${m.score} %`, m.danger ? h('span', { class: 'pl-bad', title: m.danger }, ' ⚠') : null, i === 0 ? h('small', { class: 'muted' }, ' · ', t('la plus probable')) : null))))
       : null;
-    const recog = v.available ? h('button', { type: 'button', class: f.proposals.length ? 'ghost' : '', onclick: ev => run(ev.target, () => K.api('/api/v1/ucloud/plant', { method: 'POST', body: { path, lang } })) },
-      f.proposals.length ? t('Relancer la reconnaissance') : t('Reconnaître la plante')) : null;
+    const guessBox = h('div', { class: 'pl-guess' });
+    const seenB = local ? h('button', { type: 'button', class: 'ghost', onclick: ev => guess(ev.target, guessBox, choose) }, '🌱 ' + t('Déjà vu ?')) : null;
+    const label = f.proposals.length ? t('Relancer la reconnaissance') : t('Reconnaître la plante');
+    const recog = v.available ? h('button', { type: 'button', class: f.proposals.length ? 'ghost' : '', 'data-label': label,
+      onclick: ev => run(ev.target, () => K.api('/api/v1/ucloud/plant', { method: 'POST', body: { path, lang, ...(zone && { crop: zone }) } })) }, label) : null;
+    const crop = v.available || local ? cropBox(recog) : null;
     const src = f.source ? h('p', { class: 'muted' }, t('Prérempli depuis Wikipédia : '), h('a', { href: f.source.url, target: '_blank', rel: 'noopener noreferrer' }, f.source.title), ` (${f.source.license}). `, t('À vérifier et compléter.')) : null;
     root.replaceChildren(
       h('h2', {}, '🌿 ', sp.common?.[0] || sp.scientific || t('Fiche plante')),
@@ -150,7 +208,7 @@ export default async function plant(root, K, qs) {
         warning ? h('p', { class: 'degraded', role: 'status' }, warning) : null)),
       h('section', { class: 'card wide' }, h('h3', {}, t('Quelle plante ?')),
         v.available ? null : h('p', { class: 'muted' }, t('Écrivez son nom, ou ajoutez votre clé Pl@ntNet (gratuite) pour la reconnaissance automatique :'), ' ', h('a', { href: '#/devices' }, t('Moi › Appareils'))),
-        recog, props,
+        h('p', { class: 'pl-acts' }, seenB, recog), crop, guessBox, props,
         h('div', { class: 'pl-grid' }, ...field('sci', 'Nom latin (ou le nom que vous connaissez)', sp.scientific || ''), ...field('common', 'Noms communs (séparés par des virgules)', (sp.common || []).join(', ')), ...field('family', 'Famille botanique', sp.family || '')),
         h('p', {}, h('button', { type: 'button', class: 'ghost', onclick: ev => run(ev.target, () => save(true)) }, t('Compléter depuis Wikipédia')),
           ' ', h('small', { class: 'muted' }, t('Remplit seulement les rubriques vides.')))),
@@ -196,10 +254,28 @@ export default async function plant(root, K, qs) {
   };
   const save = wiki => {
     const sci = val('sci');
-    const fiche = { species: sci ? { scientific: sci, common: val('common').split(',').map(s => s.trim()).filter(Boolean), family: val('family'), gbif } : null, wiki };
+    const fiche = { species: sci ? { scientific: sci, common: val('common').split(',').map(s => s.trim()).filter(Boolean), family: val('family'), gbif } : null, wiki,
+      ...(zone && { crop: { x: zone[0], y: zone[1], w: zone[2], h: zone[3] } }) };
     for (const [id] of FIELDS) fiche[id] = val(id);
     if (wiki && !sci) throw new Error(t('Écrivez d’abord le nom de la plante.'));
     return K.api('/api/v1/ucloud/plant/fiche', { method: 'POST', body: { path, lang, fiche } });
+  };
+  // uPl@ntNet : les fiches déjà vues les plus proches votent ; rien ne part de la station. Il propose, le membre choisit : une
+  // proposition ne remplit les champs qu'à son geste, et l'espèce n'est apprise qu'à l'enregistrement de la fiche.
+  const guess = async (b, box, choose) => {
+    b.disabled = true;
+    box.replaceChildren(h('p', { class: 'muted', role: 'status' }, t('uPl@ntNet compare avec ce qu’il a déjà vu…')));
+    try {
+      const r = await K.api('/api/v1/ucloud/plant/local', { method: 'POST', body: { path, ...(zone && { crop: zone }) } });
+      const st = r.status || {}, n = (st.mine || 0) + (st.circle || 0);
+      box.replaceChildren(r.guesses.length
+        ? h('fieldset', { class: 'pl-props' }, h('legend', {}, '🌱 ', t('D’après {0} fiche(s) déjà vue(s)', n)),
+          r.guesses.map(g => h('label', { class: 'pl-prop' }, h('input', { type: 'radio', name: 'pl-prop', onchange: choose(g) }),
+            ' ', h('span', {}, h('strong', {}, g.common || g.scientific), ' ', h('em', {}, g.scientific), ` · ${g.score} % · `, t('{0} fiche(s)', g.votes),
+              g.circle ? h('small', { class: 'muted' }, ' · ', t('avec le cercle')) : null, g.danger ? h('span', { class: 'pl-bad', title: g.danger }, ' ⚠ ', g.danger) : null))))
+        : h('p', { class: 'muted', role: 'status' }, n ? t('uPl@ntNet n’a encore rien vu de semblable. Écrivez son nom et enregistrez : il l’apprendra.') : t('uPl@ntNet n’a encore rien appris. Écrivez son nom et enregistrez : ce sera sa première plante.')));
+    } catch (e) { box.replaceChildren(h('p', { class: 'err', role: 'alert' }, e.message)); }
+    b.disabled = false;
   };
   // Un geste à la fois : bouton occupé pendant l'appel ; la fiche revenue fait foi.
   const run = async (b, call, ok) => {

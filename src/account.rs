@@ -229,14 +229,22 @@ impl AccountService {
         Ok(json!({ "unlocked": true }))
     }
 
-    pub(crate) async fn recovery_card(&self, hex: &str, ip: Option<IpAddr>, pass: &str) -> Result<Value, AccountError> {
+    /// Le PASS retapé est-il celui de ce compte ? Mêmes limites d'essais que la connexion ([`Self::unlock`]).
+    pub(crate) async fn check_pass(&self, hex: &str, ip: Option<IpAddr>, pass: &str) -> Result<String, AccountError> {
         let view = self.view(hex).await?;
-        let denied = || AccountError::Denied("carte indisponible pour ce compte".into());
-        let email = view["email"].as_str().ok_or_else(denied)?;
-        let verified = self.unlock(ip, email, pass).await?;
+        let denied = || AccountError::Denied("PASS non vérifiable pour ce compte".into());
+        let email = view["email"].as_str().ok_or_else(denied)?.to_owned();
+        let verified = self.unlock(ip, &email, pass).await?;
         if verified["hex"].as_str() != Some(hex) {
             return Err(denied());
         }
+        Ok(email)
+    }
+
+    pub(crate) async fn recovery_card(&self, hex: &str, ip: Option<IpAddr>, pass: &str) -> Result<Value, AccountError> {
+        let denied = || AccountError::Denied("carte indisponible pour ce compte".into());
+        let email = self.check_pass(hex, ip, pass).await.map_err(|e| if matches!(e, AccountError::Denied(_)) { denied() } else { e })?;
+        let email = email.as_str();
         let card = astro_lifecycle::share::read_share(&self.dir_of(email), 1)
             .filter(|s| s.index == 1 && s.hex == hex && s.email.eq_ignore_ascii_case(email))
             .ok_or_else(denied)?;
@@ -373,6 +381,16 @@ impl AccountService {
         let event: astro_nostr_proto::Event = serde_json::from_value(v.clone()).map_err(internal)?;
         (self.publish)(event).await.map_err(|e| AccountError::Internal(format!("publication : {e}")))?;
         Ok(v)
+    }
+
+    /// Signe **et publie** pour le compte un exemple uPl@ntNet (kind 30860, `crate::uplantnet`) ou son retrait : rien d'autre.
+    pub async fn publish_plant(&self, hex: &str, ev: &Value) -> Result<(), AccountError> {
+        if ev["kind"].as_u64() != Some(u64::from(kind::PLANT_EXAMPLE)) {
+            return Err(AccountError::Invalid("uPl@ntNet : exemple de plante (30860) seulement".into()));
+        }
+        let v = self.sign(hex, ev).await?;
+        let event: astro_nostr_proto::Event = serde_json::from_value(v).map_err(internal)?;
+        (self.publish)(event).await.map_err(|e| AccountError::Internal(format!("publication : {e}")))
     }
 
     /// Publication des événements signés de la station (relai local puis relais de la constellation).

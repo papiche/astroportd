@@ -31,7 +31,7 @@ Tout se trouve dans **Moi › Appareils** :
 |---|---|
 | **Adresse** du serveur | `https://<votre station>/dav` (bouton « Copier ») |
 | **Identifiant** | votre adresse (ex. `lea@qo-op.com`) |
-| **Mot de passe** | un **jeton d'appareil** (« Ajouter un appareil ») ou le **jeton principal** (bouton « Afficher ») |
+| **Mot de passe** | un **jeton d'appareil** (« Ajouter un appareil ») ou le **jeton principal** (replié sous « Avancé : le jeton principal », bouton « Afficher ») |
 
 Le sens des échanges est montré par trois signes :
 

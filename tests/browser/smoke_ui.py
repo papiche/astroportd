@@ -169,6 +169,8 @@ with sync_playwright() as pw:
     check(page.locator('button:text-is("Exporter mes clés")').is_disabled(), 'l\'export des clés exige une case de confirmation')
     # L'API donne `/dav` : l'écran montre (et copie) l'adresse complète, et le bouton de remplacement n'effraie pas sans raison.
     page.goto(f'http://127.0.0.1:{port}/#/devices'); page.wait_for_selector('#dv-label', state='attached'); page.wait_for_timeout(100)
+    check(not page.locator('button:text-is("👁 Afficher")').is_visible(), 'le jeton principal est rangé dans « Avancé »')
+    page.click('#dav > summary')
     main_text = page.inner_text('main')
     check(f'http://127.0.0.1:{port}/dav' in main_text, "l'adresse WebDAV est complète")
     # Le jeton principal se montre sans être remplacé (il est dérivé du secret de la station).
@@ -181,9 +183,13 @@ with sync_playwright() as pw:
     page.wait_for_function("localStorage.getItem('basic') !== btoa('alice@example.org:jeton')", timeout=3000); got = b64.b64decode(page.evaluate("localStorage.getItem('basic')")).decode(); check(got == 'alice@example.org:NOUVEAU-JETON', 'la session suit le nouveau jeton : ' + got)
     page.goto(f'http://127.0.0.1:{port}/#/backup'); page.wait_for_selector('#bk-keys'); page.wait_for_timeout(800)
     if not page.evaluate("document.querySelector('#bk-keys').open"): page.click('#bk-keys summary')  # le pli peut déjà être ouvert (état gardé)
-    page.wait_for_selector('#bk-keys[open]'); page.check('#ac-ok'); page.click('button:text-is("Exporter mes clés")'); page.wait_for_selector('textarea[aria-label=nsec]')
-    check(page.input_value('textarea[aria-label=nsec]') == 'nsec1secret', 'les clés exportées s\'affichent après confirmation')
-    check('[object' not in page.inner_text('main') and page.input_value('textarea[aria-label=dunikey]') == 'sec: x', 'la clé Ğ1 exportée est un champ, pas du texte « [object HTMLLabelElement] »')
+    page.wait_for_selector('#bk-keys[open]'); page.check('#ac-ok')
+    check(page.locator('button:text-is("Exporter mes clés")').is_disabled(), "sans le PASS retapé, pas d'export (audit B17)")
+    page.fill('#ac-kpass', '1234'); page.click('button:text-is("Exporter mes clés")'); page.wait_for_selector('textarea[aria-label^="Clé secrète Nostr"]', state='attached')
+    check(not page.locator('textarea[aria-label^="Clé secrète Nostr"]').is_visible(), 'les clés exportées sont masquées au départ')
+    check([b for p_, b in STATE['posts'] if p_ == '/api/v1/account/keys'][-1] == {'confirm': True, 'pass': '1234'}, "l'export envoie le PASS retapé")
+    check(page.input_value('textarea[aria-label^="Clé secrète Nostr"]') == 'nsec1secret', 'les clés exportées arrivent après le PASS et la confirmation')
+    check('[object' not in page.inner_text('main') and page.input_value('textarea[aria-label^="Clé Ğ1"]') == 'sec: x', 'la clé Ğ1 exportée est un champ, pas du texte « [object HTMLLabelElement] »')
     page.goto(f'http://127.0.0.1:{port}/#/account'); page.wait_for_selector('#ac-name'); page.fill('#ac-name', 'Alice B'); page.click('button:text-is("Enregistrer")'); page.wait_for_timeout(400)
     sent = [b for p_, b in STATE['posts'] if p_ == '/api/v1/account/profile']
     check(sent and sent[-1] == dict(name='Alice B'), 'seul le champ modifié du profil est envoyé : ' + str(sent[-1:]))
@@ -512,6 +518,9 @@ with sync_playwright() as pw:
     check(page.locator('a.fab[href="#/parcours"]').is_visible(), "✨ ouvre « Mon parcours » (BRO est dans Conversations)")
     page.goto(f'http://127.0.0.1:{port}/#/chat'); page.reload(); page.wait_for_selector('a.ab-item[href="#/bro"]', timeout=10000)
     check(page.locator('a.ab-item[href="#/bro"]').is_visible(), "une fois l'IA déclarée, BRO est en tête des conversations")
+    # Avant la saisie, BRO dit où partira le message (audit A06).
+    page.goto(f'http://127.0.0.1:{port}/#/bro'); page.wait_for_selector('.bro-route:has-text("station")')
+    check('restent sur votre station' in page.inner_text('.bro-route') and 'OpenRouter' in page.inner_text('.bro-route'), "BRO annonce la destination avant la saisie : " + page.inner_text('.bro-route'))
     # Mon parcours : trois étapes cochées d'après l'état réel ; l'Accueil n'en montre que la prochaine.
     page.goto(f'http://127.0.0.1:{port}/#/parcours'); page.wait_for_selector('main progress')
     titles = page.locator('main section.card h2').all_inner_texts()
@@ -533,7 +542,7 @@ with sync_playwright() as pw:
     page.click('button:has-text("Terminer la sélection")'); page.locator('.stream .tile >> nth=0').click(); page.wait_for_selector('#view[open]'); page.wait_for_timeout(300)
     check(page.locator('#view-n').is_visible() and page.locator('#view-t').inner_text().startswith('1 / '), 'la visionneuse propose suivante et précédente avec le rang')
     page.click('#view-n'); page.wait_for_timeout(300); check(page.locator('#view-t').inner_text().startswith('2 / '), 'suivante passe à la photo d\'après')
-    check(page.locator('#view-t button[aria-label="Tourner vers la gauche"]').count() == 1, 'la visionneuse permet de tourner la photo')
+    check(page.locator('#view-t .vt-menu button', has_text='Tourner vers la gauche').count() == 1, 'la visionneuse permet de tourner la photo (menu « Plus »)')
     page.click('#view-x')
     page.click('#lib-tab-map'); page.wait_for_selector('canvas.map'); page.wait_for_timeout(600)
     lit = page.evaluate("(() => { const c = document.querySelector('canvas.map'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; const seen = new Set(); for (let i = 0; i < d.length; i += 4 * 97) seen.add(d[i] + ',' + d[i+1] + ',' + d[i+2]); return seen.size; })()")

@@ -15,7 +15,6 @@ export default {
 "À vérifier par le Capitaine": "To be checked by the Captain",
 "Règlement en cours": "Settlement in progress",
 "À régler au retour du réseau": "To be settled when the network is back",
-"En vérification": "Being checked",
 "garantie par une station inconnue d'ici": "backed by a station unknown here",
 "Aucune promesse.": "No promises.",
 "Duniter injoignable depuis le {0}": "Duniter unreachable since {0}",
@@ -42,4 +41,8 @@ export default {
 "{0} membre(s), {1} promesse(s)": "{0} member(s), {1} promise(s)",
 "Aucune autre station vue en île.": "No other station seen in island mode.",
 "Une coupure touche souvent plusieurs stations : leurs promesses arrivent avec le crédit signé de leur station. Une station inconnue ne vaut que sa parole.": "An outage often hits several stations: their promises arrive with their station's signed credit. An unknown station is only as good as its word.",
+"Promises": "Promised",
+"En attente de règlement": "Awaiting settlement",
+"Réglées en Ğ1": "Settled in Ğ1",
+"Promise, en vérification": "Promised, being checked",
 };

@@ -17,4 +17,7 @@ export default {
 "Si votre station tombe, votre compte et vos fichiers sont retrouvés.": "Si su estación falla, su cuenta y sus archivos se recuperan.",
 "S'installer": "Instalarse",
 "Aller plus loin": "Ir más lejos",
+"Jeton créé : saisissez-le dans le téléphone, l'étape se coche à son premier contact.": "Token creado: introdúcelo en el teléfono, el paso se marca en su primer contacto.",
+"Un dossier est déjà relié : ajoutez le compte complet pour les contacts et l'agenda.": "Ya hay una carpeta enlazada: añade la cuenta completa para contactos y agenda.",
+"BRO répond avec l'IA de votre station ou la vôtre ; il dit où part chaque message.": "BRO responde con la IA de tu estación o la tuya; dice adónde va cada mensaje.",
 };

@@ -93,23 +93,28 @@ fn item(s: &Spot) -> Value {
 }
 
 /// Personnes nommées sur un ensemble de photos, les plus présentes d'abord.
-fn people_on(c: &Connection, owner: &str, paths: &[&str], except: Option<&str>, max: usize) -> rusqlite::Result<Vec<Value>> {
+fn people_on(c: &Connection, owner: &str, paths: &[&str], except: Option<(&str, Option<&str>)>, max: usize) -> rusqlite::Result<Vec<Value>> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    let mut n: HashMap<String, HashSet<String>> = HashMap::new();
-    let mut s = c.prepare_cached("SELECT name FROM faces WHERE owner_hex = ?1 AND ucloud_path = ?2 AND name IS NOT NULL AND name NOT LIKE 'Inconnu\\_%' ESCAPE '\\'")?;
+    // Une personne = un nom et sa fiche du carnet : deux homonymes restent deux personnes (audit B11), et la fiche suit le lien.
+    let mut n: HashMap<(String, Option<String>), HashSet<String>> = HashMap::new();
+    let mut s = c.prepare_cached("SELECT name, contact_uid FROM faces WHERE owner_hex = ?1 AND ucloud_path = ?2 AND name IS NOT NULL AND name NOT LIKE 'Inconnu\\_%' ESCAPE '\\'")?;
+    let same = |name: &str, uid: Option<&str>| except.is_some_and(|(en, eu)| match (uid, eu) {
+        (Some(a), Some(b)) => a == b,
+        _ => name == en,
+    });
     for p in paths {
-        for name in s.query_map(params![owner, p], |r| r.get::<_, String>(0))? {
-            let name = name?;
-            if Some(name.as_str()) != except {
-                n.entry(name).or_default().insert((*p).to_owned());
+        for row in s.query_map(params![owner, p], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))? {
+            let (name, uid) = row?;
+            if !same(&name, uid.as_deref()) {
+                n.entry((name, uid)).or_default().insert((*p).to_owned());
             }
         }
     }
-    let mut v: Vec<(String, usize)> = n.into_iter().map(|(k, s)| (k, s.len())).collect();
+    let mut v: Vec<((String, Option<String>), usize)> = n.into_iter().map(|(k, s)| (k, s.len())).collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    Ok(v.into_iter().take(max).map(|(name, photos)| json!({ "name": name, "photos": photos })).collect())
+    Ok(v.into_iter().take(max).map(|((name, uid), photos)| json!({ "name": name, "uid": uid, "photos": photos })).collect())
 }
 
 /// Un voyage repéré (indices dans la liste des photos).
@@ -219,7 +224,7 @@ pub fn person(c: &Connection, owner: &str, name: &str, uid: Option<&str>) -> rus
     Ok(json!({
         "name": name, "photos": rows.len(), "first": rows[rows.len() - 1].t, "last": rows[0].t,
         "items": rows.iter().take(36).map(item).collect::<Vec<_>>(), "years": years,
-        "with": people_on(c, owner, &paths[..paths.len().min(2000)], Some(name), 6)?, "trips": trips,
+        "with": people_on(c, owner, &paths[..paths.len().min(2000)], Some((name, uid)), 6)?, "trips": trips,
     }))
 }
 

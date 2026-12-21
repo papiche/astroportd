@@ -19,3 +19,18 @@ button.danger { color: var(--warn); }
 .vf-head { display: flex; gap: .4rem; align-items: center; justify-content: center; }
 .vf-head button { min-width: 2.75rem; font-size: 1.2rem; }
 .vf-acts { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; justify-content: center; width: 100%; }
+/* Barre de la visionneuse : « Plus » ouvre, vers le haut (la barre est sous la photo), les gestes moins fréquents ; Supprimer y est à part. */
+.vt-more { position: relative; display: inline-block; }
+.vt-more > summary { list-style: none; cursor: pointer; }
+.vt-more > summary::-webkit-details-marker { display: none; }
+.vt-more > summary::after { content: ' ▾'; }
+.vt-menu { position: absolute; right: 0; bottom: 100%; z-index: 5; overflow-y: auto; display: flex; flex-direction: column; min-width: 15rem; max-width: 90vw; padding: .3rem; margin-bottom: .25rem; background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; box-shadow: 0 .4rem 1.2rem #0005; }
+.vt-more.down .vt-menu { bottom: auto; top: 100%; margin: .25rem 0 0; }
+.vt-menu > button, .vt-menu > a { justify-content: flex-start; text-align: left; min-height: 2.75rem; width: 100%; }
+.vt-menu > hr { width: 100%; border: 0; border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent); margin: .25rem 0; }
+/* « Publier dans les communs » : ce qui part, avant de le publier. */
+.pc-dlg { max-width: min(30rem, 94vw); }
+.pc-dlg form { display: grid; gap: .5rem; }
+.pc-thumb { max-width: 100%; max-height: 40vh; justify-self: center; border-radius: .5rem; }
+.pc-terms { margin: .2rem 0; padding-left: 1.2rem; }
+.pc-warn { color: var(--warn); font-weight: 600; }

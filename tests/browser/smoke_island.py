@@ -38,6 +38,13 @@ with sync_playwright() as pw:
         check('null' not in txt, f'{name} : aucun « null » affiché')
         p.screenshot(path=str(OUT / f'island-member-{name}.png'), full_page=True)
 
+        # Mes Ẑen : les promesses à côté du portefeuille, en trois états (promises, en attente de règlement, réglées).
+        p.goto(f'http://127.0.0.1:{port}/#/money'); p.wait_for_selector('#mz-promises .mz-steps')
+        steps = p.locator('#mz-promises .mz-steps li').all_inner_texts()
+        check(len(steps) == 3 and steps[1].startswith('2') and 'attente de règlement' in steps[1] and steps[2].startswith('0'), f'{name} : Mes Ẑen montre les promesses en trois états : {steps}')
+        check(p.locator('#mz-promises a[href="#/island"]').count() == 1, f'{name} : Mes Ẑen mène au détail des promesses')
+        p.goto(f'http://127.0.0.1:{port}/#/island'); p.wait_for_selector('text=Promesses')
+
         # Même geste « Envoyer des Ẑen », averti à chaque étape.
         p.click('main button:has-text("Envoyer des Ẑen")'); p.wait_for_selector('#credit .cr-form')
         check(p.is_visible('#credit >> text=vos envois deviennent des promesses'), f'{name} : l\'envoi avertit avant (île ouverte)')
@@ -57,6 +64,12 @@ with sync_playwright() as pw:
         check('Île ouverte' in txt and 'Duniter injoignable' in txt, f'{name} : le Capitaine voit l\'île ouverte et la panne')
         check('Stations voisines en île' in txt and '4 membre(s), 3 promesse(s)' in txt, f'{name} : les stations voisines en île sont listées')
         check(p.input_value('#isl-auto') == '30', f'{name} : délai automatique affiché (30 min)')
+        # Une alerte mène au réglage qui la concerne.
+        STATE['alerts'] = [dict(id=1, message='Île ouverte : Duniter ne répond plus', source='island', count=1, first_at=1790000000, last_at=1790000000)]
+        p.goto(f'http://127.0.0.1:{port}/#/alerts'); p.wait_for_selector('.list li a')
+        check(p.get_attribute('.list li a', 'href') == '#/ile', f'{name} : l’alerte de l’île mène à l’île Ğ1')
+        STATE['alerts'] = []
+        p.goto(f'http://127.0.0.1:{port}/#/ile'); p.wait_for_selector('#isl-auto')
         p.select_option('#isl-auto', ''); p.wait_for_timeout(300)
         check(('/api/v1/station/island/auto', {'minutes': None}) in STATE['posts'], f'{name} : « Jamais seule » envoyé')
         p.screenshot(path=str(OUT / f'island-captain-{name}.png'), full_page=True)
