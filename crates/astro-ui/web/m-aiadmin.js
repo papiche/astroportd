@@ -1,6 +1,8 @@
 'use strict';
 // Station › Membres : IA des membres (docs/design/IA.md) : prêt, droits, quota, prix, parrainage.
-const MODES = [['off', 'Aucune IA'], ['station', 'L\'IA de la station'], ['own', 'La station, et la leur']];
+// Ce que la station prête : rien, son IA, ou son IA et ses services d'IA (Ollama…). La propre clé d'un membre chez un
+// fournisseur ne dépend pas de ce réglage : elle est toujours permise, à ses frais.
+const MODES = [['off', 'Rien de la station'], ['station', 'L\'IA de la station'], ['own', 'L\'IA et les services de la station']];
 const API = '/api/v1/station/ai';
 
 // Vue du serveur et envoi d'un réglage ; `done` repeint l'écran avec la vue revenue (elle fait foi).
@@ -47,6 +49,7 @@ export function card(K, v, done) {
       h('label', { for: 'aa-quota' }, t('Milliers de jetons par semaine (vide : sans limite)')), quota,
       h('label', { for: 'aa-price' }, t('Prix de l\'IA, en ẑ par semaine (0 : comprise)')), price),
     h('p', {}, save),
+    h('p', { class: 'muted' }, t('Chaque membre peut aussi brancher sa propre clé chez un fournisseur, et sa clé Pl@ntNet : à ses frais, sans compter dans le quota.')),
     h('p', { class: 'muted' }, t('Le prix est prélevé chaque semaine sur le MULTIPASS avec l\'hébergement (locataires) et entre dans l\'économie de la coopérative (3×1/3). Le quota compte les jetons de l\'IA de la station.')),
     h('details', { class: 'fold' }, h('summary', {}, t('Liens de parrainage de la coopérative')),
       h('p', { class: 'muted' }, t('Proposés aux membres qui n\'ont pas de compte chez ce fournisseur, et présentés comme un parrainage de la coopérative. Vide : le lien de la coopérative (MixRoute). Pour mettre le vôtre, copiez-le depuis la console du fournisseur (MixRoute : votre lien d\'invitation).')), refs));

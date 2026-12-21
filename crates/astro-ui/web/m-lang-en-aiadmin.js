@@ -1,14 +1,12 @@
 'use strict';
 // Dictionnaire en, IA des membres (m-aiadmin.js, écran Membres).
 export default {
-"Aucune IA": "No AI",
 "Ce qu'ils peuvent utiliser": "What they can use",
 "Changer": "Change",
 "IA de vos membres": "Your members' AI",
 "IA de {0}": "AI of {0}",
 "L'IA de la station": "The station's AI",
 "La déclarer": "Declare it",
-"La station, et la leur": "The station's, and their own",
 "Le prix est prélevé chaque semaine sur le MULTIPASS avec l'hébergement (locataires) et entre dans l'économie de la coopérative (3×1/3). Le quota compte les jetons de l'IA de la station.": "The price is charged weekly to the MULTIPASS with hosting (renters) and goes into the cooperative's economy (3×1/3). The quota counts the tokens of the station's AI.",
 "Liens de parrainage de la coopérative": "The cooperative's referral links",
 "Milliers de jetons par semaine": "Thousands of tokens a week",
@@ -27,4 +25,7 @@ export default {
 "{0} k jetons/sem.": "{0} k tokens/wk",
 "ẑ par semaine": "ẑ a week",
 "{0} requêtes/min": "{0} requests/min",
+"Rien de la station": "Nothing from the station",
+"L'IA et les services de la station": "The station's AI and AI services",
+"Chaque membre peut aussi brancher sa propre clé chez un fournisseur, et sa clé Pl@ntNet : à ses frais, sans compter dans le quota.": "Each member can also plug in their own provider key, and their Pl@ntNet key: at their own cost, outside the quota.",
 };

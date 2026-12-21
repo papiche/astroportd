@@ -90,3 +90,4 @@ body.pe-reviewing { overflow: hidden; }
 .pe-rv-left[data-sw=no] { box-shadow: 0 0 0 4px var(--bad, #c0392b); }
 .pe-rv-touch { display: none; font-size: .85rem; }
 @media (pointer: coarse) { .pe-rv-keys { display: none; } .pe-rv-touch { display: inline; } }
+.pe-pick .fp { max-width: none; } .pe-pick .fp-list { position: static; margin: .3rem 0 0; box-shadow: none; }

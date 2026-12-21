@@ -1,0 +1,10 @@
+/* Sélecteur « Qui est-ce ? » (m-facepick.js) : la case et sa liste de fiches du carnet, sous la case, au pouce. */
+.fp { position: relative; flex: 1 1 14rem; max-width: 22rem; text-align: left; }
+.fp input { width: 100%; min-height: 2.75rem; }
+.fp-list { position: absolute; left: 0; right: 0; bottom: 100%; z-index: 5; margin: 0 0 .25rem; padding: .25rem; list-style: none; max-height: 16rem; overflow: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; box-shadow: 0 .4rem 1.2rem #0005; }
+.fp-list li { display: flex; flex-direction: column; min-height: 2.75rem; justify-content: center; padding: .3rem .6rem; border-radius: .45rem; cursor: pointer; }
+.fp-list li[aria-selected=true], .fp-list li:hover { background: var(--accent); color: #fff; }
+.fp-list li[aria-selected=true] small, .fp-list li:hover small { color: inherit; }
+.fp-list .fp-new { font-weight: 600; }
+.fp-more { display: block; margin-top: .2rem; }

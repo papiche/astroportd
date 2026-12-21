@@ -151,9 +151,12 @@ $('#view-x').onclick = () => viewer.close();
 $('#view-p').onclick = () => show(at - 1);
 $('#view-n').onclick = () => show(at + 1);
 viewer.addEventListener('close', () => $('#view-b').replaceChildren());
-viewer.addEventListener('keydown', e => { if (e.key === 'ArrowRight') show(at + 1); else if (e.key === 'ArrowLeft') show(at - 1); else if (e.key === 'Home') show(0); else if (e.key === 'End') show(items.length - 1); else if (e.key === 's') share([items[at].path]); });
+// Flèches, Début et Fin parcourent les photos, sauf pendant une saisie (nommer un visage) ou dans le panneau des visages.
+// Pas de raccourci pour Partager : une lettre tapée ne doit jamais créer un lien.
+const typing = e => e.isComposing || e.target.closest?.('input, textarea, select, [contenteditable], .vf-panel');
+viewer.addEventListener('keydown', e => { if (typing(e)) return; if (e.key === 'ArrowRight') show(at + 1); else if (e.key === 'ArrowLeft') show(at - 1); else if (e.key === 'Home') show(0); else if (e.key === 'End') show(items.length - 1); });
 let x0 = null;
-$('#view-b').addEventListener('pointerdown', e => { x0 = e.clientX; });
+$('#view-b').addEventListener('pointerdown', e => { x0 = e.target.closest('.vf-panel, .vf-box, input, button, a') ? null : e.clientX; }); // glisser change de photo, pas un geste dans le panneau
 $('#view-b').addEventListener('pointerup', e => { if (x0 !== null && Math.abs(e.clientX - x0) > 60) show(at + (e.clientX < x0 ? 1 : -1)); x0 = null; });
 const del = p => req(dav + enc(p), { method: 'DELETE' });
 const picker = { on: false, set: new Set(), all: new Set(), lists: new Set(), change: () => {} };

@@ -307,7 +307,7 @@ ADMIN['index'] = dict(enabled=True, default=True, engine=[], lend=None, members=
 
 # Agents (m-agents.js) : un agent déclaré, une demande en mode navigateur ; l'écran prêté est une page de connexion dessinée.
 # IA du membre (m-ai.js) : l'Ollama de la station testé, OpenRouter testé (clé refusée).
-AI_VIEW = dict(ollama_url='http://127.0.0.1:11434', provider='openrouter', has_key=True, model='llama3.2:3b', captain=True, can_own=True,
+AI_VIEW = dict(can_local=True, ollama_url='http://127.0.0.1:11434', provider='openrouter', has_key=True, model='llama3.2:3b', captain=True, can_own=True,
                rights=dict(mode='station', quota_tokens_week=200000, price_zen_week=2, own=False),
                station=dict(family='cloud', provider='MixRoute', model='deepseek-v3'), referrals=dict(mixroute='https://console.mixroute.ai/register?aff=COOP'),
                offers=[dict(url='http://127.0.0.1:11434', service='ollama', label='Ollama de cette station', friend=False), dict(url='http://127.0.0.1:24017', service='vllm', label="vLLM d'une station amie", friend=True)],
@@ -510,6 +510,16 @@ def vent_price_set(body):
     st['price'] = dict(zen=c // 100, since=int(time.time()))
     return vent_price_view(body.get('plane'))
 
+
+def _bookq(path, contacts):
+    """`/api/v1/book?q=` : comme address_book::list, tous les mots, sans accents ni casse, dans le nom, la société, les emails."""
+    import unicodedata
+    from urllib.parse import urlparse, parse_qs
+    fold = lambda x: ''.join(c for c in unicodedata.normalize('NFD', x or '') if not unicodedata.combining(c)).lower()
+    q = fold(parse_qs(urlparse(path).query).get('q', [''])[0])
+    hay = lambda c: fold(' '.join([c['name'], c.get('org') or ''] + list(c.get('emails') or [])))
+    return [c for c in contacts if all(w in hay(c) for w in q.split())]
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def bro_answer(self, body):
@@ -636,7 +646,7 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/station/coop': return self.send(200, COOP)
         if p == '/api/v1/account/site/templates': return self.send(200, tpl_list())
         if p == '/api/v1/account/site': return self.send(200, dict(name='alice', files=0, has_index=True, visits=0, host_url=None, path_url='/site/alice/'))
-        if p == '/api/v1/presence': return self.send(200, dict(reachable=True, friends=[]))
+        if p == '/api/v1/presence': return self.send(200, dict(reachable=STATE.get('reachable', True), friends=[]))
         if p == '/api/v1/faces': return self.send(200, dict(enabled=False, unknown=0, suggestions=[]))
         if p == '/api/v1/account': return self.send(200, ACCOUNT)
         if p == '/api/v1/account/images': return self.send(200, dict(images=[], used=0, quota=1000000))
@@ -747,10 +757,10 @@ class H(BaseHTTPRequestHandler):
         if p.startswith('/api/v1/book'):
             STATE.setdefault('gets', []).append(self.path)
             lea = dict(name='Léa Martin', given='Léa', family='Martin', org='Atelier', title='', phones=[dict(kind='mobile', value='+33 6 12 34 56 78')], emails=[dict(kind='home', value='lea@example.org')], addresses=[], birthday='', note='', urls=[], groups=['Famille'], about='', picture='', nip05='', lud16='')
-            if p == '/api/v1/book': return self.send(200, dict(total=3, letters=['L', 'P'], groups=[dict(name='Famille', count=1)], contacts=[
+            if p == '/api/v1/book': return self.send(200, dict(total=3, letters=['L', 'P'], groups=[dict(name='Famille', count=1)], contacts=_bookq(self.path, [
                 dict(path='/Contacts/Moi.vcf', name='Alice', org='', title='', emails=['alice@example.org'], phones=[], groups=[], letter='A', me=True, pubkey='aa' * 32, via=None, warning=None, faces=0, picture=''),
-                dict(path='/Contacts/Lea.vcf', name='Léa Martin', org='Atelier', title='', emails=['lea@example.org'], phones=lea['phones'], groups=['Famille'], letter='L', me=False, pubkey='ab' * 32, via='vcard', warning=None, faces=12, picture=''),
-                dict(path='/Contacts/Paul.vcf', name='Paul Durand', org='', title='', emails=[], phones=[], groups=[], letter='P', me=False, pubkey=None, via=None, warning=None, faces=0, picture='')],
+                dict(path='/Contacts/Lea.vcf', uid='lea-1', name='Léa Martin', org='Atelier', title='', emails=['lea@example.org'], phones=lea['phones'], groups=['Famille'], letter='L', me=False, pubkey='ab' * 32, via='vcard', warning=None, faces=12, picture=''),
+                dict(path='/Contacts/Paul.vcf', name='Paul Durand', org='', title='', emails=[], phones=[], groups=[], letter='P', me=False, pubkey=None, via=None, warning=None, faces=0, picture='', uid='paul-1')]),
                 me_hint=STATE.get('me_hint')))  # forme de address_book::me_hint (smoke_book_me.py)
             if p == '/api/v1/book/me': return self.send(200, dict(path='/Contacts/Moi.vcf', me=True, pubkey='aa' * 32, fields=dict(lea, name='Alice', given='Alice', family='', org='', phones=[], emails=[dict(kind='home', value='alice@example.org')], groups=[], about='Capitaine'), faces=0, hosted_here='alice@example.org', profile=None, diff=None, drift=False))
             if p == '/api/v1/book/card' and STATE.get('card_unlinked'): return self.send(200, dict(path='/Contacts/Alice-tel.vcf', me=False, pubkey=None, via=None, fields=dict(lea, name='Alice Martin', emails=[dict(kind='home', value='alice@example.org')], groups=[]), faces=0, hosted_here=None, profile=None, diff=None, drift=False))
@@ -1070,6 +1080,7 @@ class H(BaseHTTPRequestHandler):
             STATE.setdefault('devices', []).append(d)
             return self.send(200, dict(d, token='dv_' + 'ab' * 16, note='Ce jeton ne sera plus jamais affiché : copiez-le maintenant.'))
         if p == '/api/v1/faces/photo/scan': return self.send(200, dict(queued=True))
+        if p == '/api/v1/presence': STATE['reachable'] = body['reachable']; return self.send(200, dict(reachable=body['reachable']))
         if p == '/api/v1/cosurf':
             STATE.setdefault('cosurf_created', []).append(body)
             return self.send(200, dict(COSURF['c1'], url='https://' + body['url'].split('://')[-1].split('/')[0] + '/'))

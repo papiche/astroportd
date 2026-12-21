@@ -23,6 +23,8 @@ pub struct UcloudBackend<B: BlobStore> {
     pub(super) exchanges_fn: Option<ExchangesFn>,
     pub(super) seer: Option<Arc<astro_index::LocalIndexer>>,
     pub(super) zen_credit: Option<BilletFn>,
+    /// Paramètres d'IA du membre : ils portent aussi sa clé Pl@ntNet.
+    pub(super) ai: Option<Arc<crate::member_ai::MemberAi>>,
 }
 
 impl_auth!(UcloudBackend);
@@ -138,6 +140,10 @@ fn trash_error(e: &astro_dav::vfs::VfsError) -> String {
 }
 
 impl<B: BlobStore> UcloudBackend<B> {
+    /// Clé Pl@ntNet de `owner` : la sienne d'abord, sinon celle de la station ou de la coopérative.
+    async fn plant_key(&self, owner: &str) -> Option<(String, crate::plantnet::KeySource)> {
+        crate::plantnet::key_for(&self.services.db, &self.services.uplanet_name, self.ai.as_deref(), owner).await
+    }
     fn now() -> i64 {
         SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
     }
@@ -742,17 +748,20 @@ impl<B: BlobStore> UcloudApi for UcloudBackend<B> {
         Ok(json!({ "rotated": rotated, "failed": failed }))
     }
     async fn plant_fiche(&self, who: &Principal, path: String) -> Result<Value, ApiError> {
-        crate::plant_fiche::view(&self.dav, &self.services.uplanet_name, &who.hex, &path).await.map_err(ApiError::bad_request)
+        let key = self.plant_key(&who.hex).await.map(|k| k.1);
+        crate::plant_fiche::view(&self.dav, key, &who.hex, &path).await.map_err(ApiError::bad_request)
     }
     async fn plant_list(&self, who: &Principal) -> Result<Value, ApiError> {
-        crate::plant_fiche::list(&self.dav, &self.services.uplanet_name, &who.hex).await.map_err(ApiError::internal)
+        let key = self.plant_key(&who.hex).await.map(|k| k.1);
+        crate::plant_fiche::list(&self.dav, key, &who.hex).await.map_err(ApiError::internal)
     }
     async fn plant_edit(&self, who: &Principal, path: String, edit: Value, lang: String) -> Result<Value, ApiError> {
         let edit: crate::plant_fiche::Edit = serde_json::from_value(edit).map_err(|e| ApiError::bad_request(format!("fiche illisible : {e}")))?;
         crate::plant_fiche::edit(&self.dav, &who.hex, &path, edit, &lang).await.map_err(ApiError::bad_request)
     }
     async fn plant_identify(&self, who: &Principal, path: String, lang: String) -> Result<Value, ApiError> {
-        crate::plant_fiche::recognize(&self.dav, &self.services.uplanet_name, &who.hex, &path, &lang).await.map_err(ApiError::bad_request)
+        let key = self.plant_key(&who.hex).await.map(|k| k.0);
+        crate::plant_fiche::recognize(&self.dav, key, &who.hex, &path, &lang).await.map_err(ApiError::bad_request)
     }
     async fn public_move(&self, who: &Principal, paths: Vec<String>, publish: bool) -> Result<Value, ApiError> {
         let site = self.site.as_ref().ok_or_else(|| ApiError::unavailable("site public non activé sur cette station"))?;

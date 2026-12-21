@@ -100,4 +100,3 @@ details .ai-caps li { white-space: normal; padding: .15rem 0; }
 .dv-vals dd { margin: 0; overflow-wrap: anywhere; }
 .dv-foot { margin-top: .8rem; }
 @media (max-width: 480px) { .dv-vals { grid-template-columns: 1fr; } .dv-vals dt { margin-top: .3rem; } }
-.dv-start a.btn.ghost { background: transparent; color: var(--accent); border: 1px solid var(--line); }

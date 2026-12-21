@@ -1,14 +1,12 @@
 'use strict';
 // Dictionnaire es, IA des membres (m-aiadmin.js, écran Membres).
 export default {
-"Aucune IA": "Ninguna IA",
 "Ce qu'ils peuvent utiliser": "Lo que pueden usar",
 "Changer": "Cambiar",
 "IA de vos membres": "IA de tus miembros",
 "IA de {0}": "IA de {0}",
 "L'IA de la station": "La IA de la estación",
 "La déclarer": "Declararla",
-"La station, et la leur": "La de la estación, y la suya",
 "Le prix est prélevé chaque semaine sur le MULTIPASS avec l'hébergement (locataires) et entre dans l'économie de la coopérative (3×1/3). Le quota compte les jetons de l'IA de la station.": "El precio se cobra cada semana al MULTIPASS con el alojamiento (inquilinos) y entra en la economía de la cooperativa (3×1/3). La cuota cuenta los tokens de la IA de la estación.",
 "Liens de parrainage de la coopérative": "Enlaces de patrocinio de la cooperativa",
 "Milliers de jetons par semaine": "Miles de tokens por semana",
@@ -27,4 +25,7 @@ export default {
 "{0} k jetons/sem.": "{0} k tokens/sem.",
 "ẑ par semaine": "ẑ por semana",
 "{0} requêtes/min": "{0} solicitudes/min",
+"Rien de la station": "Nada de la estación",
+"L'IA et les services de la station": "La IA y los servicios de IA de la estación",
+"Chaque membre peut aussi brancher sa propre clé chez un fournisseur, et sa clé Pl@ntNet : à ses frais, sans compter dans le quota.": "Cada miembro puede también conectar su propia clave de proveedor y su clave Pl@ntNet: a su cargo, fuera de la cuota.",
 };

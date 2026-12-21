@@ -2,7 +2,6 @@
 // Dictionnaire en, écran m-swarm.js (essaim : stations, fiches, Capitaines).
 export default {
 "vous suit": "follows you",
-"inconnu": "unknown",
 "Ne plus suivre": "Unfollow",
 "Vous ne suivez plus {0}": "You no longer follow {0}",
 "Vous suivez {0}": "You follow {0}",

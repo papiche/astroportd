@@ -440,19 +440,20 @@ pub async fn find(db: &Db, owner: &str, sha: &str, photo: &str) -> Result<Option
 }
 
 /// Fiche de la photo `path` (une vide si elle n'en a pas encore) et si la reconnaissance automatique est proposée.
-pub async fn view<B: BlobStore>(dav: &Arc<DavState<B>>, uplanet_name: &str, owner: &str, path: &str) -> Result<Value, String> {
+pub async fn view<B: BlobStore>(dav: &Arc<DavState<B>>, key: Option<plantnet::KeySource>, owner: &str, path: &str) -> Result<Value, String> {
     let (sha, _, _) = plantnet::photo(&dav.db, owner, path).await?;
     sync(dav, owner).await?;
     let fiche = find(&dav.db, owner, &sha, path).await?;
     let exists = fiche.is_some();
     let fiche = fiche.unwrap_or_else(|| Fiche { v: 1, sha: sha.clone(), photo: path.to_owned(), ..Fiche::default() });
     let parent_fiche = crate::cascade_share::find_parent_fiche_for_photo(dav, owner, path).await;
-    Ok(json!({ "available": plantnet::api_key(&dav.db, uplanet_name).await.is_some(), "exists": exists, "fiche": fiche, "parent_fiche": parent_fiche }))
+    Ok(json!({ "available": key.is_some(), "key": key.map(plantnet::KeySource::as_str), "exists": exists, "fiche": fiche, "parent_fiche": parent_fiche }))
 }
 
-/// La rubrique « Plantes » est-elle proposée au membre ? Oui si la coopérative a une clé Pl@ntNet, ou s'il a déjà des fiches.
-pub async fn offered(db: &Db, uplanet_name: &str, owner: &str) -> bool {
-    if plantnet::api_key(db, uplanet_name).await.is_some() {
+/// La rubrique « Plantes » est-elle proposée au membre ? Oui s'il a une clé Pl@ntNet (la sienne ou celle de la coopérative),
+/// ou s'il a déjà des fiches.
+pub async fn offered(db: &Db, key: Option<plantnet::KeySource>, owner: &str) -> bool {
+    if key.is_some() {
         return true;
     }
     let o = owner.to_owned();
@@ -464,7 +465,7 @@ pub async fn offered(db: &Db, uplanet_name: &str, owner: &str) -> bool {
 
 /// Toutes les fiches du membre dont la photo existe encore, la plus récente d'abord : de quoi faire la liste « Mes plantes »
 /// (nom, rubriques remplies, plante de la liste des très toxiques).
-pub async fn list<B: BlobStore>(dav: &Arc<DavState<B>>, uplanet_name: &str, owner: &str) -> Result<Value, String> {
+pub async fn list<B: BlobStore>(dav: &Arc<DavState<B>>, key: Option<plantnet::KeySource>, owner: &str) -> Result<Value, String> {
     sync(dav, owner).await?;
     let o = owner.to_owned();
     let rows: Vec<(String, String)> = dav
@@ -498,7 +499,7 @@ pub async fn list<B: BlobStore>(dav: &Arc<DavState<B>>, uplanet_name: &str, owne
         })
         .collect();
     items.sort_by(|a, b| b.0.cmp(&a.0));
-    Ok(json!({ "available": plantnet::api_key(&dav.db, uplanet_name).await.is_some(), "items": items.into_iter().map(|i| i.1).collect::<Vec<_>>() }))
+    Ok(json!({ "available": key.is_some(), "key": key.map(plantnet::KeySource::as_str), "items": items.into_iter().map(|i| i.1).collect::<Vec<_>>() }))
 }
 
 /// Ce que le membre envoie depuis l'écran de la fiche : l'espèce retenue et les rubriques ; `wiki` demande de préremplir les
@@ -567,8 +568,8 @@ pub async fn edit<B: BlobStore>(dav: &Arc<DavState<B>>, owner: &str, path: &str,
 
 /// Reconnaissance par Pl@ntNet, à la demande du membre : les propositions entrent dans la fiche ; la plus probable devient
 /// l'espèce si aucune n'était retenue, et les rubriques vides sont préremplies depuis Wikipédia.
-pub async fn recognize<B: BlobStore>(dav: &Arc<DavState<B>>, uplanet_name: &str, owner: &str, path: &str, lang: &str) -> Result<Value, String> {
-    let key = plantnet::api_key(&dav.db, uplanet_name).await.ok_or("la coopérative n'a pas activé la reconnaissance des plantes")?;
+pub async fn recognize<B: BlobStore>(dav: &Arc<DavState<B>>, key: Option<String>, owner: &str, path: &str, lang: &str) -> Result<Value, String> {
+    let key = key.ok_or("pas de clé Pl@ntNet : ajoutez la vôtre dans Moi › Appareils, ou demandez à la coopérative d'activer la sienne")?;
     let (sha, _, size) = plantnet::photo(&dav.db, owner, path).await?;
     if u64::try_from(size).unwrap_or(u64::MAX) > plantnet::MAX_PHOTO {
         return Err("photo trop lourde".into());

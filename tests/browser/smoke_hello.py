@@ -64,8 +64,8 @@ with sync_playwright() as pw:
 
     # Alice, sur ordinateur : elle voit la demande, la prend et répond.
     a = open_page(1280, 900, member=True)
-    a.goto(base + '/#/accueil'); a.wait_for_selector('#hl-on')
-    check(a.is_checked('#hl-on') and 'C’est quoi le code PASS ?' in a.inner_text('main'), 'Alice, disponible, voit qui attend et pourquoi')
+    a.goto(base + '/#/accueil'); a.wait_for_selector('#av-visitors')
+    a.wait_for_selector('#av-visitors:not([disabled])'); check(a.is_checked('#av-visitors') and 'C’est quoi le code PASS ?' in a.inner_text('main'), 'Alice, disponible, voit qui attend et pourquoi')
     a.get_by_role('button', name='💬 Répondre').click(); a.wait_for_selector('.hl-say textarea')
     R1 = '0000000000000001'
     check(posts('/api/v1/hello/take')[-1] == dict(room=R1), 'Alice prend la demande')
@@ -155,17 +155,22 @@ with sync_playwright() as pw:
 
     # L'écran du membre, sur téléphone, sombre, en anglais.
     m = open_page(400, 860, member=True, lang='en', dark=True)
-    m.goto(base + '/#/accueil'); m.wait_for_selector('#hl-on')
+    m.goto(base + '/#/accueil'); m.wait_for_selector('#av-visitors')
     w = m.evaluate('document.scrollingElement.scrollWidth')
     check(w <= 400, f'à 400 px, rien ne déborde ({w} px)')
-    check('Welcome visitors' in m.inner_text('main') and 'I am available to welcome visitors' in m.inner_text('main'), 'écran traduit en anglais')
-    m.uncheck('#hl-on'); m.wait_for_timeout(300)
-    check(posts('/api/v1/hello/available')[-1] == dict(on=False) and 'not welcoming anyone' in m.inner_text('main'), 'se retirer en un geste')
+    check('Welcome visitors' in m.inner_text('main') and "Welcome the station's visitors" in m.inner_text('main') and 'My availability' in m.inner_text('main'), 'écran traduit en anglais')
+    m.wait_for_selector('#av-visitors:not([disabled])'); m.uncheck('#av-visitors'); m.wait_for_timeout(300)
+    check(posts('/api/v1/hello/available')[-1] == dict(on=False) and 'welcome closed' in m.inner_text('.av-sum'), 'se retirer en un geste')
     m.screenshot(path=str(OUT / 'hello-accueillir-telephone-sombre-en.png'), full_page=True)
+    # Moi › Compte : le même panneau « Ma disponibilité », trois choix indépendants.
+    m.goto(base + '/#/account'); m.wait_for_selector('.av #av-friends:not([disabled])')
+    check(m.is_checked('#av-friends') and not m.is_checked('#av-visitors') and m.locator('.av #av-site').count() == 1, 'Moi › Compte : visio, accueil et bulle du site, au même endroit')
+    m.uncheck('#av-friends'); m.wait_for_timeout(300)
+    check(posts('/api/v1/presence')[-1] == dict(reachable=False) and posts('/api/v1/hello/available')[-1] == dict(on=False), 'couper la visio ne touche pas à l’accueil')
 
     # « Sur mon site » : Alice ouvre la bulle de son site et trouve la ligne à coller ailleurs.
-    a.goto(base + '/#/accueil'); a.wait_for_selector('#hl-site')
-    a.check('#hl-site'); a.wait_for_selector('.hl-snippet:visible', timeout=5000)
+    a.goto(base + '/#/accueil'); a.wait_for_selector('#av-site')
+    a.wait_for_selector('#av-site:not([disabled])'); a.check('#av-site'); a.wait_for_selector('.hl-snippet:visible', timeout=5000)
     snip = a.inner_text('.hl-snippet')
     check(posts('/api/v1/hello/site')[-1] == dict(on=True) and '/ui/hello.js' in snip and 'data-for=' in snip, 'la ligne à coller : ' + snip)
     # Son blog (CSP sandbox, origine opaque) : absente, on lui laisse un mot.

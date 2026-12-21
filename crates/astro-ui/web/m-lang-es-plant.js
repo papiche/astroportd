@@ -9,7 +9,6 @@ export default {
 "À vérifier et compléter.": "Para verificar y completar.",
 "Une reconnaissance peut se tromper : ne consommez jamais une plante sur la seule foi de cette fiche.": "El reconocimiento puede equivocarse: nunca consuma una planta basándose solo en esta ficha.",
 "Quelle plante ?": "¿Qué planta?",
-"Écrivez son nom : la reconnaissance automatique n’est pas activée sur cette station.": "Escriba su nombre: el reconocimiento automático no está activado en esta estación.",
 "Nom latin (ou le nom que vous connaissez)": "Nombre latino (o el nombre que conozca)",
 "Noms communs (séparés par des virgules)": "Nombres comunes (separados por comas)",
 "Famille botanique": "Familia botánica",
@@ -51,4 +50,6 @@ export default {
 "Ouvrir la fiche plante": "Abrir la ficha de planta",
 "{0} fiche(s) publiée(s)": "{0} ficha(s) publicada(s)",
 "Aucune fiche publiée : ouvrez une de vos plantes et choisissez « Publier dans le commun ».": "Ninguna ficha publicada: abra una de sus plantas y elija «Publicar en el común».",
+"Écrivez son nom, ou ajoutez votre clé Pl@ntNet (gratuite) pour la reconnaissance automatique :": "Escriba su nombre, o añada su clave Pl@ntNet (gratuita) para el reconocimiento automático:",
+"Moi › Appareils": "Yo › Dispositivos",
 };

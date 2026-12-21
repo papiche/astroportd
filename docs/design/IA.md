@@ -23,7 +23,10 @@ Le Capitaine décide qui s'en sert, combien, et pour combien de Ẑen par semain
 1. **Par défaut, l'IA du Capitaine est partagée.** Le Capitaine est un membre hébergé : il déclare son IA comme tout membre
    (même stockage chiffré pour lui seul, même carte) et coche « la partager avec mes membres ». Aucune clé n'est jamais
    montrée à un membre ni envoyée hors de la station.
-2. **Un membre n'utilise sa propre clé que si le Capitaine l'y autorise** (droit `own`).
+2. **Tout membre peut brancher sa propre clé chez un fournisseur**, à ses frais et hors quota (décision du 2026-12-20). Le droit
+   que règle le Capitaine ne porte que sur ce que **la station prête** : son IA, et ses services d'IA locaux (droit `own`).
+   Changer de fournisseur demande la clé du nouveau : une clé ne part jamais chez un autre fournisseur. La même fiche chiffrée
+   porte la clé Pl@ntNet du membre (`plantnet_key`), qui passe avant celle de la coopérative.
 3. **Une adresse uCloud est toujours en boucle locale** (`127.0.0.1`, `[::1]`, `localhost`). Le Capitaine peut donner tout port
    local ; un membre choisit seulement parmi les **offres** de la station : son Ollama (`--ollama`) et les accès ouverts vers
    le modèle de langage d'un ami (`forwards`, services `ollama`, `vllm`). Sans cette règle, un membre ferait parler la
@@ -70,7 +73,8 @@ Sans IA, la station fait déjà en local : recherche par l'image (SigLIP 2), lec
 
 Pour chaque membre, et une valeur par défaut pour tous :
 
-- **IA** : `off` (aucune), `station` (l'IA partagée du Capitaine, défaut), `own` (sa propre clé ou un uCloud, en plus) ;
+- **IA prêtée** : `off` (rien de la station), `station` (l'IA partagée du Capitaine, défaut), `own` (en plus, les services
+  d'IA de la station en boucle locale) ; sa propre clé chez un fournisseur reste toujours permise ;
 - **quota** : jetons par semaine (0 = sans limite) ; au-delà, BRO répond « quota de la semaine atteint » ;
 - **prix** : Ẑen par semaine pour l'IA, prélevé avec l'hébergement (`hosting_fee`, journal `ai_fee`, compté par `rents` donc
   par la clôture 3×1/3).

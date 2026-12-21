@@ -20,13 +20,9 @@ export function framed(K, f) {
   return box;
 }
 
-// La même photo en grand, dans un dialogue ; « Ouvrir dans la visionneuse » garde la navigation de l'uCloud.
-export function showFace(K, f, caption) {
-  const { h, t } = K;
-  const d = h('dialog', { class: 'fr-photo', 'aria-label': t('Photo du visage') },
-    h('form', { method: 'dialog' }, h('button', { class: 'x', 'aria-label': t('Fermer') }, '×')), framed(K, f),
-    h('p', { class: 'muted fr-cap' }, caption || f.path),
-    h('menu', {}, h('button', { type: 'button', class: 'ghost', onclick: () => { d.close(); K.open([{ path: f.path, mime: 'image/jpeg', mtime: 0 }], 0); } }, t('Ouvrir dans la visionneuse'))));
-  d.addEventListener('close', () => d.remove());
-  document.body.append(d); d.showModal();
+// « Voir la photo » (table de tri, Trier en grand, fiche d'une personne) : la visionneuse de l'uCloud, visages affichés et ce
+// visage choisi, pour le nommer ou le corriger sur place. `list` (facultatif) : les autres photos à parcourir avec les flèches.
+export function showFace(K, f, _caption, list) {
+  const all = list?.length ? list : [f];
+  K.open(all.map(p => ({ path: p.path, mime: 'image/jpeg', face: p.id })), Math.max(0, all.indexOf(f)));
 }

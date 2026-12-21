@@ -131,7 +131,7 @@ Pour comprendre le « pourquoi » (constellations, Ẑen, sauvegarde), lisez le 
 **Ce que vous devez voir.** Le compteur « à ranger » baisse ; la personne apparaît dans la liste avec son nombre de photos ; l'ami reçoit un partage.
 **Si ça ne marche pas.**
 
-- *Voir qui est sur une photo.* Ouvrez-la dans la visionneuse et touchez **👤 Visages** : chaque visage est cadré et nommé ; **↻ Relancer l'analyse** refait la recherche sur cette seule photo (après l'avoir tournée, par exemple).
+- *Voir qui est sur une photo.* Ouvrez-la dans la visionneuse et touchez **👤 Visages** : chaque visage est cadré. **Touchez un cadre** : un seul panneau s'ouvre pour ce visage. Tapez quelques lettres, la case propose les fiches de votre carnet (deux personnes du même nom restent deux choix) ; **Entrée** range le visage. Une ressemblance se confirme (« Oui, c'est Paul ») ou se corrige (« Quelqu'un d'autre ») ; ‹ › passent au visage voisin, Échap revient au résumé. **↻ Relancer l'analyse** refait la recherche sur cette seule photo (après l'avoir tournée, par exemple). Dans le tri des visages, **Voir la photo** ouvre cette même visionneuse, sur le bon visage.
 - *Aucun visage proposé.* La reconnaissance est peut-être en pause ou pas installée sur cette station : demandez à votre Capitaine (voir *Ma station › Santé*).
 - *Vous vous êtes trompé de nom.* Rouvrez la personne dans la Table de tri et corrigez ou retirez ses photos ; rien n'est envoyé à un ami sans le partage.
 
@@ -275,7 +275,7 @@ Pour comprendre le « pourquoi » (constellations, Ẑen, sauvegarde), lisez le 
 
 **À quoi ça sert.** Photographier une plante, savoir ce que c'est, garder sa fiche (comestible ? médicinale ? dangereuse ?) retrouvable dans votre recherche, et la partager avec vos proches, sans jamais révéler l'endroit exact où vous l'avez trouvée.
 **Pour qui.** Tout membre qui prend des plantes en photo.
-**Il faut.** Une photo de la plante dans **Fichiers**. Pour la reconnaissance automatique, que le Capitaine ait réglé une clé Pl@ntNet (voir plus bas) ; sans elle, vous écrivez vous-même le nom.
+**Il faut.** Une photo de la plante dans **Fichiers**. Pour la reconnaissance automatique, une clé Pl@ntNet : la vôtre (gratuite, dans **Moi › Appareils**, carte « Intelligence artificielle ») ou celle de la coopérative (voir plus bas) ; sans clé, vous écrivez vous-même le nom.
 
 1. Dans **Fichiers › Photos**, ouvrez la photo dans la visionneuse et touchez **🌿 Fiche plante**. Le bouton n'apparaît pas sur une photo où la station a reconnu un visage.
 2. Dans **Quelle plante ?**, touchez **Reconnaître la plante (1)**. La station envoie à Pl@ntNet une copie réduite de la photo, **sans lieu ni date**, et n'envoie rien tant que vous ne le demandez pas.

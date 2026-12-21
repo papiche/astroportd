@@ -71,9 +71,10 @@ with sync_playwright() as pw:
     nw = page.locator('.pe-pochette.new').bounding_box()
     page.mouse.move(*pos); page.mouse.down(); page.mouse.move(pos[0] + 20, pos[1] + 20, steps=4); page.mouse.move(nw['x'] + 30, nw['y'] + 15, steps=10); page.mouse.up(); page.wait_for_timeout(300)
     check(page.locator('dialog.pe-name[open]').count() == 1, 'déposer sur « Nouvelle personne » ouvre la demande de nom')
-    page.fill('dialog.pe-name input', 'Grand-père'); page.click('dialog.pe-name button[value=ok]'); page.wait_for_timeout(600)
+    page.fill('dialog.pe-name .fp input', 'Grand-père'); page.wait_for_selector('dialog.pe-name .fp-list li:has-text("Nouvelle fiche")')
+    page.click('dialog.pe-name .fp-list li:has-text("Nouvelle fiche")'); page.wait_for_timeout(600)
     assigns = [b for p_, b in STATE['posts'] if p_.endswith('/assign')]
-    check(assigns[-1]['name'] == 'Grand-père' and not assigns[-1].get('pubkey'), 'le nouveau nom est enregistré')
+    check(assigns[-1]['name'] == 'Grand-père' and assigns[-1].get('new') is True and not assigns[-1].get('pubkey'), 'le nouveau nom est enregistré : une nouvelle fiche, choisie explicitement')
     page.screenshot(path=str(OUT / 'board-dnd.png'))
     # « Pas à reconnaître » (confirmation acceptée) sur une sélection au lasso.
     page.click('button:has-text("Lasso")')
@@ -213,6 +214,8 @@ with sync_playwright() as pw:
     check(ph and str(ph[-1]['uri']).startswith('data:image/jpeg;base64,') and ph[-1]['path'] == '/Contacts/Lea.vcf', 'un visage reconnu devient la photo de la fiche')
     page.click('.ab-head button:has-text("Photo…")'); page.click('button:has-text("Retirer la photo")'); page.wait_for_timeout(400)
     check([b for p_, b in STATE['posts'] if p_ == '/api/v1/book/photo'][-1]['uri'] is None, 'la photo se retire')
+    page.fill('.ab-search input', ''); page.wait_for_timeout(500)  # la station filtre la liste par la recherche : on la vide
+    check(page.locator('.ab-item').count() == 3, 'la recherche vidée, toutes les fiches reviennent')
     page.evaluate("document.querySelector('main .ab-more').open = true"); page.click('.ab-menu button:has-text("Sélectionner")'); page.locator('.ab-chk >> nth=1').check(); page.wait_for_timeout(200)
     check('1 sélectionnée(s)' in page.inner_text('main'), 'une fiche cochée : le compte est affiché')
     page.click('button:has-text("Tout sélectionner")'); page.click('button:has-text("Supprimer la sélection")'); page.wait_for_timeout(400)

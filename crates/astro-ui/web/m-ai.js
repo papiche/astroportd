@@ -1,5 +1,6 @@
 'use strict';
-// Moi › Appareils, carte IA (docs/design/IA.md) : l'IA prêtée par la station, puis la sienne si le Capitaine le permet.
+// Moi › Appareils, carte IA (docs/design/IA.md) : l'IA prêtée par la station (selon les droits que donne le Capitaine), la
+// sienne chez un fournisseur (tout MULTIPASS, à ses frais) et sa clé Pl@ntNet pour reconnaître les plantes.
 const CAPS = [['chat', 'Discuter'], ['tools', 'Agir (outils)'], ['vision', 'Voir les images'], ['embeddings', 'Mémoire'], ['images', 'Créer des images']];
 // Fonction → capacité qu'elle demande.
 const USES = [['Discuter avec BRO', 'chat'], ['Résumer un document, une conversation', 'chat'], ['Traduire un message', 'chat'], ['BRO agit pour vous (fichiers, agenda, proches)', 'tools'], ['Décrire une photo, lire un document difficile', 'vision'], ['Créer une image', 'images']];
@@ -11,7 +12,6 @@ export default async function aiCard(card, K) {
   const tests = p.tests || {}, R = p.rights || {};
   const body = h('div');
   card.append(body);
-  if (!p.captain && R.mode === 'off') return void body.append(h('p', { class: 'muted' }, t('Votre Capitaine n\'a pas ouvert l\'IA à votre compte.')));
 
   // ── L'IA que la station prête : ce qu'elle est (jamais sa clé), ses limites, son test ──
   const lim = [R.quota_tokens_week ? t('jusqu\'à {0} jetons par semaine', R.quota_tokens_week.toLocaleString()) : null, R.price_zen_week ? t('{0} ẑ par semaine', R.price_zen_week) : null].filter(Boolean).join(' · ');
@@ -20,7 +20,7 @@ export default async function aiCard(card, K) {
     h('p', {}, st.family === 'cloud' ? t('Par Internet, chez {0}', st.provider || '?') : t('Sur votre station : tout reste chez vous.'), st.model ? ' · ' + st.model : ''),
     st.family === 'cloud' ? h('p', { class: 'muted' }, t('Vos messages sortent de la constellation, vers ce fournisseur.')) : '',
     lim && !p.captain ? h('p', { class: 'muted' }, lim) : '', result('station'), h('p', {}, testBtn('station')))
-    : p.captain ? '' : h('p', { class: 'muted' }, t('La station ne prête pas d\'IA pour l\'instant.'));
+    : p.captain ? '' : h('p', { class: 'muted' }, R.mode === 'off' ? t('Votre station ne vous prête pas d’IA : votre propre clé chez un fournisseur reste possible, ci-dessous.') : t('La station ne prête pas d\'IA pour l\'instant.'));
 
   // ── Sur votre station : une offre de la station (le Capitaine peut aussi donner une autre adresse locale) ──
   const offers = p.offers || [];
@@ -76,17 +76,31 @@ export default async function aiCard(card, K) {
     catch (e) { K.toast(e.message); }
     K.mod('m-ai.js').then(m => { card.replaceChildren(); m.default(card, K); });
   };
-  function testBtn(fam) { return h('button', { type: 'button', class: 'ghost', onclick: ev => run(ev.target, fam) }, t('Tester')); }
+  function testBtn(fam) { return h('button', { type: 'button', class: 'ghost', onclick: ev => run(ev.target, fam) }, fam === 'station' ? t('Tester') : t('Enregistrer et tester')); }
   local.append(offers.length || me.captain ? h('p', {}, testBtn('ucloud')) : '');
   cloud.append(h('p', {}, testBtn('cloud')));
+  if (!p.can_local) local.hidden = true; // les services d'IA de la station : selon les droits que donne le Capitaine
 
   const mine = p.can_own ? [h('h3', {}, t('Votre propre IA')), local, cloud, h('label', { for: 'ai-model' }, t('Modèle')), model, list, price]
     : [h('p', { class: 'muted' }, t('Utiliser votre propre clé ou un autre service : à demander à votre Capitaine.'))];
+  // ── Pl@ntNet : sa propre clé pour reconnaître les plantes (sinon celle de la coopérative, si elle en a une) ──
+  const pkey = h('input', { id: 'ai-plantnet', secret: true, autocomplete: 'off', maxlength: 256, 'aria-label': t('Clé Pl@ntNet'),
+    placeholder: p.has_plantnet_key ? t('Clé enregistrée : laisser vide pour la garder') : t('Clé Pl@ntNet') });
+  const plant = h('fieldset', { class: 'ai-fam' }, h('legend', {}, '🌿 ', t('Reconnaître les plantes (Pl@ntNet)')),
+    h('p', { class: 'muted' }, t('Seule une copie réduite de la photo part, sans lieu ni date, et seulement quand vous demandez une reconnaissance. Votre clé passe avant celle de la coopérative, sur votre propre quota.')),
+    h('p', {}, h('a', { href: 'https://my.plantnet.org/', target: '_blank', rel: 'noopener' }, t('Obtenir une clé gratuite chez Pl@ntNet') + ' ↗')),
+    h('label', { for: 'ai-plantnet' }, t('Clé Pl@ntNet')), pkey,
+    h('p', {}, h('button', { type: 'button', onclick: async ev => {
+      if (!pkey.value.trim()) return K.toast(t('Collez d’abord la clé'));
+      ev.target.disabled = true;
+      try { await K.api('/api/v1/me/ai', { method: 'POST', body: { plantnet_key: pkey.value.trim() } }); K.toast(t('Clé Pl@ntNet enregistrée'), 1); location.reload(); } catch (e) { K.toast(e.message); ev.target.disabled = false; }
+    } }, t('Enregistrer la clé')),
+    p.has_plantnet_key ? [' ', K.sure(t('Retirer la clé'), async () => { try { await K.api('/api/v1/me/ai', { method: 'POST', body: { plantnet_key: null } }); location.reload(); } catch (e) { K.toast(e.message); } }, t('Retirer votre clé Pl@ntNet ? La reconnaissance reprendra celle de la coopérative, s’il y en a une.'))] : ''));
   body.append(p.declared || st ? h('p', {}, h('span', { class: 'pill ok' }, t('Branché')), ' ', h('a', { href: '#/bro' }, t('Parler à BRO') + ' →')) : '',
     lent, ...mine,
     !p.can_own ? '' : h('p', {}, h('button', { type: 'button', onclick: async ev => { ev.target.disabled = true; try { await save(); K.toast(t('Paramètres IA enregistrés'), 1); location.reload(); } catch (e) { K.toast(e.message); ev.target.disabled = false; } } }, t('Enregistrer')),
       p.has_key ? [' ', K.sure(t('Retirer la clé'), async () => { try { await K.api('/api/v1/me/ai', { method: 'POST', body: { api_key: null } }); location.reload(); } catch (e) { K.toast(e.message); } }, t('Retirer la clé d\'API enregistrée ?'))] : ''),
-    uses());
+    uses(), plant);
 
   // Dernier test d'une famille : réponse, délai, capacités, crédit.
   function result(fam) {
@@ -101,7 +115,7 @@ export default async function aiCard(card, K) {
   // Ce que l'IA permet : une fonction est ouverte si une des deux familles a la capacité.
   function uses() {
     // Seules comptent les IA dont il peut se servir : la sienne seulement s'il y a droit.
-    const has = k => (p.can_own ? ['station', 'ucloud', 'cloud'] : ['station']).some(f => tests[f]?.ok && tests[f].caps?.[k] === true);
+    const has = k => (p.can_local ? ['station', 'ucloud', 'cloud'] : ['station', 'cloud']).some(f => tests[f]?.ok && tests[f].caps?.[k] === true);
     return h('details', { class: 'fold', open: !!(tests.station || tests.ucloud || tests.cloud) }, h('summary', {}, t('Ce que votre IA permet')),
       h('ul', { class: 'ai-caps' }, USES.map(([l, k]) => h('li', { class: 'ai-' + (has(k) ? 'yes' : 'no') }, has(k) ? '✅ ' : '➖ ', t(l)))),
       h('p', { class: 'muted' }, t('Sans IA, votre station fait déjà : recherche dans vos photos, lecture du texte des images, visages, recherche par le sens.')));

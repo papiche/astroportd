@@ -73,25 +73,10 @@ export default async function account(root, K) {
   const style = S && h('select', { id: 'ac-style', onchange: () => S.set(style.value) }, S.list.map(o => h('option', { value: o, selected: o === S.get() }, NAMES[o] || o)));
   const prefs = h('section', { class: 'card' }, head(t('Préférences'), t('Appliquées tout de suite, sur tous vos appareils pour la langue, sur celui-ci pour le style.')),
     h('label', { for: 'ac-lang' }, 'Langue de l\'interface'), lang, style ? [h('label', { for: 'ac-style' }, t('Style de l\'interface')), style] : null);
-  // ── Visio : être joignable (mes amis réciproques voient si je suis là ou en appel) et notifications d'appel sur cet appareil ──
-  const visio = h('div', { class: 'ac-visio' }, h('div', { class: 'ac-head' }, h('h3', {}, t('Visio')), tip(t('Seuls vos amis réciproques voient si vous êtes en ligne ou en appel, et seulement quand une page Astroport est ouverte. Rien n\'est gardé.'))));
-  prefs.append(visio);
-  K.api('/api/v1/presence').then(p => {
-    const box = h('input', { type: 'checkbox', id: 'vi-reach', checked: p.reachable, onchange: async () => {
-      box.disabled = true;
-      try {
-        await K.api('/api/v1/presence', { method: 'POST', body: { reachable: box.checked } });
-        K.toast(box.checked ? t('Vos amis voient quand vous êtes là') : t('Vous n\'êtes plus visible'), 1);
-        if (box.checked) K.mod('m-call.js').then(m => m.askNotify(), () => {});
-      } catch (e) { box.checked = !box.checked; K.toast(e.message); }
-      box.disabled = false;
-    } });
-    const N = window.Notification;
-    const notif = !N ? null : N.permission === 'granted' ? h('p', { class: 'muted' }, t('Notifications d\'appel : activées sur cet appareil.'))
-      : N.permission === 'denied' ? h('div', { class: 'ac-head muted' }, h('span', {}, t('Notifications d\'appel bloquées')), tip(t('Notifications d\'appel bloquées sur cet appareil : autorisez-les dans le navigateur pour être prévenu quand l\'onglet est en arrière-plan.')))
-      : h('p', {}, h('button', { type: 'button', class: 'ghost', onclick: async ev => { await N.requestPermission().catch(() => {}); ev.target.replaceWith(h('span', { class: 'muted' }, N.permission === 'granted' ? t('Notifications d\'appel activées') : t('Notifications refusées'))); } }, t('Être prévenu des appels sur cet appareil')));
-    visio.append(h('p', {}, h('label', { for: 'vi-reach' }, box, ' ', t('Être joignable en visio'))), notif || '');
-  }, () => { visio.hidden = true; });
+  // ── Ma disponibilité (m-avail.js) : visio pour mes amis, accueil des visiteurs, bulle de mon site, appels sur cet appareil ──
+  // Le même panneau qu'en tête de Proches › Accueillir.
+  const availBox = h('div');
+  K.mod('m-avail.js').then(m => availBox.replaceWith(m.default(K)), e => availBox.replaceChildren(h('p', { class: 'err' }, e.message)));
 
   // ── Mon espace (m-start.js : la part de chaque nature de fichier) ──
   const space = h('section', { class: 'card', hidden: true });
@@ -148,5 +133,5 @@ export default async function account(root, K) {
     h('div', { class: 'who' }, h('h2', {}, title), a.email && a.email !== title ? h('div', { class: 'sub' }, a.email) : null, h('span', { class: 'pill' }, ROLE[a.role] || a.role), a.guest ? h('span', { class: 'pill' }, 'Invité') : null));
   // Ce que je publie (site, images publiques, autres comptes) : utile, mais pas tous les jours ; replié sous les cartes du quotidien.
   const pub = h('details', { class: 'card wide fold ac-pub', ontoggle: ev => { if (ev.target.open && tplBox && !tplBox.dataset.on) { tplBox.dataset.on = '1'; K.mod('m-account-site.js').then(m => m.templates(K, tplBox), e => K.toast(e.message)); } } }, h('summary', {}, t('Ce que je publie'), ' ', h('small', { class: 'muted' }, t('site public, modèles, images, autres comptes'))), h('div', { class: 'grid' }, [sitebox, tplBox, pics, planes].filter(Boolean)));
-  root.replaceChildren(...[hero, guest, h('div', { class: 'grid' }, profile, prefs, space, pub)].filter(Boolean));
+  root.replaceChildren(...[hero, guest, h('div', { class: 'grid' }, profile, prefs, availBox, space, pub)].filter(Boolean));
 }

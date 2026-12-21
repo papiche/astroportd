@@ -40,82 +40,102 @@ export default c => {
       ...(isImg ? [faces(it, pl), pl, publishCommon(it)] : []),
       h('button', { class: 'ghost danger', onclick: () => remove([it.path]) }, t('Supprimer'))];
   };
-  // ── « 👤 Visages » : qui la station a reconnu dans cette photo, cadré et nommé sur l'image ; « Relancer » refait l'analyse
-  // de cette seule photo (après un quart de tour, ou si un visage a été manqué). ──
+  // ── « 👤 Visages » : qui la station a reconnu dans cette photo, cadré sur l'image. Chaque cadre est un bouton : il ouvre UN
+  // panneau pour ce visage (le nommer avec les fiches du carnet, confirmer ou corriger une ressemblance, ne plus le proposer).
+  // Sans cadre choisi, le panneau résume et propose « Relancer l'analyse ». C'est aussi ce qu'ouvre le tri des visages : une
+  // photo dont l'élément porte `face` (l'id d'un visage) s'ouvre visages affichés, ce visage choisi. ──
   if (!document.getElementById('css-photos-view')) document.head.append(h('link', { id: 'css-photos-view', rel: 'stylesheet', href: '/ui/m-photos.css' }));
-  let stopFaces = null; // l'instance de la photo précédente : sa surveillance de taille et ses cadres s'arrêtent
+  let stopFaces = null; // l'instance de la photo précédente : sa surveillance de taille, ses cadres et son attente s'arrêtent
   function faces(it, pl) {
     stopFaces?.();
     const P = '/api/v1/faces/photo', q = '?path=' + encodeURIComponent(it.path), here = () => viewer.open && cur().items[cur().at] === it;
     const b = h('button', { class: 'ghost', hidden: true, 'aria-expanded': 'false' }, '👤 ' + t('Visages'));
-    let data = null, on = false, tries = 0, ro = null;
+    let data = null, on = !!it.face, sel = it.face || null, tries = 0, ro = null, alive = true, edit = false;
     const box = () => document.getElementById('view-b'), img = () => box()?.querySelector(':scope > img');
     const clear = () => { ro?.disconnect(); ro = null; box()?.querySelectorAll('.vf-layer, .vf-panel').forEach(e => e.remove()); };
     const close = () => viewer.close();
-    // Un visage : son nom (vers sa page), « Est-ce X ? » (un geste pour confirmer), ou « Qui est-ce ? » (le nommer sur place).
-    const who = f => f.name ? h('a', { class: 'btn ghost', href: '#/person?n=' + encodeURIComponent(f.name) + (f.contact ? '&uid=' + encodeURIComponent(f.contact) : ''), onclick: close }, f.name)
-      : f.suggest ? h('button', { class: 'ghost', onclick: async ev => {
-        ev.target.disabled = true;
-        try { await api(`/api/v1/faces/${f.id}/accept`, { method: 'POST', body: {} }); toast(t('C’est noté : {0}', f.suggest), 1); load(); } catch (e) { toast(e.message, 0); ev.target.disabled = false; }
-      } }, t('Est-ce {0} ?', f.suggest))
-        : unknown(f);
-    // « Qui est-ce ? » : une case pour nommer ce visage sur place (comme le tri des visages), et le tri pour les autres.
-    const unknown = f => {
-      const q = h('button', { class: 'ghost' }, t('Qui est-ce ?'));
-      q.onclick = () => {
-        const name = h('input', { type: 'text', maxlength: 80, autocomplete: 'off', placeholder: t('Son nom'), 'aria-label': t('Son nom') });
-        const ok = h('button', { type: 'submit', 'aria-label': t('Nommer ce visage'), title: t('Nommer ce visage') }, '✓');
-        const form = h('form', { class: 'vf-name', onsubmit: async ev => {
-          ev.preventDefault();
-          const n = name.value.trim();
-          if (!n) return name.focus();
-          ok.disabled = true;
-          try { await api('/api/v1/faces/assign', { method: 'POST', body: { ids: [f.id], name: n } }); toast(t('C’est noté : {0}', n), 1); load(); } catch (e) { toast(e.message, 0); ok.disabled = false; }
-        } }, name, ok, h('a', { class: 'btn ghost', href: '#/people/tri', onclick: close }, t('Trier les autres visages')));
-        q.replaceWith(form); name.focus();
-      };
-      return q;
-    };
+    const changed = () => dispatchEvent(new CustomEvent('faces:changed'));
+    const face = () => data?.faces.find(f => f.id === sel);
+    const pick = id => { sel = id; edit = false; draw(); };
     const said = () => data.queued ? t('Analyse en cours…') : data.status == null ? t('Cette photo n’a pas encore été regardée.') : data.status === 'unreadable' ? t('Photo illisible pour la reconnaissance.')
-      : !data.faces.length ? t('Aucun visage trouvé.') : '';
-    const draw = () => {
+      : !data.faces.length ? t('Aucun visage trouvé.') : t('{0} visage(s) : touchez un cadre pour le nommer.', data.faces.length);
+    async function send(path, body, ok) {
+      try { await api(path, { method: 'POST', body }); toast(ok, 1); changed(); edit = false; await load(); } catch (e) { toast(e.message, 0); }
+    }
+    const assign = (f, tg) => send('/api/v1/faces/assign', { ids: [f.id], ...tg }, t('C’est noté : {0}', tg.name));
+    const forget = f => confirm(t('Ne plus proposer ce visage ? La photo reste dans votre uCloud.')) && send('/api/v1/faces/forget', { ids: [f.id] }, t('Ce visage ne sera plus proposé'));
+    // Le panneau du visage choisi : ‹ › passent au visage voisin (de gauche à droite), × revient au résumé.
+    async function facePanel(f) {
+      const i = data.faces.indexOf(f), n = data.faces.length, step = d => pick(data.faces[(i + d + n) % n].id);
+      const head = h('div', { class: 'vf-head' }, n > 1 ? h('button', { class: 'ghost', type: 'button', 'aria-label': t('Visage précédent'), onclick: () => step(-1) }, '‹') : '',
+        h('b', {}, t('Visage {0} / {1}', i + 1, n)), n > 1 ? h('button', { class: 'ghost', type: 'button', 'aria-label': t('Visage suivant'), onclick: () => step(1) }, '›') : '',
+        h('button', { class: 'ghost', type: 'button', 'aria-label': t('Fermer'), onclick: () => pick(null) }, '×'));
+      const nope = h('button', { class: 'ghost', type: 'button', onclick: () => forget(f) }, t('Pas à reconnaître'));
+      let body;
+      if (edit || (!f.name && !f.suggest)) {
+        const fp = (await import('/ui/m-facepick.js')).default({ api, h, t }, { onPick: tg => assign(f, tg), label: f.name ? t('Qui est-ce, si ce n’est pas {0} ?', f.name) : t('Qui est-ce ?') });
+        body = [fp.el, nope]; setTimeout(fp.focus, 0);
+      } else if (f.name) {
+        body = [h('a', { class: 'btn', href: '#/person?n=' + encodeURIComponent(f.name) + (f.contact ? '&uid=' + encodeURIComponent(f.contact) : ''), onclick: close }, '👤 ' + f.name),
+          h('button', { class: 'ghost', type: 'button', onclick: () => { edit = true; draw(); } }, t('Ce n’est pas {0}', f.name)), nope];
+      } else {
+        body = [h('button', { type: 'button', onclick: () => send(`/api/v1/faces/${f.id}/accept`, {}, t('C’est noté : {0}', f.suggest)) }, t('Oui, c’est {0}', f.suggest)),
+          h('button', { class: 'ghost', type: 'button', onclick: () => { edit = true; draw(); } }, t('Quelqu’un d’autre')), nope];
+      }
+      return [head, h('div', { class: 'vf-acts' }, ...body)];
+    }
+    async function draw() {
       clear();
       const im = img(), bx = box();
-      if (!on || !bx) return;
+      if (!on || !bx || !alive) return;
       if (!im) { setTimeout(() => { if (on && here()) draw(); }, 400); return; } // photo encore en déchiffrement
+      if (sel && !face()) sel = null;
       // Cadres posés sur l'image, dans son repère (l'orientation de la photo est déjà appliquée des deux côtés).
-      const layer = h('div', { class: 'vf-layer', 'aria-hidden': 'true' });
+      const layer = h('div', { class: 'vf-layer', role: 'group', 'aria-label': t('Visages') });
+      const boxes = data.faces.map((f, i) => h('button', { type: 'button', class: 'vf-box' + (f.name ? ' ok' : '') + (f.id === sel ? ' on' : ''), 'aria-pressed': String(f.id === sel),
+        'aria-label': t('Visage {0}', i + 1) + ' · ' + (f.name || (f.suggest ? t('Est-ce {0} ?', f.suggest) : t('inconnu'))), onclick: () => pick(f.id === sel ? null : f.id) },
+        h('b', { 'aria-hidden': 'true' }, f.name || (f.suggest ? f.suggest + ' ?' : String(i + 1)))));
+      layer.append(...boxes);
       const place = () => {
         const W = im.naturalWidth, H = im.naturalHeight, r = im.getBoundingClientRect(), o = viewer.getBoundingClientRect();
         if (!W || !H) return;
         Object.assign(layer.style, { left: r.left - o.left - viewer.clientLeft + viewer.scrollLeft + 'px', top: r.top - o.top - viewer.clientTop + viewer.scrollTop + 'px', width: r.width + 'px', height: r.height + 'px' });
-        layer.replaceChildren(...data.faces.map((f, i) => { const [x1, y1, x2, y2] = f.bbox; const e = h('span', { class: 'vf-box' + (f.name ? ' ok' : '') }, h('b', {}, f.name || (f.suggest ? f.suggest + ' ?' : String(i + 1))));
-          Object.assign(e.style, { left: x1 / W * 100 + '%', top: y1 / H * 100 + '%', width: (x2 - x1) / W * 100 + '%', height: (y2 - y1) / H * 100 + '%' }); return e; }));
+        data.faces.forEach((f, i) => { const [x1, y1, x2, y2] = f.bbox; Object.assign(boxes[i].style, { left: x1 / W * 100 + '%', top: y1 / H * 100 + '%', width: (x2 - x1) / W * 100 + '%', height: (y2 - y1) / H * 100 + '%' }); });
       };
       if (im.complete) place(); else im.addEventListener('load', place, { once: true });
       ro = new ResizeObserver(place); ro.observe(im);
-      const again = h('button', { class: 'ghost', disabled: data.queued, onclick: async ev => {
-        ev.target.disabled = true;
-        try { await api(P + '/scan', { method: 'POST', body: { path: it.path } }); toast(t('Analyse relancée : les visages arrivent dans un instant'), 1); tries = 0; load(); } catch (e) { toast(e.message, 0); ev.target.disabled = false; }
-      } }, '↻ ' + (data.status == null ? t('Chercher les visages') : t('Relancer l’analyse')));
-      bx.append(layer, h('div', { class: 'vf-panel', role: 'group', 'aria-label': t('Visages') }, said() ? h('span', { class: 'muted', role: 'status' }, said()) : '', ...data.faces.map(who), again));
-    };
+      const f = face();
+      const panel = h('div', { class: 'vf-panel', role: 'group', 'aria-label': t('Visages') });
+      if (f) panel.append(...await facePanel(f));
+      else {
+        const again = h('button', { class: 'ghost', type: 'button', disabled: data.queued, onclick: () => { tries = 0; send(P + '/scan', { path: it.path }, t('Analyse relancée : les visages arrivent dans un instant')); } },
+          '↻ ' + (data.status == null ? t('Chercher les visages') : t('Relancer l’analyse')));
+        panel.append(h('span', { class: 'muted', role: 'status' }, said()), again, data.faces.some(x => !x.name) ? h('a', { class: 'btn ghost', href: '#/people/tri', onclick: close }, t('Trier tous mes visages')) : '');
+      }
+      if (!alive || !on) return;
+      bx.append(layer, panel);
+      if (f) boxes[data.faces.indexOf(f)]?.scrollIntoView?.({ block: 'nearest' });
+    }
     const paint = () => {
       const n = data.faces.length;
       if (pl) pl.hidden = n > 0;
       b.hidden = !data.enabled;
       b.textContent = '👤 ' + (n ? t('Visages ({0})', n) : t('Visages'));
+      b.setAttribute('aria-expanded', String(on));
       if (on) draw();
-      // L'analyse tourne : on revient voir, sans fin (la visionneuse a pu changer de photo).
-      if (data.queued && tries++ < 40) setTimeout(() => { if (here()) load(); }, 3000);
+      // L'analyse tourne : on revient voir tant que la photo est montrée (40 fois au plus).
+      if (data.queued && tries++ < 40) setTimeout(() => { if (alive && here()) load(); }, 3000);
     };
     async function load() {
       try { data = await api(P + q); } catch { data = { enabled: false, faces: [] }; }
-      if (here()) paint();
+      if (alive && here()) paint();
     }
-    stopFaces = () => { on = false; clear(); };
+    // Échap avec un visage choisi revient au résumé au lieu de fermer la visionneuse.
+    const esc = e => { if (on && sel) { e.preventDefault(); pick(null); } };
+    viewer.addEventListener('cancel', esc);
+    stopFaces = () => { alive = false; on = false; clear(); viewer.removeEventListener('cancel', esc); };
     viewer.addEventListener('close', stopFaces, { once: true });
-    b.onclick = () => { on = !on; b.setAttribute('aria-expanded', String(on)); if (on) draw(); else clear(); };
+    b.onclick = () => { on = !on; if (!on) sel = null; b.setAttribute('aria-expanded', String(on)); if (on) draw(); else clear(); };
     if (pl) pl.hidden = true;
     load();
     return b;

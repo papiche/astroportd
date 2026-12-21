@@ -150,7 +150,7 @@ export default async function card(K, { path, me, blank, groups, onSaved, onClos
   const seen = !blank && d.faces ? h('section', { class: 'ab-seen' }, h('h4', {}, t('Ses visages ({0})', d.faces), ' · ', h('a', { href: '#/person?n=' + encodeURIComponent(f.name) + (d.uid ? '&uid=' + encodeURIComponent(d.uid) : '') }, t('Ses souvenirs'))), h('div', { class: 'ab-faces' }, h('span', { class: 'muted' }, t('Chargement…')))) : null;
   if (seen) (async () => {
     const r = await api('/api/v1/book/photo-choices?path=' + encodeURIComponent(d.path)), th = (await api('/api/v1/faces/thumbs', { method: 'POST', body: { ids: r.photos.map(p => p.id), size: 96 } })).thumbs, fr = await K.mod('m-framed.js');
-    seen.lastChild.replaceChildren(...r.photos.map(p => h('button', { type: 'button', class: 'ab-face', title: t('Voir la photo'), onclick: () => fr.showFace(K, p, f.name + ' · ' + p.path) }, h('img', { src: th[p.id] || '', alt: '', width: 56, height: 56 }))),
+    seen.lastChild.replaceChildren(...r.photos.map(p => h('button', { type: 'button', class: 'ab-face', title: t('Voir la photo'), onclick: () => fr.showFace(K, p, f.name + ' · ' + p.path, r.photos) }, h('img', { src: th[p.id] || '', alt: '', width: 56, height: 56 }))),
       ...(r.total > r.photos.length ? [h('a', { href: '#/people/tri' }, t('et {0} autre(s) sur la table de tri', r.total - r.photos.length))] : []));
   })().catch(e => seen.lastChild.replaceChildren(h('span', { class: 'muted' }, e.message)));
   // Fichiers échangés avec cette personne, et ce qu'elle peut faire chez vous : la fiche montre le lien, pas seulement l'adresse.

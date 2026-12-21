@@ -71,17 +71,26 @@ pub struct AiParams {
     /// Requêtes par minute que permet le compte de cette clé chez le fournisseur (défaut [`DEFAULT_RPM`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rpm: Option<u32>,
+    /// Clé Pl@ntNet du membre (reconnaissance des plantes, facturée sur son compte Pl@ntNet) : **jamais renvoyée par l'API**.
+    /// Elle passe avant celle de la coopérative ([`crate::plantnet::key_for`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plantnet_key: Option<String>,
 }
 
 impl AiParams {
     /// Une IA est-elle déclarée ? (Un Ollama, ou un fournisseur muni de sa clé.)
     pub fn declared(&self) -> bool {
-        self.ollama_url.is_some() || (self.provider.is_some() && self.api_key.is_some())
+        self.ollama_url.is_some() || self.cloud()
+    }
+
+    /// Un fournisseur sur Internet muni de sa clé : ouvert à tout MULTIPASS, à ses frais, quels que soient ses droits.
+    pub fn cloud(&self) -> bool {
+        self.provider.is_some() && self.api_key.is_some()
     }
 
     /// Vue pour l'interface : tout sauf la clé.
     pub fn view(&self) -> Value {
-        json!({ "ollama_url": self.ollama_url, "provider": self.provider, "has_key": self.api_key.is_some(), "model": self.model, "rpm": self.rpm, "default_rpm": DEFAULT_RPM, "declared": self.declared() })
+        json!({ "ollama_url": self.ollama_url, "provider": self.provider, "has_key": self.api_key.is_some(), "model": self.model, "rpm": self.rpm, "default_rpm": DEFAULT_RPM, "declared": self.declared(), "has_plantnet_key": self.plantnet_key.is_some() })
     }
 }
 
@@ -271,43 +280,48 @@ impl MemberAi {
         Some(Route { family, source, label, endpoint, model: p.model.clone(), rpm })
     }
 
-    /// Les IA que BRO peut employer pour `owner`, selon ses droits : l'IA prêtée par le Capitaine, et la sienne s'il y a droit
-    /// (en boucle locale, seulement une offre de la station, sauf pour le Capitaine).
+    /// Les IA que BRO peut employer pour `owner` : l'IA prêtée par le Capitaine et les services de la station (en boucle
+    /// locale, seulement ses offres, sauf pour le Capitaine) selon ses droits ; sa propre clé chez un fournisseur, toujours.
     ///
     /// # Errors
     /// Base ou clé indisponibles.
     pub async fn routes(&self, owner: &str, captain: bool) -> Result<Vec<Route>, AiError> {
         let mode = if captain { Mode::Own } else { self.rights_of(owner).await?.0.mode };
         let mut out = Vec::new();
-        if mode == Mode::Off {
-            return Ok(out);
-        }
-        if let Some((_, p)) = self.shared().await.filter(|(cap, _)| cap != owner) {
-            let family = if p.provider.is_some() && p.api_key.is_some() { Family::Cloud } else { Family::UCloud };
-            out.extend(self.route_of(&p, family, "station"));
-        }
-        if mode == Mode::Own {
-            let p = self.get(owner).await?;
-            if p.ollama_url.as_deref().is_some_and(|u| captain || self.offered(u)) {
-                out.extend(self.route_of(&p, Family::UCloud, "own"));
+        if mode != Mode::Off {
+            if let Some((_, p)) = self.shared().await.filter(|(cap, _)| cap != owner) {
+                let family = if p.cloud() { Family::Cloud } else { Family::UCloud };
+                out.extend(self.route_of(&p, family, "station"));
             }
-            out.extend(self.route_of(&p, Family::Cloud, "own"));
         }
+        let p = self.get(owner).await?;
+        if mode != Mode::Off && p.ollama_url.as_deref().is_some_and(|u| captain || self.offered(u)) {
+            out.extend(self.route_of(&p, Family::UCloud, "own"));
+        }
+        out.extend(self.route_of(&p, Family::Cloud, "own"));
         Ok(out)
     }
 
-    /// BRO est-il ouvert à `owner` ? Le Capitaine : s'il a déclaré une IA. Un membre : selon ses droits, l'IA partagée ou la
-    /// sienne. Une lecture impossible compte comme « non » (BRO reste masqué, rien ne casse).
+    /// BRO est-il ouvert à `owner` ? Le Capitaine : s'il a déclaré une IA. Un membre : sa propre clé chez un fournisseur, ou
+    /// selon ses droits l'IA partagée et les services de la station. Une lecture impossible compte comme « non ».
     pub async fn available(&self, owner: &str, captain: bool) -> bool {
-        let own = self.get(owner).await.is_ok_and(|p| p.declared());
+        let Ok(p) = self.get(owner).await else { return false };
         if captain {
-            return own;
+            return p.declared();
+        }
+        if p.cloud() {
+            return true;
         }
         match self.rights_of(owner).await.map(|r| r.0.mode) {
-            Ok(Mode::Own) => own || self.shared().await.is_some(),
+            Ok(Mode::Own) => p.ollama_url.as_deref().is_some_and(|u| self.offered(u)) || self.shared().await.is_some(),
             Ok(Mode::Station) => self.shared().await.is_some(),
             _ => false,
         }
+    }
+
+    /// Clé Pl@ntNet du membre, s'il en a enregistré une.
+    pub async fn plantnet_key(&self, owner: &str) -> Option<String> {
+        self.get(owner).await.ok()?.plantnet_key
     }
 
     async fn tests_of(&self, owner: &str) -> Result<serde_json::Map<String, Value>, AiError> {
@@ -337,7 +351,9 @@ impl MemberAi {
         if let Some(obj) = v.as_object_mut() {
             obj.insert("captain".into(), Value::Bool(captain));
             obj.insert("rights".into(), json!({ "mode": rights.mode, "quota_tokens_week": rights.quota_tokens_week, "price_zen_week": rights.price_zen_week, "own": set }));
-            obj.insert("can_own".into(), Value::Bool(captain || rights.mode == Mode::Own));
+            // Sa propre clé chez un fournisseur : toujours ; les services d'IA de la station : selon ses droits.
+            obj.insert("can_own".into(), Value::Bool(true));
+            obj.insert("can_local".into(), Value::Bool(captain || rights.mode == Mode::Own));
             let lent = shared.as_ref().filter(|(cap, _)| cap != owner && (captain || rights.mode != Mode::Off));
             obj.insert("station".into(), lent.map_or(Value::Null, |(_, p)| Self::shared_view(p)));
             obj.insert("offers".into(), Value::Array(self.offers()));
@@ -366,8 +382,8 @@ impl MemberAi {
                 (Self::endpoint_of(&p, None)?, p.model)
             }
             "cloud" | "ucloud" => {
-                if !captain && mode != Mode::Own {
-                    return Err(AiError::Invalid("votre Capitaine ne permet pas d'utiliser votre propre IA : demandez-le-lui".into()));
+                if family == "ucloud" && !captain && mode != Mode::Own {
+                    return Err(AiError::Invalid("votre Capitaine ne vous ouvre pas les services d'IA de la station : votre propre clé chez un fournisseur reste possible".into()));
                 }
                 let p = self.get(owner).await?;
                 if family == "ucloud" && !captain && !p.ollama_url.as_deref().is_some_and(|u| self.offered(u)) {
@@ -474,6 +490,7 @@ impl MemberAi {
         if let Some(v) = field("ollama_url") {
             p.ollama_url = v.map(|u| valid_url(&u)).transpose()?;
         }
+        let before = p.provider.clone();
         if let Some(v) = field("provider") {
             p.provider = match v {
                 None => None,
@@ -492,6 +509,13 @@ impl MemberAi {
                 Value::Null => None,
                 n => Some(n.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| (1..=10_000).contains(n)).ok_or_else(|| AiError::Invalid("requêtes par minute : un entier de 1 à 10 000".into()))?),
             };
+        }
+        // Changer de fournisseur demande la clé du nouveau : celle de l'ancien ne part jamais chez un autre.
+        if p.provider.is_some() && p.provider != before && p.api_key.is_some() && !matches!(field("api_key"), Some(Some(_))) {
+            return Err(AiError::Invalid(format!("nouveau fournisseur : collez la clé d'API de {}", p.provider.as_deref().unwrap_or_default())));
+        }
+        if let Some(v) = field("plantnet_key") {
+            p.plantnet_key = v.map(|k| valid_key(&k)).transpose()?;
         }
         if p.provider.is_none() {
             if matches!(field("api_key"), Some(Some(_))) {
@@ -603,8 +627,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Le Capitaine prête son IA ; un membre s'en sert selon ses droits, sans jamais voir la clé, et n'utilise la sienne qu'avec
-    /// le droit « own ».
+    /// Le Capitaine prête son IA ; un membre s'en sert selon ses droits, sans jamais voir la clé ; sa propre clé chez un
+    /// fournisseur lui est toujours ouverte, les services d'IA de la station seulement avec le droit « own ».
     #[tokio::test]
     async fn the_captain_lends_his_ai_and_each_member_uses_it_by_right() {
         const CAP: [u8; 32] = [0xC0; 32];
@@ -622,24 +646,35 @@ mod tests {
         ai.set(&cap, &json!({ "provider": "mixroute", "api_key": "sk-mr-TRESSECRET", "model": "gpt-x" })).await.unwrap();
         let v = ai.set_station(&cap, &json!({ "share": true })).await.unwrap();
         assert_eq!((v["share"].as_bool(), v["mine"]["provider"].as_str()), (Some(true), Some("MixRoute")));
-        // Le membre (droits par défaut : l'IA de la station) la voit, sans clé ; sa propre IA lui est fermée.
+        // Le membre (droits par défaut : l'IA de la station) la voit, sans clé ; les services d'IA de la station lui sont fermés,
+        // sa propre clé chez un fournisseur lui est ouverte (à ses frais).
         assert!(ai.available(&me, false).await);
         let mine = ai.view_for(&me, false).await.unwrap();
-        assert_eq!((mine["station"]["provider"].as_str(), mine["station"]["model"].as_str(), mine["can_own"].as_bool()), (Some("MixRoute"), Some("gpt-x"), Some(false)));
+        assert_eq!((mine["station"]["provider"].as_str(), mine["station"]["model"].as_str(), mine["can_own"].as_bool(), mine["can_local"].as_bool()), (Some("MixRoute"), Some("gpt-x"), Some(true), Some(false)));
         assert!(!mine.to_string().contains("TRESSECRET"));
-        ai.set(&me, &json!({ "provider": "openrouter", "api_key": "sk-or-1234567890" })).await.unwrap();
-        assert!(matches!(ai.test(&me, false, "cloud").await, Err(AiError::Invalid(m)) if m.contains("ne permet pas")));
+        ai.set(&me, &json!({ "provider": "openrouter", "api_key": "sk-or-1234567890", "plantnet_key": "2b10PLANTSECRET" })).await.unwrap();
+        let sources = |r: Vec<Route>| r.iter().map(|r| r.source).collect::<Vec<_>>();
+        assert_eq!(sources(ai.routes(&me, false).await.unwrap()), ["station", "own"], "l'IA prêtée, puis la sienne");
+        let mine = ai.view_for(&me, false).await.unwrap();
+        assert!(mine["has_plantnet_key"].as_bool().unwrap() && !mine.to_string().contains("PLANTSECRET") && !mine.to_string().contains("sk-or-"), "aucune clé renvoyée");
+        assert_eq!(ai.plantnet_key(&me).await.as_deref(), Some("2b10PLANTSECRET"));
+        // Changer de fournisseur sans sa clé : refusé, la clé d'OpenRouter ne part jamais chez Mistral.
+        assert!(matches!(ai.set(&me, &json!({ "provider": "mistral" })).await, Err(AiError::Invalid(m)) if m.contains("collez la clé")));
+        assert_eq!(ai.get(&me).await.unwrap().provider.as_deref(), Some("openrouter"));
         // Le test de l'IA prêtée part bien vers le fournisseur du Capitaine (injoignable ici : c'est dit, sans la clé).
         let t = ai.test(&me, false, "station").await.unwrap();
         assert_eq!((t["provider"].as_str(), t["ok"].as_bool()), (Some("mixroute"), Some(false)));
         assert!(!t.to_string().contains("TRESSECRET"));
-        // Droit « own » : sa propre clé s'ouvre. Droit « off » : plus rien, BRO masqué.
+        // Droit « own » : les services de la station s'ouvrent aussi. Droit « off » : plus d'IA prêtée, sa clé à lui reste.
         ai.set_station(&cap, &json!({ "member": { "hex": me, "rights": { "mode": "own" } } })).await.unwrap();
-        assert!(ai.view_for(&me, false).await.unwrap()["can_own"].as_bool().unwrap());
+        assert!(ai.view_for(&me, false).await.unwrap()["can_local"].as_bool().unwrap());
         ai.set_station(&cap, &json!({ "member": { "hex": me, "rights": { "mode": "off" } } })).await.unwrap();
-        assert!(!ai.available(&me, false).await);
         assert!(ai.view_for(&me, false).await.unwrap()["station"].is_null());
         assert!(matches!(ai.test(&me, false, "station").await, Err(AiError::Invalid(_))));
+        assert_eq!(sources(ai.routes(&me, false).await.unwrap()), ["own"]);
+        assert!(ai.available(&me, false).await, "sa propre clé suffit à BRO");
+        ai.set(&me, &json!({ "provider": null })).await.unwrap();
+        assert!(!ai.available(&me, false).await, "sans clé ni IA prêtée : BRO masqué");
         // Le Capitaine cesse de partager : le membre revenu au défaut n'a plus d'IA.
         ai.set_station(&cap, &json!({ "member": { "hex": me, "rights": null } })).await.unwrap();
         ai.set_station(&cap, &json!({ "share": false })).await.unwrap();

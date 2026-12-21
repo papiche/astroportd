@@ -9,7 +9,6 @@ export default {
 "À vérifier et compléter.": "To be checked and completed.",
 "Une reconnaissance peut se tromper : ne consommez jamais une plante sur la seule foi de cette fiche.": "Identification can be wrong: never eat a plant on the strength of this sheet alone.",
 "Quelle plante ?": "Which plant?",
-"Écrivez son nom : la reconnaissance automatique n’est pas activée sur cette station.": "Type its name: automatic identification is not enabled on this station.",
 "Nom latin (ou le nom que vous connaissez)": "Latin name (or the name you know)",
 "Noms communs (séparés par des virgules)": "Common names (comma-separated)",
 "Famille botanique": "Botanical family",
@@ -51,4 +50,6 @@ export default {
 "Ouvrir la fiche plante": "Open the plant sheet",
 "{0} fiche(s) publiée(s)": "{0} published sheet(s)",
 "Aucune fiche publiée : ouvrez une de vos plantes et choisissez « Publier dans le commun ».": "No published sheet: open one of your plants and choose “Publish to the commons”.",
+"Écrivez son nom, ou ajoutez votre clé Pl@ntNet (gratuite) pour la reconnaissance automatique :": "Write its name, or add your (free) Pl@ntNet key for automatic recognition:",
+"Moi › Appareils": "Me › Devices",
 };

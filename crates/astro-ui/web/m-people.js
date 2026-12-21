@@ -162,12 +162,12 @@ const wipe = ids => {
   if (!confirm(`Supprimer définitivement ${paths.size} photo(s) de votre uCloud, celles où apparaissent ces ${ids.length} visage(s) ?\nCette action est irréversible.`)) return;
   return act(r => `${r.deleted} photo(s) supprimée(s)`, () => K.api('/api/v1/faces/delete-photos', { method: 'POST', body: { ids } }));
 };
-function ask(ids) {
-  const d = root.querySelector('.pe-name'), inp = d.querySelector('input'), list = d.querySelector('datalist');
-  list.replaceChildren(...names().map(n => K.h('option', { value: n })));
-  d.querySelector('p').textContent = `${ids.length} visage(s) · un nom connu ou nouveau.`;
-  d.onsubmit = ev => { if (ev.submitter?.value === 'ok' && inp.value.trim()) target(inp.value.trim()).then(tg => assign(ids, tg)); };
-  inp.value = ''; d.showModal(); inp.focus();
+// « Nouvelle personne… » : la même case que la visionneuse (m-facepick.js), qui complète avec les fiches du carnet.
+async function ask(ids) {
+  const d = root.querySelector('.pe-name'), fp = (await import('/ui/m-facepick.js')).default(K, { onPick: tg => { d.close(); assign(ids, tg); } });
+  d.querySelector('p').textContent = K.t('{0} visage(s) · une fiche du carnet, ou une nouvelle.', ids.length);
+  d.querySelector('.pe-pick').replaceChildren(fp.el);
+  d.showModal(); fp.focus();
 }
 const names = () => [...new Set([...S.cards.map(c => c.name), ...S.people.map(p => p.name)])];
 const faceOf = id => S.byId.get(id)?.f || S.faces.find(x => x.id === id);
@@ -352,8 +352,7 @@ export default async function people(el, kit, q) {
         h('button', { class: 'pe-pochette new', 'data-drop': 'new' }, '＋ Nouvelle personne'), h('button', { class: 'pe-pochette trash', 'data-drop': 'trash' }, '✕ Pas à reconnaître'), h('button', { class: 'pe-pochette trash', 'data-drop': 'wipe' }, '🗑 Supprimer les photos'),
         h('input', { type: 'search', placeholder: 'Chercher une personne', 'aria-label': 'Chercher une personne', oninput: () => side() }), h('div', { class: 'pe-people' }),
         h('h3', {}, 'À ranger'), h('div', { class: 'pe-todo' }))),
-    tray, h('dialog', { class: 'pe-name', 'aria-labelledby': 'pe-n' }, h('form', { method: 'dialog' }, h('h2', { id: 'pe-n' }, 'Qui est-ce ?'), h('p', { class: 'muted' }), h('input', { 'list-id': 'pe-l', required: true, maxLength: 80, 'aria-label': 'Nom de la personne' }), h('datalist', { id: 'pe-l' }), h('menu', {}, h('button', { class: 'ghost', value: 'no', formNoValidate: true }, 'Annuler'), h('button', { value: 'ok' }, 'Ranger'))))), tip);
-  root.querySelector('input[list-id]').setAttribute('list', 'pe-l'); // `list` est en lecture seule côté DOM
+    tray, h('dialog', { class: 'pe-name', 'aria-labelledby': 'pe-n' }, h('form', { method: 'dialog' }, h('h2', { id: 'pe-n' }, 'Qui est-ce ?'), h('p', { class: 'muted' }), h('div', { class: 'pe-pick' }), h('menu', {}, h('button', { class: 'ghost', value: 'no', formNoValidate: true }, 'Annuler'))))), tip);
   cx = cv.getContext('2d');
   const size = () => { dpr = window.devicePixelRatio || 1; cv.width = Math.round(cv.clientWidth * dpr); cv.height = Math.round(cv.clientHeight * dpr); redraw(); };
   const ro = new ResizeObserver(size); ro.observe(cv); K.cleanup(() => ro.disconnect());
@@ -366,5 +365,8 @@ export default async function people(el, kit, q) {
   try { await load(); } catch (e) { root.replaceChildren(h('p', { class: 'err', role: 'alert' }, e.message)); }
   if (q?.has('grand') && rvCount()) review(); // le sas de Personnes ouvre directement « Trier en grand »
   K.cleanup(() => S.rv?.off());
+  // Un visage nommé dans la visionneuse (ouverte par « Voir la photo ») : la table se met à jour.
+  const changed = () => { if (!S.rv) load().catch(() => {}); };
+  addEventListener('faces:changed', changed); K.cleanup(() => removeEventListener('faces:changed', changed));
   K.every(60000, () => { if (!S.sel.size && !S.rv) load().catch(() => {}); });
 }

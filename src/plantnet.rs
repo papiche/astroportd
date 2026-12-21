@@ -1,5 +1,6 @@
-//! Reconnaissance **manuelle** d'une plante sur une photo, par l'API Pl@ntNet, quand la coopérative a publié sa clé
-//! (`PLANTNET_API_KEY` de la configuration coopérative, kind 30800 : [`crate::coop_config`]).
+//! Reconnaissance **manuelle** d'une plante sur une photo, par l'API Pl@ntNet, avec la clé du membre s'il en a mis une
+//! (Moi › Appareils, rangée chiffrée avec ses paramètres d'IA), sinon celle que la coopérative a publiée
+//! (`PLANTNET_API_KEY` de la configuration coopérative, kind 30800 : [`crate::coop_config`]) : [`key_for`].
 //!
 //! Le membre la déclenche lui-même, photo par photo (« Reconnaître la plante » dans la visionneuse) : rien ne part seul.
 //! Ce qui part : une copie **réduite et ré-encodée** de la photo (petit côté 1 280 px au plus, JPEG 90 %, donc sans EXIF :
@@ -162,8 +163,8 @@ pub async fn identify(api: &str, key: &str, lang: &str, jpeg: &[u8], limits: &Fe
         Ok(g) => g,
         Err(crate::fetch::FetchError::Status(404)) => return Ok(Vec::new()),
         // L'erreur ne recopie jamais l'adresse : elle porte la clé.
-        Err(crate::fetch::FetchError::Status(401 | 403)) => return Err("la clé Pl@ntNet est refusée (celle de la station si le Capitaine en a mis une, sinon celle de la coopérative)".into()),
-        Err(crate::fetch::FetchError::Status(429)) => return Err("quota Pl@ntNet épuisé pour aujourd'hui : le Capitaine peut donner la clé de sa station (Configuration coopérative › Pl@ntNet)".into()),
+        Err(crate::fetch::FetchError::Status(401 | 403)) => return Err("la clé Pl@ntNet est refusée : vérifiez la vôtre (Moi › Appareils), ou demandez au Capitaine celle de la station".into()),
+        Err(crate::fetch::FetchError::Status(429)) => return Err("quota Pl@ntNet épuisé pour aujourd'hui : votre propre clé (Moi › Appareils) a son quota à elle".into()),
         Err(e) => return Err(format!("Pl@ntNet injoignable : {e}")),
     };
     let mut out = Vec::new();
@@ -177,6 +178,38 @@ pub async fn identify(api: &str, key: &str, lang: &str, jpeg: &[u8], limits: &Fe
 /// Clé Pl@ntNet : celle de la station si le Capitaine en a mis une, sinon celle publiée par la coopérative.
 pub async fn api_key(db: &Db, uplanet_name: &str) -> Option<String> {
     crate::coop_config::setting(db, uplanet_name, "PLANTNET_API_KEY").await
+}
+
+/// D'où vient la clé employée pour un membre : la sienne ([`crate::member_ai::AiParams::plantnet_key`]), sinon celle de
+/// la station ou de la coopérative. Jamais l'une à la place de l'autre en silence : l'écran dit laquelle sert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySource {
+    /// La clé du membre, sur son compte Pl@ntNet.
+    Mine,
+    /// La clé de la station ou de la coopérative.
+    Coop,
+}
+
+impl KeySource {
+    /// Nom donné à l'interface.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mine => "mine",
+            Self::Coop => "coop",
+        }
+    }
+}
+
+/// Clé à employer pour `owner` : la sienne d'abord, sinon celle de la station ou de la coopérative.
+pub async fn key_for(db: &Db, uplanet_name: &str, ai: Option<&crate::member_ai::MemberAi>, owner: &str) -> Option<(String, KeySource)> {
+    if let Some(k) = match ai {
+        Some(a) => a.plantnet_key(owner).await,
+        None => None,
+    } {
+        return Some((k, KeySource::Mine));
+    }
+    api_key(db, uplanet_name).await.map(|k| (k, KeySource::Coop))
 }
 
 /// Photo `path` du membre : `(empreinte, type MIME, taille)`, ou un message si ce n'est pas une photo qui se reconnaît.

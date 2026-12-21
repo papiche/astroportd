@@ -9,8 +9,7 @@ export default async function hello(root, K) {
   for (const f of ['m-agents.css', 'm-hello.css']) { const css = h('link', { rel: 'stylesheet', href: '/ui/' + f }); document.head.append(css); K.cleanup(() => css.remove()); }
   const post = (url, body) => K.api(url, { method: 'POST', body });
   const say = h('p', { class: 'sr-only', role: 'status', 'aria-live': 'polite' });
-  const toggle = h('input', { type: 'checkbox', id: 'hl-on' }), siteToggle = h('input', { type: 'checkbox', id: 'hl-site' }), botToggle = h('input', { type: 'checkbox', id: 'hl-bot' });
-  const hint = h('p', { class: 'muted' });
+  const botToggle = h('input', { type: 'checkbox', id: 'hl-bot' });
   const waiting = h('ul', { class: 'ag-list' }), waitCard = h('section', { class: 'card' }, h('h2', {}, t('Ils attendent')), waiting);
   const notes = h('ul', { class: 'ag-list' }), notesCard = h('section', { class: 'card' }, h('h2', {}, '✉️ ', t('Mots laissés sur votre site')), notes);
   // Conversations en cours : elles se tiennent dans le chat ; ici, un rappel qui y mène.
@@ -47,10 +46,7 @@ export default async function hello(root, K) {
   async function load() {
     {
       const o = await K.api('/api/v1/hello');
-      toggle.checked = o.available; siteToggle.checked = o.site; botToggle.checked = o.bot; botCard.hidden = !(o.captain && o.bot_ready);
-      hint.textContent = !o.available && !o.site ? t('Vous n’accueillez personne pour l’instant.')
-        : !o.named ? t('Les visiteurs vous voient comme « un membre de la station » : ajoutez un nom à votre profil pour qu’ils sachent à qui ils parlent.')
-        : t('Les visiteurs vous voient comme « {0} ». Gardez l’application ouverte : vous êtes disponible tant qu’elle l’est.', o.name);
+      botToggle.checked = o.bot; botCard.hidden = !(o.captain && o.bot_ready);
       siteBox.hidden = !o.site;
       waitCard.hidden = !o.available && !o.site;
       waiting.replaceChildren(...(o.waiting.length ? o.waiting.map(r => h('li', {}, h('strong', {}, (r.site ? '🌐 ' : '') + what(r)), h('span', { class: 'muted' }, r.elsewhere ? ' · ' + t('station voisine') : '', ' · ', r.page, ' · ', ago(r.since)),
@@ -70,14 +66,6 @@ export default async function hello(root, K) {
     catch (e) { K.toast(e.message); btn.disabled = false; refresh(); }
   }
 
-  toggle.onchange = async () => {
-    try { await post('/api/v1/hello/available', { on: toggle.checked }); say.textContent = toggle.checked ? t('Vous êtes disponible pour accueillir.') : t('Vous n’accueillez plus de nouveaux visiteurs.'); refresh(); }
-    catch (e) { K.toast(e.message); toggle.checked = !toggle.checked; }
-  };
-  siteToggle.onchange = async () => {
-    try { await post('/api/v1/hello/site', { on: siteToggle.checked }); say.textContent = siteToggle.checked ? t('La bulle est ouverte sur votre site.') : t('La bulle est fermée sur votre site.'); refresh(); }
-    catch (e) { K.toast(e.message); siteToggle.checked = !siteToggle.checked; }
-  };
 
   botToggle.onchange = async () => {
     try { await post('/api/v1/hello/bot', { on: botToggle.checked }); say.textContent = botToggle.checked ? t('BRO répond aux visiteurs qui attendent.') : t('BRO ne répond plus aux visiteurs.'); refresh(); }
@@ -103,14 +91,11 @@ export default async function hello(root, K) {
   me ??= await K.api('/api/v1/me').catch(() => null);
   code.textContent = snippet();
   root.replaceChildren(
+    // Les choix (visio, accueil, bulle du site) : le panneau « Ma disponibilité », le même que dans Moi › Compte.
+    (await K.mod('m-avail.js')).default(K, { onChange: refresh }),
     h('section', { class: 'card' }, h('h2', {}, '🙋 ', t('Accueillir les visiteurs')),
       h('p', {}, t('Quelqu’un découvre la station et bloque, par exemple en créant son MULTIPASS ? Il peut demander un coup de main, et vous lui répondez en direct.')),
-      h('label', { class: 'hl-check', for: 'hl-on' }, toggle, ' ', t('Je suis disponible pour accueillir')),
-      hint,
-      h('p', { class: 'muted' }, t('Le visiteur voit le nom de votre profil, jamais votre e-mail. Il n’a pas de compte : ne lui demandez jamais de mot de passe ni de code PASS.'))),
-    h('section', { class: 'card' }, h('h2', {}, '🌐 ', t('Sur mon site')),
-      h('p', {}, t('Une bulle « Un coup de main ? » sur votre site : les visiteurs écrivent à vous seul.')),
-      h('label', { class: 'hl-check', for: 'hl-site' }, siteToggle, ' ', t('Ouvrir la bulle sur mon site')),
+      h('p', { class: 'muted' }, t('Le visiteur voit le nom de votre profil, jamais votre e-mail. Il n’a pas de compte : ne lui demandez jamais de mot de passe ni de code PASS.')),
       siteBox),
     botCard, waitCard, mineCard, notesCard, say);
   await refresh();

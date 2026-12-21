@@ -35,7 +35,6 @@ export default {
 "Remplacer le jeton principal": "Replace the main token",
 "Accès complet (WebDAV)": "Full access (WebDAV)",
 "À faire seulement si vous pensez qu'il a fuité : l'ancien cesse de fonctionner tout de suite, et les clients WebDAV branchés avec lui (ordinateur, DAVx⁵…) devront être reconfigurés. Pour brancher un téléphone, créez plutôt un jeton d'appareil (carte « Appareils »).": "Only if you think it has leaked: the old one stops working at once, and the WebDAV clients connected with it (computer, DAVx⁵…) will have to be set up again. To connect a phone, create a device token instead (“Devices” card).",
-"Aucun": "None",
 "Assistants": "Assistants",
 "Compte complet : fichiers, contacts, agenda": "Full account: files, contacts, calendar",
 "Copiez-le maintenant : il ne sera plus jamais affiché.": "Copy it now: it will never be shown again.",

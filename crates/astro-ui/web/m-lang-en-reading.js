@@ -19,7 +19,6 @@ export default {
 "{0} station(s) n’ont pas répondu (hors ligne) : réessayez plus tard pour les voir.": "{0} station(s) did not answer (offline): try again later to see them.",
 "Aucune station amie ne propose la lecture pour l’instant.": "No friendly station offers reading yet.",
 "Pour en avoir une, votre Capitaine doit être ami avec un Capitaine dont la station la propose.": "To get one, your Captain needs to be friends with a Captain whose station offers it.",
-"Réessayer": "Try again",
 "à {0} km": "{0} km away",
 "Confier la lecture": "Entrust the reading",
 "Ce qui se passe exactement": "What happens exactly",

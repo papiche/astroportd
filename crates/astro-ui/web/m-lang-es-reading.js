@@ -19,7 +19,6 @@ export default {
 "{0} station(s) n’ont pas répondu (hors ligne) : réessayez plus tard pour les voir.": "{0} estación(es) no respondieron (sin conexión): vuelva a intentarlo más tarde para verlas.",
 "Aucune station amie ne propose la lecture pour l’instant.": "Ninguna estación amiga ofrece la lectura por ahora.",
 "Pour en avoir une, votre Capitaine doit être ami avec un Capitaine dont la station la propose.": "Para tener una, su Capitán debe ser amigo de un Capitán cuya estación la ofrezca.",
-"Réessayer": "Reintentar",
 "à {0} km": "a {0} km",
 "Confier la lecture": "Confiar la lectura",
 "Ce qui se passe exactement": "Qué ocurre exactamente",

@@ -1175,7 +1175,8 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
         crate::hosting_payer::astro_served()
     }
     async fn plants_offered(&self, who: &Principal) -> bool {
-        crate::plant_fiche::offered(&self.services.db, &self.services.uplanet_name, &who.hex).await
+        let key = crate::plantnet::key_for(&self.services.db, &self.services.uplanet_name, self.ai.as_deref(), &who.hex).await.map(|k| k.1);
+        crate::plant_fiche::offered(&self.services.db, key, &who.hex).await
     }
     async fn ai_declared(&self, who: &Principal) -> bool {
         match &self.ai {

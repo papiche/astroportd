@@ -76,8 +76,8 @@ function draw() {
   thumbs(shown, imgs); show(shown[0]); question();
 }
 
-function question() {
-  const h = K.h, it = item(), n = active().length, who = n > 1 ? `ces ${n} visages` : 'ce visage';
+async function question() {
+  const h = K.h, it = item(), n = active().length;
   // replaceChildren (DOM) écrirait « null » et un tableau en texte : on aplatit et on écarte les absents, comme h().
   const box = el.querySelector('.pe-rv-right'), put = (...k) => box.replaceChildren(...k.flat().filter(x => x != null && x !== false));
   const minor = h('div', { class: 'pe-rv-minor' }, h('button', { class: 'ghost', onclick: next }, h('kbd', {}, 'Espace'), ' Passer'), h('button', { class: 'ghost danger', onclick: forget }, 'Pas à reconnaître'));
@@ -90,15 +90,14 @@ function question() {
     if (refs.length) thumbs(refs.map(f => f.id), imgs);
     return;
   }
-  const inp = h('input', { required: true, maxLength: 80, placeholder: 'Son nom', 'aria-label': 'Nom de la personne', autocomplete: 'off' });
-  inp.setAttribute('list', 'pe-l'); // les noms de vos Personnes (fiches et pochettes)
-  X.root.querySelector('#pe-l').replaceChildren(...X.names().map(v => h('option', { value: v })));
+  // La case qui complète avec les fiches du carnet (m-facepick.js, la même que la visionneuse et la table de tri).
+  const fp = (await import('/ui/m-facepick.js')).default(K, { onPick: assign, label: 'Nom de la personne' });
   const top = [...S.people].sort((a, b) => b.photos - a.photos).slice(0, 12);
   put(h('h2', {}, it.refused ? 'Qui est-ce alors ?' : 'Qui est-ce ?'),
     n > 1 ? h('p', { class: 'muted' }, `${n} visages semblables. Écartez d'un × ceux qui ne sont pas la même personne.`) : null,
-    h('form', { class: 'pe-rv-form', onsubmit: ev => { ev.preventDefault(); const v = inp.value.trim(); if (v) X.target(v).then(assign); } }, inp, h('button', {}, `Ranger ${who}`)),
+    h('div', { class: 'pe-rv-form' }, fp.el),
     top.length ? [h('p', { class: 'muted' }, 'Ou dans une pochette existante :'), h('div', { class: 'pe-rv-chips' }, top.map(p => h('button', { type: 'button', class: 'ghost', onclick: () => assign({ name: p.name, ...(p.contact && { contact: p.contact }), ...(p.pubkey && { pubkey: p.pubkey }) }) }, p.name)))] : null, minor);
-  setTimeout(() => inp.focus(), 30);
+  setTimeout(fp.focus, 30);
 }
 
 // Au pouce (« ressemblances » seulement) : glisser la photo vers la droite = oui, vers la gauche = non. Le geste vertical reste

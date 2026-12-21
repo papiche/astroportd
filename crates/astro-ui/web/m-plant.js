@@ -149,7 +149,7 @@ export default async function plant(root, K, qs) {
         h('p', { class: 'pl-warn', role: 'note' }, '⚠ ', t('Une reconnaissance peut se tromper : ne consommez jamais une plante sur la seule foi de cette fiche.')),
         warning ? h('p', { class: 'degraded', role: 'status' }, warning) : null)),
       h('section', { class: 'card wide' }, h('h3', {}, t('Quelle plante ?')),
-        v.available ? null : h('p', { class: 'muted' }, t('Écrivez son nom : la reconnaissance automatique n’est pas activée sur cette station.')),
+        v.available ? null : h('p', { class: 'muted' }, t('Écrivez son nom, ou ajoutez votre clé Pl@ntNet (gratuite) pour la reconnaissance automatique :'), ' ', h('a', { href: '#/devices' }, t('Moi › Appareils'))),
         recog, props,
         h('div', { class: 'pl-grid' }, ...field('sci', 'Nom latin (ou le nom que vous connaissez)', sp.scientific || ''), ...field('common', 'Noms communs (séparés par des virgules)', (sp.common || []).join(', ')), ...field('family', 'Famille botanique', sp.family || '')),
         h('p', {}, h('button', { type: 'button', class: 'ghost', onclick: ev => run(ev.target, () => save(true)) }, t('Compléter depuis Wikipédia')),
