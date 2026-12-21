@@ -52,3 +52,7 @@
 .ab-menu>*{justify-content:flex-start;text-align:left;min-height:44px;display:flex;align-items:center;padding:0 .8rem;border-radius:8px}
 .ab-menu>a{text-decoration:none;color:var(--ink)}
 .ab-more>summary.ck-btn{background:transparent;color:var(--accent);border:1px solid var(--line);display:inline-flex;align-items:center;min-height:40px}
+/* Fiche d'une personne : ce qui vous relie (visage nommé, MULTIPASS relié, partage), puis ses photos. */
+.ab-ties ul { list-style: none; padding: 0; margin: .3rem 0; display: grid; gap: .35rem; }
+.ab-ties li { line-height: 1.4; }
+.ab-photos { grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr)); margin: .4rem 0; }

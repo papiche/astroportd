@@ -52,12 +52,14 @@ with sync_playwright() as pw:
         clean('voyages'); noscroll('voyages'); page.screenshot(path=str(OUT / f'souvenirs-trips-{tag}.png'), full_page=True)
 
         # Page d'une personne.
-        STATE['person'] = dict(name='Léa', photos=42, first=T - 3 * 365 * 86400, last=T, items=[ph(i) for i in range(8)], years=[dict(year=2022, photos=5), dict(year=2023, photos=12), dict(year=2024, photos=25)], **{'with': [dict(name='Paul', photos=9)]}, trips=[TRIP])
+        STATE['person'] = dict(name='Léa', photos=42, first=T - 3 * 365 * 86400, last=T, items=[ph(i) for i in range(8)], years=[dict(year=2022, photos=5), dict(year=2023, photos=12), dict(year=2024, photos=25)], **{'with': [dict(name='Paul', photos=9)]}, trips=[TRIP], card='/Contacts/Lea.vcf')
         page.click('a[href="#/person?n=L%C3%A9a"]'); page.wait_for_selector('text=Au fil des années')
         txt = page.locator('main').inner_text()
         check('42 photo(s)' in txt and 'Paul · 9' in txt and 'Voyages ensemble' in txt, f'{tag} : page de Léa')
         check(page.locator('.years meter').count() == 3, f'{tag} : une jauge par année')
         check(page.locator('a[href="#/find?q=L%C3%A9a"]').count() == 1, f'{tag} : toutes ses photos par la recherche')
+        check(page.locator('a[href="#/people?c=%2FContacts%2FLea.vcf"]', has_text='Sa fiche').count() == 1, f'{tag} : ses souvenirs mènent à sa fiche du carnet')
+        check(page.locator('nav a[data-r=people][aria-current]').count() >= 1, f'{tag} : la page d’une personne est rangée dans Proches')
         clean('personne'); noscroll('personne'); page.screenshot(path=str(OUT / f'souvenirs-person-{tag}.png'), full_page=True)
         STATE['person'] = dict(name='Zoé', photos=0, items=[], years=[], trips=[])
         page.goto(f'http://127.0.0.1:{port}/#/person?n=Zo%C3%A9'); page.wait_for_selector('text=Aucune photo de Zoé')

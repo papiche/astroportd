@@ -26,6 +26,8 @@ export default async function members(root, K, q) {
   const { h, t, api, toast, tip } = K;
   const css = h('link', { rel: 'stylesheet', href: '/ui/m-members.css' }); document.head.append(css); K.cleanup(() => css.remove());
   let offerOnce = q?.get('offer');
+  // Fiche d'un membre (`?m=<hex>`) : ses quotas, ce que la station lui prête et son usage, au même endroit (audit, Membres).
+  const one = /^[0-9a-f]{64}$/.test(q?.get('m') || '') ? q.get('m') : null;
   let flt = FILTERS.some(f => f[0] === q?.get('f')) ? q.get('f') : 'all', sort = SORTS[q?.get('s')] ? q.get('s') : 'idle', find = '';
   const AA = await K.mod('m-aiadmin.js'), PP = await K.mod('m-members-people.js');
   let data = null;
@@ -130,13 +132,15 @@ export default async function members(root, K, q) {
       busy(el, () => api(`/api/v1/station/accounts/${a.hex}/hosting`, { method: 'POST', body: { quota_bytes: g === null ? null : Math.round(g * 2 ** 30), weekly_zen: z } }));
     };
     qi.onchange = () => send(qi); zi.onchange = () => send(zi);
-    const bi = h('input', { type: 'checkbox', id: 'mb-b-' + id, checked: !!a.billet_issuer });
-    bi.onchange = () => busy(bi, () => api(`/api/v1/station/accounts/${a.hex}/hosting`, { method: 'POST', body: { quota_bytes: a.own_quota_bytes ?? null, weekly_zen: a.own_weekly_zen ?? null, billet_issuer: bi.checked } }));
     return h('span', { class: 'mb-host' },
       h('label', { class: 'mb-in' }, qi, ' ', t('Go')), h('label', { class: 'mb-in' }, zi, ' ', t('ẑ/sem.')),
-      a.role === 'multipass' ? h('label', { for: bi.id, class: 'mb-chk' }, bi, ' 🎫 ', t('Ğ1Billets')) : null,
       payerCell(a),
       h('small', { class: 'muted' }, billed(a)));
+  };
+  const billetsSw = a => {
+    const bi = h('input', { type: 'checkbox', id: 'mb-b-' + a.hex.slice(0, 12), checked: !!a.billet_issuer });
+    bi.onchange = () => busy(bi, () => api(`/api/v1/station/accounts/${a.hex}/hosting`, { method: 'POST', body: { quota_bytes: a.own_quota_bytes ?? null, weekly_zen: a.own_weekly_zen ?? null, billet_issuer: bi.checked } }));
+    return h('label', { for: bi.id, class: 'mb-chk' }, bi, ' ', t('Peut créer des Ğ1Billets'));
   };
 
   // ── Lecture des documents (IA) : interrupteur par compte ; la vue revenue fait foi. ──
@@ -164,7 +168,7 @@ export default async function members(root, K, q) {
       h('p', {}, sw('ix-on', ix.enabled, t('Lecture des documents sur cette station'), (on, el) => setIndex({ enabled: on }, el))),
       h('p', {}, sw('ix-def', ix.default, t('Activée pour les comptes que je n’ai pas réglés un par un'), (on, el) => setIndex({ default: on }, el), !ix.enabled)),
       lend ? h('p', {}, lend) : null,
-      h('p', { class: 'muted' }, t('Un compte désactivé n’est plus lu, ni ici ni chez une station amie ; ce qui a déjà été lu reste dans sa recherche. Réglage par compte : colonne « Lecture » ci-dessous.'))];
+      h('p', { class: 'muted' }, t('Un compte désactivé n’est plus lu, ni ici ni chez une station amie ; ce qui a déjà été lu reste dans sa recherche. Réglage par compte : sur sa fiche.'))];
   };
 
   // ── Suppression complète : sans retour. Elle dit ce qui sera perdu et ne part qu'une fois l'adresse retapée. ──
@@ -230,11 +234,45 @@ export default async function members(root, K, q) {
     [t('Disque'), [t('Place occupée dans son uCloud chiffré (et ses images publiques), sur son quota.'), t('Le pourcentage sert au tri « Disque le plus rempli ».')], a => h('span', { class: 'mb-disk' },
       h('meter', { min: 0, max: 1, low: .7, high: .9, optimum: 0, value: usage(a), 'aria-label': t('Disque') }),
       h('small', {}, `${K.bytes(a.used_bytes)} / ${a.unlimited ? t('illimité') : K.bytes(a.quota_bytes)}${a.unlimited ? '' : ` · ${Math.round(usage(a) * 100)} %`} · ${t('{0} fichier(s)', a.files)}`))],
-    [t('Hébergement'), [t('Quota en Go et prix en ẑ par semaine propres à ce compte. Vide : le palier par défaut (en gris).'), t('🎫 Ğ1Billets : le membre peut créer des billets ; l’option apparaît dans son interface.'), ...(data.ac.payers?.length ? [t('Réglé ici / Réglé en… : le portefeuille qui paie. Une UPlanet Ẑen de la station peut régler la facture avec le compte de la même personne (créé s’il manque) ; ses fichiers, ses amis et ses accès ne bougent pas. Première facture là-bas à la date de la prochaine d’ici.')] : []), t('Chaque champ est enregistré dès que vous le quittez.')], hostCell],
-    ...(data.ix ? [[t('Lecture'), [t('Lecture du texte des images et des PDF du membre, pour sa recherche. « par défaut » : suit le réglage général, plus haut.')], readCell]] : []),
-    ...(data.ai ? [[t('IA'), [t('Ce que le membre peut utiliser comme IA (aucune, celle de la station, ou la sienne), son quota de jetons et son prix par semaine.')], a => AA.cell(K, data.ai, a, v => { data.ai = v; paint(); })]] : []),
-    [t('Actions'), [t('Jeton : nouveau jeton de connexion, à remettre au membre. Déverrouiller : lève l’attente après des codes PASS faux.'), t('Éjecter : compte jamais ouvert en 24 h. Retirer le compte : plus de 30 jours sans activité ; ses clés restent 30 jours dans la corbeille de la station.'), t('Supprimer… : tout de suite, n’importe quel compte membre (pas le Capitaine) et toutes ses données, sans retour. Ses Ğ1 reviennent d’abord à la coopérative. Il faut retaper son adresse.')], a => h('span', { class: 'acts' }, actions(a))],
+    [t('Services'), [t('Ce que la station lui prête : hébergement, IA, lecture des documents, Ğ1Billets. Tout se règle sur sa fiche.')], services],
+    [t('Actions'), [t('Fiche : ses quotas, ce que la station lui prête, son usage et toutes les actions.'), t('Déverrouiller, Éjecter, Retirer le compte : proposés ici quand son état le demande ; un compte retiré ne garde que la suppression.')], a => h('span', { class: 'acts' },
+      h('a', { class: 'btn', href: '#/members?m=' + a.hex }, t('Fiche') + ' ›'), ...urgent(a))],
   ];
+
+  // ── Ligne de la liste : un résumé, rien ne s'y règle. ──
+  const services = a => {
+    const m = data.ix?.members.find(x => x.hex === a.hex);
+    return h('span', { class: 'mb-svcs' },
+      h('span', {}, a.unlimited ? t('illimité (Capitaine)') : a.removed_at ? '—' : billed(a)),
+      data.ai ? h('small', {}, '🤖 ', AA.brief(K, data.ai, a)) : null,
+      m ? h('small', {}, '📄 ', !data.ix.enabled ? t('Coupée') : m.enabled ? t('Lecture activée') : t('Lecture désactivée')) : null,
+      a.billet_issuer ? h('small', {}, '🎫 ', t('Ğ1Billets')) : null);
+  };
+  // Les actions que l'état du compte appelle (celles des filtres « PASS verrouillé », « Inactifs ») restent dans la liste.
+  const URGENT = [t('Déverrouiller'), t('Éjecter'), t('Retirer le compte')];
+  const urgent = a => (a.removed_at ? actions(a) : actions(a).filter(el => URGENT.some(w => el.textContent.includes(w))));
+
+  // ── Fiche d'un membre : qui il est, son espace et son hébergement, les services prêtés et leur usage, les actions. Ses clés
+  // personnelles (IA, Pl@ntNet) restent dans son MULTIPASS : le Capitaine ne les voit pas. ──
+  const fiche = a => {
+    const sec = (title, help, ...kids) => h('section', { class: 'card wide mb-sec' }, h('h3', { class: 'mb-th' }, title, help ? tip(...help) : null), ...kids);
+    const row = (label, ...kids) => h('div', { class: 'mb-svc' }, h('b', {}, label), ...kids);
+    const use = data.ai?.usage?.[a.hex], ix = data.ix?.members.find(x => x.hex === a.hex);
+    const cols = COLS();
+    return [
+      h('p', {}, h('a', { href: '#/members' }, '← ' + t('Tous les membres'))),
+      h('section', { class: 'card wide mb-sec' }, cols[0][2](a), h('p', { class: 'muted' }, t('Activité'), ' : ', cols[1][2](a))),
+      sec('💾 ' + t('Espace et hébergement'), [t('Quota en Go et prix en ẑ par semaine propres à ce compte. Vide : le palier par défaut (en gris).'), ...(data.ac.payers?.length ? [t('Réglé ici / Réglé en… : le portefeuille qui paie. Une UPlanet Ẑen de la station peut régler la facture avec le compte de la même personne (créé s’il manque) ; ses fichiers, ses amis et ses accès ne bougent pas. Première facture là-bas à la date de la prochaine d’ici.')] : []), t('Chaque champ est enregistré dès que vous le quittez.')],
+        cols[2][2](a), hostCell(a)),
+      sec('🤝 ' + t('Ce que la station lui prête'), [t('Ce que la station met à sa disposition et ce qu’il en a utilisé. Ses propres clés (son IA, sa clé Pl@ntNet) restent dans son MULTIPASS : il les règle dans Moi › Appareils, vous ne les voyez jamais.')],
+        data.ai ? row('🤖 ' + t('IA'), AA.cell(K, data.ai, a, v => { data.ai = v; paint(); }),
+          h('small', { class: 'muted' }, use ? t('Cette semaine : {0} requête(s), {1} k jetons', use.requests, Math.round(use.tokens / 1000)) : t('Pas utilisée cette semaine'))) : null,
+        ix ? row('📄 ' + t('Lecture des documents'), readCell(a)) : null,
+        a.role === 'multipass' && !a.removed_at ? row('🎫 ' + t('Ğ1Billets'), billetsSw(a)) : null),
+      sec('⚙ ' + t('Actions'), [t('Jeton : nouveau jeton de connexion, à remettre au membre. Déverrouiller : lève l’attente après des codes PASS faux.'), t('Éjecter : compte jamais ouvert en 24 h. Retirer le compte : plus de 30 jours sans activité ; ses clés restent 30 jours dans la corbeille de la station.'), t('Supprimer… : tout de suite, n’importe quel compte membre (pas le Capitaine) et toutes ses données, sans retour. Ses Ğ1 reviennent d’abord à la coopérative. Il faut retaper son adresse.')],
+        h('p', { class: 'acts' }, ...actions(a))),
+    ];
+  };
 
   // Recherche, tri, filtres et liste gardés d'un affichage à l'autre : la saisie dans la recherche ne repeint que la liste
   // (elle ne perd ni le focus ni le curseur).
@@ -252,10 +290,15 @@ export default async function members(root, K, q) {
   };
   const paint = () => {
     const { ac, hd } = data;
+    if (one) {
+      const a = ac.accounts.find(x => x.hex === one);
+      if (!a) return root.replaceChildren(h('h2', {}, t('Membres')), h('p', { class: 'err', role: 'alert' }, t('Compte introuvable sur cette station.')), h('p', {}, h('a', { href: '#/members' }, '← ' + t('Tous les membres'))));
+      return root.replaceChildren(h('h2', {}, t('Membres'), ' › ', a.profile?.name || a.email || a.hex.slice(0, 12)), ...fiche(a));
+    }
     const fold = (title, kids) => h('details', { class: 'card wide fold' }, h('summary', {}, h('strong', {}, title)), ...kids);
     root.replaceChildren(
       h('div', { class: 'ac-head' }, h('h2', {}, t('Membres'), ' ', h('small', { class: 'muted' }, t('{0} avec uCloud ici', ac.accounts.length), (n => (n ? ' · ' + t('{0} portefeuille(s) seul(s)', n) : ''))((data.pp?.people || []).filter(p => !p.here).length))),
-        tip(t('Chaque réglage se fait dans la ligne et part tout de suite.'), t('Les comptes les moins actifs viennent d’abord : un compte resté plus de 30 jours sans rien faire peut être retiré.'))),
+        tip(t('Chaque membre a sa fiche : ses quotas, ce que la station lui prête et son usage. Chaque réglage y part tout de suite.'), t('Les comptes les moins actifs viennent d’abord : un compte resté plus de 30 jours sans rien faire peut être retiré.'))),
       h('p', { class: 'muted' }, `${t('Formule par défaut')} : ${hd.default_quota_bytes == null ? t('celle de leur offre') : K.bytes(hd.default_quota_bytes)} · ${hd.default_weekly_zen > 0 ? `${hd.default_weekly_zen} ẑ / ${t('semaine')}` : t('gratuit')} `, h('button', { class: 'ghost', onclick: defaults }, t('Modifier'))),
       edit,
       fold('➕ ' + t('Créer un compte'), [h('p', { class: 'muted' }, t('Même si les inscriptions sont fermées. Si cette adresse a déjà un compte sur une autre station, la station propose d\'ajouter +quelquechose avant le @ : vous choisissez ce texte.')), createBox()]),

@@ -94,12 +94,12 @@ export default async function card(K, { path, me, blank, groups, onSaved, onClos
     h('div', { class: 'ab-pic' }, f.picture ? h('img', { src: f.picture, alt: '', width: 64, height: 64, referrerpolicy: 'no-referrer' }) : embedded(d.path, f.name), !isMe && d.path ? h('button', { type: 'button', class: 'ghost', onclick: () => photoEditor(K, pic, d.path, onSaved) }, t('Photo…')) : null),
     h('div', {}, h('h3', {}, f.name || t('Nouvelle fiche'), isMe ? h('span', { class: 'pill ok' }, t('Moi')) : null),
       isMe ? h('p', { class: 'muted' }, t('Votre profil Nostr et votre fiche sont réunis : ce que vous changez ici est publié (champs « public ») et enregistré dans votre fiche chiffrée (tout le reste, qui ne quitte jamais votre uCloud).'))
-        : d.pubkey ? [h('p', {}, h('span', { class: 'pill ok' }, d.hosted_here ? t('MULTIPASS de la station') : t('Clé Nostr')), d.faces ? ` · ${d.faces} ${t('visage(s) reconnu(s)')}` : ''),
+        : d.pubkey ? [
           // Visio : une personne reliée à un MULTIPASS s'appelle d'ici (la sonnerie ne passe que si elle vous suit aussi).
           h('p', { class: 'ck-acts' }, chatKey ? h('a', { class: 'btn', href: '#/chat?peer=' + chatKey }, '💬 ' + t('Écrire')) : null, h('button', { type: 'button', class: 'ghost', onclick: () => K.mod('m-call.js').then(m => m.call(K, d.pubkey, f.name), e => K.toast(e.message)) }, '📹 ' + t('Appeler')),
             // La fiche est le pivot de la personne : payer, lire ce qu'elle écrit, la ranger, sans chercher ailleurs.
             h('button', { type: 'button', class: 'ghost', onclick: async () => (await K.mod('m-credit.js')).default(K, { mode: 'member', to: d.pubkey, label: f.name }) }, '💸 ' + t('Payer')),
-            h('a', { class: 'btn ghost', href: '#/write?tab=friends&who=' + d.pubkey }, '📰 ' + t('Ses articles'))), circle] : [h('p', { class: 'muted' }, t('Pas encore reliée à un MULTIPASS'), d.faces ? ` · ${d.faces} ${t('visage(s) reconnu(s)')}` : ''),
+            h('a', { class: 'btn ghost', href: '#/write?tab=friends&who=' + d.pubkey }, '📰 ' + t('Ses articles'))), circle] : [
           // Carnet importé d'un téléphone : la fiche du titulaire y est souvent, avec ses coordonnées. Elle devient « Ma fiche ».
           d.path ? h('p', { class: 'ck-acts' }, h('button', { type: 'button', class: 'ghost', onclick: async ev => {
             if (!confirm(t('Cette fiche est la vôtre ? Elle devient « Ma fiche », et votre fiche actuelle y est réunie.'))) return;
@@ -147,12 +147,27 @@ export default async function card(K, { path, me, blank, groups, onSaved, onClos
   } }, t('Supprimer'));
 
   // Ses visages, reliés à la fiche par son UID : un clic montre la photo d'origine, le visage entouré.
-  const seen = !blank && d.faces ? h('section', { class: 'ab-seen' }, h('h4', {}, t('Ses visages ({0})', d.faces), ' · ', h('a', { href: '#/person?n=' + encodeURIComponent(f.name) + (d.uid ? '&uid=' + encodeURIComponent(d.uid) : '') }, t('Ses souvenirs'))), h('div', { class: 'ab-faces' }, h('span', { class: 'muted' }, t('Chargement…')))) : null;
+  const seen = !blank && d.faces ? h('section', { class: 'ab-seen' }, h('h4', {}, t('Ses visages ({0})', d.faces)), h('div', { class: 'ab-faces' }, h('span', { class: 'muted' }, t('Chargement…')))) : null;
   if (seen) (async () => {
     const r = await api('/api/v1/book/photo-choices?path=' + encodeURIComponent(d.path)), th = (await api('/api/v1/faces/thumbs', { method: 'POST', body: { ids: r.photos.map(p => p.id), size: 96 } })).thumbs, fr = await K.mod('m-framed.js');
     seen.lastChild.replaceChildren(...r.photos.map(p => h('button', { type: 'button', class: 'ab-face', title: t('Voir la photo'), onclick: () => fr.showFace(K, p, f.name + ' · ' + p.path, r.photos) }, h('img', { src: th[p.id] || '', alt: '', width: 56, height: 56 }))),
       ...(r.total > r.photos.length ? [h('a', { href: '#/people/tri' }, t('et {0} autre(s) sur la table de tri', r.total - r.photos.length))] : []));
   })().catch(e => seen.lastChild.replaceChildren(h('span', { class: 'muted' }, e.message)));
+  // Ce qui vous relie, en trois liens distincts (audit, Proches) : nommer un visage ne partage rien ; relier un MULTIPASS permet
+  // d'écrire et d'appeler ; le partage de photos demande en plus que vous vous suiviez l'un l'autre.
+  const ties = isMe || blank ? null : h('section', { class: 'ab-ties' }, h('h4', {}, t('Ce qui vous relie')), h('ul', {},
+    h('li', {}, '👤 ', d.faces ? t('{0} visage(s) nommé(s) à son nom', d.faces) : t('Aucun visage nommé à son nom'), ' · ', h('small', { class: 'muted' }, t('nommer un visage ne partage rien'))),
+    h('li', {}, '🔗 ', d.pubkey ? (d.hosted_here ? t('Reliée à un MULTIPASS de la station') : t('Reliée à une clé Nostr')) : t('Pas encore reliée à un MULTIPASS'), ' · ', h('small', { class: 'muted' }, d.pubkey ? t('vous pouvez lui écrire et l’appeler') : t('reliez-la plus bas pour lui écrire et l’appeler'))),
+    h('li', {}, '📤 ', d.pubkey ? t('Ses photos où elle est seule avec vous lui sont envoyées si vous vous suivez l’un l’autre ; une photo de groupe attend votre accord.') : t('Rien ne lui est envoyé tant qu’elle n’est pas reliée.'))));
+  // Ses photos (souvenirs) : celles où son visage est nommé, réunies ici plutôt que sur une page à part.
+  const album = isMe || blank || !f.name ? null : h('section', { class: 'ab-seen ab-album' }, h('h4', {}, '📸 ', t('Ses photos')), h('p', { class: 'muted' }, t('Chargement…')));
+  if (album) api('/api/v1/ucloud/person?name=' + encodeURIComponent(f.name) + (d.uid ? '&uid=' + encodeURIComponent(d.uid) : '')).then(r => {
+    if (!r.photos) return album.replaceChildren(album.firstChild, h('p', { class: 'muted' }, t('Aucune photo où son visage est nommé.'), ' ', h('a', { href: '#/people/tri' }, t('Trier les visages'))));
+    const g = h('div', { class: 'photos ab-photos' }); K.tiles(g, [], r.items.slice(0, 8));
+    const day = x => new Date(x * 1000).toLocaleDateString(K.lang, { month: 'short', year: 'numeric', timeZone: 'UTC' });
+    album.replaceChildren(album.firstChild, h('p', { class: 'muted' }, t('{0} photo(s), de {1} à {2}', r.photos, day(r.first), day(r.last)), r.trips.length ? ' · ' + t('{0} voyage(s) ensemble', r.trips.length) : ''), g,
+      h('p', { class: 'ck-acts' }, h('a', { class: 'btn ghost', href: '#/person?n=' + encodeURIComponent(f.name) + (d.uid ? '&uid=' + encodeURIComponent(d.uid) : '') }, t('Ses souvenirs')), h('a', { class: 'btn ghost', href: '#/find?q=' + encodeURIComponent(f.name) }, t('Toutes ses photos'))));
+  }, e => album.lastChild.replaceChildren(e.message));
   // Fichiers échangés avec cette personne, et ce qu'elle peut faire chez vous : la fiche montre le lien, pas seulement l'adresse.
   const ex = !isMe && d.pubkey ? h('section', { class: 'ab-seen ab-ex' }, h('h4', {}, '📎 ', t('Fichiers échangés')), h('p', { class: 'muted' }, t('Chargement…'))) : null;
   if (ex) api('/api/v1/ucloud/exchanges?hex=' + d.pubkey).then(r => {
@@ -164,7 +179,7 @@ export default async function card(K, { path, me, blank, groups, onSaved, onClos
     const gave = list(r.sent, '{0} envoyé(s) par vous', x => h('li', {}, x.name, ' ', h('span', { class: 'muted' }, day(x.at), ' · ', x.via === 'maillage' ? t('confié à sa station') : t('déposé'))));
     ex.replaceChildren(...[ex.firstChild, doors, got, gave, got || gave ? null : h('p', { class: 'muted' }, t('Aucun fichier échangé pour l\'instant. Pour lui en envoyer : Fichiers, cochez, puis « Envoyer à des proches ».'))].filter(Boolean));
   }, e => ex.lastChild.replaceChildren(e.message));
-  box.append(...[head, pic, seen, ex, compare()].filter(Boolean), // append() écrirait « null » pour une partie absente
+  box.append(...[head, pic, ties, album, seen, ex, compare()].filter(Boolean), // append() écrirait « null » pour une partie absente
     h('fieldset', {}, h('legend', {}, t('Identité')), text('name', t('Nom affiché'), { public: true, max: 80 }), h('div', { class: 'ab-2' }, text('given', t('Prénom'), { max: 60 }), text('family', t('Nom de famille'), { max: 60 })), h('div', { class: 'ab-2' }, text('org', t('Société'), { max: 80 }), text('title', t('Fonction'), { max: 80 })), text('birthday', t('Anniversaire'), { type: 'date', max: 12 })),
     h('fieldset', {}, h('legend', {}, t('Joindre')), typedList('phones', t('Téléphones'), '+33 6 12 34 56 78', 'tel'), typedList('emails', t('Emails'), 'nom@exemple.org', 'email'), addresses(), urls(), link, keys),
     h('fieldset', {}, h('legend', {}, pub ? t('Profil public (Nostr)') : t('À propos')), text('about', t('Présentation'), { area: true, max: 500, public: true }), text('picture', t('Image (https)'), { type: 'url', max: 256, public: true }), text('nip05', t('Adresse vérifiée (nom@domaine)'), { ph: 'nom@domaine.org', max: 100, public: true }), text('lud16', t('Adresse Lightning'), { ph: 'nom@domaine.org', max: 100, public: true })),

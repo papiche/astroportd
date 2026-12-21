@@ -325,7 +325,7 @@ AI_VIEW = dict(next=[dict(where='ucloud', via='Ollama de cette station', model='
                           cloud=dict(family='cloud', ok=False, error="clé d'API refusée : vérifiez-la, ou ses droits", at=int(time.time()) - 60, caps=dict(chat=None, tools=None, vision=None, embeddings=None, images=None))))
 # IA des membres, vue du Capitaine (m-aiadmin.js).
 STATION_AI = dict(mine=dict(family='cloud', provider='MixRoute', model='deepseek-v3'), test=dict(ok=True), share=True, shared_by_other=False,
-                  default=dict(mode='station', quota_tokens_week=200000, price_zen_week=2), members={}, referrals=dict(mixroute='https://console.mixroute.ai/register?aff=COOP'),
+                  default=dict(mode='station', quota_tokens_week=200000, price_zen_week=2), members={}, usage={'bb' * 32: dict(requests=12, tokens=48000)}, referrals=dict(mixroute='https://console.mixroute.ai/register?aff=COOP'),
                   providers=[dict(id='openrouter', label='OpenRouter'), dict(id='mixroute', label='MixRoute'), dict(id='mistral', label='Mistral'), dict(id='gemini', label='Gemini'), dict(id='anthropic', label='Anthropic')])
 AGENTS = dict(agents=[dict(id='a1b2c3d4', name='OpenClaw', group='Agents', max_secs=3600, totp=False, created_at=1790000000)],
               requests=[dict(id='r1', agent='OpenClaw', client='Claude Code 2.1.3', remote=False, site='linkedin.com', reason='publier le résumé de la semaine', mode='navigateur', state='pending', asked_at=1790000000, until=None),

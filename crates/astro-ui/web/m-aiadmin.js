@@ -75,6 +75,12 @@ export function cell(K, v, a, done) {
   return h('span', { class: 'ix-cell' }, sel, h('details', { class: 'aa-lim' }, h('summary', {}, h('small', { class: 'muted' }, (own ? '' : t('par défaut') + ' · ') + sum)), q, z, ok));
 }
 
+// Résumé d'une ligne de la liste des membres : ce que la station lui prête en IA (« par défaut » s'il suit le réglage général).
+export function brief(K, v, a) {
+  const own = (v.members || {})[a.hex], r = own || v.default || {}, m = MODES.find(x => x[0] === r.mode);
+  return (m ? K.t(m[1]) : K.t('Rien de la station')) + (own ? '' : ' (' + K.t('par défaut') + ')');
+}
+
 // Saisie → { quota_tokens_week, price_zen_week } en entiers ; `null` (et un message) si elle est invalide.
 function rights(K, quota, price) {
   const k = quota.trim() === '' ? 0 : Number(quota), z = price.trim() === '' ? 0 : Number(price);

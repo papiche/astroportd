@@ -159,17 +159,19 @@ def _wallet_money(pg):
 
 
 def _billet_form(pg):
+    pg.wait_for_selector('#bs-new', state='attached')
+    if not pg.eval_on_selector('#bs-new', 'd => d.open'): pg.click('#bs-new > summary')
     pg.wait_for_selector('#bs-plane option[value=zen1]', state='attached'); pg.select_option('#bs-plane', 'zen1'); pg.wait_for_timeout(200)
     pg.select_option('#bs-count', '2'); pg.fill('#bs-amount', '20'); pg.dispatch_event('#bs-amount', 'input')
 
 
 def _billet_made(pg):
-    _billet_form(pg); pg.click('button:has-text("Créer la planche")'); pg.wait_for_selector('.bs-bill')
+    _billet_form(pg); pg.click('button:has-text("Créer et activer")'); pg.wait_for_selector('.bs-bill')
 
 
 def _billet_place(pg):
     """Le choix « à destination » : la liste de suivi et ses coordonnées apparaissent."""
-    _billet_form(pg); pg.select_option('#bs-place', 'require'); pg.fill('#bs-lat', '45.7640'); pg.fill('#bs-lon', '4.8357'); pg.wait_for_timeout(200)
+    _billet_form(pg); pg.click('.bs-opts > summary'); pg.select_option('#bs-place', 'require'); pg.fill('#bs-lat', '45.7640'); pg.fill('#bs-lon', '4.8357'); pg.wait_for_timeout(200)
 
 
 def _billet_list(pg):
@@ -269,8 +271,10 @@ PROCEDURES = {
     ],
     'membres': [
         dict(url='/#/members', server='capitaine', wide=430, height=900, wait='h2:has-text("Membres")', marks=['button:has-text("Actifs")', '#mb-find']),
-        dict(url='/#/members', server='capitaine', wide=430, height=900, wait='h2:has-text("Membres")', region='text=dormeur@example.org >> xpath=ancestor::*[.//button[contains(.,"Retirer le compte")]][1]',
-             marks=['button:visible:has-text("Retirer le compte")', 'button:visible:has-text("Supprimer…") >> nth=1']),
+        dict(url='/#/members?m=' + 'dd' * 32, server='capitaine', wide=430, height=1500, wait='.mb-sec .acts', region='main',
+             marks=['h3:has-text("Espace et hébergement")', 'h3:has-text("Ce que la station lui prête")']),
+        dict(url='/#/members?m=' + 'dd' * 32, server='capitaine', wide=430, height=1500, wait='.mb-sec .acts', region='.mb-sec:has(.acts)',
+             marks=['button:visible:has-text("Retirer le compte")', 'button:visible:has-text("Supprimer…")']),
     ],
     'payer-recevoir': [
         dict(url='/#/recevoir', wait='#pay-amount', marks=['#pay-amount', 'button:has-text("Demander")']),
@@ -309,11 +313,11 @@ PROCEDURES = {
         dict(url='/#/money', server='capitaine', prep=_wallet_money, region='section.card:has(.mz-wallets)', marks=['.mz-wallets li']),
     ],
     'imprimer-billets': [
-        dict(url='/#/billets', server='capitaine', wide=430, height=1100, prep=_billet_form, region='section.card:has(h2:has-text("Nouvelle planche"))',
-             marks=['#bs-plane', '#bs-amount', 'button:has-text("Créer la planche")']),
+        dict(url='/#/billets', server='capitaine', wide=430, height=1100, prep=_billet_form, region='#bs-new',
+             marks=['.bs-planes', '#bs-amount', 'button:has-text("Créer et activer")']),
         dict(url='/#/billets', server='capitaine', wide=430, height=1100, prep=_billet_made, region='section.card:has(h2:has-text("Planche créée"))',
              marks=['button:has-text("Imprimer la planche")', 'button:has-text("Tout financer")']),
-        dict(url='/#/billets', server='capitaine', wide=430, height=1100, prep=_billet_place, region='section.card:has(h2:has-text("Nouvelle planche"))',
+        dict(url='/#/billets', server='capitaine', wide=430, height=1100, prep=_billet_place, region='#bs-new',
              marks=['#bs-place', '#bs-lat', '#bs-radius']),
         dict(url='/#/billets', server='capitaine', wide=430, height=1100, prep=_billet_list, region='section.card:has(h2:has-text("Mes billets créés"))',
              marks=['.bs-steps-d summary', '.bs-steps-d a >> nth=0', 'button:has-text("Retirer") >> nth=0']),
@@ -323,7 +327,7 @@ PROCEDURES = {
         dict(url='/scan?g1pub=g1' + 'Z' * 42, login=False, wait='#carnet:not([hidden])', hold=700, region='main', marks=['.sc-place', '#carnet-list']),
     ],
     'payeur': [
-        dict(url='/#/members', server='capitaine', wide=430, height=900, wait='table.mb-list', region='tr:has-text("chloe@example.org")', marks=['#mb-p-' + 'cc' * 6]),
+        dict(url='/#/members?m=' + 'cc' * 32, server='capitaine', wide=430, height=900, wait='#mb-p-' + 'cc' * 6, region='.mb-sec:has(#mb-p-' + 'cc' * 6 + ')', marks=['#mb-p-' + 'cc' * 6]),
     ],
     'faire-circuler': [
         dict(url='/#/circule', wait='#vt-p-friend', marks=['#vt-p-friend']),

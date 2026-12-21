@@ -14,7 +14,6 @@ export default {
 "Pas de moteur sur cette station : chaque membre peut confier la lecture à une station amie, s’il le souhaite (Mon compte).": "No engine on this station: each member can entrust reading to a friendly station if they wish (My account).",
 "Lecture des documents sur cette station": "Document reading on this station",
 "Activée pour les comptes que je n’ai pas réglés un par un": "On for accounts I have not set one by one",
-"Un compte désactivé n’est plus lu, ni ici ni chez une station amie ; ce qui a déjà été lu reste dans sa recherche. Réglage par compte : colonne « Lecture » ci-dessous.": "A turned-off account is no longer read, here or at a friendly station; what has already been read stays in its search. Per-account setting: “Reading” column below.",
 "Coupée": "Station off",
 "Activée": "On",
 "Désactivée": "Turned off",
@@ -120,8 +119,6 @@ export default {
 "État": "Status",
 "Contacts": "Contacts",
 "Serveur": "Server",
-"MULTIPASS de la station": "Station MULTIPASS",
-"Clé Nostr": "Nostr key",
 "Proches réciproques": "Mutual Close ones",
 "sans lien": "not linked",
 "email du MULTIPASS ou npub…": "MULTIPASS email or npub…",
@@ -866,4 +863,6 @@ export default {
 "Services réseau": "Network services",
 "Mes promesses Ğ1": "My Ğ1 promises",
 "{0} promesse(s) refusée(s).": "{0} promise(s) refused.",
+"MULTIPASS de la station": "Station MULTIPASS",
+"Clé Nostr": "Nostr key",
 };

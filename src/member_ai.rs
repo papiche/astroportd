@@ -427,6 +427,7 @@ impl MemberAi {
             "shared_by_other": shared_by.as_deref().is_some_and(|c| c != captain),
             "default": r.default_rights().await.map_err(rights_error)?.view(),
             "members": r.members().await.map_err(rights_error)?,
+            "usage": r.usage(&astro_core::week::iso_week(now())).await.map_err(rights_error)?,
             "referrals": r.referrals().await.map_err(rights_error)?,
             "providers": PRESETS.iter().map(|p| json!({ "id": p.0, "label": p.1 })).collect::<Vec<_>>(),
         }))

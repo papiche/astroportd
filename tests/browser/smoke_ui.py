@@ -230,6 +230,9 @@ with sync_playwright() as pw:
     page.click('button:has-text("Terminer la sélection") >> visible=true')
     page.reload(); page.wait_for_selector('.ab-list li button'); page.click('.ab-item:has-text("Léa Martin")'); page.wait_for_selector('.ab-card'); page.wait_for_timeout(300)
     check(page.input_value('#f-name') == 'Léa Martin' and page.locator('.ab-diff table tbody tr').count() == 2, 'la fiche affiche ses champs et la comparaison avec le profil Nostr')
+    ties = page.locator('.ab-ties li').all_inner_texts()
+    check(len(ties) == 3 and 'ne partage rien' in ties[0] and 'Reliée' in ties[1] and 'écrire' in ties[1] and 'suivez' in ties[2], 'la fiche distingue visage nommé, MULTIPASS relié et partage : ' + str(ties))
+    check(page.locator('.ab-album h4', has_text='Ses photos').count() == 1, 'la fiche réunit ses photos (souvenirs)')
     check(page.locator('.ck-acts a.btn:has-text("Écrire")').count() == 1 and page.get_attribute('.ck-acts a.btn:has-text("Écrire")', 'href') == '#/chat?peer=' + 'ab' * 32, "« Écrire » (en-tête de la fiche) ouvre la conversation avec la clé de l'UPlanet courante")
     page.locator('.ab-diff tr:has-text("Nom") button:has-text("Prendre")').click(); page.wait_for_timeout(400)
     taken = [b for p_, b in STATE['posts'] if p_ == '/api/v1/book/take']

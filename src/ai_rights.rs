@@ -273,6 +273,26 @@ impl AiRights {
         Ok(row.map_or((0, 0), |(r, t)| (u64::try_from(r).unwrap_or(0), u64::try_from(t).unwrap_or(0))))
     }
 
+    /// Usage de l'IA de la station pendant la semaine ISO `week`, par membre : `hex → { requests, tokens }` (ceux qui s'en sont
+    /// servis seulement). L'IA propre d'un membre, à ses frais, n'y entre pas.
+    ///
+    /// # Errors
+    /// Base indisponible.
+    pub async fn usage(&self, week: &str) -> Result<serde_json::Map<String, Value>, RightsError> {
+        let w = week.to_owned();
+        let rows: Vec<(String, i64, i64)> = self
+            .db
+            .readers()
+            .read(move |c| {
+                let mut st = c.prepare("SELECT owner_hex, requests, tokens_in + tokens_out FROM ai_usage WHERE week = ?1 LIMIT 5000")?;
+                let rows = st.query_map([w], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })
+            .await
+            .map_err(|e| RightsError::Internal(e.to_string()))?;
+        Ok(rows.into_iter().map(|(h, r, t)| (h, serde_json::json!({ "requests": r, "tokens": t }))).collect())
+    }
+
     /// Ajoute une requête et ses jetons à la semaine `week` de `hex`.
     ///
     /// # Errors

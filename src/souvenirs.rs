@@ -190,6 +190,13 @@ pub fn trips(c: &Connection, owner: &str, max: usize) -> rusqlite::Result<Value>
 /// Page d'une personne reconnue (nom donné par le membre).
 /// `uid` : fiche du carnet de la personne ; ses visages y sont rattachés même si leur nom diffère de `name`.
 pub fn person(c: &Connection, owner: &str, name: &str, uid: Option<&str>) -> rusqlite::Result<Value> {
+    // Sa fiche du carnet, pour passer de ses souvenirs à sa fiche : celle de son UID, sinon la seule qui porte ce nom (deux
+    // fiches de même nom : aucune, jamais devinée).
+    let cards: Vec<String> = c
+        .prepare_cached("SELECT path FROM identity_links WHERE owner_hex = ?1 AND (uid = ?3 OR (?3 IS NULL AND name = ?2)) ORDER BY path LIMIT 2")?
+        .query_map(params![owner, name, uid], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let card = if cards.len() == 1 { cards.into_iter().next() } else { None };
     let sql = format!(
         "SELECT DISTINCT e.path, COALESCE(e.taken_at, e.mtime) AS t, e.lat, e.lon, json_extract(e.data, '$.thumb'), e.mime FROM ucloud_entries e \
          JOIN faces f ON f.owner_hex = e.owner_hex AND f.ucloud_path = e.path WHERE (f.name = ?2 OR (?3 IS NOT NULL AND f.contact_uid = ?3)) AND {}",
@@ -202,7 +209,7 @@ pub fn person(c: &Connection, owner: &str, name: &str, uid: Option<&str>) -> rus
         })?
         .collect::<Result<_, _>>()?;
     if rows.is_empty() {
-        return Ok(json!({ "name": name, "photos": 0, "items": [], "years": [], "with": [], "trips": [] }));
+        return Ok(json!({ "name": name, "photos": 0, "items": [], "years": [], "with": [], "trips": [], "card": card }));
     }
     let mut ys = c.prepare_cached(&format!("SELECT CAST(strftime('%Y', t, 'unixepoch') AS INTEGER) y, count(*) FROM ({sql}) GROUP BY y ORDER BY y"))?;
     let years: Vec<Value> = ys.query_map(params![owner, name, uid], |r| Ok(json!({ "year": r.get::<_, i64>(0)?, "photos": r.get::<_, i64>(1)? })))?.collect::<Result<_, _>>()?;
@@ -224,7 +231,7 @@ pub fn person(c: &Connection, owner: &str, name: &str, uid: Option<&str>) -> rus
     Ok(json!({
         "name": name, "photos": rows.len(), "first": rows[rows.len() - 1].t, "last": rows[0].t,
         "items": rows.iter().take(36).map(item).collect::<Vec<_>>(), "years": years,
-        "with": people_on(c, owner, &paths[..paths.len().min(2000)], Some((name, uid)), 6)?, "trips": trips,
+        "with": people_on(c, owner, &paths[..paths.len().min(2000)], Some((name, uid)), 6)?, "trips": trips, "card": card,
     }))
 }
 
@@ -287,6 +294,15 @@ mod tests {
         c.execute("INSERT INTO faces(owner_hex, name, embed_hash, ts, ucloud_path, contact_uid) VALUES (?1, 'Léa M.', 'x1', 0, '/Photos/Bretagne 2024/b3.jpg', 'uid-lea')", [ME]).unwrap();
         assert_eq!(person(&c, ME, "Léa", Some("uid-lea")).unwrap()["photos"], 3);
         assert_eq!(person(&c, ME, "Léa", None).unwrap()["photos"], 2);
+        // Sa fiche du carnet : par son UID, ou la seule de ce nom ; deux fiches de même nom, aucune n'est devinée.
+        assert!(person(&c, ME, "Léa", None).unwrap()["card"].is_null(), "pas encore de fiche");
+        let card = |path: &str, uid: &str, name: &str| c.execute("INSERT INTO identity_links(owner_hex, path, uid, name, name_key, cid, updated_at) VALUES (?1, ?2, ?3, ?4, lower(?4), 'c', 0)", params![ME, path, uid, name]).unwrap();
+        card("/Contacts/lea.vcf", "uid-lea", "Léa");
+        assert_eq!(person(&c, ME, "Léa", None).unwrap()["card"], "/Contacts/lea.vcf");
+        assert_eq!(person(&c, ME, "Léa M.", Some("uid-lea")).unwrap()["card"], "/Contacts/lea.vcf");
+        card("/Contacts/lea2.vcf", "uid-lea2", "Léa");
+        assert!(person(&c, ME, "Léa", None).unwrap()["card"].is_null(), "deux Léa : on ne devine pas");
+        assert!(person(&c, "autre", "Léa", None).unwrap()["card"].is_null(), "le carnet d'un autre compte reste le sien");
     }
 
     #[test]

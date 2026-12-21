@@ -62,3 +62,16 @@
 .mb-olist { list-style: none; margin: 0; padding: 0; }
 .mb-olist li { display: flex; flex-wrap: wrap; gap: .35rem 1rem; align-items: center; padding: .7rem 0; border-top: 1px solid var(--line); }
 .mb-olist .mb-names { display: flex; flex-direction: column; min-width: 12rem; }
+/* Ligne de la liste : un résumé des services ; la fiche d'un membre regroupe ses réglages par thème. */
+.mb-svcs { display: grid; gap: .15rem; min-width: 11rem; }
+.mb-list .acts a.btn { min-height: 44px; display: inline-flex; align-items: center; }
+.mb-sec { display: grid; gap: .6rem; }
+.mb-sec h3 { margin: 0; }
+.mb-svc { display: grid; gap: .3rem; padding-top: .5rem; border-top: 1px solid var(--line); }
+.mb-svc:first-of-type { border-top: 0; padding-top: 0; }
+.mb-sec .acts { display: flex; flex-wrap: wrap; gap: .5rem; }
+.mb-sec .acts button { min-height: 44px; }
+.mb-sec .acts button.danger { color: var(--bad); border-color: var(--bad); }
+.mb-svc select { max-width: 24rem; }
+.mb-sec .acts { justify-content: flex-start; }
+.mb-sec .mb-act { display: inline-grid; }

@@ -14,7 +14,6 @@ export default {
 "Pas de moteur sur cette station : chaque membre peut confier la lecture à une station amie, s’il le souhaite (Mon compte).": "No hay motor en esta estación: cada miembro puede confiar la lectura a una estación amiga si lo desea (Mi cuenta).",
 "Lecture des documents sur cette station": "Lectura de documentos en esta estación",
 "Activée pour les comptes que je n’ai pas réglés un par un": "Activada para las cuentas que no he ajustado una a una",
-"Un compte désactivé n’est plus lu, ni ici ni chez une station amie ; ce qui a déjà été lu reste dans sa recherche. Réglage par compte : colonne « Lecture » ci-dessous.": "Una cuenta desactivada ya no se lee, ni aquí ni en una estación amiga; lo ya leído permanece en su búsqueda. Ajuste por cuenta: columna «Lectura» más abajo.",
 "Coupée": "Estación desactivada",
 "Activée": "Activada",
 "Désactivée": "Desactivada",
@@ -120,8 +119,6 @@ export default {
 "État": "Estado",
 "Contacts": "Contactos",
 "Serveur": "Servidor",
-"MULTIPASS de la station": "MULTIPASS de la estación",
-"Clé Nostr": "Clave Nostr",
 "Proches réciproques": "Allegados mutuos",
 "sans lien": "sin vínculo",
 "email du MULTIPASS ou npub…": "email del MULTIPASS o npub…",
@@ -867,4 +864,6 @@ export default {
 "Services réseau": "Servicios de red",
 "Mes promesses Ğ1": "Mis promesas Ğ1",
 "{0} promesse(s) refusée(s).": "{0} promesa(s) rechazada(s).",
+"MULTIPASS de la station": "MULTIPASS de la estación",
+"Clé Nostr": "Clave Nostr",
 };

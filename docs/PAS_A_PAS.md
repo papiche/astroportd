@@ -549,13 +549,19 @@ D'autres façons d'installer : un paquet `.deb` (`packaging/build-deb.sh`) ou Do
 
    ![La liste des membres : filtres et recherche](img/pas/pas-membres-1.webp)
 
-2. Chaque carte montre l'**activité**, l'**espace disque** utilisé, l'**hébergement** (Go accordés et participation en ẑ par semaine), l'**IA** permise, et les **Actions** :
+2. Chaque ligne résume l'**activité**, l'**espace disque** utilisé et les **services** (participation, IA, lecture des documents, Ğ1Billets). Touchez **Fiche ›** : la fiche du membre regroupe son **espace et son hébergement (1)** (Go accordés, participation en ẑ par semaine, qui la paie), **ce que la station lui prête (2)** (son IA et ce qu'il en a utilisé cette semaine, la lecture de ses documents, les Ğ1Billets) et, plus bas, les **Actions**. Ses propres clés (IA, Pl@ntNet) restent dans son MULTIPASS : vous ne les voyez pas.
+
+   ![La fiche d'un membre : hébergement et services prêtés](img/pas/pas-membres-2.webp)
+
+3. Les **Actions** de la fiche :
 
    - **Jeton** : un nouveau jeton de connexion, à remettre au membre qui a perdu le sien.
    - **Retirer le compte (1)** : réversible pendant 30 jours. Ses Ğ1 reviennent au portefeuille primal, ses clés sont mises de côté, il n'est plus hébergé ici ; ses fichiers restent.
    - **Supprimer… (2)** : **sans retour**. La boîte dit ce qui sera perdu et demande de **retaper l'adresse** du compte.
 
-   ![Les actions d'un membre : « Retirer le compte » et « Supprimer… »](img/pas/pas-membres-2.webp)
+   ![Les actions de la fiche : « Retirer le compte », « Supprimer… »](img/pas/pas-membres-3.webp)
+
+   **Retirer le compte** et **Déverrouiller** restent aussi dans la liste quand l'état du compte les appelle.
 
 **Ce que vous devez voir.** Le compte change de filtre (par exemple « Retirés ») et le nombre en tête se met à jour.
 **Si ça ne marche pas.** Un membre dit avoir perdu son accès : donnez-lui un **Jeton**. Un retrait fait par erreur se défait dans les 30 jours (voir le [Guide, étape 6](GUIDE.md)). Pour inviter de nouveaux membres : [Guide, étape 6, « Les membres ensuite »](GUIDE.md).
@@ -698,15 +704,15 @@ Une même station peut tenir plusieurs monnaies. **ORIGIN**, le commun, garde le
 **Pour qui.** Le Capitaine, ou un membre qu'il a autorisé (case **Ğ1Billets** dans *Membres*).
 **Il faut.** Des Ẑen sur le portefeuille de l'UPlanet choisie, et une imprimante.
 
-1. Ouvrez **Moi › Mes Ẑen › Mes Ğ1Billets**. Choisissez l'**UPlanet (1)** : celle de la station, ou une autre dont vous tenez la barre. La valeur se donne dans **son** sigle (2). Réglez le nombre de billets et la durée, puis touchez **Créer la planche (3)**. Le bandeau *Créer › Imprimer › Financer › Suivre* dit où vous en êtes.
+1. Ouvrez **Moi › Mes Ẑen › Mes Ğ1Billets**, sur l'UPlanet choisie dans l'en-tête : celle de la station, ou une autre dont vous tenez la barre. Ouvrez **➕ Nouvelle planche** et choisissez un **modèle (1)** : *Cadeau*, *Événement* ou *Voyageur*. La valeur se donne dans le sigle de cette UPlanet (2). Réglez le nombre de billets (la durée est sous *Options*), puis touchez **Créer et activer (3)** : le bouton dit le total, et les billets sont financés dans la foulée.
 
-   ![Nouvelle planche : UPlanet, valeur, création](img/pas/pas-imprimer-billets-1.webp)
+   ![Nouvelle planche : modèle, valeur, création](img/pas/pas-imprimer-billets-1.webp)
 
-2. *Facultatif* : **Suivi et destination (1)**. **Traceur** : au scan, le téléphone propose de partager sa position, et le porteur peut refuser (le billet s'encaisse quand même). **À destination** : le billet **ne s'encaisse que sur place**. Donnez le lieu, **latitude (2)** et longitude, ou **Ma position actuelle**, et le **rayon autorisé (3)**. Un téléphone peut tricher : c'est une preuve de bonne foi, pas une garantie. Un billet avec un lieu ne s'encaisse qu'après un court délai (environ une demi-heure) : le temps que les stations s'échangent le billet.
+2. *Facultatif*, sous **Options** : **Suivi et destination (1)**. **Traceur** : au scan, le téléphone propose de partager sa position, et le porteur peut refuser (le billet s'encaisse quand même). **À destination** : le billet **ne s'encaisse que sur place**. Donnez le lieu, **latitude (2)** et longitude, ou **Ma position actuelle**, et le **rayon autorisé (3)**. Un téléphone peut tricher : c'est une preuve de bonne foi, pas une garantie. Un billet avec un lieu ne s'encaisse qu'après un court délai (environ une demi-heure) : le temps que les stations s'échangent le billet.
 
    ![Suivi et destination : lieu et rayon](img/pas/pas-imprimer-billets-3.webp)
 
-3. **Imprimez la planche (1)** tout de suite : les QR ne s'affichent qu'une fois. Puis **financez** chaque billet, ou **Tout financer (2)** : un billet non financé ne vaut rien.
+3. **Imprimez la planche (1)** tout de suite : les QR ne s'affichent qu'une fois. Chaque billet dit **✅ Financé** ; si l'un a échoué, **Tout financer (2)** reprend ceux qui restent : un billet non financé ne vaut rien.
 
    ![Planche créée : imprimer, puis financer](img/pas/pas-imprimer-billets-2.webp)
 
@@ -747,13 +753,13 @@ Une même station peut tenir plusieurs monnaies. **ORIGIN**, le commun, garde le
 **Pour qui.** Le Capitaine.
 **Il faut.** Une UPlanet Ẑen servie par la station ([21](#m21)). Le compte payeur appartient à la même personne : la station le crée avec **la même adresse** si besoin.
 
-1. Ouvrez **Ma station › Membres** et trouvez la ligne du membre. Sous **Hébergement**, choisissez **Réglé en … (1)** à la place de **Réglé ici**.
+1. Ouvrez **Ma station › Membres**, puis la **Fiche ›** du membre. Dans **Espace et hébergement**, choisissez **Réglé en … (1)** à la place de **Réglé ici**.
 
-   ![Le payeur, dans la ligne du membre](img/pas/pas-payeur-1.webp)
+   ![Le payeur, sur la fiche du membre](img/pas/pas-payeur-1.webp)
 
 2. Si le compte n'existait pas, ses codes s'affichent **une seule fois** : transmettez-les au membre.
 
-**Ce que vous devez voir.** La ligne dit qui prélève et combien (« Prélevé en Âstro · astroport.one : 1 Â / semaine »). Le membre le voit aussi dans **Mon espace**. Un retard de paiement ne coupe rien.
+**Ce que vous devez voir.** La fiche dit qui prélève et combien (« Prélevé en Âstro · astroport.one : 1 Â / semaine »). Le membre le voit aussi dans **Mon espace**. Un retard de paiement ne coupe rien.
 **Si ça ne marche pas.** *« … n'a pas la même adresse : lien refusé ».* Le compte payeur doit être celui de la même personne, avec la même adresse. Pour revenir en arrière, choisissez **Réglé ici**.
 
 <a id="m27"></a>
