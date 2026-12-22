@@ -31,11 +31,14 @@ assert.equal(door('#nouveau', { url: 'https://a' }), 'new', 'l’adresse prime s
 assert.equal(door('', { url: 'https://a' }), 'member', 'déjà venu : la porte des membres');
 assert.equal(door('', null), 'new', 'premier passage : la porte des nouveaux');
 console.log('portail : portes OK');
-// Disque : une place = tranche de 10 Go (arrondi inférieur) ; sans disque annoncé, rien.
-import { places10 } from '../web/stations.js';
-assert.equal(places10({ storage_total_gb: 95 }), 9, '95 Go = 9 places de 10 Go');
-assert.equal(places10({ storage_total_gb: 10 }), 1, '10 Go = 1 place');
-assert.equal(places10({ storage_total_gb: 9 }), 0, 'moins de 10 Go : aucune place');
-assert.equal(places10({ storage_total_gb: null }), null, 'disque non annoncé (station legacy)');
-assert.equal(places10({}), null, 'champ absent');
-console.log('disque : places de 10 Go OK');
+// Disque : places MULTIPASS = tranches de 10 Go du disque LIBRE, parts ZEN Card = tranches de 128 Go ; sans disque annoncé, rien.
+import { diskSlots } from '../web/stations.js';
+assert.deepEqual(diskSlots({ storage_free_gb: 635 }), { gb: 635, multipass: 63, zencard: 4 }, '635 Go libres = 63 places, 4 parts');
+assert.deepEqual(diskSlots({ storage_free_gb: 9 }), { gb: 9, multipass: 0, zencard: 0 }, 'moins de 10 Go : aucune place');
+assert.equal(diskSlots({ storage_free_gb: null }), null, 'disque non annoncé (station legacy)');
+assert.equal(diskSlots({}), null, 'champ absent');
+assert.equal(freeSeats(st('e', { used: 0, total: 500, storage_free_gb: 635 })), 63, 'le disque borne les 500 comptes');
+assert.equal(freeSeats(st('f', { used: 498, total: 500, storage_free_gb: 3899 })), 2, 'le plafond de comptes borne le disque');
+assert.equal(freeSeats(st('g', { used: 0, total: 0, storage_free_gb: 95 })), 9, 'sans plafond : le disque seul');
+assert.equal(canHost(st('h', { used: 0, total: 500, storage_free_gb: 8 })), false, 'disque plein : complète');
+console.log('disque : places de 10 Go, parts de 128 Go OK');

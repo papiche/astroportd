@@ -11,9 +11,22 @@ export function distanceKm(a, b) {
   return 12742 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-/** Places libres : `Infinity` sans limite annoncée (total 0). */
+/**
+ * Tranches du disque LIBRE des blobs (`storage_free_gb`), règle d'Astroport.ONE : places MULTIPASS de 10 Go, parts ZEN Card
+ * de 128 Go. `null` si la station n'annonce pas son disque (legacy).
+ */
+export function diskSlots(s) {
+  if (s.storage_free_gb == null || s.storage_free_gb === '') return null;
+  const g = Number(s.storage_free_gb);
+  return Number.isFinite(g) && g >= 0 ? { gb: g, multipass: Math.floor(g / 10), zencard: Math.floor(g / 128) } : null;
+}
+
+/** Places libres : les tranches de 10 Go du disque libre, sans dépasser le plafond de comptes (`total`, 0 = sans plafond).
+ * `Infinity` sans plafond ni disque annoncés. */
 export function freeSeats(s) {
-  return s.total > 0 ? Math.max(0, s.total - s.used) : Infinity;
+  const cap = s.total > 0 ? Math.max(0, s.total - s.used) : Infinity;
+  const d = diskSlots(s);
+  return d ? Math.min(cap, d.multipass) : cap;
 }
 
 /** Une station peut-elle accueillir ? Ouverte, avec de la place, et joignable (une adresse publique, ou celle-ci). */
@@ -40,12 +53,6 @@ export function rank(stations, me) {
   });
 }
 
-/** Places de 10 Go sur le disque des blobs (`storage_total_gb`) : `null` si la station n'annonce pas son disque. */
-export function places10(s) {
-  const g = Number(s.storage_total_gb);
-  return g > 0 ? Math.floor(g / 10) : null;
-}
-
 /** Porte ouverte à l'arrivée : celle de l'adresse (`#membre`, `#nouveau`), sinon « membre » si une station est retenue. */
 export function door(hash, remembered) {
   if (hash === '#membre') return 'member';
@@ -60,14 +67,14 @@ if (typeof document !== 'undefined') {
     en: { skip: 'Skip to content', title: 'Find my station', lead: 'Your MULTIPASS lives on one of the cooperative’s stations. Pick the closest one to your home that still has room: it is also the one that carries your neighbourhood’s news.', geo: '📍 Locate me', privacy: 'Your position stays in this browser: it only sorts the stations, it is sent to no one.', advice: 'Recommended station', join: 'Create my MULTIPASS here', loading: 'Reading the directory…', note: 'Each station publishes its free seats and approximate position (about 1 km) every few hours. A station silent for more than 12 hours disappears.', here: 'Create my MULTIPASS on this station', back: 'Sign in on this station', new: 'I’m new', member: 'I already have a MULTIPASS', last: 'Last station used:', go: 'Go', who: 'Your email or your key (npub)', find: 'Find', nopass: 'Only type your PASS code on your own station: it is never asked here.',
       isHere: 'Your space is here, on {0}.', signHere: 'Sign in here', isThere: 'Your space is on {0}.', goThere: 'Go to my station', down2: 'Your station is not answering right now. Your files are safe with your friends: try again later, or restore your account on another station with your recovery card.', retry: 'Try again', restore: 'Restore my account', lost: 'We could not find this MULTIPASS. Check the spelling, or pick your station in the list below.', open: 'Open', busy: 'Too many searches: try again in a minute.',
       none: 'No station of this UPlanet has published its seats yet.', down: 'Directory unavailable on this station.', located: 'Sorted by distance.', denied: 'Position refused: stations are sorted by free seats.', nogeo: 'Position unavailable on this device.', locating: 'Locating…',
-      me: 'this station', unlimited: 'room available', seats: '{0} seat(s) left', full: 'full', closed: 'registration closed', km: '{0} km', seen: 'seen {0}', week: '{0} Ẑ / week', disk: '{0} GB disk · {1} place(s) of 10 GB', nodisk: 'disk not published', join2: 'Join', far: 'Far away? It still works: everything is reachable from anywhere.', why: '{0} · {1}', noplace: 'No station has room right now. Come back soon, or ask a Captain to open one.', checking: 'Checking that {0} still has room…', h: '{0} h ago', d: '{0} d ago', now: 'just now', unknownpos: 'position not published' },
+      me: 'this station', unlimited: 'room available', seats: '{0} seat(s) left', full: 'full', closed: 'registration closed', km: '{0} km', seen: 'seen {0}', week: '{0} Ẑ / week', disk: '{0} GB free · {1} place(s) of 10 GB · {2} share(s) of 128 GB', nodisk: 'disk not published', join2: 'Join', far: 'Far away? It still works: everything is reachable from anywhere.', why: '{0} · {1}', noplace: 'No station has room right now. Come back soon, or ask a Captain to open one.', checking: 'Checking that {0} still has room…', h: '{0} h ago', d: '{0} d ago', now: 'just now', unknownpos: 'position not published' },
     es: { skip: 'Ir al contenido', title: 'Encontrar mi estación', lead: 'Su MULTIPASS vive en una estación de la cooperativa. Elija la más cercana a su casa que aún tenga sitio: también es la que lleva las noticias de su barrio.', geo: '📍 Localizarme', privacy: 'Su posición se queda en este navegador: solo sirve para ordenar las estaciones, no se envía a nadie.', advice: 'Estación recomendada', join: 'Crear mi MULTIPASS aquí', loading: 'Leyendo el directorio…', note: 'Cada estación publica cada pocas horas sus plazas libres y su posición aproximada (a 1 km). Una estación callada desde hace más de 12 horas desaparece.', here: 'Crear mi MULTIPASS en esta estación', back: 'Iniciar sesión en esta estación', new: 'Soy nuevo', member: 'Ya tengo un MULTIPASS', last: 'Última estación usada:', go: 'Ir', who: 'Su email o su clave (npub)', find: 'Buscar', nopass: 'Escriba su código PASS solo en su propia estación: aquí nunca se le pide.',
       isHere: 'Su espacio está aquí, en {0}.', signHere: 'Iniciar sesión aquí', isThere: 'Su espacio está en {0}.', goThere: 'Ir a mi estación', down2: 'Su estación no responde en este momento. Sus archivos están a salvo con sus amigos: inténtelo más tarde o restaure su cuenta en otra estación con su tarjeta de rescate.', retry: 'Reintentar', restore: 'Restaurar mi cuenta', lost: 'No encontramos este MULTIPASS. Revise la escritura o elija su estación en la lista.', open: 'Abrir', busy: 'Demasiadas búsquedas: inténtelo en un minuto.',
       none: 'Ninguna estación de esta UPlanet ha publicado aún sus plazas.', down: 'Directorio no disponible en esta estación.', located: 'Ordenadas por distancia.', denied: 'Posición rechazada: estaciones ordenadas por plazas libres.', nogeo: 'Posición no disponible en este dispositivo.', locating: 'Localizando…',
-      me: 'esta estación', unlimited: 'hay sitio', seats: '{0} plaza(s) libre(s)', full: 'completa', closed: 'inscripción cerrada', km: '{0} km', seen: 'vista {0}', week: '{0} Ẑ / semana', disk: '{0} GB de disco · {1} plaza(s) de 10 GB', nodisk: 'disco no publicado', join2: 'Unirme', far: '¿Lejos? Funciona igual: todo es accesible desde cualquier lugar.', why: '{0} · {1}', noplace: 'Ninguna estación tiene sitio ahora. Vuelva pronto o pida a un Capitán que abra una.', checking: 'Comprobando que {0} aún tiene sitio…', h: 'hace {0} h', d: 'hace {0} d', now: 'ahora mismo', unknownpos: 'posición no publicada' },
+      me: 'esta estación', unlimited: 'hay sitio', seats: '{0} plaza(s) libre(s)', full: 'completa', closed: 'inscripción cerrada', km: '{0} km', seen: 'vista {0}', week: '{0} Ẑ / semana', disk: '{0} GB libres · {1} plaza(s) de 10 GB · {2} parte(s) de 128 GB', nodisk: 'disco no publicado', join2: 'Unirme', far: '¿Lejos? Funciona igual: todo es accesible desde cualquier lugar.', why: '{0} · {1}', noplace: 'Ninguna estación tiene sitio ahora. Vuelva pronto o pida a un Capitán que abra una.', checking: 'Comprobando que {0} aún tiene sitio…', h: 'hace {0} h', d: 'hace {0} d', now: 'ahora mismo', unknownpos: 'posición no publicada' },
   };
   const fr = { none: 'Aucune station de cette UPlanet n’a encore publié ses places.', down: 'Annuaire indisponible sur cette station.', located: 'Triées par distance.', denied: 'Position refusée : stations triées par places libres.', nogeo: 'Position indisponible sur cet appareil.', locating: 'Localisation…',
-    me: 'cette station', unlimited: 'place disponible', seats: '{0} place(s) libre(s)', full: 'complète', closed: 'inscriptions fermées', km: '{0} km', seen: 'vue {0}', week: '{0} Ẑ / semaine', disk: '{0} Go de disque · {1} place(s) de 10 Go', nodisk: 'disque non publié', join2: 'Rejoindre', far: 'Loin ? Ça marche quand même : tout est joignable de partout.', why: '{0} · {1}', noplace: 'Aucune station n’a de place en ce moment. Revenez bientôt, ou demandez à un Capitaine d’en ouvrir une.', checking: 'Vérification des places de {0}…', h: 'il y a {0} h', d: 'il y a {0} j', now: 'à l’instant', unknownpos: 'position non publiée',
+    me: 'cette station', unlimited: 'place disponible', seats: '{0} place(s) libre(s)', full: 'complète', closed: 'inscriptions fermées', km: '{0} km', seen: 'vue {0}', week: '{0} Ẑ / semaine', disk: '{0} Go libres · {1} place(s) de 10 Go · {2} part(s) de 128 Go', nodisk: 'disque non publié', join2: 'Rejoindre', far: 'Loin ? Ça marche quand même : tout est joignable de partout.', why: '{0} · {1}', noplace: 'Aucune station n’a de place en ce moment. Revenez bientôt, ou demandez à un Capitaine d’en ouvrir une.', checking: 'Vérification des places de {0}…', h: 'il y a {0} h', d: 'il y a {0} j', now: 'à l’instant', unknownpos: 'position non publiée',
     isHere: 'Votre espace est ici, sur {0}.', signHere: 'Me connecter ici', isThere: 'Votre espace est sur {0}.', goThere: 'Aller sur ma station', down2: 'Votre station ne répond pas pour l’instant. Vos fichiers sont à l’abri chez vos amis : réessayez plus tard, ou rétablissez votre compte sur une autre station avec votre carte de secours.', retry: 'Réessayer', restore: 'Rétablir mon compte', lost: 'Nous ne trouvons pas ce MULTIPASS. Vérifiez l’écriture, ou choisissez votre station dans la liste ci-dessous.', open: 'Ouvrir', busy: 'Trop de recherches : réessayez dans une minute.' };
   const t = (k, ...a) => a.reduce((s, v, i) => s.replace(`{${i}}`, v), (T[lang] || {})[k] ?? fr[k] ?? k);
   if (lang !== 'fr') {
@@ -110,8 +117,8 @@ if (typeof document !== 'undefined') {
       meta.append(el('span', 'seats', seatsText(s)));
       meta.append(el('span', '', s.km != null ? t('km', s.km < 10 ? s.km.toFixed(1) : Math.round(s.km)) : (s.lat == null ? t('unknownpos') : '')));
       if (mode === 'member') {
-        const p = places10(s);
-        meta.append(el('span', 'disk', p != null ? t('disk', s.storage_total_gb, p) : t('nodisk')));
+        const d = diskSlots(s);
+        meta.append(el('span', 'disk', d ? t('disk', d.gb, d.multipass, d.zencard) : t('nodisk')));
       } else if (s.price && Number(s.price) > 0) meta.append(el('span', '', t('week', String(Number(s.price)))));
       meta.append(el('span', '', t('seen', ago(s.at))));
       const act = el('div', 'act');

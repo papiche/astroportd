@@ -1598,7 +1598,11 @@ async fn multipass_create(email: String, tag: Option<String>, lang: String, game
             return Err(format!("la station a déjà un Capitaine ({}) : --captain refusé", current.unwrap_or_default()).into());
         }
     }
-    let registrar = astroportd::register::Registrar::new(db.clone(), nostr_dir, uplanet_name, Arc::new(move |hex| astro_dav::auth::derive_dav_token(&secret, hex)), astroportd::register::Limits { open: true, max_accounts: 0, per_ip_per_hour: 0 }).with_captain(captain);
+    // Doublon chez une station sœur : comme l'inscription web, l'adresse est cherchée (NIP-50, DID kind 30800) sur les relais
+    // avant la création. Sans démon ni maillage P2P ici : les relais ORIGIN de l'UPlanet et ceux de `--relay`. Sans cela, la
+    // ligne de commande ne voyait que la base locale, vide après une réinstallation.
+    let email_lookup = email_lookup_over_relays(&db, &uplanet_name, &relays).await;
+    let registrar = astroportd::register::Registrar::new(db.clone(), nostr_dir, uplanet_name, Arc::new(move |hex| astro_dav::auth::derive_dav_token(&secret, hex)), astroportd::register::Limits { open: true, max_accounts: 0, per_ip_per_hour: 0 }).with_captain(captain).with_email_lookup(email_lookup);
     let requested = astro_lifecycle::multipass::normalize_email(&email)?;
     let mut email = match &tag {
         Some(t) => astro_lifecycle::email_alias::with_tag(&email, t)?,
@@ -1688,6 +1692,34 @@ fn station_home(home: Option<PathBuf>) -> Result<PathBuf, Failure> {
 }
 
 /// `UPLANETNAME` de la station : `swarm.key` donné, sinon `uplanetname` de `station.conf`, sinon ORIGIN (64 zéros).
+/// Recherche d'une adresse chez les stations sœurs pour la ligne de commande : relais `extra` (`--relay`) puis relais ORIGIN de
+/// l'UPlanet, interrogés à la fois (5 s chacun). Le résultat s'affiche sur la sortie d'erreur quand il n'a pas pu conclure.
+async fn email_lookup_over_relays(db: &Arc<Db>, uplanet_name: &str, extra: &[String]) -> astroportd::register::EmailLookupSlot {
+    let mut relays: Vec<String> = extra.to_vec();
+    for r in astroportd::coop_config::origin_relays(db, uplanet_name).await {
+        if !relays.contains(&r) {
+            relays.push(r);
+        }
+    }
+    let crawler = Arc::new(Crawler::new(db.clone(), WsClient::new(Duration::from_secs(10)), CrawlConfig { relays, ..CrawlConfig::default() }));
+    let slot: astroportd::register::EmailLookupSlot = Arc::default();
+    let _ = slot.set(Arc::new(move |email: String| {
+        let c = crawler.clone();
+        Box::pin(async move {
+            let probe = c.pull_email_dids(&email, Duration::from_secs(5)).await;
+            if probe.asked == 0 {
+                eprintln!("⚠ {email} : aucun relai à interroger, l'adresse n'est vérifiée que dans la base locale (--relay wss://…).");
+            } else if probe.answered == 0 {
+                eprintln!("⚠ {email} : aucun des {} relais n'a répondu, l'adresse n'a pas pu être vérifiée chez les stations sœurs.", probe.asked);
+            } else if let Some(e) = &probe.error {
+                eprintln!("⚠ {email} : trouvée chez une station sœur mais non enregistrée ici ({e}).");
+            }
+            probe
+        })
+    }));
+    slot
+}
+
 fn station_uplanet_name(home: &std::path::Path, swarm_key: Option<PathBuf>) -> Result<String, Failure> {
     Ok(match swarm_key {
         Some(path) => std::fs::read_to_string(&path).map_err(|e| format!("{} : {e}", path.display()))?.lines().map(str::trim).rfind(|l| !l.is_empty()).map(str::to_owned).ok_or("swarm.key vide")?,
