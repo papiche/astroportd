@@ -43,7 +43,8 @@ export default async function room(root, K, query) {
     h('section', { class: 'ch-detail rm-box' }, h('div', { class: 'ch-head' }, h('span', { class: 'ab-av' }, '🏛'), h('span', {}, title, h('br'), h('small', { class: 'muted' }, origin ? t('Salon tenu par {0}', origin.replace(/^https?:\/\//, '')) : t('Salon tenu par cette station')))),
       side, thread, note, err, form)));
 
-  const name = hex => s.members.find(m => m.hex === hex)?.name || (hex || '').slice(0, 8);
+  // Auteur d'une station sœur de l'UPlanet : pas dans la liste des membres d'ici, son nom vient avec le message.
+  const name = (hex, alt) => s.members.find(m => m.hex === hex)?.name || alt || (hex || '').slice(0, 8);
   const hour = at => new Date(at * 1000).toLocaleString(K.lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const paint = () => {
     title.textContent = `${s.look.symbol || 'Ẑ'} ${s.look.name || plane}`;
@@ -53,7 +54,7 @@ export default async function room(root, K, query) {
     note.hidden = !s.hidden; note.textContent = t('{0} message(s) masqué(s) : personnes en sourdine.', s.hidden);
     const stick = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
     thread.replaceChildren(...(s.msgs.length ? s.msgs.map(m => h('div', { class: 'ch-msg ' + (m.author === s.me ? 'mine' : 'theirs') },
-      m.author === s.me ? null : h('strong', { class: 'rm-author' }, name(m.author)), h('p', {}, m.text), h('small', { class: 'muted' }, hour(m.at))))
+      m.author === s.me ? null : h('strong', { class: 'rm-author' }, name(m.author, m.name)), h('p', {}, m.text), h('small', { class: 'muted' }, hour(m.at))))
       : [h('p', { class: 'muted ab-empty' }, t('Personne n’a encore écrit ici. Dites bonjour !'))]));
     if (stick) thread.scrollTop = thread.scrollHeight;
   };

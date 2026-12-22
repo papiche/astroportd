@@ -1,7 +1,15 @@
 //! **Salon d'une UPlanet Ẑen** : une seule conversation où se retrouvent tous ceux qui ont un portefeuille dans cette UPlanet,
-//! qu'ils vivent sur cette station ou sur un autre Astroport. Chaque message est rangé **une fois**, chez la station qui sert
+//! qu'ils vivent sur cette station ou sur un autre Astroport. Chaque message est rangé **une fois** par station qui sert
 //! l'UPlanet (l'hôte) ; personne ne reçoit de copie chiffrée pour lui, à la différence des groupes de la discussion privée
 //! ([`crate::chat`]) qui envoient chaque message à chacun et s'arrêtent à 20.
+//!
+//! - **Stations sœurs** ([`Rooms::federate_once`]) : une UPlanet servie par plusieurs stations n'a qu'un salon. Chaque hôte
+//!   relit chez ses sœurs (balises 30850 qui annoncent l'empreinte, [`crate::uplanet_mesh::sister_hosts`]) les messages de
+//!   leurs membres, puis leur envoie ceux des siens : toutes les minutes, et tout de suite après un message. Une balise est
+//!   publique : la preuve qu'une station sert l'UPlanet est la **clé de sa coopérative** ([`crate::coop_config::coop_keys`],
+//!   dérivée du secret). Elle signe chaque appel (NIP-98) et chaque réponse ; un message n'est envoyé qu'à une sœur dont la
+//!   réponse a été prouvée. Un message venu d'une sœur (`relayed`) n'est jamais renvoyé : chacun relit chez chacun. Une
+//!   station sans adresse publique (derrière une box) relit et envoie : ses membres sont lus partout.
 //!
 //! - **Membres** : le Capitaine de l'UPlanet, les comptes de la station qui y ont un portefeuille (reconnus par leur adresse
 //!   dans ORIGIN), et ceux qui ont accepté un portefeuille offert depuis leur station ([`crate::wallet_offer`], clé `holder`).
@@ -45,8 +53,20 @@ const MUTE_SCOPE: &str = "room_mute";
 const SEEN_SCOPE: &str = "room_seen";
 /// Non lus d'un salon lointain, relevés par [`Rooms::run`] (`kv`, même clé).
 const UNREAD_SCOPE: &str = "room_unread";
-/// Relevé des salons lointains.
+/// Relevé des salons lointains et échange avec les stations sœurs.
 const WATCH_SECS: u64 = 60;
+/// Dernier message relu chez une station sœur (`kv`, clé = `<adresse>|<empreinte>`).
+const SISTER_PULL_SCOPE: &str = "room_sister_pulled";
+/// Dernier message d'ici envoyé à une station sœur (`kv`, même clé).
+const SISTER_PUSH_SCOPE: &str = "room_sister_pushed";
+/// Dernier échange avec une station sœur (`kv`, même clé) : `{ ok, error?, at }`, lu par le Capitaine.
+const SISTER_STATUS_SCOPE: &str = "room_sister_status";
+/// Messages par envoi à une station sœur.
+pub const PUSH_BATCH: usize = 20;
+/// Taille au plus d'une page relue par une station sœur (le reste suit au tour d'après).
+const SISTER_PAGE_BYTES: usize = 384 * 1024;
+/// Caractères au plus du nom d'un auteur donné par sa station.
+const MAX_NAME: usize = 80;
 /// Personnes tues au plus par salon.
 const MAX_MUTED: usize = 500;
 
@@ -117,13 +137,17 @@ pub struct Rooms {
     public_base: Option<String>,
     activity: Option<ActivityBus>,
     push: Option<Arc<crate::web_push::WebPush>>,
+    /// Réveille l'échange avec les stations sœurs dès qu'un membre d'ici écrit.
+    nudge: Arc<tokio::sync::Notify>,
+    /// Preuves des stations sœurs déjà vues (une réponse signée ne se rejoue pas).
+    proofs: Arc<astro_crypto::nip98::MemoryReplayStore>,
 }
 
 impl Rooms {
     /// `keys` : clés des comptes hébergés (ils signent leurs messages) ; `wallets` : les UPlanet servies et les portefeuilles
     /// de chacun ; `public_base` : l'adresse publique de cette station.
     pub fn new(db: Arc<Db>, keys: Arc<dyn KeySource>, wallets: Arc<crate::wallet_offer::WalletOffers>, public_base: Option<String>) -> Self {
-        Self { db, keys, wallets, fetch: FetchLimits::new(512 * 1024), public_base: public_base.map(|b| b.trim_end_matches('/').to_owned()), activity: None, push: None }
+        Self { db, keys, wallets, fetch: FetchLimits::new(512 * 1024), public_base: public_base.map(|b| b.trim_end_matches('/').to_owned()), activity: None, push: None, nudge: Arc::default(), proofs: Arc::default() }
     }
 
     /// Prévient les membres d'un nouveau message : flux d'activité (pastille) et réveil des navigateurs (Web Push).
@@ -252,20 +276,24 @@ impl Rooms {
     pub async fn read(&self, signer: &str, plane: &str, after: i64) -> Result<Value, RoomError> {
         let members = self.member_of(plane, signer).await?;
         let p = plane.to_owned();
-        let rows: Vec<(i64, String, String, i64, String)> = self
+        let rows: Vec<(i64, String, String, i64, String, String)> = self
             .db
             .readers()
             .read(move |c| {
-                let map = |r: &rusqlite::Row<'_>| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?));
-                let mut v: Vec<_> = if after > 0 {
-                    c.prepare("SELECT n, id, author, at, text FROM room_messages WHERE plane = ?1 AND n > ?2 ORDER BY n LIMIT ?3")?.query_map(rusqlite::params![p, after, MORE], map)?.collect::<rusqlite::Result<_>>()?
+                let map = |r: &rusqlite::Row<'_>| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get::<_, Option<String>>(5)?));
+                let mut v: Vec<(i64, String, String, i64, String, Option<String>)> = if after > 0 {
+                    c.prepare("SELECT n, id, author, at, text, name FROM room_messages WHERE plane = ?1 AND n > ?2 ORDER BY n LIMIT ?3")?.query_map(rusqlite::params![p, after, MORE], map)?.collect::<rusqlite::Result<_>>()?
                 } else {
-                    c.prepare("SELECT n, id, author, at, text FROM room_messages WHERE plane = ?1 ORDER BY n DESC LIMIT ?2")?.query_map(rusqlite::params![p, PAGE], map)?.collect::<rusqlite::Result<_>>()?
+                    c.prepare("SELECT n, id, author, at, text, name FROM room_messages WHERE plane = ?1 ORDER BY n DESC LIMIT ?2")?.query_map(rusqlite::params![p, PAGE], map)?.collect::<rusqlite::Result<_>>()?
                 };
                 if after <= 0 {
                     v.reverse();
                 }
-                Ok(v)
+                // Auteur d'une station sœur : le nom donné par sa station ; sinon son profil connu ici.
+                Ok(v.into_iter().map(|(n, id, author, at, text, name)| {
+                    let name = name.unwrap_or_else(|| display(c, &author, None));
+                    (n, id, author, at, text, name)
+                }).collect())
             })
             .await
             .map_err(internal)?;
@@ -277,7 +305,7 @@ impl Rooms {
         Ok(json!({
             "plane": plane, "look": look, "last": last,
             "members": members.iter().map(|m| json!({ "hex": m.hex, "name": m.name, "home": m.home, "captain": m.captain })).collect::<Vec<_>>(),
-            "messages": rows.into_iter().map(|(n, id, author, at, text)| json!({ "n": n, "id": id, "author": author, "at": at, "text": text })).collect::<Vec<_>>(),
+            "messages": rows.into_iter().map(|(n, id, author, at, text, name)| json!({ "n": n, "id": id, "author": author, "name": name, "at": at, "text": text })).collect::<Vec<_>>(),
         }))
     }
 
@@ -299,12 +327,13 @@ impl Rooms {
             return Err(RoomError::Invalid(format!("un message fait de 1 à {MAX_CHARS} caractères")));
         }
         let members = self.member_of(plane, &ev.pubkey).await?;
+        let raw = serde_json::to_string(ev).map_err(internal)?;
         let (p, id, author, txt) = (plane.to_owned(), ev.id.clone(), ev.pubkey.clone(), text.to_owned());
         let n = self
             .db
             .writer()
             .transaction(move |tx| {
-                tx.execute("INSERT OR IGNORE INTO room_messages(plane, id, author, at, text) VALUES (?1, ?2, ?3, ?4, ?5)", rusqlite::params![p, id, author, at, txt])?;
+                tx.execute("INSERT OR IGNORE INTO room_messages(plane, id, author, at, text, event) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", rusqlite::params![p, id, author, at, txt, raw])?;
                 let n: i64 = tx.query_row("SELECT n FROM room_messages WHERE id = ?1", [&id], |r| r.get(0))?;
                 tx.execute("DELETE FROM room_messages WHERE plane = ?1 AND n <= (SELECT n FROM room_messages WHERE plane = ?1 ORDER BY n DESC LIMIT 1 OFFSET ?2)", rusqlite::params![p, KEEP])?;
                 Ok(n)
@@ -318,7 +347,224 @@ impl Rooms {
                 self.wake(&m.hex, plane);
             }
         }
+        // Les stations sœurs le reçoivent tout de suite ([`Self::run`]).
+        self.nudge.notify_one();
         Ok(json!({ "n": n, "id": ev.id, "author": ev.pubkey, "at": at, "text": text }))
+    }
+
+    // ── Stations sœurs ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// Le salon d'empreinte courte `fp` servi ici, si `signer` est bien la clé de sa coopérative : `(nom local, secret)`.
+    /// Deux stations peuvent nommer différemment la même UPlanet ; l'empreinte, elle, est la même partout.
+    fn sister_plane(&self, fp: &str, signer: &str) -> Result<(String, zeroize::Zeroizing<[u8; 32]>), RoomError> {
+        for (plane, g) in self.held() {
+            let name = g.registrar().uplanet_name();
+            if crate::uplanet_mesh::short_fingerprint(name) != fp {
+                continue;
+            }
+            let (secret, coop) = crate::coop_config::coop_keys(name).map_err(internal)?;
+            let secret = zeroize::Zeroizing::new(secret);
+            if coop != signer {
+                return Err(RoomError::Forbidden("seule une station qui sert cette UPlanet échange son salon".into()));
+            }
+            return Ok((plane, secret));
+        }
+        Err(RoomError::NotFound("cette UPlanet n'est pas servie ici".into()))
+    }
+
+    /// Ce qu'une station sœur relit : les messages des membres **d'ici** (jamais ceux venus d'ailleurs) après le repère `after`,
+    /// `{ body, proof }` : `body` est la page en texte JSON (`{ last, messages: [{ n, event, name }] }`), `proof` un en-tête
+    /// NIP-98 signé par la clé de la coopérative sur `url` (l'adresse demandée) et ce texte. La sœur sait ainsi qu'elle parle à
+    /// une station de l'UPlanet, et pas à qui se serait seulement dit station dans une balise.
+    ///
+    /// # Errors
+    /// Empreinte inconnue ici, appel qui n'est pas signé par la clé de la coopérative.
+    pub async fn sister_read(&self, signer: &str, fp: &str, after: i64, url: &str) -> Result<Value, RoomError> {
+        let (plane, secret) = self.sister_plane(fp, signer)?;
+        let rows: Vec<(i64, String, String)> = self
+            .db
+            .readers()
+            .read(move |c| {
+                let rows: Vec<(i64, String, String)> = c
+                    .prepare("SELECT n, event, author FROM room_messages WHERE plane = ?1 AND relayed = 0 AND event IS NOT NULL AND n > ?2 ORDER BY n LIMIT ?3")?
+                    .query_map(rusqlite::params![plane, after.max(0), MORE], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok(rows.into_iter().map(|(n, event, author)| (n, event, display(c, &author, None))).collect())
+            })
+            .await
+            .map_err(internal)?;
+        let (mut list, mut size, mut last) = (Vec::new(), 0_usize, after.max(0));
+        for (n, event, name) in rows {
+            let Ok(ev) = serde_json::from_str::<Value>(&event) else { continue };
+            size += event.len() + name.len() + 32;
+            if size > SISTER_PAGE_BYTES && !list.is_empty() {
+                break;
+            }
+            list.push(json!({ "n": n, "event": ev, "name": name }));
+            last = n;
+        }
+        let body = json!({ "last": last, "messages": list }).to_string();
+        let proof = astro_crypto::nip98::authorization_header(&secret, "GET", url, Some(body.as_bytes()), u64::try_from(now()).unwrap_or(0)).map_err(internal)?;
+        Ok(json!({ "body": body, "proof": proof }))
+    }
+
+    /// Messages envoyés par une station sœur (`{ messages: [{ event, name }] }`, [`PUSH_BATCH`] au plus), l'appel signé par la
+    /// clé de la coopérative. Rend `{ stored }`.
+    ///
+    /// # Errors
+    /// Empreinte inconnue ici, appel qui n'est pas signé par la clé de la coopérative, corps illisible.
+    pub async fn sister_post(&self, signer: &str, fp: &str, body: &[u8]) -> Result<Value, RoomError> {
+        let (plane, _) = self.sister_plane(fp, signer)?;
+        let v: Value = serde_json::from_slice(body).map_err(|_| RoomError::Invalid("JSON attendu : { \"messages\": [{ \"event\", \"name\" }] }".into()))?;
+        let items = v["messages"].as_array().cloned().unwrap_or_default();
+        if items.len() > PUSH_BATCH {
+            return Err(RoomError::Invalid(format!("{PUSH_BATCH} messages au plus par envoi")));
+        }
+        let stored = self.ingest(&plane, &items).await?;
+        Ok(json!({ "stored": stored }))
+    }
+
+    /// Range les messages venus d'une station sœur : chacun doit être un kind 9 bien signé par son auteur, daté sans avance, de
+    /// 1 à [`MAX_CHARS`] caractères ; les autres sont ignorés. La balise `h` n'est pas comparée : elle porte le nom que la
+    /// station de l'auteur donne à l'UPlanet, que l'empreinte a déjà désignée. Les membres d'ici sont prévenus. Rend le nombre
+    /// de messages nouveaux.
+    async fn ingest(&self, plane: &str, items: &[Value]) -> Result<usize, RoomError> {
+        let mut rows: Vec<(String, String, i64, String, Option<String>)> = Vec::new();
+        for it in items.iter().take(usize::try_from(MORE).unwrap_or(0)) {
+            let Ok(ev) = serde_json::from_value::<astro_nostr_proto::Event>(it["event"].clone()) else { continue };
+            if ev.kind != KIND || ev.verify().is_err() {
+                continue;
+            }
+            let at = i64::try_from(ev.created_at).unwrap_or(i64::MAX);
+            let text = ev.content.trim();
+            if at > now() + SKEW || text.is_empty() || text.chars().count() > MAX_CHARS {
+                continue;
+            }
+            let name = it["name"].as_str().map(|n| n.trim().chars().filter(|c| !c.is_control()).take(MAX_NAME).collect::<String>()).filter(|n| !n.is_empty());
+            rows.push((ev.id, ev.pubkey, at, text.to_owned(), name));
+        }
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let p = plane.to_owned();
+        let fresh: Vec<String> = self
+            .db
+            .writer()
+            .transaction(move |tx| {
+                let mut fresh = Vec::new();
+                for (id, author, at, text, name) in rows {
+                    if tx.execute("INSERT OR IGNORE INTO room_messages(plane, id, author, at, text, name, relayed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)", rusqlite::params![p, id, author, at, text, name])? > 0 {
+                        fresh.push(author);
+                    }
+                }
+                tx.execute("DELETE FROM room_messages WHERE plane = ?1 AND n <= (SELECT n FROM room_messages WHERE plane = ?1 ORDER BY n DESC LIMIT 1 OFFSET ?2)", rusqlite::params![p, KEEP])?;
+                Ok(fresh)
+            })
+            .await
+            .map_err(internal)?;
+        if !fresh.is_empty() {
+            for m in self.members(plane).await.unwrap_or_default() {
+                if !self.hosted_here(&m.hex).await {
+                    continue;
+                }
+                let muted = self.muted(&m.hex, "", plane).await;
+                if fresh.iter().any(|a| *a != m.hex && !muted.contains(a)) {
+                    self.wake(&m.hex, plane);
+                }
+            }
+        }
+        Ok(fresh.len())
+    }
+
+    /// Un échange avec chaque station sœur de chaque UPlanet servie ici ([`Self::run`]). L'issue de chacun est notée (`kv`
+    /// `room_sister_status`) : une sœur injoignable est réessayée au tour suivant.
+    pub async fn federate_once(&self) {
+        let now_u = u64::try_from(now()).unwrap_or(0);
+        let mut done: Vec<String> = Vec::new();
+        for (plane, g) in self.held() {
+            let name = g.registrar().uplanet_name().to_owned();
+            let fp = crate::uplanet_mesh::short_fingerprint(&name);
+            // Une empreinte, un salon : le premier plan qui la porte (comme [`Self::sister_plane`] le choisit pour les sœurs).
+            if done.contains(&fp) {
+                continue;
+            }
+            done.push(fp.clone());
+            let Ok((secret, coop)) = crate::coop_config::coop_keys(&name) else { continue };
+            let secret = zeroize::Zeroizing::new(secret);
+            for host in crate::uplanet_mesh::sister_hosts(&self.db, &fp, self.public_base.as_deref(), now_u).await {
+                let key = format!("{host}|{fp}");
+                let status = match self.sync_sister(&plane, &fp, &secret, &coop, &host).await {
+                    Ok((got, sent)) => json!({ "ok": true, "received": got, "sent": sent, "at": now() }),
+                    Err(e) => json!({ "ok": false, "error": e.to_string(), "at": now() }),
+                };
+                let _ = self.db.writer().execute("INSERT OR REPLACE INTO kv(scope, key, value, updated_at) VALUES (?1, ?2, ?3, ?4)", vec![SISTER_STATUS_SCOPE.to_owned().into(), key.into(), status.to_string().into(), now().into()]).await;
+            }
+        }
+    }
+
+    /// Relit chez `host` les messages de ses membres, puis, si sa réponse prouve qu'elle sert l'UPlanet, lui envoie ceux d'ici.
+    /// Rend `(reçus, envoyés)`.
+    async fn sync_sister(&self, plane: &str, fp: &str, secret: &[u8; 32], coop: &str, host: &str) -> Result<(usize, usize), RoomError> {
+        let key = format!("{host}|{fp}");
+        let after = self.kv_num(SISTER_PULL_SCOPE, &key).await;
+        let url = format!("{host}/api/v1/room-sister/{fp}?after={after}");
+        let now_u = u64::try_from(now()).unwrap_or(0);
+        let auth = astro_crypto::nip98::authorization_header(secret, "GET", &url, None, now_u).map_err(internal)?;
+        let got = crate::fetch::fetch_with(&url, &[("authorization", auth)], &self.fetch).await.map_err(Self::far)?;
+        let mut raw = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut tokio::io::AsyncReadExt::take(got.body, self.fetch.max_bytes + 1), &mut raw).await.map_err(|e| RoomError::Unavailable(format!("lecture : {e}")))?;
+        if raw.len() as u64 > self.fetch.max_bytes {
+            return Err(RoomError::Unavailable("réponse trop volumineuse".into()));
+        }
+        let v: Value = serde_json::from_slice(&raw).map_err(|_| RoomError::Unavailable("réponse illisible de la station sœur".into()))?;
+        let (Some(body), Some(proof)) = (v["body"].as_str(), v["proof"].as_str()) else {
+            return Err(RoomError::Unavailable("réponse sans preuve : la station sœur n'échange pas encore son salon".into()));
+        };
+        // Sans preuve signée par la clé de la coopérative, rien n'est cru et rien ne part chez elle.
+        let req = astro_crypto::nip98::Nip98Request { method: "GET", url: &url, body: Some(body.as_bytes()) };
+        let proved = astro_crypto::nip98::verify_authorization(proof, &req, now_u, &*self.proofs).map_err(|e| RoomError::Forbidden(format!("preuve de la station sœur refusée : {e}")))?;
+        if proved.pubkey != coop {
+            return Err(RoomError::Forbidden("cette station ne sert pas cette UPlanet".into()));
+        }
+        let page: Value = serde_json::from_str(body).map_err(|_| RoomError::Unavailable("page illisible de la station sœur".into()))?;
+        let received = self.ingest(plane, page["messages"].as_array().map_or(&[][..], Vec::as_slice)).await?;
+        let last = page["last"].as_i64().unwrap_or(after);
+        if last > after {
+            self.kv_set_num(SISTER_PULL_SCOPE, &key, last).await;
+        }
+        // Les messages des membres d'ici, par lots, à partir du dernier envoyé.
+        let mut sent = 0;
+        let mut pushed = self.kv_num(SISTER_PUSH_SCOPE, &key).await;
+        loop {
+            let (p, from) = (plane.to_owned(), pushed);
+            let batch: Vec<(i64, String, String)> = self
+                .db
+                .readers()
+                .read(move |c| {
+                    let rows: Vec<(i64, String, String)> = c
+                        .prepare("SELECT n, event, author FROM room_messages WHERE plane = ?1 AND relayed = 0 AND event IS NOT NULL AND n > ?2 ORDER BY n LIMIT ?3")?
+                        .query_map(rusqlite::params![p, from, i64::try_from(PUSH_BATCH).unwrap_or(20)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    Ok(rows.into_iter().map(|(n, event, author)| (n, event, display(c, &author, None))).collect())
+                })
+                .await
+                .map_err(internal)?;
+            let Some(top) = batch.last().map(|b| b.0) else { break };
+            let full = batch.len() >= PUSH_BATCH;
+            let list: Vec<Value> = batch.into_iter().filter_map(|(_, event, name)| serde_json::from_str::<Value>(&event).ok().map(|ev| json!({ "event": ev, "name": name }))).collect();
+            let count = list.len();
+            let body = json!({ "messages": list }).to_string();
+            let post = format!("{host}/api/v1/room-sister/{fp}");
+            let auth = astro_crypto::nip98::authorization_header(secret, "POST", &post, Some(body.as_bytes()), u64::try_from(now()).unwrap_or(0)).map_err(internal)?;
+            crate::fetch::post_json_with(&post, &body, &[("authorization", auth)], &self.fetch).await.map_err(Self::far)?;
+            pushed = top;
+            sent += count;
+            self.kv_set_num(SISTER_PUSH_SCOPE, &key, pushed).await;
+            if !full {
+                break;
+            }
+        }
+        Ok((received, sent))
     }
 
     // ── Station du membre ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -381,12 +627,14 @@ impl Rooms {
         loop {
             tokio::select! {
                 () = tokio::time::sleep(std::time::Duration::from_secs(WATCH_SECS)) => {}
+                () = self.nudge.notified() => {}
                 _ = stop.changed() => return,
             }
             if *stop.borrow() {
                 return;
             }
             self.watch_once().await;
+            self.federate_once().await;
         }
     }
 

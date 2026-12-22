@@ -101,6 +101,51 @@ pub async fn sister_relays(origin_db: &Db, uplanet_name: &str, own: Option<&str>
     out
 }
 
+/// Stations sœurs au plus, par UPlanet, pour les échanges de station à station (salon).
+pub const MAX_SISTER_HOSTS: usize = 32;
+
+/// Adresses publiques (`https://hôte`, sans chemin) des stations qui annoncent servir l'UPlanet d'empreinte courte `fp` dans
+/// leur balise 30850 des [`ASTRO_BEACON_FRESH_SECS`] dernières secondes, sans `own` (l'adresse de cette station). La balise
+/// est publique : n'importe qui peut s'y dire station de l'UPlanet. Ces adresses ne sont donc que des **candidates** ; c'est
+/// la clé de la coopérative ([`crate::coop_config::coop_keys`]) qui prouve, à chaque échange, qu'une station sert l'UPlanet.
+pub async fn sister_hosts(origin_db: &Db, fp: &str, own: Option<&str>, now: u64) -> Vec<String> {
+    if fp.len() != 16 || !fp.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Vec::new();
+    }
+    let since = i64::try_from(now.saturating_sub(ASTRO_BEACON_FRESH_SECS)).unwrap_or(0);
+    let want = fp.to_ascii_lowercase();
+    let rows: Vec<String> = origin_db
+        .readers()
+        .read(move |c| {
+            let mut stmt = c.prepare(
+                "SELECT json_extract(u.value, '$[1]') FROM nostr_events e, json_each(e.tags) v, json_each(e.tags) u \
+                 WHERE e.kind = 30850 AND e.created_at >= ?1 AND json_valid(e.tags) \
+                   AND json_extract(v.value, '$[0]') = ?2 \
+                   AND instr('|' || json_extract(v.value, '$[1]') || '|', '|' || ?3 || '|') > 0 \
+                   AND json_extract(u.value, '$[0]') IN ('url', 'station:url') \
+                 ORDER BY e.created_at DESC LIMIT 500",
+            )?;
+            let rows = stmt.query_map(rusqlite::params![since, SERVES_TAG, want], |r| r.get::<_, Option<String>>(0))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect())
+        })
+        .await
+        .unwrap_or_default();
+    let own = own.map(|o| o.trim_end_matches('/').to_ascii_lowercase());
+    let mut out: Vec<String> = Vec::new();
+    for u in rows {
+        let u = u.trim().trim_end_matches('/').to_owned();
+        let Some(host) = u.strip_prefix("https://").or_else(|| u.strip_prefix("http://")) else { continue };
+        if host.is_empty() || host.len() > 253 || host.contains(['/', '?', '#', '@', ' ']) || own.as_deref() == Some(u.to_ascii_lowercase().as_str()) || out.contains(&u) {
+            continue;
+        }
+        out.push(u);
+        if out.len() >= MAX_SISTER_HOSTS {
+            break;
+        }
+    }
+    out
+}
+
 /// Fraîcheur d'une balise qui fait d'une station un membre connu du maillage de l'UPlanet Â ([`astro_stations`]) : une station
 /// publie sa balise plusieurs fois par jour, une semaine de silence la fait sortir du cercle.
 pub const ASTRO_BEACON_FRESH_SECS: u64 = 7 * 86_400;

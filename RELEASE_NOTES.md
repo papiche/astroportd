@@ -1,3 +1,23 @@
+## 3.14.15926 — Un seul salon par UPlanet, et des places qui suivent le disque
+
+Cinquième décimale de π. Une UPlanet servie par plusieurs stations n'a plus qu'un salon ; l'annuaire des stations compte les
+places d'après le disque libre ; un Capitaine créé en ligne de commande ne prend plus l'adresse d'un compte d'ailleurs.
+
+- **Salon d'une UPlanet, commun à toutes ses stations** : jusqu'ici chaque station qui sert l'UPlanet (Âstro est servie par
+  plusieurs) tenait son propre salon, et leurs membres ne se lisaient pas. Les stations sœurs (balises 30850 qui annoncent
+  l'empreinte de l'UPlanet) s'échangent désormais les messages de leurs membres, chaque minute et tout de suite après un message.
+  Chaque échange, dans les deux sens, est signé par la **clé de la coopérative** de l'UPlanet, que seule une station qui en a le
+  secret sait calculer : se dire station de l'UPlanet dans une balise ne suffit ni pour lire ni pour écrire. Une station sans
+  adresse publique échange aussi (c'est elle qui appelle). Un message venu d'une sœur n'est jamais renvoyé. Routes
+  `/api/v1/room-sister/{empreinte}` ; issue de chaque échange dans `kv room_sister_status`. Les messages écrits avant la mise à
+  jour restent chez leur station : il faut cette version sur chaque station de l'UPlanet.
+- **Places des stations** (`/stations`) : une place MULTIPASS = une tranche de **10 Go du disque libre**, une part ZEN Card =
+  **128 Go**, bornées par le plafond de comptes du Capitaine (règle d'Astroport.ONE). Avant, « places libres » valait
+  500 − comptes, quel que soit le disque.
+- **`astroportd multipass create`** cherche l'adresse chez les stations sœurs (relais ORIGIN de l'UPlanet et `--relay`) avant de
+  créer le compte, comme l'inscription web : après une réinstallation (`--purge`), la base locale vide ne voyait aucun doublon.
+  Un avertissement dit quand aucun relai n'a répondu.
+
 ## 3.14.15 — Brancher son téléphone en deux minutes, et des photos qui se racontent
 
 Deuxième décimale de π (3,1415…). Un membre branche son téléphone ou son ordinateur sans connaître les mots WebDAV, CardDAV ou

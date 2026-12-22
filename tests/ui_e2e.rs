@@ -1456,7 +1456,8 @@ async fn a_captain_offers_a_wallet_to_a_friend_hosted_on_another_station() {
     std::fs::create_dir_all(&zdir).unwrap();
     let zdb = Arc::new(Db::open(&zdir.join("uplanet.db"), 2).unwrap());
     zdb.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'captain', 'bob@example.org', 1)", vec![V::Text("b4".repeat(32))]).await.unwrap();
-    let zreg = Arc::new(astroportd::register::Registrar::new(zdb.clone(), zdir.join("nostr"), "cd".repeat(32), Arc::new(|hex| derive_dav_token(SECRET, hex)), astroportd::register::Limits::default()));
+    // Secret propre à ce guichet : les guichets sont communs au binaire d'essai, et l'empreinte d'une UPlanet désigne son salon.
+    let zreg = Arc::new(astroportd::register::Registrar::new(zdb.clone(), zdir.join("nostr"), "c7".repeat(32), Arc::new(|hex| derive_dav_token(SECRET, hex)), astroportd::register::Limits::default()));
     let zg = Arc::new(astroportd::hosting_payer::Guichet::new(zreg, zdb.clone()));
     astroportd::hosting_payer::open_guichet("zenbons", zg.clone());
     let zen = astroportd::person_keys::Sibling { name: "zenbons".into(), db: zdir.join("uplanet.db"), game: None, origin: false };
@@ -3134,6 +3135,72 @@ async fn the_captain_opens_the_till_of_a_neighbour_uplanet_and_the_member_sees_h
     b.post("/api/v1/me/rooms/mute", &alice, json!({ "plane": "zendesk", "origin": far, "author": hex(&BOB), "on": true })).await;
     assert_eq!(b.get(&q, &alice).await.1["hidden"].as_u64(), Some(1));
     assert_eq!(b.get("/api/v1/me/rooms/messages?plane=zendesk", &alice).await.1["hidden"].as_u64(), Some(0));
+    // Une UPlanet servie par plusieurs stations n'a qu'un salon : les stations sœurs s'échangent les messages de leurs membres,
+    // chaque appel et chaque réponse signés par la clé de la coopérative, que seule une station de l'UPlanet sait dériver.
+    let uname = "cd".repeat(32);
+    let fp = astroportd::uplanet_mesh::short_fingerprint(&uname);
+    let (coop_secret, coop_hex) = astroportd::coop_config::coop_keys(&uname).unwrap();
+    let path = format!("/api/v1/room-sister/{fp}?after=0");
+    let url = format!("http://station.test{path}");
+    assert_eq!(call(&b.app, Method::GET, &path, None, &[], Vec::new()).await.0, StatusCode::UNAUTHORIZED);
+    let member = astro_crypto::nip98::authorization_header(&ALICE, "GET", &url, None, now).unwrap();
+    assert_eq!(call(&b.app, Method::GET, &path, Some(&member), &[], Vec::new()).await.0, StatusCode::FORBIDDEN, "un membre n'est pas une station sœur");
+    let other = format!("/api/v1/room-sister/{}?after=0", "0".repeat(16));
+    let auth = astro_crypto::nip98::authorization_header(&coop_secret, "GET", &format!("http://station.test{other}"), None, now).unwrap();
+    assert_eq!(call(&b.app, Method::GET, &other, Some(&auth), &[], Vec::new()).await.0, StatusCode::NOT_FOUND, "UPlanet pas servie ici");
+    let auth = astro_crypto::nip98::authorization_header(&coop_secret, "GET", &url, None, now).unwrap();
+    let (s, _, raw) = call(&b.app, Method::GET, &path, Some(&auth), &[], Vec::new()).await;
+    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&raw));
+    let page: Value = serde_json::from_slice(&raw).unwrap();
+    let body = page["body"].as_str().unwrap();
+    let req = astro_crypto::nip98::Nip98Request { method: "GET", url: &url, body: Some(body.as_bytes()) };
+    let proved = astro_crypto::nip98::verify_authorization(page["proof"].as_str().unwrap(), &req, now, &astro_crypto::nip98::MemoryReplayStore::new()).unwrap();
+    assert_eq!(proved.pubkey, coop_hex, "la réponse est signée par la clé de la coopérative");
+    let tampered = format!("{body} ");
+    let req = astro_crypto::nip98::Nip98Request { method: "GET", url: &url, body: Some(tampered.as_bytes()) };
+    assert!(astro_crypto::nip98::verify_authorization(page["proof"].as_str().unwrap(), &req, now, &astro_crypto::nip98::MemoryReplayStore::new()).is_err(), "page modifiée en route : refusée");
+    let page: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(page["messages"].as_array().unwrap().len(), 3, "les messages des membres d'ici : {page}");
+    // Une station sœur (autre base), qui annonce l'empreinte ; sa propre balise lui dit où joindre celle d'ici.
+    let sdir = zdir.join("soeur");
+    std::fs::create_dir_all(&sdir).unwrap();
+    let sdb = Arc::new(Db::open(&sdir.join("uplanet.db"), 2).unwrap());
+    sdb.writer().execute("INSERT INTO identities(hex, role, email, hosted) VALUES (?1, 'multipass', 'alice@example.org', 1)", vec![V::Text(hex(&ALICE))]).await.unwrap();
+    let tags = vec![vec!["d".into(), "economic-health".into()], vec!["station".into(), "12D3KooWTest".into()], vec![astroportd::uplanet_mesh::SERVES_TAG.into(), fp.clone()], vec!["url".into(), far.clone()]];
+    let beacon = astro_nostr_proto::UnsignedEvent { created_at: now, kind: 30850, tags, content: String::new() }.sign(&[0x0F; 32]).unwrap();
+    sdb.writer().transaction(move |tx| astro_db::events::insert_event(tx, &beacon).map(|_| ())).await.unwrap();
+    assert_eq!(astroportd::uplanet_mesh::sister_hosts(&sdb, &fp, Some("https://soeur.test"), now).await, vec![far.clone()]);
+    assert!(astroportd::uplanet_mesh::sister_hosts(&sdb, &fp, Some(&far), now).await.is_empty(), "pas soi-même");
+    let mut lf = astroportd::fetch::FetchLimits::new(512 * 1024);
+    lf.allow_private = true;
+    let swallets = Arc::new(astroportd::wallet_offer::WalletOffers::new(sdb.clone(), Vec::new(), Arc::new(StaticKeySource::new().with(ALICE)), None));
+    let sister = astroportd::plane_room::Rooms::new(sdb.clone(), Arc::new(StaticKeySource::new().with(ALICE)), swallets, Some("https://soeur.test".into())).with_fetch_limits(lf);
+    let ev = astro_nostr_proto::UnsignedEvent { created_at: now, kind: 9, tags: vec![vec!["h".into(), "zendesk".into()]], content: "Bonjour de la station sœur".into() }.sign(&ALICE).unwrap();
+    sister.post("zendesk", &ev).await.unwrap();
+    sister.federate_once().await;
+    let status = |db: Arc<Db>| async move {
+        let raw: String = db.readers().read(|c| Ok(c.query_row("SELECT value FROM kv WHERE scope = 'room_sister_status'", [], |r| r.get(0))?)).await.unwrap();
+        serde_json::from_str::<Value>(&raw).unwrap()
+    };
+    let st = status(sdb.clone()).await;
+    assert_eq!((st["ok"].as_bool(), st["received"].as_u64(), st["sent"].as_u64()), (Some(true), Some(3), Some(1)), "{st}");
+    let relayed: i64 = sdb.readers().read(|c| Ok(c.query_row("SELECT COUNT(*) FROM room_messages WHERE relayed = 1", [], |r| r.get(0))?)).await.unwrap();
+    assert_eq!(relayed, 3, "les 3 messages d'ici sont chez la sœur");
+    let (_, r) = b.get("/api/v1/me/rooms/messages?plane=zendesk", &bob).await;
+    let got = r["messages"].as_array().unwrap().iter().find(|m| m["text"] == "Bonjour de la station sœur").cloned();
+    assert!(got.as_ref().is_some_and(|m| m["author"] == hex(&ALICE).as_str() && m["name"].is_string()), "le message de la sœur est lu ici : {r}");
+    // Rien de neuf au tour suivant ; et un message venu d'une sœur n'est jamais renvoyé (chacun relit chez chacun).
+    sister.federate_once().await;
+    let st = status(sdb.clone()).await;
+    assert_eq!((st["received"].as_u64(), st["sent"].as_u64()), (Some(0), Some(0)), "{st}");
+    // Un envoi signé par la clé de la coopérative, mais un événement falsifié : ignoré.
+    let mut forged = astro_nostr_proto::UnsignedEvent { created_at: now, kind: 9, tags: vec![], content: "vrai".into() }.sign(&[0x0E; 32]).unwrap();
+    forged.content = "faux".into();
+    let body = json!({ "messages": [{ "event": forged, "name": "Ève" }] }).to_string();
+    let post = format!("http://station.test/api/v1/room-sister/{fp}");
+    let auth = astro_crypto::nip98::authorization_header(&coop_secret, "POST", &post, Some(body.as_bytes()), now).unwrap();
+    let (s, _, raw) = call(&b.app, Method::POST, &format!("/api/v1/room-sister/{fp}"), Some(&auth), &[("content-type", "application/json")], body.into_bytes()).await;
+    assert_eq!((s, serde_json::from_slice::<Value>(&raw).unwrap()["stored"].as_u64()), (StatusCode::OK, Some(0)));
     // Virer des Ẑ dans « zendesk » : la caisse de l'UPlanet paie, avec la clé du Capitaine LÀ-BAS ; pas de chaîne ici = 501.
     assert_eq!(b.post("/api/v1/station/uplanet/zendesk/credit/recipients", &bob, json!({})).await.0, StatusCode::NOT_IMPLEMENTED);
     let credit_calls: Arc<std::sync::Mutex<Vec<(String, Value)>>> = Arc::default();

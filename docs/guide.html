@@ -74,7 +74,7 @@ details.tech[open] summary{color:var(--acc)}
 <a class="skip" href="#contenu">Aller au contenu</a>
 <header class="top">
 <p class="crumbs"><a href="index.html">Accueil</a></p>
-<p><span class="badge">Préversion 3.14.1592</span> <span class="badge">AGPL-3.0</span></p>
+<p><span class="badge">Préversion 3.14.15926</span> <span class="badge">AGPL-3.0</span></p>
 <h1>Guide du Capitaine</h1>
 <p class="lead">Vous ouvrez une station pour votre famille, votre association ou votre village. La partie 1 vous mène, en neuf étapes, jusqu'à une station qui tourne. Les suivantes se lisent selon vos besoins : ce que vous offrez à vos membres, où va l'argent, comment vous relier aux autres Capitaines.</p>
 <p class="lead2">Chaque étape se fait au <strong>terminal</strong> ou, quand c'est possible, au <strong>navigateur</strong>. Les détails techniques sont repliés : dépliez-les quand vous en avez besoin.</p>
@@ -1919,7 +1919,8 @@ astroportd route ollama --mode closest          # affiche seulement le PeerID re
 <p><strong>Le salon d'une UPlanet.</strong> Ceux qui ont un portefeuille dans la même UPlanet se parlent dans <strong>son salon</strong>, sans devenir amis. On y entre par <em>Conversations › 🏛 Salons des UPlanet</em>, ou par <strong>🏛 Ouvrir le salon</strong> dans la Caisse de l'UPlanet.</p>
 <ul>
 <li><strong>Qui en est</strong> : le Capitaine de l'UPlanet, les comptes de la station qui y ont un portefeuille, et ceux qui ont accepté un portefeuille offert depuis leur propre Astroport. Chacun parle avec sa clé d'ORIGIN, celle que ses proches connaissent.</li>
-<li><strong>Un message est rangé une fois</strong>, chez la station de l'UPlanet. Rien n'est envoyé à chacun : le salon n'a pas de limite de taille, à la différence d'un groupe de discussion (20 au plus).</li>
+<li><strong>Un message est rangé une fois</strong> par station de l'UPlanet. Rien n'est envoyé à chacun : le salon n'a pas de limite de taille, à la différence d'un groupe de discussion (20 au plus).</li>
+<li><strong>Une UPlanet servie par plusieurs stations n'a qu'un salon.</strong> Les stations qui la servent (celles dont la balise annonce son empreinte) s'échangent les messages de leurs membres : toutes les minutes, et tout de suite après un message. Chaque échange est signé par la clé de la coopérative de l'UPlanet, que seule une station qui en a le secret sait calculer : se dire station de l'UPlanet dans une balise ne suffit pas pour lire ou écrire. Une station sans adresse publique (derrière la box) échange aussi : c'est elle qui appelle les autres. L'issue du dernier échange avec chaque station se lit dans la base (<code>kv</code> <code>room_sister_status</code>).</li>
 <li><strong>Depuis un autre Astroport</strong>, c'est la station du membre qui lit et écrit pour lui, en signant avec sa clé. Elle ne joint que les stations de ses propres portefeuilles.</li>
 <li><strong>Sourdine par personne</strong> : <em>👥 membres</em> puis 🔕 à côté d'un nom. Ses messages disparaissent pour soi seul (« n message(s) masqué(s) »), ce choix reste sur sa propre station, et la personne n'en sait rien. 🔔 la fait revenir.</li>
 <li><strong>Non lus et réveil</strong> : les messages pas encore lus comptent dans la pastille de <em>Proches</em> et le « 💬 N » de l'en-tête, et s'affichent sur l'entrée des salons. Un nouveau message réveille le téléphone comme un message privé (sans dire son contenu au service de notification). Ceux des personnes en sourdine ne comptent jamais. Ouvrir le salon le marque lu ; ouvert, il se relit toutes les 5 secondes.</li>

@@ -1199,14 +1199,18 @@ CREATE TABLE IF NOT EXISTS captain_alerts (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS captain_alerts_open ON captain_alerts(source, message) WHERE done_at IS NULL;
 
--- Salons des UPlanet Ẑen (ÉTAT LOCAL de la station hôte) : un message rangé une fois, lu par tous les membres du salon
--- (portefeuille dans l'UPlanet). `n` : ordre d'arrivée, repère de lecture. Voir `src/plane_room.rs`.
+-- Salons des UPlanet Ẑen (ÉTAT LOCAL de chaque station qui sert l'UPlanet) : un message rangé une fois par station, lu par
+-- tous les membres du salon (portefeuille dans l'UPlanet) ; les stations sœurs s'échangent les messages de leurs membres.
+-- `n` : ordre d'arrivée, repère de lecture. Voir `src/plane_room.rs`.
 CREATE TABLE IF NOT EXISTS room_messages (
   n      INTEGER PRIMARY KEY,
   plane  TEXT NOT NULL,
   id     TEXT NOT NULL UNIQUE,         -- identifiant de l'événement kind 9 signé par l'auteur
   author TEXT NOT NULL,                -- clé d'ORIGIN de l'auteur
   at     INTEGER NOT NULL,
-  text   TEXT NOT NULL
+  text   TEXT NOT NULL,
+  event  TEXT,                         -- événement signé (messages des membres d'ici) : ce qui part chez les stations sœurs
+  name   TEXT,                         -- nom de l'auteur donné par sa station (message venu d'une station sœur)
+  relayed INTEGER NOT NULL DEFAULT 0   -- 1 : venu d'une station sœur de la même UPlanet (jamais renvoyé ailleurs)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS room_messages_plane ON room_messages(plane, n);

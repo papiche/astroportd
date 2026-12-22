@@ -104,6 +104,15 @@ pub trait OnboardApi: Auth {
     fn room_host_post(&self, _plane: String, _body: Vec<u8>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::not_found("pas de salon ici")) }
     }
+    /// Salon d'une UPlanet relu par une **station sœur** (`fp` : empreinte courte) : appel signé (NIP-98) par la clé de la
+    /// coopérative ; `{ body, proof }`, la réponse signée de même.
+    fn room_sister_read(&self, _headers: &HeaderMap, _method: &str, _uri: &Uri, _fp: String, _after: i64) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::not_found("pas de salon ici")) }
+    }
+    /// Messages des membres d'une **station sœur** déposés ici (NIP-98 de la clé de la coopérative, corps lié).
+    fn room_sister_post(&self, _headers: &HeaderMap, _method: &str, _uri: &Uri, _fp: String, _body: Vec<u8>) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::not_found("pas de salon ici")) }
+    }
     /// Ouvre le portefeuille offert au compte qui a signé la requête (NIP-98), depuis sa propre station.
     fn wallet_offer_accept(&self, _headers: &HeaderMap, _method: &str, _uri: &Uri, _token: String, _body: Vec<u8>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("portefeuilles offerts non disponibles sur cette station")) }
@@ -258,6 +267,7 @@ pub(super) fn routes<B: OnboardApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/invite/{token}/accept", post(invite_accept::<B>).layer(axum::extract::DefaultBodyLimit::max(REMOTE_BODY_BYTES)))
         .route("/api/v1/wallet-offer/{token}", get(wallet_offer_preview::<B>))
         .route("/api/v1/room/{plane}", get(room_host_read::<B>).post(room_host_post::<B>).layer(axum::extract::DefaultBodyLimit::max(ROOM_BODY_BYTES)))
+        .route("/api/v1/room-sister/{fp}", get(room_sister_read::<B>).post(room_sister_post::<B>).layer(axum::extract::DefaultBodyLimit::max(ROOM_SISTER_BODY_BYTES)))
         .route("/api/v1/wallet-offer/{token}/accept", post(wallet_offer_accept::<B>).layer(axum::extract::DefaultBodyLimit::max(REMOTE_BODY_BYTES)))
         .route("/api/v1/wallet-account/{op}", post(wallet_account::<B>).layer(axum::extract::DefaultBodyLimit::max(REMOTE_BODY_BYTES)))
         .route("/api/v1/invite/{token}/deliver", post(invite_deliver::<B>).layer(axum::extract::DefaultBodyLimit::max(REMOTE_BODY_BYTES)))
@@ -561,6 +571,27 @@ async fn room_host_post<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, Path(p
         return reply(Err(ApiError::bad_request("message trop long")));
     }
     reply(st.backend.room_host_post(plane, body.to_vec()).await)
+}
+
+/// Un envoi d'une station sœur : 20 messages au plus (`plane_room::PUSH_BATCH`), chacun dans son enveloppe signée.
+const ROOM_SISTER_BODY_BYTES: usize = 20 * ROOM_BODY_BYTES;
+
+/// Salon relu par une station sœur de la même UPlanet (NIP-98 signé par la clé de sa coopérative).
+async fn room_sister_read<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap, method: Method, uri: Uri, Path(fp): Path<String>, Query(q): Query<RoomAfter>) -> Response {
+    if !nostr_scheme(&headers) {
+        return unauthorized();
+    }
+    let mut r = reply(st.backend.room_sister_read(&headers, method.as_str(), &uri, fp, q.after).await);
+    r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    r
+}
+
+/// Messages envoyés par une station sœur de la même UPlanet (NIP-98 de la clé de sa coopérative, corps lié à la signature).
+async fn room_sister_post<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap, method: Method, uri: Uri, Path(fp): Path<String>, body: axum::body::Bytes) -> Response {
+    if !nostr_scheme(&headers) || body.len() > ROOM_SISTER_BODY_BYTES {
+        return unauthorized();
+    }
+    reply(st.backend.room_sister_post(&headers, method.as_str(), &uri, fp, body.to_vec()).await)
 }
 
 /// Accepte une offre de portefeuille au nom du compte qui a signé (NIP-98, corps lié à la signature) : sa station l'appelle.

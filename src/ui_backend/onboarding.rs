@@ -42,15 +42,20 @@ impl<B: BlobStore> OnboardBackend<B> {
         self.services.db.readers().read(move |c| Ok(c.query_row("SELECT 1 FROM identities WHERE hex = ?1 AND hosted = 1", [h], |r| r.get::<_, i64>(0)).optional()?.is_some())).await.unwrap_or(false)
     }
 
-    /// Clé qui a signé la requête (NIP-98, corps lié à la signature, anti-rejeu). L'URL attendue est celle que la station annonce
-    /// publiquement (`public_base_url`), à défaut celle de l'en-tête `Host`.
-    async fn nostr_caller(&self, headers: &HeaderMap, method: &str, uri: &Uri, body: &[u8]) -> Result<String, ApiError> {
-        let value = headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).ok_or_else(|| ApiError::denied("signature NIP-98 attendue"))?.to_owned();
+    /// Adresse complète de la requête telle que le client l'a demandée : celle que la station annonce publiquement
+    /// (`public_base_url`), à défaut celle de l'en-tête `Host`.
+    fn request_url(&self, headers: &HeaderMap, uri: &Uri) -> String {
         let base = match &self.dav.config.public_base_url {
             Some(b) => b.trim_end_matches('/').to_owned(),
             None => format!("http://{}", headers.get(axum::http::header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("localhost")),
         };
-        let url = format!("{base}{}", uri.path_and_query().map_or("/", |p| p.as_str()));
+        format!("{base}{}", uri.path_and_query().map_or("/", |p| p.as_str()))
+    }
+
+    /// Clé qui a signé la requête (NIP-98, corps lié à la signature, anti-rejeu), sur l'adresse de [`Self::request_url`].
+    async fn nostr_caller(&self, headers: &HeaderMap, method: &str, uri: &Uri, body: &[u8]) -> Result<String, ApiError> {
+        let value = headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).ok_or_else(|| ApiError::denied("signature NIP-98 attendue"))?.to_owned();
+        let url = self.request_url(headers, uri);
         let (method, body, store) = (method.to_owned(), body.to_vec(), self.dav.replay.clone());
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         tokio::task::spawn_blocking(move || astro_crypto::nip98::verify_authorization(&value, &astro_crypto::nip98::Nip98Request { method: &method, url: &url, body: Some(&body) }, now, store.as_ref()))
@@ -158,6 +163,16 @@ impl<B: BlobStore> OnboardApi for OnboardBackend<B> {
         let rooms = self.rooms.as_ref().ok_or_else(|| ApiError::not_found("pas de salon ici"))?;
         let ev: astro_nostr_proto::Event = serde_json::from_slice(&body).map_err(|_| ApiError::bad_request("événement Nostr attendu"))?;
         rooms.post(&plane, &ev).await.map_err(super::room_error)
+    }
+    async fn room_sister_read(&self, headers: &HeaderMap, method: &str, uri: &Uri, fp: String, after: i64) -> Result<Value, ApiError> {
+        let rooms = self.rooms.as_ref().ok_or_else(|| ApiError::not_found("pas de salon ici"))?;
+        let signer = self.nostr_caller(headers, method, uri, &[]).await?;
+        rooms.sister_read(&signer, &fp, after, &self.request_url(headers, uri)).await.map_err(super::room_error)
+    }
+    async fn room_sister_post(&self, headers: &HeaderMap, method: &str, uri: &Uri, fp: String, body: Vec<u8>) -> Result<Value, ApiError> {
+        let rooms = self.rooms.as_ref().ok_or_else(|| ApiError::not_found("pas de salon ici"))?;
+        let signer = self.nostr_caller(headers, method, uri, &body).await?;
+        rooms.sister_post(&signer, &fp, &body).await.map_err(super::room_error)
     }
     async fn wallet_offer_accept(&self, headers: &HeaderMap, method: &str, uri: &Uri, token: String, body: Vec<u8>) -> Result<Value, ApiError> {
         let w = self.wallets.as_ref().ok_or_else(|| ApiError::unavailable("portefeuilles offerts non disponibles sur cette station"))?;

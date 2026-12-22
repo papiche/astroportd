@@ -91,6 +91,7 @@ GET /api/v1/pull anon=401 member=501
 GET /api/v1/push/key anon=401 member=501
 GET /api/v1/register anon=200 member=200
 GET /api/v1/replication anon=401 member=200
+GET /api/v1/room-sister/{fp} anon=401 member=401
 GET /api/v1/room/{plane} anon=401 member=401
 GET /api/v1/station/accounts anon=401 member=403
 GET /api/v1/station/admin/{section} anon=401 member=403
@@ -299,6 +300,7 @@ POST /api/v1/push/subscribe anon=401 member=501
 POST /api/v1/register anon=400 member=400
 POST /api/v1/restore anon=400 member=400
 POST /api/v1/restore/ask anon=400 member=400
+POST /api/v1/room-sister/{fp} anon=401 member=401
 POST /api/v1/room/{plane} anon=400 member=400
 POST /api/v1/station/accounts anon=401 member=403
 POST /api/v1/station/accounts/{hex}/captain anon=401 member=403
