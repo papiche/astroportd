@@ -1,6 +1,8 @@
 'use strict';
 // Dictionnaire es, écran m-pay.js.
 export default {
+"À scanner depuis son application MULTIPASS : Proches › Se rencontrer.": "Para escanear desde su aplicación MULTIPASS: Allegados › Conocerse.",
+"Pas encore de MULTIPASS ?": "¿Aún sin MULTIPASS?",
 "libre": "libre",
 "{0} Ẑen demandés": "{0} Ẑen solicitados",
 "Montant au choix de la personne": "La persona elige el importe",
@@ -49,7 +51,6 @@ export default {
 "Un premier message": "Un primer mensaje",
 "Essayer la visio": "Probar la videollamada",
 "Sa fiche dans mon carnet": "Su ficha en mi agenda",
-"Faites scanner ce code par la personne en face de vous.": "Haga escanear este código a la persona que tiene enfrente.",
 "L'un montre « Mon code », l'autre le scanne ; puis on échange.": "Uno muestra «Mi código», el otro lo escanea; luego se cambia.",
 "Vous voilà proches, au cercle « Ami », et chacun a la fiche de l'autre dans son carnet.": "Ya son allegados, en el círculo «Amigo», y cada uno tiene la ficha del otro en su agenda.",
 "Le code change chaque minute : une photo envoyée au loin ne vaut pas rencontre.": "El código cambia cada minuto: una foto enviada desde lejos no vale como encuentro.",

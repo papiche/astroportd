@@ -224,7 +224,7 @@ async fn root_serves_the_app_to_browsers_and_nip11_to_nostr_clients() {
     let b = bench("root", None).await;
     let (s, h, body) = call(&b.app, Method::GET, "/", None, &[("accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")], vec![]).await;
     assert_eq!(s, StatusCode::OK);
-    assert!(String::from_utf8_lossy(&body).contains("<title>Astroport</title>"));
+    assert!(String::from_utf8_lossy(&body).contains("<title>MULTIPASS</title>"));
     assert!(h[header::CONTENT_SECURITY_POLICY].to_str().unwrap().contains("default-src 'none'"));
     let (s, _, body) = call(&b.app, Method::GET, "/", None, &[("accept", "application/nostr+json")], vec![]).await;
     assert_eq!(s, StatusCode::OK);

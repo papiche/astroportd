@@ -140,11 +140,11 @@ async function face(root, K, qs, me, meet) {
   const hint = h('p', { class: 'pay-hint', role: 'status', 'aria-live': 'polite' });
   const video = h('video', { 'aria-label': t('Caméra'), muted: true, playsinline: true });
   const cam = h('div', { class: 'pay-cam' }, video, h('div', { class: 'frame' }));
-  let stop = null, last = '', off = true, poll = 0, codeTimer = 0;
+  let stop = null, last = '', off = true, poll = 0, codeTimer = 0, wait = null;
   // Choisir la personne sans la filmer (proches) : sous la caméra, ou à sa place quand il n'y en a pas.
   const pick = h('button', { type: 'button', class: 'ghost', onclick: () => chooseFriend() }, t('Choisir dans mes proches'));
   const halt = () => { off = true; stop?.(); stop = null; };
-  const quiet = () => { halt(); clearInterval(poll); clearInterval(codeTimer); };
+  const quiet = () => { halt(); clearInterval(poll); clearInterval(codeTimer); wait?.(); wait = null; };
   K.cleanup(quiet);
   const again = () => h('button', { type: 'button', class: 'ghost', onclick: () => scan() }, '📷 ', t('Scanner un autre code'));
 
@@ -253,6 +253,18 @@ async function face(root, K, qs, me, meet) {
       h('p', { class: 'pay-acts' }, pick,
         h('a', { class: 'ck-btn', href: '#/recevoir' }, '📲 ', t('Recevoir'))));
   } else {
+    // La personne en face n'a pas de compte : son lien à scanner ; son MULTIPASS créé, sa fiche s'ouvre ici, prête pour la suite.
+    const newcomer = async () => {
+      quiet(); bar.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', 'false'));
+      wait = (await K.mod('m-invite.js')).bare(K, panel, hex => { quiet(); navigator.vibrate?.([60, 60, 60]); person({ to: hex, a: null, m: null }); });
+    };
+    // Venu de ✨ avec plusieurs proches : avec qui ? (la fiche de la personne porte photo, message, visio, gardiens).
+    const withWhom = async () => {
+      quiet();
+      const list = (await api('/api/v1/friends')).friends;
+      if (!list.length) return open('code');
+      panel.replaceChildren(h('h3', { class: 'pay-name' }, t('Avec qui ?')), h('ul', { class: 'files pay-found' }, list.map(f => h('li', {}, h('button', { type: 'button', class: 'ghost pay-pick', onclick: () => person({ to: f.hex, a: null, m: null }) }, h('strong', {}, f.label))))));
+    };
     const tabs = [['code', '📲 ', 'Mon code'], ['scan', '📷 ', 'Scanner son code'], ['find', '🔎 ', 'Chercher']];
     const bar = h('p', { class: 'pay-tabs', role: 'group' });
     const open = id => {
@@ -261,7 +273,8 @@ async function face(root, K, qs, me, meet) {
       if (id === 'find') return find();
       quiet();
       const box = h('div', { class: 'pay-qr' });
-      panel.replaceChildren(box, h('p', { class: 'muted pay-help' }, t('Faites scanner ce code par la personne en face de vous.')));
+      panel.replaceChildren(box, h('p', { class: 'muted pay-help' }, t('À scanner depuis son application MULTIPASS : Proches › Se rencontrer.')),
+        h('p', { class: 'pay-acts' }, h('button', { type: 'button', class: 'ghost', onclick: newcomer }, '💌 ', t('Pas encore de MULTIPASS ?'))));
       return myCode(box);
     };
     bar.replaceChildren(...tabs.map(([id, ico, l]) => h('button', { type: 'button', class: 'ghost', 'data-v': id, onclick: () => open(id) }, ico, t(l))));
@@ -280,6 +293,8 @@ async function face(root, K, qs, me, meet) {
     K.every(5000, ask); ask();
     const direct = parse(`${location.origin}/#/rencontre?${qs?.toString() || ''}`);
     if (direct && direct.to !== me.hex) return person(direct);
+    if (qs?.get('nouveau')) return newcomer();
+    if (qs?.get('avec')) return withWhom();
     return open('code');
   }
   // Lien ouvert par l'appareil photo du téléphone (ou depuis un message) : droit à la fiche de la personne.

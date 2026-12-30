@@ -212,9 +212,9 @@ h1 .brand:hover span, h1 .brand:focus-visible span { text-decoration: underline;
 /* Une seule carte dans une grille : pleine largeur plutôt qu'une colonne et un grand vide. */
 .grid:has(> .card:only-child) { grid-template-columns: minmax(0, 1fr); }
 #log:empty::before { content: attr(data-empty); display: block; padding: 1.2rem; color: var(--muted); text-align: center; }
-/* Écrans moyens : la marque se réduit au logo et « Déconnexion » à une icône, pour que les neuf écrans tiennent sur une ligne. */
+/* Écrans moyens : « Déconnexion » se réduit à une icône ; sous 64rem, la marque se réduit au logo. */
+@media (max-width: 64rem) { h1 span { display: none; } }
 @media (max-width: 92rem) {
-  h1 span { display: none; }
   #out { font-size: 0; padding: .3rem .6rem; }
   #out::before { content: "⏻"; font-size: .95rem; }
 }

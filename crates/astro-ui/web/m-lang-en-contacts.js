@@ -34,7 +34,7 @@ export default {
 "Fiches fusionnées": "Cards merged",
 "Garder celle-ci": "Keep this one",
 "Retour au carnet": "Back to the address book",
-"Synchroniser et inviter": "Sync and invite",
+"Synchroniser mon téléphone": "Sync my phone",
 "Importer un .vcf": "Import a .vcf",
 "Est-ce vous, {0} ?": "Is this you, {0}?",
 "Une fiche de votre carnet porte l'email de votre MULTIPASS. Désignée comme la vôtre, elle devient « Ma fiche » : ses coordonnées rejoignent votre profil, téléphones et adresses restent privés.": "A card in your address book carries your MULTIPASS email. Pointed out as yours, it becomes “My card”: its details join your profile, phone numbers and addresses stay private.",

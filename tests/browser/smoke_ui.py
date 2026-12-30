@@ -248,9 +248,9 @@ with sync_playwright() as pw:
     page.evaluate("document.querySelector('main .ab-more').open = true"); page.click('.ab-menu button:has-text("Doublons")'); page.wait_for_selector('button:has-text("Garder celle-ci")'); page.wait_for_timeout(200)
     check('même téléphone' in page.inner_text('.ab-detail'), 'les doublons probables sont proposés avec leur raison')
     page.screenshot(path=str(OUT / 'contacts-book.png'))
-    # Contacts : l'annuaire de synchronisation (onglet « Synchroniser et inviter »), la liaison manuelle et la création d'une fiche depuis une personne.
+    # Contacts : l'annuaire de synchronisation (« Synchroniser mon téléphone »), la liaison manuelle et la création d'une fiche depuis une personne.
     def open_sync():
-        page.goto(f'http://127.0.0.1:{port}/#/account'); page.wait_for_timeout(100); page.goto(f'http://127.0.0.1:{port}/#/contacts'); page.wait_for_selector('main .ab-more summary'); page.evaluate("document.querySelector('main .ab-more').open = true"); page.click('.ab-menu button:has-text("Synchroniser et inviter")'); page.wait_for_selector('table')
+        page.goto(f'http://127.0.0.1:{port}/#/account'); page.wait_for_timeout(100); page.goto(f'http://127.0.0.1:{port}/#/contacts'); page.wait_for_selector('main .ab-more summary'); page.evaluate("document.querySelector('main .ab-more').open = true"); page.click('.ab-menu button:has-text("Synchroniser mon téléphone")'); page.wait_for_selector('table')
     open_sync(); page.wait_for_timeout(200)
     txt = page.inner_text('main')
     check('Léa Martin' in txt and 'Proches réciproques' in txt and 'sans lien' in txt and 'https://s.example/dav/' in txt, 'l\'annuaire montre les fiches, leur lien MULTIPASS et l\'adresse CardDAV')
@@ -260,22 +260,6 @@ with sync_playwright() as pw:
     page.click('button:text-is("Créer la fiche")'); page.wait_for_timeout(400)
     sent = [b for p_, b in STATE['posts'] if p_ == '/api/v1/contacts/from-person']
     check(sent and sent[-1] == dict(name='Nina'), 'la fiche se crée depuis une personne reconnue')
-    # Invitations : le lien se crée depuis une fiche (avec son QR), la liste montre les états, le lien se retire.
-    open_sync(); page.wait_for_timeout(200)
-    check(page.locator('table tbody tr:has-text("Léa Martin") button:text-is("Inviter")').count() == 0, 'une fiche déjà reliée à un MULTIPASS n\'a pas de bouton Inviter')
-    page.locator('table tbody tr:has-text("Paul") button:text-is("Inviter")').click(); page.wait_for_selector('img[alt^="QR code du lien"]'); page.wait_for_timeout(200)
-    sent = [b for p_, b in STATE['posts'] if p_ == '/api/v1/invites']
-    check(sent and sent[-1] == dict(person='Paul', label='Paul', contact_path='/Contacts/Paul.vcf'), 'l\'invitation part avec la personne et sa fiche : ' + str(sent[-1:]))
-    check(page.input_value('input[readonly]') == 'https://s.example/i/' + TOKEN, 'le lien d\'invitation est affiché, prêt à copier')
-    page.screenshot(path=str(OUT / 'contacts-invite.png'))
-    txt = page.inner_text('main')
-    check('a rejoint' in txt and 'ouverte' in txt, 'la liste des invitations montre leur état : a rejoint / ouverte')
-    page.locator('table tbody tr:has-text("Zoé") button:text-is("Retirer")').click(); page.wait_for_timeout(300)
-    check(STATE['deleted'] == ['/api/v1/invites/' + '2' * 32], 'retirer supprime le lien : ' + str(STATE['deleted']))
-    open_sync()
-    page.locator('main').get_by_text('Nina').locator('xpath=..').locator('button:text-is("Inviter")').click(); page.wait_for_timeout(400)
-    sent = [b for p_, b in STATE['posts'] if p_ == '/api/v1/contacts/from-person']
-    check(sent and sent[-1] == dict(name='Nina'), 'inviter une personne sans fiche crée d\'abord sa fiche')
     # La page publique du lien, en français puis en anglais, sans compte.
     for loc, title, btn in (('fr-FR', 'alice vous envoie des photos', 'Recevoir mes photos'), ('en-US', 'alice sent you photos', 'Get my photos')):
         c3 = br.new_context(viewport=dict(width=390, height=800), locale=loc, service_workers='block'); p3 = c3.new_page()
@@ -291,16 +275,6 @@ with sync_playwright() as pw:
             check('4 fichier(s) de alice' in p3.inner_text('#got') and 'nsec1secret' in p3.inner_text('#card'), 'le compte créé et ses secrets sont montrés une fois')
             p3.screenshot(path=str(OUT / 'invite-page.png'))
         c3.close()
-    # Envoi par la messagerie de l'expéditeur : liens mailto / sms / WhatsApp préremplis (la station n'envoie jamais de courrier).
-    page.goto(f'http://127.0.0.1:{port}/#/contacts'); page.wait_for_selector('main .ab-more summary'); page.evaluate("document.querySelector('main .ab-more').open = true"); page.click('.ab-menu button:has-text("Synchroniser et inviter")'); page.wait_for_selector('table')
-    page.locator('table tbody tr:has-text("Paul") button:text-is("Inviter")').click(); page.wait_for_selector('main a.btn:text-is("WhatsApp")')
-    page.wait_for_timeout(600)  # la liste se redessine une seconde fois (rechargement des invitations) : on attend qu'elle se stabilise
-    page.wait_for_function("document.querySelectorAll('main a.btn').length >= 3")
-    hrefs = dict(page.evaluate("[...document.querySelectorAll('main a.btn')].map(a => [a.textContent, a.getAttribute('href')])"))
-    url_q = 'https%3A%2F%2Fs.example%2Fi%2F' + TOKEN
-    check(hrefs.get('Email', '').startswith('mailto:?subject=') and url_q in hrefs.get('Email', ''), 'le lien mailto est prérempli avec l\'invitation : ' + str(hrefs)[:300])
-    check(hrefs.get('SMS', '').startswith('sms:?&body=') and url_q in hrefs.get('SMS', ''), 'le lien sms est prérempli')
-    check(hrefs.get('WhatsApp', '').startswith('https://wa.me/?text=') and url_q in hrefs.get('WhatsApp', ''), 'le lien WhatsApp est prérempli')
     # Un lien qui ne sert plus : le code stable est traduit dans la langue du navigateur.
     for loc, expect in (('fr-FR', 'Ce lien a expiré'), ('en-US', 'This link has expired'), ('es-ES', 'Este enlace ha caducado')):
         c6 = br.new_context(locale=loc, service_workers='block'); p6 = c6.new_page()
@@ -528,7 +502,7 @@ with sync_playwright() as pw:
     page.goto(f'http://127.0.0.1:{port}/#/parcours'); page.wait_for_selector('main progress')
     titles = page.locator('main section.card h2').all_inner_texts()
     check(len(titles) == 3 and titles[1].startswith('Se rencontrer'), f"Mon parcours : s'installer, se rencontrer, aller plus loin ({titles})")
-    check(page.locator('main a[href="#/rencontre"]').count() >= 1 and page.locator('a.fab').count() == 0, "le parcours mène à Se rencontrer ; pas de ✨ sur le parcours lui-même")
+    check(page.locator('main a[href="#/rencontre?avec=1"]').count() >= 1 and page.locator('a.fab').count() == 0, "le parcours mène à Se rencontrer ; pas de ✨ sur le parcours lui-même")
     page.screenshot(path=str(OUT / 'parcours.png'), full_page=True)
     page.goto(f'http://127.0.0.1:{port}/#/'); page.wait_for_selector('.hm-next')
     check(page.locator('.hm-next a[href="#/parcours"]').is_visible(), "l'Accueil montre la prochaine étape et « Tout le parcours »")

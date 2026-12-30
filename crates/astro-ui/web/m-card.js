@@ -101,7 +101,8 @@ export default async function card(K, { path, me, blank, groups, onSaved, onClos
             h('button', { type: 'button', class: 'ghost', onclick: async () => (await K.mod('m-credit.js')).default(K, { mode: 'member', to: d.pubkey, label: f.name }) }, '💸 ' + t('Payer')),
             h('a', { class: 'btn ghost', href: '#/write?tab=friends&who=' + d.pubkey }, '📰 ' + t('Ses articles'))), circle] : [
           // Carnet importé d'un téléphone : la fiche du titulaire y est souvent, avec ses coordonnées. Elle devient « Ma fiche ».
-          d.path ? h('p', { class: 'ck-acts' }, h('button', { type: 'button', class: 'ghost', onclick: async ev => {
+          // Pas encore de MULTIPASS : le lien qui lui ouvre le sien, avec les photos où elle figure (m-invite.js).
+          d.path ? h('p', { class: 'ck-acts' }, h('a', { class: 'btn', href: '#/inviter?c=' + encodeURIComponent(d.path) }, '💌 ' + (d.faces ? t('Envoyer ses photos') : t('Inviter'))), h('button', { type: 'button', class: 'ghost', onclick: async ev => {
             if (!confirm(t('Cette fiche est la vôtre ? Elle devient « Ma fiche », et votre fiche actuelle y est réunie.'))) return;
             ev.target.disabled = true;
             try { await api('/api/v1/book/me/choose', { method: 'POST', body: { path: d.path } }); K.toast(t('C\'est désormais « Ma fiche »'), 1); onSaved(d.path, true); } catch (e) { K.toast(e.message); ev.target.disabled = false; }

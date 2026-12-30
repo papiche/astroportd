@@ -147,11 +147,11 @@ export default async function contacts(root, K, qs) {
             h('button', { class: 'ghost', onclick: async ev => { ev.target.disabled = true; try { await api('/api/v1/book/merge', { method: 'POST', body: { keep: c.path, drop: g.cards.filter(x => x.path !== c.path).map(x => x.path) } }); K.toast(t('Fiches fusionnées'), 1); duplicates(); load(); } catch (e) { K.toast(e.message); ev.target.disabled = false; } } }, t('Garder celle-ci')))))))); }
     catch (e) { K.toast(e.message); }
   }
-  const syncBtn = h('button', { class: 'ghost', onclick: async () => { const sync = (await K.mod('m-sync.js')).default; K.cleanup(() => {}); await sync(root, K); root.prepend(h('p', {}, h('button', { class: 'ghost', onclick: () => contacts(root, K) }, '← ' + t('Retour au carnet')))); } }, t('Synchroniser et inviter'));
-  // Deux actions en vue (se rencontrer, nouvelle fiche) ; le reste derrière « ⋯ Plus », qui se referme après un choix.
+  const syncBtn = h('button', { class: 'ghost', onclick: async () => { const sync = (await K.mod('m-sync.js')).default; K.cleanup(() => {}); await sync(root, K); root.prepend(h('p', {}, h('button', { class: 'ghost', onclick: () => contacts(root, K) }, '← ' + t('Retour au carnet')))); } }, t('Synchroniser mon téléphone'));
+  // Trois actions en vue (se rencontrer, inviter, nouvelle fiche) ; le reste derrière « ⋯ Plus », qui se referme après un choix.
   const more = h('details', { class: 'ab-more' }, h('summary', { class: 'ck-btn ghost' }, '⋯ ' + t('Plus')),
     h('div', { class: 'ab-menu', onclick: ev => { if (ev.target.closest('button, a')) more.open = false; } }, syncBtn, h('button', { class: 'ghost', onclick: () => file.click() }, t('Importer un .vcf')), dupBtn, selbtn));
-  tools.append(h('a', { class: 'ck-btn', href: '#/rencontre' }, '🤝 ' + t('Se rencontrer')), h('button', { onclick: create }, '＋ ' + t('Nouvelle fiche')), more, file);
+  tools.append(h('a', { class: 'ck-btn', href: '#/rencontre' }, '🤝 ' + t('Se rencontrer')), h('a', { class: 'ck-btn', href: '#/inviter' }, '💌 ' + t('Inviter')), h('button', { onclick: create }, '＋ ' + t('Nouvelle fiche')), more, file);
   dupCount();
   q.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { s.q = q.value; load(); }, 200); };
   K.cleanup(() => clearTimeout(timer));

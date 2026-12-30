@@ -30,6 +30,8 @@ const R = [
   ['/cercles', 'm-circles.js', 'me', 'people', 'Cercles', null, 'Mes cercles'],
   ['/people/tri', 'm-people.js', 'me', 'people', null, '/people', 'Trier les visages'],
   ['/rencontre', 'm-pay.js', 'me', 'people', null, '/people', 'Se rencontrer'],
+  // Envoyer ses photos à quelqu'un qui n'a pas encore de MULTIPASS : le lien lui ouvre le sien, ici ou sur une autre station.
+  ['/inviter', 'm-invite.js', 'me', 'people', null, '/people', 'Inviter'],
   // Après la rencontre : dossier commun et photo de vous deux, visages nommés d'un geste (src/together.rs).
   ['/ensemble', 'm-together.js', 'me', 'people', null, '/rencontre', 'Ensemble'],
   // Le parcours d'un nouveau membre, ouvert par ✨ (s'installer, se rencontrer, aller plus loin).

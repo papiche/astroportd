@@ -125,6 +125,9 @@ pub struct CreateRequest {
     /// Validité en jours (14 par défaut, 90 au plus).
     #[serde(default)]
     pub days: Option<i64>,
+    /// Invitation **sans fichier** : la personne en face n'a pas encore de MULTIPASS ; elle crée le sien et devient proche.
+    #[serde(default)]
+    pub bare: bool,
 }
 
 /// Un fichier retenu à la création. La clé n'y figure jamais : elle reste dans `ucloud_keyring`.
@@ -260,14 +263,19 @@ impl<B: BlobStore> Invites<B> {
         self
     }
 
-    /// Photos (chemins) où apparaît la personne nommée `name`, les plus récentes d'abord.
-    async fn person_paths(&self, owner: &str, name: &str) -> Result<Vec<String>, InviteError> {
+    /// Photos (chemins) où apparaît la personne nommée `name`, les plus récentes d'abord. Avec sa fiche (`card`), c'est le lien du
+    /// visage à la fiche qui fait foi : un homonyme relié à une autre fiche n'est jamais envoyé ; un visage sans fiche compte par son nom.
+    async fn person_paths(&self, owner: &str, name: &str, card: Option<&str>) -> Result<Vec<String>, InviteError> {
+        let uid = match (card, &self.links) {
+            (Some(path), Some(links)) => links.uid_of(owner, path).await.map_err(|e| internal(format!("fiche : {e:?}")))?,
+            _ => None,
+        };
         let (o, n) = (owner.to_owned(), name.to_owned());
         self.db
             .readers()
             .read(move |c| {
-                let mut stmt = c.prepare("SELECT ucloud_path FROM faces WHERE owner_hex = ?1 AND name = ?2 AND ref IS NULL AND ucloud_path IS NOT NULL GROUP BY ucloud_path ORDER BY MAX(ts) DESC LIMIT ?3")?;
-                let rows = stmt.query_map(rusqlite::params![o, n, i64::try_from(MAX_FILES).unwrap_or(200)], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+                let mut stmt = c.prepare("SELECT ucloud_path FROM faces WHERE owner_hex = ?1 AND ((?4 IS NULL AND name = ?2) OR contact_uid = ?4 OR (contact_uid IS NULL AND name = ?2)) AND ref IS NULL AND ucloud_path IS NOT NULL GROUP BY ucloud_path ORDER BY MAX(ts) DESC LIMIT ?3")?;
+                let rows = stmt.query_map(rusqlite::params![o, n, i64::try_from(MAX_FILES).unwrap_or(200), uid], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
                 Ok(rows)
             })
             .await
@@ -275,10 +283,10 @@ impl<B: BlobStore> Invites<B> {
     }
 
     /// Fichiers de `owner` désignés par `paths` et par les photos où apparaît `person` (au plus [`MAX_FILES`]).
-    async fn resolve_items(&self, owner: &str, paths: &[String], person: Option<&str>) -> Result<Vec<Item>, InviteError> {
+    async fn resolve_items(&self, owner: &str, paths: &[String], person: Option<&str>, card: Option<&str>) -> Result<Vec<Item>, InviteError> {
         let mut all = paths.to_vec();
         if let Some(person) = person {
-            all.extend(self.person_paths(owner, person).await?);
+            all.extend(self.person_paths(owner, person, card).await?);
         }
         all.sort();
         all.dedup();
@@ -297,7 +305,7 @@ impl<B: BlobStore> Invites<B> {
     /// photos traitées entre la création du lien et son acceptation en font partie, et que celles supprimées n'en font plus partie.
     async fn current_items(&self, row: &Row) -> Result<Vec<Item>, InviteError> {
         if row.person.is_some() || !row.paths.is_empty() {
-            return self.resolve_items(&row.owner, &row.paths, row.person.as_deref()).await;
+            return self.resolve_items(&row.owner, &row.paths, row.person.as_deref(), row.contact_path.as_deref()).await;
         }
         Ok(row.items.clone())
     }
@@ -323,14 +331,17 @@ impl<B: BlobStore> Invites<B> {
         let mut paths = req.paths;
         paths.sort();
         paths.dedup();
-        if paths.is_empty() && person.is_none() {
+        if req.bare && (!paths.is_empty() || person.is_some()) {
+            return Err(InviteError::Invalid("une invitation sans fichier ne désigne ni photos ni personne".into()));
+        }
+        if paths.is_empty() && person.is_none() && !req.bare {
             return Err(InviteError::Invalid("rien à envoyer : choisissez des photos, ou une personne qui en a".into()));
         }
         if paths.len() > MAX_FILES * 4 {
             return Err(InviteError::Invalid("trop de chemins".into()));
         }
-        let items = self.resolve_items(owner, &paths, person.as_deref()).await?;
-        if items.is_empty() {
+        let items = self.resolve_items(owner, &paths, person.as_deref(), req.contact_path.as_deref()).await?;
+        if items.is_empty() && !req.bare {
             return Err(InviteError::Invalid("aucun fichier à envoyer (chemins introuvables, dossiers vides, ou personne sans photo reconnue)".into()));
         }
         let count = items.len();
@@ -376,7 +387,7 @@ impl<B: BlobStore> Invites<B> {
             if let Some(r) = self.load(&token).await? {
                 out.push(json!({
                     "token": token, "label": r.label, "email": r.email, "contact_path": r.contact_path, "count": r.items.len(), "state": r.state(at),
-                    "created_at": r.created_at, "expires_at": r.expires_at, "opened_at": r.opened_at, "claimed_at": r.claimed_by.as_ref().and(r.claimed_at),
+                    "created_at": r.created_at, "expires_at": r.expires_at, "opened_at": r.opened_at, "claimed_at": r.claimed_by.as_ref().and(r.claimed_at), "claimed_by": r.claimed_by,
                 }));
             }
         }
@@ -626,14 +637,10 @@ impl<B: BlobStore> Invites<B> {
         if let Err(e) = self.follow(&row.owner, bob).await {
             warnings.push(format!("abonnement : {e}"));
         }
-        if let (Some(path), Some(links)) = (row.contact_path.as_deref(), &self.links) {
-            if let Err(e) = links.link(&row.owner, path, Some(bob)).await {
-                warnings.push(format!("fiche de contact non reliée : {e:?}"));
-            }
-        }
+        self.owner_card(&row, bob, &row.label, &mut warnings).await;
         let count = self.current_items(&row).await.map_or(row.items.len(), |i| i.len());
         if let Some(bus) = &self.activity {
-            bus.publish_to(Audience::Owner(row.owner.clone()), "facecloud", "invite", format!("{} a accepté votre invitation depuis une autre station : {count} fichier(s) en route", if row.label.is_empty() { bob.chars().take(8).collect() } else { row.label.clone() }), None);
+            bus.publish_to(Audience::Owner(row.owner.clone()), "facecloud", "invite", format!("{} a accepté votre invitation depuis une autre station{}", if row.label.is_empty() { bob.chars().take(8).collect() } else { row.label.clone() }, if count == 0 { " : vous voilà proches".to_owned() } else { format!(" : {count} fichier(s) en route") }), None);
         }
         let follow = self.latest_contacts(&row.owner).await;
         Ok(json!({ "from": self.sender_name(&row.owner).await, "owner": row.owner, "count": count, "follow": follow, "warnings": warnings }))
@@ -703,6 +710,11 @@ impl<B: BlobStore> Invites<B> {
             }
             _ => warnings.push("la station d'origine n'a pas rendu sa liste de contacts : les photos peuvent être écartées".into()),
         }
+        self.recipient_card(recipient, &owner, &from, &mut warnings).await;
+        // Invitation sans fichier : rien à demander, on est proches.
+        if reply["count"].as_u64() == Some(0) {
+            return Ok(json!({ "from": from, "origin": origin, "owner": owner, "count": 0, "sent": 0, "warnings": warnings }));
+        }
         // 5. Les photos partent maintenant.
         // L'acceptation a eu lieu : un échec ici se dit, il ne la défait pas.
         let sent = match self.signed_post(&secret, &format!("{base}/deliver"), "{}").await {
@@ -715,7 +727,7 @@ impl<B: BlobStore> Invites<B> {
         if let Some(e) = sent["error"].as_str() {
             warnings.push(format!("envoi : {e}"));
         }
-        Ok(json!({ "from": from, "origin": origin, "sent": sent["sent"].as_u64().unwrap_or(0), "warnings": warnings }))
+        Ok(json!({ "from": from, "origin": origin, "owner": owner, "count": reply["count"], "sent": sent["sent"].as_u64().unwrap_or(0), "warnings": warnings }))
     }
 
     /// `POST` signé NIP-98 par `secret` vers une autre station ; rend la réponse JSON.
@@ -817,17 +829,36 @@ impl<B: BlobStore> Invites<B> {
         if skipped > 0 {
             warnings.push(format!("{skipped} fichier(s) n'ont pas pu être partagés (supprimés depuis l'invitation ?)"));
         }
-        if let Some(path) = row.contact_path.as_deref() {
-            if let Some(links) = &self.links {
-                if let Err(e) = links.link(&row.owner, path, Some(recipient)).await {
-                    warnings.push(format!("fiche de contact non reliée : {e:?}"));
-                }
-            }
-        }
+        self.owner_card(row, recipient, label, &mut warnings).await;
+        let from = self.sender_name(&row.owner).await;
+        self.recipient_card(recipient, &row.owner, &from, &mut warnings).await;
         if let Some(bus) = &self.activity {
-            bus.publish_to(Audience::Owner(row.owner.clone()), "facecloud", "invite", format!("{label} a rejoint la constellation grâce à votre invitation : {shared} fichier(s) partagé(s)"), None);
+            bus.publish_to(Audience::Owner(row.owner.clone()), "facecloud", "invite", if items.is_empty() { format!("{label} a accepté votre invitation : vous voilà proches") } else { format!("{label} a rejoint la constellation grâce à votre invitation : {shared} fichier(s) partagé(s)") }, None);
         }
-        (shared, self.sender_name(&row.owner).await, warnings)
+        (shared, from, warnings)
+    }
+
+    /// Carnet de l'expéditeur : la fiche choisie est reliée au destinataire ; sans fiche choisie, la sienne est retrouvée ou créée.
+    async fn owner_card(&self, row: &Row, recipient: &str, label: &str, warnings: &mut Vec<String>) {
+        let Some(links) = &self.links else { return };
+        let done = match row.contact_path.as_deref() {
+            Some(path) => links.link(&row.owner, path, Some(recipient)).await.map(|_| ()),
+            None => {
+                let name = if label.is_empty() { self.sender_name(recipient).await } else { label.to_owned() };
+                links.card_for(&row.owner, recipient, &name, None).await.map(|_| ())
+            }
+        };
+        if let Err(e) = done {
+            warnings.push(format!("fiche de contact non reliée : {e:?}"));
+        }
+    }
+
+    /// Carnet du destinataire, hébergé ici : il y trouve la personne qui l'a invité.
+    async fn recipient_card(&self, recipient: &str, owner: &str, from: &str, warnings: &mut Vec<String>) {
+        let Some(links) = &self.links else { return };
+        if let Err(e) = links.card_for(recipient, owner, from, None).await {
+            warnings.push(format!("fiche de {from} non créée : {e:?}"));
+        }
     }
 
     /// Range chaque fichier de l'invitation chez le destinataire. Rend `(rangés, écartés)`.

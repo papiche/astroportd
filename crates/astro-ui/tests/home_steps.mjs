@@ -33,6 +33,13 @@ assert.match(phone({ devices: [{ root: '/', last_used: null }] }).why, /premier 
 assert.equal(phone({ devices: [{ root: '/Photos', last_used: 1 }] }).done, false, 'un dossier seul');
 assert.equal(phone({ devices: [{ root: '/', last_used: 1 }] }).done, true);
 assert.equal(step({ devices: { devices: [{ root: '/', last_used: 1 }] } }, 'smartphone').done, true);
+// Après une rencontre, la suite s'ouvre sur la personne, jamais sur « Mon code » : elle-même si elle est seule, sinon « Avec qui ? ».
+for (const [n, href] of [[0, '#/rencontre'], [1, '#/rencontre?to=h0'], [2, '#/rencontre?avec=1']]) {
+  const d = { friends: { friends: Array.from({ length: n }, (_, i) => ({ hex: 'h' + i })) } };
+  for (const w of ['Notre photo', 'visio']) assert.equal(step(d, w).href, href, `${n} proche(s) : ${w}`);
+}
+assert.equal(step({ invites: { invites: [{ state: 'opened' }] } }, 'ses photos').done, false);
+assert.equal(step({ invites: { invites: [{ state: 'claimed' }] } }, 'ses photos').done, true);
 // L'assistant ne promet plus que rien ne part ailleurs (audit A06).
 assert.ok(!step({}, 'assistant').why.includes('rien envoyer'));
 console.log('accueil : étapes OK');

@@ -117,7 +117,7 @@ export default function shell(K, me) {
       if (space !== res.space) { space = res.space; tabs(space); switcher(space); }
       nav.querySelectorAll('a').forEach(a => (a.dataset.r === res.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
       strip(res); assistant(res);
-      document.title = `${t(titleOf(res))} · Astroport`;
+      document.title = `${t(titleOf(res))} · MULTIPASS`;
     },
   };
 }

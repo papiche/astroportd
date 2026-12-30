@@ -248,3 +248,37 @@ async fn photos_deleted_after_the_link_was_made_are_not_shared() {
     let lea = b.registrar.register(None, "lea@example.org", "fr").await.unwrap().account.hex;
     assert_eq!(b.invites.accept(&token, &lea).await.unwrap().shared, 1);
 }
+
+#[tokio::test]
+async fn an_invitation_without_files_creates_the_account_and_makes_both_people_close() {
+    let b = bench("bare").await;
+    let alice = hex(&ALICE);
+    // Sans fichier, il faut le dire ; et une telle invitation ne désigne ni photos ni personne.
+    assert!(matches!(b.invites.create(&alice, CreateRequest { label: Some("Nina".into()), ..Default::default() }).await, Err(InviteError::Invalid(_))));
+    assert!(matches!(b.invites.create(&alice, CreateRequest { bare: true, person: Some("Léa".into()), ..Default::default() }).await, Err(InviteError::Invalid(_))));
+    let token = b.invites.create(&alice, CreateRequest { bare: true, label: Some("Nina".into()), days: Some(1), ..Default::default() }).await.unwrap()["token"].as_str().unwrap().to_owned();
+    assert_eq!(b.invites.preview(&token, false).await.unwrap()["count"], 0);
+    assert!(b.invites.list(&alice).await.unwrap()["invites"][0]["claimed_by"].is_null());
+
+    let c = b.invites.claim(&token, None, "nina@example.org", "fr").await.unwrap();
+    let nina = c.registered.account.hex.clone();
+    assert_eq!((c.shared, c.warnings.is_empty()), (0, true), "{:?}", c.warnings);
+    // L'expéditeur sait qui a rejoint : son écran ouvre aussitôt la fiche de la personne.
+    assert_eq!(b.invites.list(&alice).await.unwrap()["invites"][0]["claimed_by"].as_str(), Some(nina.as_str()));
+    // Chacun a la fiche de l'autre, reliée, et ils sont proches.
+    for (who, other) in [(&alice, &nina), (&nina, &alice)] {
+        let v = b.links.list(who).await.unwrap();
+        assert!(v["contacts"].as_array().unwrap().iter().any(|c| c["pubkey"] == other.as_str() && c["friends"] == true), "{v}");
+    }
+}
+
+#[tokio::test]
+async fn a_namesake_linked_to_another_card_is_never_sent() {
+    let b = bench("namesake").await;
+    let alice = hex(&ALICE);
+    let contact = alice_has_lea(&b).await;
+    // Une autre Léa : même nom sur le visage, mais relié à une autre fiche.
+    ingest::ingest(&b.dav, &alice, "/Photos", "autre-lea.png", Some("image/png"), Cursor::new(png())).await.unwrap();
+    b.db.writer().execute("INSERT INTO faces(owner_hex, name, embed_hash, ts, ucloud_path, contact_uid) VALUES (?1, 'Léa', 'h8', 8, '/Photos/autre-lea.png', 'uid-autre-lea')", vec![V::Text(alice.clone())]).await.unwrap();
+    assert_eq!(b.invites.create(&alice, req(&contact)).await.unwrap()["count"], 2, "les photos de cette Léa-ci seulement");
+}

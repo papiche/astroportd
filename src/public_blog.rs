@@ -766,7 +766,7 @@ fn reply_code(code: &str) -> Option<&str> {
 }
 
 /// Page « Répondre » : chaque visiteur trouve son chemin, sans script. Le relai de la station n'accepte que son cercle : la réponse
-/// part de l'application Astroport du visiteur (cette station ou la sienne), la synchro N² la ramène sous la note.
+/// part de l'application MULTIPASS du visiteur (cette station ou la sienne), la synchro N² la ramène sous la note.
 /// 1. Compte sur cette station : se connecter, l'éditeur s'ouvre sur la réponse (`/#/write?nostr=…`).
 /// 2. Compte sur une autre station : `web+astro:` ouvre SON application (si ce navigateur l'a enregistrée), sinon l'adresse à copier.
 /// 3. Pas de compte : créer son MULTIPASS. 4. Une autre application Nostr : `nostr:`.
@@ -774,10 +774,10 @@ fn reply_page(ctx: &Ctx<'_>, code: &str) -> String {
     let (app, who) = (ctx.app, esc(&name(ctx)));
     let body = format!(
         "<section class=\"wrap answer\"><h1 class=\"page-title\">Répondre à {who}</h1>\
-<p class=\"lead\">Votre réponse part de <strong>votre</strong> application Astroport, signée par vous, puis apparaît ici sous la publication.</p>\
+<p class=\"lead\">Votre réponse part de <strong>votre</strong> application MULTIPASS, signée par vous, puis apparaît ici sous la publication.</p>\
 <ol class=\"ways\">\
 <li><h2>J'ai un compte sur cette station</h2><p>Connectez-vous : l'éditeur s'ouvre, prêt à répondre.</p><p><a class=\"go\" href=\"{app}/#/write?nostr={code}\">Me connecter et répondre</a></p></li>\
-<li><h2>Mon compte est sur une autre station</h2><p><a class=\"go\" href=\"web+astro:{code}\">Ouvrir mon application Astroport</a></p><p class=\"small\">Rien ne s'ouvre ? Ce navigateur ne connaît pas encore votre station : ouvrez-la une fois et acceptez qu'elle ouvre les liens Astroport, ou collez cette adresse dans « Mon blog » de votre station :</p><p><code class=\"code\">{code}</code></p><p class=\"small\"><a href=\"{app}/stations#membre\">Je ne sais plus où est ma station</a></p></li>\
+<li><h2>Mon compte est sur une autre station</h2><p><a class=\"go\" href=\"web+astro:{code}\">Ouvrir mon application MULTIPASS</a></p><p class=\"small\">Rien ne s'ouvre ? Ce navigateur ne connaît pas encore votre station : ouvrez-la une fois et acceptez qu'elle ouvre les liens Astroport, ou collez cette adresse dans « Mon blog » de votre station :</p><p><code class=\"code\">{code}</code></p><p class=\"small\"><a href=\"{app}/stations#membre\">Je ne sais plus où est ma station</a></p></li>\
 <li><h2>Je n'ai pas encore de compte</h2><p>Créez votre MULTIPASS en une minute : un e-mail suffit, sans publicité.</p><p><a class=\"go\" href=\"{app}/register\">Créer mon MULTIPASS</a></p></li>\
 <li><h2>J'utilise une autre application Nostr</h2><p><a href=\"nostr:{code}\">Ouvrir dans mon application Nostr</a> · l'adresse ci-dessus s'y colle aussi.</p></li>\
 </ol><p><a href=\"{b}/\">← Revenir au site de {who}</a></p></section>",

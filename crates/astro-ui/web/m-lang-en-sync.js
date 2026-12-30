@@ -12,13 +12,4 @@ export default {
 "Personnes reconnues sans fiche": "Recognised people without a card",
 "Créer la fiche": "Create the card",
 "Fiche créée": "Card created",
-"Invitation créée": "Invitation created",
-"Aucune photo reconnue de cette personne": "No photo of this person recognised yet",
-"Photos pour vous": "Photos for you",
-"Lien retiré": "Link withdrawn",
-"Lien pour {0}": "Link for {0}",
-"{0} photo(s) seront partagées dès qu'elle ouvrira ce lien et créera son compte. Valable jusqu'au {1}.": "{0} photo(s) will be shared as soon as they open this link and create their account. Valid until {1}.",
-"Lien d'invitation": "Invitation link",
-"QR code du lien, à scanner avec le téléphone de la personne": "QR code of the link, to scan with the person's phone",
-"Voici des photos pour vous : {0}": "Here are photos for you: {0}"
 };

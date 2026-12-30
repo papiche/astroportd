@@ -489,10 +489,16 @@ async fn invite_create<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, headers
 
 async fn invites<B: OnboardApi>(State(st): State<Arc<UiState<B>>>, headers: HeaderMap, method: Method, uri: Uri) -> Response {
     let origin = origin_of(&st, &headers);
+    // `?qr=<jeton>` : le QR de cette invitation seulement (une vingtaine de Ko, jamais pour toute la liste).
+    let qr = uri.query().and_then(|q| q.split('&').find_map(|p| p.strip_prefix("qr="))).map(str::to_owned);
     match who(&st, &headers, &method, &uri).await {
         Ok(p) => reply(st.backend.invites(&p).await.map(|mut v| {
             if let Some(list) = v.get_mut("invites").and_then(Value::as_array_mut) {
                 for i in list.iter_mut() {
+                    if qr.is_some() && i.get("token").and_then(Value::as_str) == qr.as_deref() {
+                        *i = with_invite_link(i.take(), &origin);
+                        continue;
+                    }
                     let url = i.get("token").and_then(Value::as_str).map(|t| format!("{}/i/{t}", origin.trim_end_matches('/')));
                     if let (Some(o), Some(url)) = (i.as_object_mut(), url) {
                         o.insert("url".into(), Value::String(url));

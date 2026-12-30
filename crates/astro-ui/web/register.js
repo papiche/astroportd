@@ -13,6 +13,8 @@ const FIELDS = [
 ];
 let card = null, captain = false;
 const wtoken = location.pathname.startsWith('/w/') ? encodeURIComponent(location.pathname.slice(3)) : ''; // lien d'accueil de la station
+// Invitation d'une autre station en attente dans cet onglet (claim.js) : on y revient, connecté, une fois le compte créé.
+const claim = (() => { try { const c = JSON.parse(sessionStorage.getItem('claim')); return c && /^[0-9a-f]{32}$/.test(c.token) && typeof c.origin === 'string' ? c : null; } catch { return null; } })();
 $('#guest').onchange = ev => { const g = ev.target.checked; $('#email').required = !g; $('#email').hidden = g; document.querySelector('label[for=email]').hidden = g; $('#alias-box').hidden = !g; };
 const msg = { 400: 'Adresse refusée : vérifiez-la.', 409: 'Cette adresse a déjà un MULTIPASS ici.', 429: 'Trop d’inscriptions depuis votre réseau. Patientez un peu.', 501: 'L’inscription est fermée sur cette station.' };
 // Bandeau « Vous êtes sur l'UPlanet … » : ce que fait cette UPlanet, la station, sa taille, et où aller pour ranger ses fichiers.
@@ -103,6 +105,7 @@ $('#f').onsubmit = async ev => {
     qr.querySelector('svg')?.remove();
     const svg = j.card_svg && new DOMParser().parseFromString(j.card_svg, 'image/svg+xml').documentElement;
     if (svg && svg.nodeName === 'svg') { qr.append(document.importNode(svg, true)); qr.hidden = false; }
+    if (claim) $('#open').textContent = 'Accepter l’invitation';
     $('#f').hidden = true; $('#done').hidden = false; $('#done-t').focus();
   } catch { $('#err').textContent = 'Station injoignable.'; } finally { b.disabled = false; }
 };
@@ -133,6 +136,11 @@ $('#save').onclick = () => {
 $('#open').onclick = () => {
   if (!card) return;
   try { localStorage.setItem('basic', btoa(card.email + ':' + card.token)); } catch { /* connexion manuelle */ }
+  if (claim) {
+    try { sessionStorage.removeItem('claim'); } catch { /* sans suite */ }
+    location.href = '/claim#origin=' + encodeURIComponent(claim.origin) + '&token=' + claim.token;
+    return;
+  }
   location.href = card.chat_peer ? '/#/chat?peer=' + card.chat_peer : '/';
 };
 init();

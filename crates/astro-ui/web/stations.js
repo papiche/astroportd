@@ -53,10 +53,21 @@ export function rank(stations, me) {
   });
 }
 
+/** Jeton d'une invitation à emporter vers la station choisie (`#invite=<jeton>`, depuis `/i/<jeton>`), sinon null. */
+export function inviteOf(hash) {
+  return (/^#invite=([0-9a-f]{32})$/.exec(hash) || [])[1] || null;
+}
+
+/** Où mène le choix d'une station : l'inscription ; avec une invitation, sa page ici, ou `/claim` là-bas (jeton dans le fragment). */
+export function joinHref(s, token, origin) {
+  if (!token) return s.self ? '/register' : s.join;
+  return s.self ? '/i/' + token : s.url.replace(/\/$/, '') + '/claim#origin=' + encodeURIComponent(origin) + '&token=' + token;
+}
+
 /** Porte ouverte à l'arrivée : celle de l'adresse (`#membre`, `#nouveau`), sinon « membre » si une station est retenue. */
 export function door(hash, remembered) {
   if (hash === '#membre') return 'member';
-  if (hash === '#nouveau') return 'new';
+  if (hash === '#nouveau' || inviteOf(hash)) return 'new';
   return remembered ? 'member' : 'new';
 }
 
@@ -85,7 +96,7 @@ if (typeof document !== 'undefined') {
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const ago = at => { const s = Date.now() / 1000 - at; return s < 3600 ? t('now') : s < 172800 ? t('h', Math.round(s / 3600)) : t('d', Math.round(s / 86400)); };
   const seatsText = s => !s.open ? t('closed') : freeSeats(s) === 0 ? t('full') : freeSeats(s) === Infinity ? t('unlimited') : t('seats', freeSeats(s));
-  const href = s => s.self ? '/register' : s.join;
+  const invite = inviteOf(location.hash), href = s => joinHref(s, invite, location.origin);
   let stations = [], me = null, checked = new Map(), mode = 'new';
   // Dernière station utilisée (ce navigateur seulement) : { name, url }.
   const recall = () => { try { const v = JSON.parse(localStorage.getItem('astro-home') || 'null'); return v && /^https?:\/\/[^/?#\s]+$/.test(v.url) ? v : null; } catch { return null; } };
@@ -192,7 +203,8 @@ if (typeof document !== 'undefined') {
       const r = await fetch('/api/v1/stations', { cache: 'no-store' });
       const j = await r.json();
       if (!r.ok) { $('#info').textContent = j.error || t('down'); return; }
-      stations = j.stations || [];
+      // Une invitation ne s'accepte que sur une station astroportd en https (l'ancien logiciel ne la connaît pas).
+      stations = (j.stations || []).filter(s => !invite || s.self || (s.astroportd && /^https:/.test(s.url || '')));
       await render();
       // Position déjà autorisée pour ce site : tri par distance sans clic.
       const perm = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null);

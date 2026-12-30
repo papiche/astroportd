@@ -1,6 +1,8 @@
 'use strict';
 // Dictionnaire en, écran m-pay.js.
 export default {
+"À scanner depuis son application MULTIPASS : Proches › Se rencontrer.": "To scan from their MULTIPASS app: Close ones › Meet.",
+"Pas encore de MULTIPASS ?": "No MULTIPASS yet?",
 "libre": "any",
 "{0} Ẑen demandés": "{0} Ẑen requested",
 "Montant au choix de la personne": "The payer chooses the amount",
@@ -49,7 +51,6 @@ export default {
 "Un premier message": "A first message",
 "Essayer la visio": "Try a video call",
 "Sa fiche dans mon carnet": "Their card in my address book",
-"Faites scanner ce code par la personne en face de vous.": "Have the person in front of you scan this code.",
 "L'un montre « Mon code », l'autre le scanne ; puis on échange.": "One shows “My code”, the other scans it; then swap.",
 "Vous voilà proches, au cercle « Ami », et chacun a la fiche de l'autre dans son carnet.": "You are now close, in the “Friend” circle, and each has the other's card in their address book.",
 "Le code change chaque minute : une photo envoyée au loin ne vaut pas rencontre.": "The code changes every minute: a photo sent from afar is not a meeting.",

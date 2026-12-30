@@ -16,7 +16,9 @@ export function phone(devices) {
 }
 
 /** Les trois étapes : `[[titre, [{ icon, done, title, why, href? , app? }]]]`. Toute donnée absente (null) = pas faite. */
-export function journey({ dash, faces, friends, backup, me, devices, reading, ensemble } = {}) {
+export function journey({ dash, faces, friends, backup, me, devices, reading, ensemble, invites } = {}) {
+  // Déjà un proche : la suite s'ouvre sur sa fiche, jamais sur « Mon code » (on ne se rencontre pas deux fois).
+  const near = friends?.friends || [], meet = near.length === 1 ? '#/rencontre?to=' + near[0].hex : near.length ? '#/rencontre?avec=1' : '#/rencontre';
   const files = dash?.sovereignty?.encrypted_files || 0;
   return [
     ['S\'installer', [
@@ -24,10 +26,11 @@ export function journey({ dash, faces, friends, backup, me, devices, reading, en
       { icon: '🖼️', done: files > 0, title: 'Envoyer vos premières photos', why: 'Elles sont chiffrées avant de quitter votre appareil.', href: '#/cloud' },
       { icon: '📱', ...phone(devices), title: 'Synchroniser votre smartphone', href: '#/devices' }]],
     ['Se rencontrer', [
-      { icon: '🤝', done: (friends?.friends || []).length > 0, title: 'Rencontrer un proche', why: 'Montrez-vous vos codes : vous voilà amis, chacun dans le carnet de l\'autre.', href: '#/rencontre' },
-      { icon: '📸', done: (ensemble?.entries || []).length > 0, title: 'Notre photo, notre dossier', why: 'Un dossier commun : ce que l\'un y dépose arrive chez l\'autre.', href: '#/rencontre' },
+      { icon: '🤝', done: near.length > 0, title: 'Rencontrer un proche', why: 'Montrez-vous vos codes : vous voilà amis, chacun dans le carnet de l\'autre.', href: '#/rencontre' },
+      { icon: '💌', done: (invites?.invites || []).some(i => i.state === 'claimed'), title: 'Envoyer ses photos à un proche', why: 'Il reçoit un lien, crée son MULTIPASS et retrouve chez lui les photos où il figure.', href: '#/inviter' },
+      { icon: '📸', done: (ensemble?.entries || []).length > 0, title: 'Notre photo, notre dossier', why: 'Un dossier commun : ce que l\'un y dépose arrive chez l\'autre.', href: meet },
       { icon: '💬', done: firsts('chat'), title: 'Un premier message', why: 'Vos conversations restent entre vous et vos stations.', href: '#/chat' },
-      { icon: '📹', done: firsts('call'), title: 'Essayer la visio', why: 'D\'un téléphone à l\'autre, sans passer par un géant du web.', href: '#/rencontre' },
+      { icon: '📹', done: firsts('call'), title: 'Essayer la visio', why: 'D\'un téléphone à l\'autre, sans passer par un géant du web.', href: meet },
       { icon: '🛡️', done: (backup?.guardians || []).some(g => !g.same_station), title: 'Un gardien sur un autre Astroport', why: 'Si votre station tombe, votre compte et vos fichiers sont retrouvés.', href: '#/backup' }]],
     ['Aller plus loin', [
       ...(faces?.enabled ? [{ icon: '🫂', done: (faces.people || []).length > 0, title: 'Reconnaître un visage', why: 'Nommez une personne : ses photos se rangent toutes seules.', href: '#/people' }] : []),
@@ -39,8 +42,8 @@ export function journey({ dash, faces, friends, backup, me, devices, reading, en
 /** Tout ce qu'il faut pour cocher le parcours (appels en échec = null). */
 export async function load(K) {
   const soft = p => K.api(p).catch(() => null);
-  const [me, dash, faces, friends, backup, devices, reading, ensemble] = await Promise.all([K.api('/api/v1/me'), soft('/api/v1/dashboard'), soft('/api/v1/faces'), soft('/api/v1/friends'), soft('/api/v1/backup'), soft('/api/v1/devices'), soft('/api/v1/me/reading'), soft('/api/v1/ucloud/list?path=%2FEnsemble')]);
-  return { me, dash, faces, friends, backup, devices, reading, ensemble };
+  const [me, dash, faces, friends, backup, devices, reading, ensemble, invites] = await Promise.all([K.api('/api/v1/me'), soft('/api/v1/dashboard'), soft('/api/v1/faces'), soft('/api/v1/friends'), soft('/api/v1/backup'), soft('/api/v1/devices'), soft('/api/v1/me/reading'), soft('/api/v1/ucloud/list?path=%2FEnsemble'), soft('/api/v1/invites')]);
+  return { me, dash, faces, friends, backup, devices, reading, ensemble, invites };
 }
 
 export default async function parcours(root, K) {

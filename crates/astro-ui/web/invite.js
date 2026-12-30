@@ -13,6 +13,7 @@ const T = {
     gone: 'This link is no longer valid.', down: 'Station unreachable.', got: (c, n) => `${c} file(s) from ${n} are waiting for you.`, warn: w => `Note: ${w}`,
     e400: 'Address refused: check it.', e429: 'Too many sign-ups from your network. Wait a little.', e501: 'Sign-ups are closed on this station.',
     cardHead: 'MULTIPASS', keep: 'Keep this file offline. It will never be shown again.',
+    pick: '📍 Choose a station near me', title0: n => `${n} invites you`, lead0: n => `${n} would like to be in touch with you. Enter your email to create your private space: files, photos, messages.`, go0: 'Create my MULTIPASS', accept0: 'Become close ones', hello0: (n, f) => `Hello ${n}, become close ones with ${f}?`, got0: n => `You and ${n} are now close ones.`,
     away: 'My account is on another station', awaylabel: 'Your station address', go2: 'Continue', awaybad: 'Enter the address of your station (e.g. station.example.org).',
     pwlead: 'This address already has a MULTIPASS here. Enter its PASS code to add these photos.', pwlabel: 'PASS code', pwgo: 'Continue',
     accept: 'Accept these photos', other: 'Use another account',
@@ -32,6 +33,7 @@ const T = {
     gone: 'Este enlace ya no es válido.', down: 'Estación inaccesible.', got: (c, n) => `${c} archivo(s) de ${n} le esperan.`, warn: w => `Nota: ${w}`,
     e400: 'Dirección rechazada: compruébela.', e429: 'Demasiados registros desde su red. Espere un poco.', e501: 'El registro está cerrado en esta estación.',
     cardHead: 'MULTIPASS', keep: 'Guarde este archivo sin conexión. No se volverá a mostrar.',
+    pick: '📍 Elegir una estación cerca de mí', title0: n => `${n} le invita`, lead0: n => `${n} quiere estar en contacto con usted. Escriba su correo para crear su espacio privado: archivos, fotos, mensajes.`, go0: 'Crear mi MULTIPASS', accept0: 'Ser allegados', hello0: (n, f) => `Hola ${n}, ¿ser allegado de ${f}?`, got0: n => `Usted y ${n} ya son allegados.`,
     away: 'Mi cuenta está en otra estación', awaylabel: 'Dirección de su estación', go2: 'Continuar', awaybad: 'Introduzca la dirección de su estación (p. ej. estacion.ejemplo.org).',
     pwlead: 'Esta dirección ya tiene un MULTIPASS aquí. Introduzca su código PASS para añadir estas fotos.', pwlabel: 'Código PASS', pwgo: 'Continuar',
     accept: 'Aceptar estas fotos', other: 'Usar otra cuenta',
@@ -44,6 +46,7 @@ const T = {
   },
 };
 const fr = {
+  title0: n => `${n} vous invite`, lead0: n => `${n} souhaite rester en contact avec vous. Indiquez votre adresse email pour créer votre espace privé : fichiers, photos, messages.`, go0: 'Créer mon MULTIPASS', accept0: 'Devenir proches', hello0: (n, f) => `Bonjour ${n}, devenir proche de ${f} ?`, got0: n => `${n} et vous êtes maintenant proches.`,
   accept: 'Accepter ces photos', other: 'Utiliser un autre compte',
   hello: (n, c) => `Bonjour ${n}, ajouter ces ${c} fichier(s) à votre compte ?`, added: (c, n) => `${c} fichier(s) de ${n} ont été ajoutés à votre espace.`,
   invite_used: 'Ce lien a déjà été utilisé.', invite_expired: 'Ce lien a expiré : demandez-en un nouveau.', invite_revoked: 'Ce lien a été retiré par la personne qui vous l’a envoyé.',
@@ -74,9 +77,13 @@ async function init() {
     const r = await fetch('/api/v1/invite/' + token, { cache: 'no-store' });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return fail(why(r, j) || t('gone'));
-    document.title = t('title', j.from);
-    $('#title').textContent = t('title', j.from);
-    $('#lead').textContent = t('lead', j.from, j.count);
+    // Invitation sans fichier : on ne promet pas de photos.
+    const some = j.count > 0;
+    document.title = $('#title').textContent = t(some ? 'title' : 'title0', j.from);
+    $('#lead').textContent = some ? t('lead', j.from, j.count) : t('lead0', j.from);
+    if (!some) { $('#go').textContent = t('go0'); $('#acc-go').textContent = t('accept0'); }
+    // Une autre station que celle de l'expéditeur : l'annuaire garde l'invitation (dans le fragment, jamais envoyé à un serveur).
+    $('#pick').href = '/stations#invite=' + token;
     const box = $('#thumbs');
     for (const n of j.thumbs || []) {
       const img = document.createElement('img');
@@ -99,7 +106,7 @@ async function offerAccept(j, given) {
     const me = await fetch('/api/v1/me', { headers: auth, cache: 'no-store' });
     if (!me.ok) return;
     const who = (await me.json()).email;
-    $('#acc-t').textContent = t('hello', j.label || who, j.count);
+    $('#acc-t').textContent = j.count ? t('hello', j.label || who, j.count) : t('hello0', j.label || who, j.from);
     $('#acc').hidden = false; $('#f').hidden = true; $('#lead').hidden = true;
     $('#acc-other').onclick = () => { $('#acc').hidden = true; $('#lead').hidden = false; $('#f').hidden = false; $('#email').focus(); };
     $('#acc-go').onclick = async ev => {
@@ -108,7 +115,7 @@ async function offerAccept(j, given) {
         const r = await fetch(`/api/v1/invite/${token}/accept`, { method: 'POST', headers: auth, cache: 'no-store' }), a = await r.json().catch(() => ({}));
         if (!r.ok) { $('#acc-e').textContent = why(r, a); ev.target.disabled = false; return; }
         for (const id of ['#acc', '#thumbs', '#lead']) $(id).hidden = true;
-        $('#title').textContent = ''; $('#acc-done').hidden = false; $('#acc-done-t').textContent = t('added', a.shared, a.from); $('#acc-done-t').focus();
+        $('#title').textContent = ''; $('#acc-done').hidden = false; $('#acc-done-t').textContent = info.count ? t('added', a.shared, a.from) : t('got0', a.from); $('#acc-done-t').focus();
         if (a.warnings && a.warnings.length) $('#acc-warns').textContent = t('warn', a.warnings.join(' ; '));
       } catch { $('#acc-e').textContent = t('down'); ev.target.disabled = false; }
     };
@@ -123,7 +130,7 @@ $('#f').onsubmit = async ev => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { if (j.code === 'email_taken') return askPass(); $('#err').textContent = why(r, j); return; }
     card = j;
-    $('#got').textContent = t('got', j.shared, j.from);
+    $('#got').textContent = info && !info.count ? t('got0', j.from) : t('got', j.shared, j.from);
     if (j.warnings && j.warnings.length) $('#warns').textContent = t('warn', j.warnings.join(' ; '));
     const dl = $('#card'); dl.replaceChildren();
     for (const [k, label] of FIELDS) {

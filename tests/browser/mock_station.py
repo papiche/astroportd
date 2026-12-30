@@ -576,7 +576,7 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/me/wallets': return self.send(200, dict(wallets=WALLETS['mine'], hosting=dict(choices=[dict(plane='zen1', look=ASTRO)], payer=STATE.get('my_payer'))))
         if p == '/scan': return self.send(200, (WEB / 'scan.html').read_bytes(), 'text/html')  # Ğ1Billets : lecteur partagé avec « Payer »
         if p.startswith('/i/'): return self.send(200, (WEB / 'invite.html').read_bytes(), 'text/html')
-        if p == '/api/v1/invites': return self.send(200, INVITES)
+        if p == '/api/v1/invites': return self.send(200, STATE.get('invites') or INVITES)  # STATE : scénario de smoke_invite.py
         if p == '/api/v1/invite/' + 'b2' * 16: return self.send(410, dict(error='ce lien a expiré : demandez-en un nouveau', code='invite_expired'))
         if p == f'/api/v1/invite/{TOKEN}': return self.send(200, dict(**{'from': 'alice'}, label='Léa', count=4, photos=4, thumbs=[0, 1], expires_at=1791000000, email_hint='l**@example.org'))
         if p.startswith('/ipfs/bafkrei'):  # images publiques des profils (écran Membres) : logo carré, bandeau large
@@ -772,6 +772,7 @@ class H(BaseHTTPRequestHandler):
                 dict(path='/Contacts/Paul.vcf', name='Paul Durand', org='', title='', emails=[], phones=[], groups=[], letter='P', me=False, pubkey=None, via=None, warning=None, faces=0, picture='', uid='paul-1')]),
                 me_hint=STATE.get('me_hint')))  # forme de address_book::me_hint (smoke_book_me.py)
             if p == '/api/v1/book/me': return self.send(200, dict(path='/Contacts/Moi.vcf', me=True, pubkey='aa' * 32, fields=dict(lea, name='Alice', given='Alice', family='', org='', phones=[], emails=[dict(kind='home', value='alice@example.org')], groups=[], about='Capitaine'), faces=0, hosted_here='alice@example.org', profile=None, diff=None, drift=False))
+            if p == '/api/v1/book/card' and 'Paul' in self.path and not STATE.get('card_unlinked'): return self.send(200, dict(path='/Contacts/Paul.vcf', me=False, pubkey=None, via=None, fields=dict(lea, name='Paul', given='Paul', family='', emails=[], groups=[]), faces=3, hosted_here=None, profile=None, diff=None, drift=False))
             if p == '/api/v1/book/card' and STATE.get('card_unlinked'): return self.send(200, dict(path='/Contacts/Alice-tel.vcf', me=False, pubkey=None, via=None, fields=dict(lea, name='Alice Martin', emails=[dict(kind='home', value='alice@example.org')], groups=[]), faces=0, hosted_here=None, profile=None, diff=None, drift=False))
             if p == '/api/v1/book/card': return self.send(200, dict(path='/Contacts/Lea.vcf', me=False, pubkey='ab' * 32, via='vcard', fields=lea, faces=12, hosted_here=None, plane='origin', keys=[dict(plane='origin', hex='ab' * 32, via='station'), dict(plane='zen1', hex='cd' * 32, via='lien')], profile=dict(name='Léa M.'), drift=True, diff=[
                 dict(key='name', label='Nom', mine='Léa Martin', theirs='Léa M.', same=False, can_take=True), dict(key='about', label='Présentation', mine='', theirs='Boulangère', same=False, can_take=True), dict(key='nip05', label='NIP-05', mine='', theirs='', same=True, can_take=False)]))
@@ -1274,7 +1275,7 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/backup/pass-reset': return self.send(200, STATE.get('backup') or {})  # réponse du gardien / annulation : la vue est relue
         if p == '/api/v1/restore/ask': return self.send(200, STATE.get('rescue') or dict(status='none'))  # secours par les gardiens : rien à attendre, sauf scénario (smoke_guardians.py)
         if p == '/api/v1/restore': return self.send(200, dict(email='alice@example.org', token='JT2', hex='ab' * 32, constellation='ORIGIN', restoring=True, **{'pass': '654321'}))
-        if p == '/api/v1/invites': return self.send(200, dict(token=TOKEN, count=3, label=body.get('label'), expires_at=1791000000, url='https://s.example/i/' + TOKEN, qr_svg=QR))
+        if p == '/api/v1/invites': return self.send(200, dict(token=TOKEN, count=0 if body.get('bare') else 3, label=body.get('label'), expires_at=1791000000, url='https://s.example/i/' + TOKEN, qr_svg=QR))
         if p == '/api/v1/invites/remote-accept': return self.send(200, dict(**{'from': 'alice'}, origin=body['origin'], sent=4, warnings=[]))
         if p == f'/api/v1/invite/{TOKEN}/accept': return self.send(200, dict(**{'from': 'alice'}, shared=4, warnings=[]))
         if p == f'/api/v1/invite/{TOKEN}/claim':

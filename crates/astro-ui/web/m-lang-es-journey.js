@@ -1,6 +1,8 @@
 'use strict';
 // Dictionnaire es, écran m-journey.js (chargé avec lui par K.mod).
 export default {
+"Envoyer ses photos à un proche": "Enviar sus fotos a un allegado",
+"Il reçoit un lien, crée son MULTIPASS et retrouve chez lui les photos où il figure.": "Recibe un enlace, crea su MULTIPASS y encuentra las fotos en las que aparece.",
 "Comment ?": "¿Cómo?",
 "Android : menu ⋮ du navigateur › « Installer l'application » (ou « Ajouter à l'écran d'accueil »).": "Android: menú ⋮ del navegador › «Instalar aplicación» (o «Añadir a la pantalla de inicio»).",
 "iPhone : bouton Partager › « Sur l'écran d'accueil ».": "iPhone: botón Compartir › «Añadir a pantalla de inicio».",

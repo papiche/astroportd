@@ -32,7 +32,7 @@ assert.equal(door('', { url: 'https://a' }), 'member', 'déjà venu : la porte d
 assert.equal(door('', null), 'new', 'premier passage : la porte des nouveaux');
 console.log('portail : portes OK');
 // Disque : places MULTIPASS = tranches de 10 Go du disque LIBRE, parts ZEN Card = tranches de 128 Go ; sans disque annoncé, rien.
-import { diskSlots } from '../web/stations.js';
+import { diskSlots, inviteOf, joinHref } from '../web/stations.js';
 assert.deepEqual(diskSlots({ storage_free_gb: 635 }), { gb: 635, multipass: 63, zencard: 4 }, '635 Go libres = 63 places, 4 parts');
 assert.deepEqual(diskSlots({ storage_free_gb: 9 }), { gb: 9, multipass: 0, zencard: 0 }, 'moins de 10 Go : aucune place');
 assert.equal(diskSlots({ storage_free_gb: null }), null, 'disque non annoncé (station legacy)');
@@ -42,3 +42,12 @@ assert.equal(freeSeats(st('f', { used: 498, total: 500, storage_free_gb: 3899 })
 assert.equal(freeSeats(st('g', { used: 0, total: 0, storage_free_gb: 95 })), 9, 'sans plafond : le disque seul');
 assert.equal(canHost(st('h', { used: 0, total: 500, storage_free_gb: 8 })), false, 'disque plein : complète');
 console.log('disque : places de 10 Go, parts de 128 Go OK');
+
+// Une invitation suit le visiteur vers la station qu'il choisit ; le jeton reste dans le fragment, jamais dans la requête.
+const tok = 'ab'.repeat(16);
+assert.equal(inviteOf('#invite=' + tok), tok); assert.equal(inviteOf('#invite=../x'), null); assert.equal(inviteOf('#membre'), null);
+assert.equal(door('#invite=' + tok, { url: 'https://x.org' }), 'new', 'une invitation ouvre la porte des nouveaux');
+assert.equal(joinHref({ self: true }, tok, 'https://a.org'), '/i/' + tok);
+assert.equal(joinHref({ url: 'https://b.org/', join: 'https://b.org/register' }, tok, 'https://a.org'), 'https://b.org/claim#origin=https%3A%2F%2Fa.org&token=' + tok);
+assert.equal(joinHref({ join: 'https://b.org/register' }, null, 'https://a.org'), 'https://b.org/register');
+console.log('annuaire : invitation emportée OK');

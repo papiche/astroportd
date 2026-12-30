@@ -34,7 +34,7 @@ export default {
 "Fiches fusionnées": "Fichas fusionadas",
 "Garder celle-ci": "Conservar esta",
 "Retour au carnet": "Volver a la agenda",
-"Synchroniser et inviter": "Sincronizar e invitar",
+"Synchroniser mon téléphone": "Sincronizar mi teléfono",
 "Importer un .vcf": "Importar un .vcf",
 "Est-ce vous, {0} ?": "¿Es usted, {0}?",
 "Une fiche de votre carnet porte l'email de votre MULTIPASS. Désignée comme la vôtre, elle devient « Ma fiche » : ses coordonnées rejoignent votre profil, téléphones et adresses restent privés.": "Una ficha de su agenda lleva el correo de su MULTIPASS. Indicada como suya, se convierte en «Mi ficha»: sus datos se unen a su perfil, los teléfonos y direcciones siguen siendo privados.",

@@ -167,6 +167,9 @@ with sync_playwright() as pw:
         MEET['rights'] = {}
         p.goto(f'http://127.0.0.1:{port}/#/people')
         # « Cercles » est un sous-onglet visible de Proches (pas caché dans un menu) : on le trouve sans chercher.
+        # Le menu se redessine après la navigation : on lui laisse le temps (machine chargée).
+        try: p.wait_for_selector('a[href="#/cercles"]:visible', timeout=10000)
+        except Exception: pass
         check(p.is_visible('nav a[href="#/cercles"], .seg a[href="#/cercles"], a[href="#/cercles"]:has-text("Cercles")'), f'{name} : « Cercles » est un onglet visible de Proches')
         p.click('a[href="#/cercles"]:has-text("Cercles")'); p.wait_for_selector('.ci-tower')
         floor = lambda l: p.locator(f'.ci-floor[data-l="{l}"]')

@@ -1,3 +1,21 @@
+## 3.14.159265 — Inviter ses proches avec leurs photos, et une application nommée MULTIPASS
+
+Sixième décimale de π. Envoyer à quelqu'un les photos où il figure, et lui ouvrir un MULTIPASS, se fait depuis Proches, une fiche
+du carnet ou « Se rencontrer ». Rien ne change aux clés ni aux formats.
+
+- **💌 Inviter** (Proches › Inviter, et sur la fiche d'une personne pas encore reliée) : le lien d'invitation, jusqu'ici caché dans
+  « ⋯ Plus › Synchroniser et inviter », a son écran. On envoie ses photos à la personne, ou une **invitation sans fichier**.
+- **La station au choix** : la page du lien propose « 📍 Choisir une station près de chez moi ». La personne crée son MULTIPASS sur
+  la station choisie, puis y récupère ses photos. Cette station doit avoir cette version pour créer le compte depuis l'invitation.
+- **Se rencontrer** : « Pas encore de MULTIPASS ? » montre un QR d'invitation, et la fiche s'ouvre quand la personne a rejoint.
+  Une fois l'invitation acceptée, chacun a la fiche de l'autre dans son carnet.
+- **✨ Mon parcours** mène à la bonne personne (ou demande « Avec qui ? ») au lieu de toujours revenir à « Mon code », et gagne
+  l'étape « Envoyer ses photos à un proche ».
+- **Homonymes** : les photos proposées suivent la fiche du carnet, plus seulement le nom ; celles d'un homonyme lié à une autre
+  fiche sont écartées.
+- **L'application s'appelle MULTIPASS** (onglet, écran d'accueil, en-tête). Astroport reste le nom du logiciel et de la station.
+  Une application déjà installée peut garder l'ancien nom un moment.
+
 ## 3.14.15926 — Un seul salon par UPlanet, et des places qui suivent le disque
 
 Cinquième décimale de π. Une UPlanet servie par plusieurs stations n'a plus qu'un salon ; l'annuaire des stations compte les
