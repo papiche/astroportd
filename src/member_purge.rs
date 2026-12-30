@@ -185,6 +185,7 @@ pub async fn purge(db: &Db, hex: &str) -> Result<Vec<String>, String> {
                 }
             }
             tx.execute("DELETE FROM tasks WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$.owner') END = ?1", [&h])?;
+            tx.execute("DELETE FROM outbox_later WHERE recipient = ?1", [&h])?;
             // Réglages et traces du membre, quel que soit leur domaine (clé = sa clé publique, ou la préfixe).
             // `member_removed` reste jusqu'à l'oubli de l'identité : une suppression interrompue peut être reprise.
             tx.execute("DELETE FROM kv WHERE (key = ?1 OR key LIKE ?1 || ':%') AND scope <> 'member_removed'", [&h])?;

@@ -4,13 +4,13 @@ en clair et si relancer peut servir ; on la relance ou on l'oublie une à une. O
     ~/.astro/bin/python tests/browser/smoke_tasks.py [dossier-des-captures]
 """
 import copy
-import sys
+import sys, tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 import mock_station
 from mock_station import *  # noqa: F403
 
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else '.')
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix='astroportd-captures-'))
 srv, port = start()
 SAVED = copy.deepcopy(mock_station.ADMIN['tasks'])
 errors, failures = [], []

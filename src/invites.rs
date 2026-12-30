@@ -41,6 +41,14 @@ pub const DEFAULT_DAYS: i64 = 14;
 pub const MAX_DAYS: i64 = 90;
 /// Invitations en attente au plus par compte : un lien oublié ne s'accumule pas indéfiniment.
 const MAX_PENDING: i64 = 50;
+/// Photos d'une personne au plus par invitation (les plus récentes) : au-delà, le total est rendu et l'écran le dit.
+pub const MAX_PERSON_FILES: usize = 2000;
+/// Enveloppes remises par page à la station de l'invité, qui les demande.
+const PAGE: usize = 50;
+/// Pages demandées pendant l'acceptation ; les suivantes le sont en tâche de fond.
+const PAGES_NOW: usize = 2;
+/// Taille maximale d'une page d'enveloppes.
+const PAGE_BYTES: u64 = 4 * 1024 * 1024;
 /// Vignettes montrées au plus sur la page publique.
 pub const PREVIEW_THUMBS: usize = 8;
 /// Plus grand côté d'une vignette d'invitation (pixels).
@@ -148,6 +156,8 @@ struct Row {
     contact_path: Option<String>,
     /// Fichiers retenus à la création (invitations anciennes, ou chemins disparus) ; voir `person` et `paths`.
     items: Vec<Item>,
+    /// Nombre de fichiers à la création (`items` est tronquée au-delà de [`MAX_FILES`]).
+    count: usize,
     /// Sélecteur : si la personne ou les chemins sont connus, la liste est **recalculée** à chaque lecture et à la réclamation.
     person: Option<String>,
     paths: Vec<String>,
@@ -263,49 +273,77 @@ impl<B: BlobStore> Invites<B> {
         self
     }
 
-    /// Photos (chemins) où apparaît la personne nommée `name`, les plus récentes d'abord. Avec sa fiche (`card`), c'est le lien du
-    /// visage à la fiche qui fait foi : un homonyme relié à une autre fiche n'est jamais envoyé ; un visage sans fiche compte par son nom.
-    async fn person_paths(&self, owner: &str, name: &str, card: Option<&str>) -> Result<Vec<String>, InviteError> {
-        let uid = match (card, &self.links) {
-            (Some(path), Some(links)) => links.uid_of(owner, path).await.map_err(|e| internal(format!("fiche : {e:?}")))?,
-            _ => None,
-        };
+    /// Fiche (UID vCard) qui désigne la personne d'une invitation, si elle en a une.
+    async fn card_uid(&self, owner: &str, card: Option<&str>) -> Result<Option<String>, InviteError> {
+        match (card, &self.links) {
+            (Some(path), Some(links)) => links.uid_of(owner, path).await.map_err(|e| internal(format!("fiche : {e:?}"))),
+            _ => Ok(None),
+        }
+    }
+
+    /// Photos où apparaît la personne nommée `name` : les [`MAX_PERSON_FILES`] plus récentes, et leur nombre **total**. Avec sa fiche
+    /// (`card`), c'est le lien du visage à la fiche qui fait foi : un homonyme relié à une autre fiche n'est jamais envoyé ; un visage
+    /// sans fiche compte par son nom. Une seule requête, quel que soit le nombre de photos.
+    async fn person_items(&self, owner: &str, name: &str, card: Option<&str>) -> Result<(Vec<Item>, usize), InviteError> {
+        let uid = self.card_uid(owner, card).await?;
         let (o, n) = (owner.to_owned(), name.to_owned());
         self.db
             .readers()
             .read(move |c| {
-                let mut stmt = c.prepare("SELECT ucloud_path FROM faces WHERE owner_hex = ?1 AND ((?4 IS NULL AND name = ?2) OR contact_uid = ?4 OR (contact_uid IS NULL AND name = ?2)) AND ref IS NULL AND ucloud_path IS NOT NULL GROUP BY ucloud_path ORDER BY MAX(ts) DESC LIMIT ?3")?;
-                let rows = stmt.query_map(rusqlite::params![o, n, i64::try_from(MAX_FILES).unwrap_or(200), uid], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-                Ok(rows)
+                let mut stmt = c.prepare(&format!(
+                    "SELECT e.path, e.cid, COALESCE(e.mime, 'application/octet-stream'), COALESCE(e.size, 0), COALESCE(e.sha_plain, ''), COUNT(*) OVER () {PERSON_FROM} ORDER BY f.seen DESC, e.path LIMIT ?4"
+                ))?;
+                let mut total = 0;
+                let rows = stmt
+                    .query_map(rusqlite::params![o, n, uid, i64::try_from(MAX_PERSON_FILES).unwrap_or(i64::MAX)], |r| {
+                        total = usize::try_from(r.get::<_, i64>(5)?).unwrap_or(0);
+                        let path: String = r.get(0)?;
+                        let name = astro_dav::vfs::name_of(&path).to_owned();
+                        Ok(Item { path, cid: r.get(1)?, name, mime: r.get(2)?, size: u64::try_from(r.get::<_, i64>(3)?).unwrap_or(0), sha_plain: r.get(4)? })
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                // Le coffre de mots de passe ne part jamais (aucun visage n'y est cherché : simple ceinture).
+                Ok((rows.into_iter().filter(|i| !astro_dav::vfs::is_vault(&i.path)).collect(), total))
             })
             .await
             .map_err(internal)
     }
 
-    /// Fichiers de `owner` désignés par `paths` et par les photos où apparaît `person` (au plus [`MAX_FILES`]).
-    async fn resolve_items(&self, owner: &str, paths: &[String], person: Option<&str>, card: Option<&str>) -> Result<Vec<Item>, InviteError> {
-        let mut all = paths.to_vec();
-        if let Some(person) = person {
-            all.extend(self.person_paths(owner, person, card).await?);
-        }
-        all.sort();
-        all.dedup();
-        if all.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut files = resolve_files(&self.db, owner, &all).await.map_err(internal)?;
+    /// Nombre de photos de la personne d'une invitation, à cet instant (sans les lire : pour la liste des invitations).
+    async fn person_total(&self, owner: &str, name: &str, card: Option<&str>) -> Result<usize, InviteError> {
+        let uid = self.card_uid(owner, card).await?;
+        let (o, n) = (owner.to_owned(), name.to_owned());
+        let total: i64 = self.db.readers().read(move |c| Ok(c.query_row(&format!("SELECT COUNT(*) {PERSON_FROM}"), rusqlite::params![o, n, uid], |r| r.get(0))?)).await.map_err(internal)?;
+        Ok(usize::try_from(total).unwrap_or(0))
+    }
+
+    /// Fichiers de `owner` désignés par `paths` (au plus [`MAX_FILES`]) et par les photos où apparaît `person` (au plus
+    /// [`MAX_PERSON_FILES`]), et leur nombre total avant plafond.
+    async fn resolve_items(&self, owner: &str, paths: &[String], person: Option<&str>, card: Option<&str>) -> Result<(Vec<Item>, usize), InviteError> {
+        let mut files = if paths.is_empty() { Vec::new() } else { resolve_files(&self.db, owner, paths).await.map_err(internal)? };
+        files.sort_by(|a, b| a.0.cmp(&b.0));
         files.dedup_by(|a, b| a.0 == b.0);
         if files.len() > MAX_FILES {
             return Err(InviteError::Invalid(format!("trop de fichiers (maximum {MAX_FILES})")));
         }
-        Ok(files.into_iter().map(|(path, f)| Item { path, cid: f.cid, name: f.name, mime: f.mime, size: f.size, sha_plain: f.sha_plain }).collect())
+        let mut items: Vec<Item> = files.into_iter().map(|(path, f)| Item { path, cid: f.cid, name: f.name, mime: f.mime, size: f.size, sha_plain: f.sha_plain }).collect();
+        let mut over = 0;
+        if let Some(person) = person {
+            let (found, total) = self.person_items(owner, person, card).await?;
+            over = total.saturating_sub(found.len());
+            items.extend(found);
+        }
+        items.sort_by(|a, b| a.path.cmp(&b.path));
+        items.dedup_by(|a, b| a.path == b.path);
+        let total = items.len() + over;
+        Ok((items, total))
     }
 
     /// Fichiers à partager **maintenant** : si l'invitation porte un sélecteur (personne, chemins), il est recalculé, de sorte que les
     /// photos traitées entre la création du lien et son acceptation en font partie, et que celles supprimées n'en font plus partie.
     async fn current_items(&self, row: &Row) -> Result<Vec<Item>, InviteError> {
         if row.person.is_some() || !row.paths.is_empty() {
-            return self.resolve_items(&row.owner, &row.paths, row.person.as_deref(), row.contact_path.as_deref()).await;
+            return Ok(self.resolve_items(&row.owner, &row.paths, row.person.as_deref(), row.contact_path.as_deref()).await?.0);
         }
         Ok(row.items.clone())
     }
@@ -340,11 +378,13 @@ impl<B: BlobStore> Invites<B> {
         if paths.len() > MAX_FILES * 4 {
             return Err(InviteError::Invalid("trop de chemins".into()));
         }
-        let items = self.resolve_items(owner, &paths, person.as_deref(), req.contact_path.as_deref()).await?;
+        let (mut items, total) = self.resolve_items(owner, &paths, person.as_deref(), req.contact_path.as_deref()).await?;
         if items.is_empty() && !req.bare {
             return Err(InviteError::Invalid("aucun fichier à envoyer (chemins introuvables, dossiers vides, ou personne sans photo reconnue)".into()));
         }
         let count = items.len();
+        // La liste est recalculée à chaque lecture : ce qui est retenu ici ne sert que de repli, inutile d'y garder des milliers de lignes.
+        items.truncate(MAX_FILES);
         let (at, o) = (now(), owner.to_owned());
         let pending: i64 = self
             .db
@@ -361,11 +401,11 @@ impl<B: BlobStore> Invites<B> {
             .writer()
             .execute(
                 "INSERT INTO invites(token, owner_hex, label, email, contact_path, items, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                vec![token.clone().into(), owner.to_owned().into(), label.clone().into(), email.into(), req.contact_path.into(), serde_json::to_string(&json!({ "items": items, "person": person, "paths": paths })).map_err(internal)?.into(), at.into(), expires_at.into()],
+                vec![token.clone().into(), owner.to_owned().into(), label.clone().into(), email.into(), req.contact_path.into(), serde_json::to_string(&json!({ "items": items, "count": count, "person": person, "paths": paths })).map_err(internal)?.into(), at.into(), expires_at.into()],
             )
             .await
             .map_err(internal)?;
-        Ok(json!({ "token": token, "count": count, "label": label, "expires_at": expires_at }))
+        Ok(json!({ "token": token, "count": count, "total": total, "label": label, "expires_at": expires_at }))
     }
 
     /// Invitations de `owner` (les plus récentes d'abord) : jeton, état, dates.
@@ -385,8 +425,13 @@ impl<B: BlobStore> Invites<B> {
         let mut out = Vec::new();
         for token in rows {
             if let Some(r) = self.load(&token).await? {
+                // Lien encore ouvert vers les photos d'une personne : le nombre est celui de maintenant, comme à l'acceptation.
+                let total = match r.person.as_deref() {
+                    Some(p) if r.paths.is_empty() && matches!(r.state(at), "pending" | "opened") => self.person_total(&r.owner, p, r.contact_path.as_deref()).await?,
+                    _ => r.count,
+                };
                 out.push(json!({
-                    "token": token, "label": r.label, "email": r.email, "contact_path": r.contact_path, "count": r.items.len(), "state": r.state(at),
+                    "token": token, "label": r.label, "email": r.email, "contact_path": r.contact_path, "count": total.min(MAX_PERSON_FILES), "total": total, "state": r.state(at),
                     "created_at": r.created_at, "expires_at": r.expires_at, "opened_at": r.opened_at, "claimed_at": r.claimed_by.as_ref().and(r.claimed_at), "claimed_by": r.claimed_by,
                 }));
             }
@@ -429,8 +474,9 @@ impl<B: BlobStore> Invites<B> {
             parsed["person"].as_str().map(str::to_owned),
             parsed["paths"].as_array().map(|a| a.iter().filter_map(|p| p.as_str().map(str::to_owned)).collect()).unwrap_or_default(),
         );
-        let items = serde_json::from_value(list).map_err(|e| internal(format!("invitation illisible : {e}")))?;
-        Ok(Some(Row { owner, label, email, contact_path, items, person, paths, created_at, expires_at, opened_at, claimed_at, claimed_by, revoked_at }))
+        let items: Vec<Item> = serde_json::from_value(list).map_err(|e| internal(format!("invitation illisible : {e}")))?;
+        let count = parsed["count"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(items.len());
+        Ok(Some(Row { owner, label, email, contact_path, items, count, person, paths, created_at, expires_at, opened_at, claimed_at, claimed_by, revoked_at }))
     }
 
     /// Nom affiché d'un compte : son profil, sinon le début de son email (pour les liens d'accueil).
@@ -638,7 +684,7 @@ impl<B: BlobStore> Invites<B> {
             warnings.push(format!("abonnement : {e}"));
         }
         self.owner_card(&row, bob, &row.label, &mut warnings).await;
-        let count = self.current_items(&row).await.map_or(row.items.len(), |i| i.len());
+        let count = self.current_items(&row).await.map_or(row.count, |i| i.len());
         if let Some(bus) = &self.activity {
             bus.publish_to(Audience::Owner(row.owner.clone()), "facecloud", "invite", format!("{} a accepté votre invitation depuis une autre station{}", if row.label.is_empty() { bob.chars().take(8).collect() } else { row.label.clone() }, if count == 0 { " : vous voilà proches".to_owned() } else { format!(" : {count} fichier(s) en route") }), None);
         }
@@ -646,33 +692,63 @@ impl<B: BlobStore> Invites<B> {
         Ok(json!({ "from": self.sender_name(&row.owner).await, "owner": row.owner, "count": count, "follow": follow, "warnings": warnings }))
     }
 
-    /// Envoie par le maillage les photos d'une invitation acceptée par `bob` depuis une autre station. Sa station le demande
-    /// une fois qu'elle suit l'expéditeur : l'enveloppe arrivée trop tôt serait écartée. Quelques essais, pendant une heure.
-    pub async fn deliver_remote(&self, token: &str, bob: &str) -> Result<Value, InviteError> {
+    /// Invitation acceptée par `bob` depuis une autre station, encore dans le délai d'envoi.
+    async fn accepted_by(&self, token: &str, bob: &str) -> Result<Row, InviteError> {
         let row = self.load(token).await?.ok_or_else(|| InviteError::NotFound("lien inconnu".into()))?;
         let fresh = row.claimed_at.is_some_and(|t| now() - t < DELIVERY_WINDOW_SECS);
         if row.claimed_by.as_deref() != Some(bob) || !fresh {
             return Err(InviteError::Invalid("cette invitation n'a pas été acceptée par vous, ou depuis trop longtemps".into()));
         }
-        let sharing = self.remote.as_ref().ok_or_else(|| InviteError::Unavailable("envoi vers une autre station non disponible ici".into()))?;
-        let t = token.to_owned();
+        Ok(row)
+    }
+
+    /// Compte un envoi entier : quelques essais seulement par invitation.
+    async fn count_delivery(&self, token: &str) -> Result<(), InviteError> {
         let tries = self
             .db
             .writer()
             .execute(
                 "INSERT INTO kv(scope, key, value, updated_at) VALUES ('invite_delivery', ?1, '1', ?2) ON CONFLICT(scope, key) DO UPDATE SET value = CAST(value AS INTEGER) + 1, updated_at = excluded.updated_at WHERE CAST(value AS INTEGER) < ?3",
-                vec![t.into(), now().into(), MAX_DELIVERIES.into()],
+                vec![token.to_owned().into(), now().into(), MAX_DELIVERIES.into()],
             )
             .await
             .map_err(internal)?;
         if tries.changes == 0 {
             return Err(InviteError::Conflict("les photos ont déjà été envoyées plusieurs fois : demandez un nouveau lien".into()));
         }
+        Ok(())
+    }
+
+    /// Remet à la station de `bob` les enveloppes des photos, [`PAGE`] à la fois : `after` est le CID du dernier fichier déjà remis
+    /// (vide pour commencer), un repère qui ne dit rien des dossiers de l'expéditeur et ne se décale pas si une photo s'ajoute.
+    pub async fn deliver_page(&self, token: &str, bob: &str, after: &str) -> Result<Value, InviteError> {
+        let row = self.accepted_by(token, bob).await?;
+        let sharing = self.remote.as_ref().ok_or_else(|| InviteError::Unavailable("envoi vers une autre station non disponible ici".into()))?;
+        if after.is_empty() {
+            self.count_delivery(token).await?;
+        }
+        let mut items = self.current_items(&row).await?;
+        items.sort_by(|a, b| a.cid.cmp(&b.cid));
+        items.dedup_by(|a, b| a.cid == b.cid);
+        items.retain(|i| i.cid.as_str() > after);
+        let left = items.len().saturating_sub(PAGE);
+        items.truncate(PAGE);
+        let next = items.last().filter(|_| left > 0).map(|i| i.cid.clone());
+        let files = self.shared_files(&row.owner, &items).await;
+        let (wraps, error) = sharing.wraps(&row.owner, bob, &files).await;
+        Ok(json!({ "wraps": wraps, "next": next, "left": left, "skipped": items.len() - files.len(), "error": error }))
+    }
+
+    /// Pousse par le maillage les photos d'une invitation acceptée par `bob` depuis une station qui ne sait pas demander des pages
+    /// ([`Self::deliver_page`]). Elle le demande une fois qu'elle suit l'expéditeur : l'enveloppe arrivée trop tôt serait écartée.
+    pub async fn deliver_remote(&self, token: &str, bob: &str) -> Result<Value, InviteError> {
+        let row = self.accepted_by(token, bob).await?;
+        let sharing = self.remote.as_ref().ok_or_else(|| InviteError::Unavailable("envoi vers une autre station non disponible ici".into()))?;
+        self.count_delivery(token).await?;
         let items = self.current_items(&row).await?;
         let files = self.shared_files(&row.owner, &items).await;
-        let skipped = items.len() - files.len();
         let (sent, error) = sharing.deliver_remote(&row.owner, bob, &files).await;
-        Ok(json!({ "sent": sent, "skipped": skipped, "error": error }))
+        Ok(json!({ "sent": sent, "skipped": items.len() - files.len(), "error": error }))
     }
 
     /// Côté station du destinataire : accepte l'invitation d'une **autre** station (`origin`, ex. `https://station-a.org`) pour
@@ -700,7 +776,7 @@ impl<B: BlobStore> Invites<B> {
         let home: Option<String> = self.db.readers().read(move |c| Ok(c.query_row("SELECT home_station FROM identities WHERE hex = ?1 AND hosted = 1", [r], |r| r.get::<_, Option<String>>(0)).optional()?.flatten())).await.ok().flatten();
         let body = json!({ "follow": mine, "home": home }).to_string();
         // 3. Acceptation signée.
-        let reply = self.signed_post(&secret, &format!("{base}/accept"), &body).await?;
+        let reply = signed_post(&self.fetch, &secret, &format!("{base}/accept"), &body).await?;
         let from = reply["from"].as_str().unwrap_or("?").to_owned();
         let mut warnings: Vec<String> = reply["warnings"].as_array().map(|a| a.iter().filter_map(|w| w.as_str().map(str::to_owned)).collect()).unwrap_or_default();
         // 4. La liste de contacts de l'expéditeur (elle suit le destinataire) : sans elle, ses photos seraient écartées à l'arrivée.
@@ -715,40 +791,45 @@ impl<B: BlobStore> Invites<B> {
         if reply["count"].as_u64() == Some(0) {
             return Ok(json!({ "from": from, "origin": origin, "owner": owner, "count": 0, "sent": 0, "warnings": warnings }));
         }
-        // 5. Les photos partent maintenant.
-        // L'acceptation a eu lieu : un échec ici se dit, il ne la défait pas.
-        let sent = match self.signed_post(&secret, &format!("{base}/deliver"), "{}").await {
-            Ok(v) => v,
-            Err(e) => {
-                warnings.push(format!("envoi des photos : {}", match e { InviteError::Unavailable(m) | InviteError::Invalid(m) | InviteError::Conflict(m) => m, other => other.code().to_owned() }));
-                Value::Null
+        // 5. Les photos : cette station demande leurs enveloppes, page par page. L'acceptation a eu lieu : un échec ici se dit, il ne
+        // la défait pas.
+        let url = format!("{base}/deliver");
+        let puller = Puller { db: self.db.clone(), fetch: FetchLimits { max_bytes: PAGE_BYTES, ..self.fetch.clone() }, secret, url, recipient: recipient.to_owned() };
+        let (mut sent, mut later, mut after) = (0, 0, Some(String::new()));
+        for _ in 0..PAGES_NOW {
+            let Some(from_cid) = after.take() else { break };
+            match puller.page(&from_cid).await {
+                Ok(p) => {
+                    sent += p.got;
+                    later = p.left;
+                    warnings.extend(p.error.map(|e| format!("envoi : {e}")));
+                    after = p.next;
+                }
+                Err(e) => {
+                    warnings.push(format!("envoi des photos : {}", reason(e)));
+                    break;
+                }
             }
-        };
-        if let Some(e) = sent["error"].as_str() {
-            warnings.push(format!("envoi : {e}"));
         }
-        Ok(json!({ "from": from, "origin": origin, "owner": owner, "count": reply["count"], "sent": sent["sent"].as_u64().unwrap_or(0), "warnings": warnings }))
-    }
-
-    /// `POST` signé NIP-98 par `secret` vers une autre station ; rend la réponse JSON.
-    async fn signed_post(&self, secret: &[u8; 32], url: &str, body: &str) -> Result<Value, InviteError> {
-        let auth = astro_crypto::nip98::authorization_header(secret, "POST", url, Some(body.as_bytes()), u64::try_from(now()).unwrap_or(0)).map_err(|e| internal(format!("signature : {e}")))?;
-        let raw = crate::fetch::post_json_with(url, body, &[("authorization", auth)], &self.fetch).await.map_err(remote_error)?;
-        serde_json::from_slice(&raw).map_err(|_| InviteError::Unavailable("réponse illisible de la station d'origine".into()))
+        if let Some(next) = after {
+            let (bus, who, from) = (self.activity.clone(), recipient.to_owned(), from.clone());
+            tokio::spawn(async move {
+                let end = puller.rest(next).await;
+                if let Some(bus) = bus {
+                    let text = match end {
+                        (n, None) => format!("les photos de {from} sont toutes en route ({n} de plus)"),
+                        (n, Some(why)) => format!("photos de {from} : {n} de plus en route, puis arrêt ({why}) ; demandez-lui un nouveau lien pour la suite"),
+                    };
+                    bus.publish_to(Audience::Owner(who), "ucloud", "invite", text, None);
+                }
+            });
+        }
+        Ok(json!({ "from": from, "origin": origin, "owner": owner, "count": reply["count"], "sent": sent, "later": later, "warnings": warnings }))
     }
 
     /// Range un événement signé (insertion et projection), sans le publier : il vient d'ailleurs, ou l'a déjà été.
     async fn store_event(&self, event: Event) -> Result<(), String> {
-        let plan = Projector::plan(&event).map_err(|e| e.to_string())?;
-        self.db
-            .writer()
-            .transaction(move |tx| {
-                astro_db::events::insert_event(tx, &event)?;
-                astro_db::apply_statements(tx, &plan)?;
-                Ok(())
-            })
-            .await
-            .map_err(|e| e.to_string())
+        store_event(&self.db, event).await
     }
 
     /// Dernière liste de contacts (kind 3) connue de `who`.
@@ -980,6 +1061,105 @@ impl<B: BlobStore> Invites<B> {
     }
 }
 
+/// Une page d'enveloppes rangée chez l'invité.
+struct Pulled {
+    /// Fichiers en route (enveloppes rangées, ou poussées par une station d'origine ancienne).
+    got: usize,
+    /// Ce qu'il reste à recevoir.
+    left: usize,
+    /// Repère de la page suivante.
+    next: Option<String>,
+    error: Option<String>,
+}
+
+/// Retire, pour `recipient`, les enveloppes de ses photos à la station d'origine. `ShareInbox` les ouvre ensuite comme les autres :
+/// mêmes contrôles (proche réciproque, porte « fichiers »), mêmes nouveaux essais.
+struct Puller {
+    db: Arc<Db>,
+    fetch: FetchLimits,
+    secret: zeroize::Zeroizing<[u8; 32]>,
+    url: String,
+    recipient: String,
+}
+
+impl Puller {
+    async fn page(&self, after: &str) -> Result<Pulled, InviteError> {
+        let v = signed_post(&self.fetch, &self.secret, &self.url, &json!({ "after": after }).to_string()).await?;
+        let error = v["error"].as_str().map(str::to_owned);
+        let num = |k: &str| v[k].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+        // Station d'origine plus ancienne : elle ignore `after` et pousse elle-même ses enveloppes.
+        let Some(wraps) = v["wraps"].as_array() else { return Ok(Pulled { got: num("sent"), left: num("later"), next: None, error }) };
+        let mut got = 0;
+        for w in wraps.iter().take(PAGE) {
+            let Ok(e) = serde_json::from_value::<Event>(w.clone()) else { continue };
+            // Rien d'autre qu'une enveloppe signée, adressée à l'invité.
+            if e.kind == kind::GIFT_WRAP && e.tag_value("p") == Some(self.recipient.as_str()) && e.verify().is_ok() {
+                store_event(&self.db, e).await.map_err(internal)?;
+                got += 1;
+            }
+        }
+        // Un repère qui n'avance pas ferait tourner la boucle sans fin.
+        let next = v["next"].as_str().filter(|n| *n > after && is_cid(n)).map(str::to_owned);
+        Ok(Pulled { got, left: num("left"), next, error })
+    }
+
+    /// Les pages suivantes, chacune essayée trois fois. Rend le nombre d'enveloppes rangées et ce qui a arrêté, le cas échéant.
+    async fn rest(&self, first: String) -> (usize, Option<String>) {
+        let (mut done, mut after) = (0, first);
+        for _ in 0..MAX_PERSON_FILES.div_ceil(PAGE) {
+            let mut tries = 0;
+            let page = loop {
+                match self.page(&after).await {
+                    Ok(p) => break p,
+                    Err(_) if tries < 2 => tries += 1,
+                    Err(e) => return (done, Some(reason(e))),
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(10 * tries)).await;
+            };
+            done += page.got;
+            match page.next {
+                Some(n) => after = n,
+                None => break,
+            }
+        }
+        (done, None)
+    }
+}
+
+/// Ce qui se dit d'une erreur à l'humain.
+fn reason(e: InviteError) -> String {
+    match e {
+        InviteError::Unavailable(m) | InviteError::Invalid(m) | InviteError::Conflict(m) => m,
+        other => other.code().to_owned(),
+    }
+}
+
+/// `POST` signé NIP-98 par `secret` vers une autre station ; rend la réponse JSON.
+async fn signed_post(fetch: &FetchLimits, secret: &[u8; 32], url: &str, body: &str) -> Result<Value, InviteError> {
+    let auth = astro_crypto::nip98::authorization_header(secret, "POST", url, Some(body.as_bytes()), u64::try_from(now()).unwrap_or(0)).map_err(|e| internal(format!("signature : {e}")))?;
+    let raw = crate::fetch::post_json_with(url, body, &[("authorization", auth)], fetch).await.map_err(remote_error)?;
+    serde_json::from_slice(&raw).map_err(|_| InviteError::Unavailable("réponse illisible de la station d'origine".into()))
+}
+
+/// Range et projette un événement signé, sans le publier.
+async fn store_event(db: &Db, event: Event) -> Result<(), String> {
+    let plan = Projector::plan(&event).map_err(|e| e.to_string())?;
+    db.writer()
+        .transaction(move |tx| {
+            astro_db::events::insert_event(tx, &event)?;
+            astro_db::apply_statements(tx, &plan)?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Photos d'une personne (`?1` propriétaire, `?2` nom, `?3` fiche ou NULL) encore dans le uCloud, avec leur clé.
+const PERSON_FROM: &str = "FROM (SELECT ucloud_path AS path, MAX(ts) AS seen FROM faces WHERE owner_hex = ?1 AND ((?3 IS NULL AND name = ?2) OR contact_uid = ?3 OR (contact_uid IS NULL AND name = ?2)) \
+     AND ref IS NULL AND ucloud_path IS NOT NULL GROUP BY ucloud_path) f \
+     JOIN ucloud_entries e ON e.owner_hex = ?1 AND e.path = f.path AND e.type = 'file' AND e.cid IS NOT NULL \
+     JOIN ucloud_keyring k ON k.owner_hex = ?1 AND k.cid = e.cid";
+
 /// `<PeerID>:<NODE_HEX>` : un PeerID alphanumérique et la clé Nostr du NODE en 64 hexadécimaux.
 fn valid_home(h: &str) -> bool {
     h.split_once(':').is_some_and(|(peer, node)| (10..=64).contains(&peer.len()) && peer.bytes().all(|b| b.is_ascii_alphanumeric()) && node.len() == 64 && node.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -1062,7 +1242,7 @@ mod tests {
 
     #[test]
     fn states_follow_the_life_of_a_link() {
-        let mut r = Row { owner: String::new(), label: String::new(), email: None, contact_path: None, items: vec![], person: None, paths: vec![], created_at: 0, expires_at: 1000, opened_at: None, claimed_at: None, claimed_by: None, revoked_at: None };
+        let mut r = Row { owner: String::new(), label: String::new(), email: None, contact_path: None, items: vec![], count: 0, person: None, paths: vec![], created_at: 0, expires_at: 1000, opened_at: None, claimed_at: None, claimed_by: None, revoked_at: None };
         assert_eq!(r.state(10), "pending");
         r.opened_at = Some(5);
         assert_eq!(r.state(10), "opened");

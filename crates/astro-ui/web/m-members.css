@@ -75,3 +75,7 @@
 .mb-svc select { max-width: 24rem; }
 .mb-sec .acts { justify-content: flex-start; }
 .mb-sec .mb-act { display: inline-grid; }
+.ix-sw { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; cursor: pointer; }
+.ix-sw input { width: 1.2rem; height: 1.2rem; accent-color: var(--ok); }
+.ix-cell { display: flex; flex-direction: column; align-items: flex-start; gap: .1rem; }
+.ix-reset { font-size: .8rem; padding: .15rem .55rem; min-height: 32px; }

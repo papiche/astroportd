@@ -1,5 +1,5 @@
 'use strict';
-// Ranger : réorganiser le uCloud par type (Documents, Images, Musique, Vidéos, Archives), comme sur un ordinateur de bureau.
+// Ranger : réorganiser le uCloud par type (Documents, Photos, Musique, Vidéos, Archives), comme sur un ordinateur de bureau.
 // Seuls les chemins changent : aucun fichier n'est recopié ni re-chiffré. Aperçu d'abord, annulation possible.
 
 export default async function organize(root, K, tabs) {
@@ -10,7 +10,7 @@ export default async function organize(root, K, tabs) {
 
   const scope = h('input', { id: 'og-scope', value: '/', 'aria-describedby': 'og-scope-h' });
   const date = h('select', { id: 'og-date' }, h('option', { value: 'none' }, t('Aucun')), h('option', { value: 'year' }, t('Par année')), h('option', { value: 'month' }, t('Par année et mois')));
-  const KINDS = [['documents', 'Documents'], ['images', 'Images'], ['music', 'Musique'], ['videos', 'Vidéos'], ['archives', 'Archives']];
+  const KINDS = [['documents', 'Documents'], ['images', 'Photos'], ['music', 'Musique'], ['videos', 'Vidéos'], ['archives', 'Archives']];
   const boxes = KINDS.map(([id, name]) => h('label', { class: 'inline' }, h('input', { type: 'checkbox', name: id, checked: true }), ' ', t(name)));
   const options = () => ({ scope: scope.value.trim() || '/', by_date: date.value, kinds: boxes.map(b => b.querySelector('input')).filter(i => i.checked).map(i => i.name) });
 
@@ -34,7 +34,7 @@ export default async function organize(root, K, tabs) {
   };
 
   const form = h('section', { class: 'card wide' }, h('h2', {}, 'Ranger mon uCloud par type'),
-    h('p', { class: 'muted' }, 'Les fichiers sont rangés dans Documents, Images, Musique, Vidéos et Archives. Seuls les chemins changent : rien n\'est recopié ni re-chiffré, vos visages et vos partages suivent, et vous pouvez annuler. Le coffre, les contacts, l\'agenda, les partages reçus et les dossiers cachés ne sont jamais touchés ; un fichier de type inconnu reste où il est ; un nom déjà pris reçoit un numéro.'),
+    h('p', { class: 'muted' }, 'Les fichiers sont rangés dans Documents, Photos, Musique, Vidéos et Archives. Seuls les chemins changent : rien n\'est recopié ni re-chiffré, vos visages et vos partages suivent, et vous pouvez annuler. Le coffre, les contacts, l\'agenda, les partages reçus et les dossiers cachés ne sont jamais touchés ; un fichier de type inconnu reste où il est ; un nom déjà pris reçoit un numéro.'),
     h('div', { class: 'grid' },
       h('div', {}, h('label', { for: 'og-scope' }, 'Dossier à ranger'), scope, h('p', { id: 'og-scope-h', class: 'muted' }, '/ : tout le uCloud, ou par exemple /Imports')),
       h('div', {}, h('label', { for: 'og-date' }, 'Sous-dossiers par date'), date)),

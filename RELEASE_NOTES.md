@@ -1,3 +1,29 @@
+## 3.14.1592653 — Toutes les photos arrivent, même chez une autre station
+
+Septième décimale de π. Les envois entre stations ne perdent plus rien au-delà d'une dizaine de fichiers, et chaque dossier du
+uCloud a un seul nom.
+
+- **Invitation acceptée depuis une autre station** : une dizaine de photos seulement arrivaient. Elles étaient poussées une à une
+  sur le relai de l'invité, qui n'admet que dix enveloppes d'inconnu, puis dix par minute ; les autres étaient refusées sans
+  nouvel essai. La station de l'invité les demande maintenant elle-même, par pages (`POST /api/v1/invite/{jeton}/deliver` avec
+  `after`).
+- **Partages entre stations** : la même limite coupait un partage ordinaire (photos reconnues, films, sauvegardes compris) au-delà
+  d'une dizaine de fichiers. Ce que la station d'en face freine est rangé dans une file, chiffré, et part peu à peu, même après un
+  redémarrage. Les messages, les appels et l'assistance passent toujours tout de suite. Une enveloppe que la station n'a pas
+  prise en sept jours est abandonnée, et le journal de la station le dit.
+- **Un seul dossier de photos, `/Photos`** : « Ranger » les mettait dans `/Images`, alors que les téléphones et le déménagement
+  utilisent `/Photos`. Un ancien `/Images` reste où il est ; « Ranger » propose de le ramener dans `/Photos`, avec ses sous-dossiers
+  (aperçu avant, annulation après).
+- **`/Partagés` disparaît** des dossiers proposés, trop proche de `/Partages` (ce que vos proches vous envoient) : ce que vous
+  partagez depuis le téléphone va dans `/Photos`, `/Favoris` ou `/Documents`. Les documents rapportés par BRO (`#upload`) arrivent
+  dans `/Imports/BRO` au lieu de `/Uploads`. Les fichiers déjà rangés ne bougent pas.
+- **Plus de plafond muet à 200 photos** : jusqu'à 2 000 photos d'une personne par invitation ; au-delà, l'écran le dit.
+- **Un ancien lien sans photo** en attente n'empêche plus d'envoyer ses photos à quelqu'un reconnu depuis.
+- **Choisir une station** avec une invitation : seules celles qui savent ramener l'invité à ses photos (3.14.159265 et plus) sont
+  proposées. La liste des invitations montre le nombre de photos de maintenant.
+- **Inscription en anglais et en espagnol**, jusqu'à la carte de secours, bulle « Un coup de main ? » comprise.
+- **Tests** : les écrans sont vérifiés dans un navigateur par la CI (`tests/browser/run_all.py`), et leurs captures ne se déposent plus à la racine du dépôt.
+
 ## 3.14.159265 — Inviter ses proches avec leurs photos, et une application nommée MULTIPASS
 
 Sixième décimale de π. Envoyer à quelqu'un les photos où il figure, et lui ouvrir un MULTIPASS, se fait depuis Proches, une fiche

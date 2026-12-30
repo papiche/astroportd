@@ -65,7 +65,7 @@ async fn dirs(b: &Bench) -> Vec<String> {
 }
 
 async fn fill(b: &Bench) {
-    for d in ["/Imports", "/Imports/A", "/Imports/B", "/_", "/_/Coffre", "/_/Contacts", "/Partages", "/Partages/De_bob", "/.cache", "/Images"] {
+    for d in ["/Imports", "/Imports/A", "/Imports/B", "/_", "/_/Coffre", "/_/Contacts", "/Partages", "/Partages/De_bob", "/.cache", "/Photos"] {
         put_dir(b, d).await;
     }
     put(b, "/Imports/A/photo1.jpg", "image/jpeg", 1000, JUNE_2003).await;
@@ -80,7 +80,7 @@ async fn fill(b: &Bench) {
     put(b, "/_/Contacts/x.vcf", "text/vcard", 7, NOV_2018).await;
     put(b, "/Partages/De_bob/p.jpg", "image/jpeg", 7, NOV_2018).await;
     put(b, "/.cache/x.jpg", "image/jpeg", 7, NOV_2018).await;
-    put(b, "/Images/already.jpg", "image/jpeg", 7, NOV_2018).await;
+    put(b, "/Photos/already.jpg", "image/jpeg", 7, NOV_2018).await;
 }
 
 #[test]
@@ -102,8 +102,8 @@ async fn the_preview_counts_what_would_move_and_protects_what_must_stay() {
     assert_eq!(p.moves.len(), 7, "{:?}", p.moves);
     assert_eq!((p.unknown, p.protected, p.placed), (1, 4, 1), "inconnu, coffre/contacts/partages/caché, déjà rangé");
     let to: std::collections::BTreeMap<_, _> = p.moves.iter().cloned().collect();
-    assert_eq!(to["/Imports/A/photo1.jpg"], "/Images/photo1.jpg");
-    assert_eq!(to["/Imports/A/photo2.JPG"], "/Images/photo2.JPG");
+    assert_eq!(to["/Imports/A/photo1.jpg"], "/Photos/photo1.jpg");
+    assert_eq!(to["/Imports/A/photo2.JPG"], "/Photos/photo2.JPG");
     assert_eq!(to["/Imports/A/doc.pdf"], "/Documents/doc.pdf");
     assert_eq!(to["/top.txt"], "/Documents/top.txt");
     assert_eq!(to["/Imports/B/song.mp3"], "/Musique/song.mp3");
@@ -124,30 +124,48 @@ async fn the_preview_counts_what_would_move_and_protects_what_must_stay() {
 #[tokio::test(flavor = "multi_thread")]
 async fn names_never_collide_and_dates_make_subfolders() {
     let b = bench("names").await;
-    put_dir(&b, "/Images").await;
-    put(&b, "/Images/IMG_1.jpg", "image/jpeg", 1, NOV_2018).await;
+    put_dir(&b, "/Photos").await;
+    put(&b, "/Photos/IMG_1.jpg", "image/jpeg", 1, NOV_2018).await;
     put(&b, "/Vrac/a/IMG_1.jpg", "image/jpeg", 1, JUNE_2003).await;
     put(&b, "/Vrac/b/IMG_1.jpg", "image/jpeg", 1, NOV_2018).await;
     put(&b, "/Vrac/c/IMG_1.jpg", "image/jpeg", 1, 0).await;
     let flat = organize::plan(&b.dav.db, &hex(&ALICE), &Options::default()).await.unwrap();
     let mut got: Vec<String> = flat.moves.iter().map(|m| m.1.clone()).collect();
     got.sort();
-    assert_eq!(got, ["/Images/IMG_1 (2).jpg", "/Images/IMG_1 (3).jpg", "/Images/IMG_1 (4).jpg"], "un nom pris reçoit un numéro, aucun écrasement");
+    assert_eq!(got, ["/Photos/IMG_1 (2).jpg", "/Photos/IMG_1 (3).jpg", "/Photos/IMG_1 (4).jpg"], "un nom pris reçoit un numéro, aucun écrasement");
 
     let month = organize::plan(&b.dav.db, &hex(&ALICE), &Options { by_date: ByDate::Month, ..Options::default() }).await.unwrap();
     let to: std::collections::BTreeMap<_, _> = month.moves.iter().cloned().collect();
-    assert_eq!(to["/Vrac/a/IMG_1.jpg"], "/Images/2003/06/IMG_1.jpg");
-    assert_eq!(to["/Vrac/b/IMG_1.jpg"], "/Images/2018/11/IMG_1.jpg");
-    assert_eq!(to["/Vrac/c/IMG_1.jpg"], "/Images/Sans date/IMG_1.jpg", "sans date connue");
+    assert_eq!(to["/Vrac/a/IMG_1.jpg"], "/Photos/2003/06/IMG_1.jpg");
+    assert_eq!(to["/Vrac/b/IMG_1.jpg"], "/Photos/2018/11/IMG_1.jpg");
+    assert_eq!(to["/Vrac/c/IMG_1.jpg"], "/Photos/Sans date/IMG_1.jpg", "sans date connue");
     // Sans date de prise de vue, le dossier d'origine fait foi (…/1980/01/…), avant la date de modification (celle de l'import).
     b.dav.db.writer().execute("INSERT INTO ucloud_entries(owner_hex, path, parent, type, cid, mime, size, mtime, taken_at, data) VALUES (?1, '/Import/1980/01/PHOTO_1.jpg', '/Import/1980/01', 'file', 'c1', 'image/jpeg', 1, ?2, NULL, '{}'), (?1, '/Import/1999/vrac/PHOTO_2.jpg', '/Import/1999/vrac', 'file', 'c2', 'image/jpeg', 1, ?2, NULL, '{}'), (?1, '/Import/sans/date/PHOTO_3.jpg', '/Import/sans/date', 'file', 'c3', 'image/jpeg', 1, ?2, NULL, '{}')", vec![V::Text(hex(&ALICE)), V::Integer(NOV_2018)]).await.unwrap();
     let from_path = organize::plan(&b.dav.db, &hex(&ALICE), &Options { by_date: ByDate::Month, ..Options::default() }).await.unwrap();
     let to: std::collections::BTreeMap<_, _> = from_path.moves.iter().cloned().collect();
-    assert_eq!(to["/Import/1980/01/PHOTO_1.jpg"], "/Images/1980/01/PHOTO_1.jpg", "année et mois du dossier");
-    assert_eq!(to["/Import/1999/vrac/PHOTO_2.jpg"], "/Images/1999/Sans mois/PHOTO_2.jpg", "année seule");
-    assert_eq!(to["/Import/sans/date/PHOTO_3.jpg"], "/Images/2018/11/PHOTO_3.jpg", "à défaut, la date de modification");
+    assert_eq!(to["/Import/1980/01/PHOTO_1.jpg"], "/Photos/1980/01/PHOTO_1.jpg", "année et mois du dossier");
+    assert_eq!(to["/Import/1999/vrac/PHOTO_2.jpg"], "/Photos/1999/Sans mois/PHOTO_2.jpg", "année seule");
+    assert_eq!(to["/Import/sans/date/PHOTO_3.jpg"], "/Photos/2018/11/PHOTO_3.jpg", "à défaut, la date de modification");
     let year = organize::plan(&b.dav.db, &hex(&ALICE), &Options { by_date: ByDate::Year, ..Options::default() }).await.unwrap();
-    assert!(year.moves.iter().any(|m| m.1 == "/Images/2003/IMG_1.jpg"));
+    assert!(year.moves.iter().any(|m| m.1 == "/Photos/2003/IMG_1.jpg"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_images_folder_joins_photos_with_its_subfolders() {
+    let b = bench("old").await;
+    for d in ["/Images", "/Images/2018", "/Images/2018/11", "/Photos", "/Photos/2018", "/Photos/2018/11"] {
+        put_dir(&b, d).await;
+    }
+    put(&b, "/Images/2018/11/a.jpg", "image/jpeg", 1, NOV_2018).await;
+    put(&b, "/Images/2018/11/b.jpg", "image/jpeg", 1, NOV_2018).await;
+    put(&b, "/Images/lisez-moi.txt", "text/plain", 1, NOV_2018).await;
+    put(&b, "/Photos/2018/11/a.jpg", "image/jpeg", 1, NOV_2018).await;
+    let p = organize::plan(&b.dav.db, &hex(&ALICE), &Options::default()).await.unwrap();
+    let to = |a: &str, z: &str| (a.to_owned(), z.to_owned());
+    assert_eq!(p.moves, [to("/Images/2018/11/a.jpg", "/Photos/2018/11/a (2).jpg"), to("/Images/2018/11/b.jpg", "/Photos/2018/11/b.jpg")]);
+    assert_eq!(p.placed, 2, "la photo déjà là, et le texte que le membre a mis dans Images");
+    // Sans les images parmi les types choisis, rien ne bouge.
+    assert!(organize::plan(&b.dav.db, &hex(&ALICE), &Options { kinds: vec!["documents".into()], ..Options::default() }).await.unwrap().moves.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -165,17 +183,17 @@ async fn a_run_moves_entries_keeps_faces_prunes_empty_folders_and_can_be_undone(
     assert_eq!((report.moved, report.errors.len(), report.stopped), (7, 0, false), "{report:?}");
     assert!(seen.last().is_some_and(|p| p.done == 7 && p.total == 7 && p.moved == 7), "{seen:?}");
 
-    assert_eq!(files(&b).await, ["/.cache/x.jpg", "/Archives/backup.zip", "/Documents/doc.pdf", "/Documents/top.txt", "/Images/already.jpg", "/Images/photo1.jpg", "/Images/photo2.JPG", "/Imports/B/mystery.xyz", "/Musique/song.mp3", "/Partages/De_bob/p.jpg", "/Vidéos/film.mkv", "/_/Coffre/perso.kdbx", "/_/Contacts/x.vcf"]);
+    assert_eq!(files(&b).await, ["/.cache/x.jpg", "/Archives/backup.zip", "/Documents/doc.pdf", "/Documents/top.txt", "/Imports/B/mystery.xyz", "/Musique/song.mp3", "/Partages/De_bob/p.jpg", "/Photos/already.jpg", "/Photos/photo1.jpg", "/Photos/photo2.JPG", "/Vidéos/film.mkv", "/_/Coffre/perso.kdbx", "/_/Contacts/x.vcf"]);
     // /Imports/A est vide : supprimé ; /Imports/B garde son fichier inconnu ; les dossiers protégés restent.
     let d = dirs(&b).await;
-    assert!(!d.contains(&"/Imports/A".to_owned()) && d.contains(&"/Imports/B".to_owned()) && d.contains(&"/_/Coffre".to_owned()) && d.contains(&"/Images".to_owned()), "{d:?}");
+    assert!(!d.contains(&"/Imports/A".to_owned()) && d.contains(&"/Imports/B".to_owned()) && d.contains(&"/_/Coffre".to_owned()) && d.contains(&"/Photos".to_owned()), "{d:?}");
     assert_eq!(report.pruned, 1);
     // Les entrées ont gardé leur blob : seul le chemin change.
     let cid: String = b.dav.db.readers().read(|c| Ok(c.query_row("SELECT cid FROM ucloud_entries WHERE path = '/Documents/doc.pdf'", [], |r| r.get(0))?)).await.unwrap();
     assert_eq!(cid, "cid-/Imports/A/doc.pdf");
     // Les visages suivent leur photo.
     let faces: Vec<String> = b.dav.db.readers().read(|c| Ok(c.prepare("SELECT ucloud_path || '|' || source_path FROM faces ORDER BY embed_hash")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)).await.unwrap();
-    assert_eq!(faces, ["/Images/photo1.jpg|/Images/photo1.jpg", "/Images/photo2.JPG|/Images/photo2.JPG"]);
+    assert_eq!(faces, ["/Photos/photo1.jpg|/Photos/photo1.jpg", "/Photos/photo2.JPG|/Photos/photo2.JPG"]);
 
     // Rejeu : plus rien à ranger.
     let again = organize::plan(&b.dav.db, &owner, &opts).await.unwrap();
@@ -210,7 +228,7 @@ async fn the_service_runs_in_the_background_and_allows_one_pass_per_account() {
     let preview = service.preview(&owner, &Options::default()).await.unwrap();
     assert_eq!(preview["total"], 7);
     let images = preview["by_kind"].as_array().unwrap().iter().find(|k| k["kind"] == "images").unwrap();
-    assert_eq!((images["files"].as_u64(), images["folder"].as_str()), (Some(2), Some("Images")));
+    assert_eq!((images["files"].as_u64(), images["folder"].as_str()), (Some(2), Some("Photos")));
     assert!(images["sample"].as_array().unwrap().len() == 2, "{images}");
     assert!(service.stop(&owner).is_err(), "rien à arrêter");
     assert!(service.run(&owner, Options { kinds: vec![], ..Options::default() }).await.is_err());

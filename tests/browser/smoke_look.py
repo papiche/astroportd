@@ -9,12 +9,12 @@ Ordinateur et téléphone (400 px), aucune erreur de console tolérée.
 
     ~/.astro/bin/python tests/browser/smoke_look.py [dossier-des-captures]
 """
-import sys
+import sys, tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from mock_station import *  # noqa: F403 (données et gestionnaire simulés)
 
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else '.')
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix='astroportd-captures-'))
 
 srv, port = start()
 errors, failures = [], []

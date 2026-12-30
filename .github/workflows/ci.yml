@@ -43,3 +43,20 @@ jobs:
           shellcheck install.sh install_sudo.sh setup_firewall.sh build-all.sh packaging/build-deb.sh tests/install_join.sh
           bash tests/install_join.sh
 
+  # Écrans dans un vrai navigateur, sur la station simulée (tests/browser/mock_station.py) : rien à compiler, à part des tests Rust.
+  navigateur:
+    name: écrans (navigateur)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Navigateur et dépendances
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-color-emoji
+          pip install playwright==1.60.0 qrcode==7.4.2 pillow==12.1.1
+          playwright install --with-deps chromium
+      - name: Tests de fumée des écrans
+        run: python tests/browser/run_all.py --jobs 3

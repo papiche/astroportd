@@ -105,7 +105,7 @@ pub struct Source {
     /// autre type, ou d'un type inconnu, reste sur le serveur distant.
     #[serde(default)]
     pub kinds: Vec<String>,
-    /// Rangement automatique : chaque fichier va dans le dossier de son type (`/Images`, `/Musique`…, comme le rangement du uCloud)
+    /// Rangement automatique : chaque fichier va dans le dossier de son type (`/Photos`, `/Musique`…, comme le rangement du uCloud)
     /// au lieu du dossier de destination ; un type inconnu reste sous le dossier de destination.
     #[serde(default)]
     pub sort: bool,

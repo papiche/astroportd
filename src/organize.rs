@@ -1,4 +1,4 @@
-//! Rangement du uCloud par type, comme sur un ordinateur de bureau : Documents, Images, Musique, Vidéos, Archives.
+//! Rangement du uCloud par type, comme sur un ordinateur de bureau : Documents, Photos, Musique, Vidéos, Archives.
 //!
 //! Le uCloud est alimenté par de nombreuses sources (dépôts, reprises WebDAV, téléphones…) : cette fonction le réorganise
 //! **comme un seul disque**, à la demande du titulaire.
@@ -8,6 +8,8 @@
 //! - **Prudent** : le coffre, les contacts, l'agenda, les partages reçus, les sauvegardes et tout dossier caché ne sont jamais
 //!   touchés ; ce qui est déjà dans un dossier de type reste en place ; un fichier d'un type inconnu reste où il est ;
 //!   un nom déjà pris reçoit un numéro (jamais d'écrasement).
+//! - **Un seul dossier de photos**, `/Photos`, celui des téléphones et du déménagement : ce que d'anciens rangements ont mis dans
+//!   `/Images` y est proposé avec ses sous-dossiers.
 //! - **Annulable** : chaque passage est journalisé (`organize_runs`, `organize_moves`) et [`undo`] remet chaque fichier à sa place.
 
 use std::collections::{BTreeMap, HashSet};
@@ -29,6 +31,9 @@ const BATCH: usize = 200;
 pub const MAX_MOVES: usize = 200_000;
 /// Passages simultanés au plus sur la station.
 const MAX_JOBS: usize = 2;
+
+/// Dossier de photos des rangements d'avant la 3.14.1592653 : ses images rejoignent `/Photos`, sous-dossiers gardés.
+const OLD_PHOTOS: &str = "/Images/";
 
 /// Types de fichiers rangés.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -55,7 +60,7 @@ impl Kind {
     pub fn folder(self) -> &'static str {
         match self {
             Self::Documents => "Documents",
-            Self::Images => "Images",
+            Self::Images => "Photos",
             Self::Music => "Musique",
             Self::Videos => "Vidéos",
             Self::Archives => "Archives",
@@ -112,9 +117,9 @@ pub enum ByDate {
     /// Tout à plat dans le dossier du type.
     #[default]
     None,
-    /// `Images/2003/…`
+    /// `Photos/2003/…`
     Year,
-    /// `Images/2003/06/…`
+    /// `Photos/2003/06/…`
     Month,
 }
 
@@ -249,6 +254,12 @@ pub async fn plan(db: &astro_db::Db, owner: &str, opts: &Options) -> Result<Plan
             out.unknown += 1;
             continue;
         };
+        // Ancien `/Images` : une photo y garde son sous-dossier ; le reste y a été mis par le membre, on n'y touche pas.
+        let old = path.strip_prefix(OLD_PHOTOS);
+        if old.is_some() && kind != Kind::Images {
+            out.placed += 1;
+            continue;
+        }
         if out.moves.len() >= MAX_MOVES {
             out.capped = true;
             break;
@@ -260,7 +271,10 @@ pub async fn plan(db: &astro_db::Db, owner: &str, opts: &Options) -> Result<Plan
             ByDate::Month if year == "Sans date" => format!("/{year}"),
             ByDate::Month => format!("/{year}/{}", month.as_deref().unwrap_or("Sans mois")),
         };
-        let dir = format!("/{}{date}", kind.folder());
+        let dir = match old {
+            Some(rel) => parent_of(&format!("/{}/{rel}", kind.folder())),
+            None => format!("/{}{date}", kind.folder()),
+        };
         let mut target = format!("{dir}/{name}");
         let mut n = 1;
         while taken.contains(&target) {

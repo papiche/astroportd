@@ -21,7 +21,7 @@ function ready(K, inv, to = {}, face = false) {
   const link = h('input', { readonly: true, value: url, 'aria-label': t('Lien d\'invitation'), onfocus: ev => ev.target.select() });
   const qr = inv.qr_svg ? h('img', { class: 'iv-qr', alt: t('QR code du lien, à scanner avec le téléphone de la personne'), width: 220, height: 220, src: 'data:image/svg+xml;base64,' + btoa(inv.qr_svg) }) : null;
   return h('section', { class: face ? '' : 'card wide', 'aria-live': 'polite' }, h('h2', {}, '💌 ', inv.label ? t('Lien pour {0}', inv.label) : t('Votre lien')), face ? qr : null,
-    h('p', { class: 'muted' }, inv.count ? t('{0} photo(s), photos de groupe comprises : la personne les range chez elle en ouvrant ce lien.', inv.count) : t('En ouvrant ce lien, la personne crée son MULTIPASS et devient votre proche.'), ' ',
+    h('p', { class: 'muted' }, inv.count ? t('{0} photo(s), photos de groupe comprises : la personne les range chez elle en ouvrant ce lien.', inv.count) + (inv.total > inv.count ? ' ' + t('Ce sont les plus récentes, sur {0}.', inv.total) : '') : t('En ouvrant ce lien, la personne crée son MULTIPASS et devient votre proche.'), ' ',
       t('Il sert une seule fois, jusqu\'au {0}.', new Date(inv.expires_at * 1000).toLocaleDateString(K.lang))),
     h('p', { class: 'ck-acts iv-ways' }, navigator.share ? h('button', { type: 'button', onclick: () => navigator.share({ title: subject, text }).catch(() => {}) }, t('Partager')) : null,
       ways(text, subject, to).map(([l, href]) => h('a', { class: 'btn', href, ...(href.startsWith('https') ? { target: '_blank', rel: 'noopener noreferrer' } : {}) }, l))),
@@ -59,7 +59,8 @@ export default async function invite(root, K, qs) {
   style(K);
   const [book, inv] = await Promise.all([api('/api/v1/contacts'), api('/api/v1/invites')]);
   const top = h('div', {}), again = () => invite(root, K);
-  const pendingOf = path => path && inv.invites.find(i => isOpen(i) && i.contact_path === path);
+  // Le lien déjà prêt d'une personne. Un ancien lien sans photo ne sert plus dès qu'on la reconnaît sur des photos : il lui en faut un nouveau.
+  const pendingOf = p => p.path && inv.invites.find(i => isOpen(i) && i.contact_path === p.path && (i.count || !p.faces));
 
   // Le lien d'une personne : celui qui attend déjà, sinon un nouveau (sa fiche est créée si elle n'en a pas).
   async function send(p) {
@@ -68,7 +69,7 @@ export default async function invite(root, K, qs) {
       const path = p.path || (await api('/api/v1/contacts/from-person', { method: 'POST', body: { name: p.name } })).path;
       const f = (await api('/api/v1/book/card?path=' + q(path)).catch(() => null))?.fields || {};
       const to = { phone: (f.phones?.find(x => x.kind === 'mobile') || f.phones?.[0])?.value, email: f.emails?.[0]?.value || p.emails?.[0] };
-      const old = pendingOf(path);
+      const old = pendingOf({ ...p, path });
       const made = old ? (await api('/api/v1/invites?qr=' + old.token)).invites.find(i => i.token === old.token)
         : await api('/api/v1/invites', { method: 'POST', body: { ...(p.faces ? { person: p.name } : { bare: true }), label: p.name, email: to.email, contact_path: path } });
       if (!old) inv.invites = (await api('/api/v1/invites').catch(() => inv)).invites;
@@ -81,8 +82,8 @@ export default async function invite(root, K, qs) {
   const STATES = { pending: 'pas encore ouverte', opened: 'ouverte', claiming: 'en cours', claimed: 'a rejoint', expired: 'expirée', revoked: 'retirée' };
   const people = [...book.contacts.filter(c => !c.pubkey && c.faces), ...book.people_without_contact].sort((a, b) => b.faces - a.faces);
   function draw() {
-    seen.replaceChildren(...people.map(p => h('li', {}, h('span', { class: 'iv-who' }, h('strong', {}, p.name), h('small', { class: 'muted' }, t('{0} visage(s)', p.faces), pendingOf(p.path) ? ' · ' + t('lien en attente') : '')),
-      h('button', { type: 'button', class: pendingOf(p.path) ? 'ghost' : '', onclick: () => send(p) }, '💌 ', pendingOf(p.path) ? t('Revoir le lien') : t('Envoyer ses photos')))));
+    seen.replaceChildren(...people.map(p => h('li', {}, h('span', { class: 'iv-who' }, h('strong', {}, p.name), h('small', { class: 'muted' }, t('{0} visage(s)', p.faces), pendingOf(p) ? ' · ' + t('lien en attente') : '')),
+      h('button', { type: 'button', class: pendingOf(p) ? 'ghost' : '', onclick: () => send(p) }, '💌 ', pendingOf(p) ? t('Revoir le lien') : t('Envoyer ses photos')))));
     sent.hidden = !inv.invites.length;
     sent.replaceChildren(h('h2', {}, t('Invitations'), ' ', h('small', {}, String(inv.invites.length))), h('ul', { class: 'iv-list iv-sent' }, inv.invites.map(i => h('li', {},
       h('span', { class: 'iv-who' }, h('strong', {}, i.label || '—'), h('small', { class: 'muted' }, i.count ? t('{0} photo(s)', i.count) + ' · ' : '', K.when(i.claimed_at || i.opened_at || i.created_at))),

@@ -691,7 +691,7 @@ enum PullAction {
         /// Types repris, séparés par des virgules (`images,music,videos,documents,archives`). Sans cette option : tout.
         #[arg(long, value_delimiter = ',')]
         kinds: Vec<String>,
-        /// Range chaque fichier dans le dossier de son type (`/Images`, `/Musique`…) au lieu du dossier de destination.
+        /// Range chaque fichier dans le dossier de son type (`/Photos`, `/Musique`…) au lieu du dossier de destination.
         #[arg(long)]
         sort: bool,
     },

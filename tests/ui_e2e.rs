@@ -113,7 +113,10 @@ async fn bench_planes(tag: &str, ollama: Option<&str>, tune: impl FnOnce(&mut Da
     // Deux stations de test se parlent en local : adresses privées et http admis pour les appels de station à station.
     let mut local = astroportd::fetch::FetchLimits::new(256 * 1024);
     local.allow_private = true;
-    let invites = Arc::new(astroportd::invites::Invites::new(db.clone(), dav.blobs.clone(), Arc::new(astro_crypto::FileKeySource::new(dir.join("nostr"))), registrar.clone(), Arc::new(|_| Box::pin(async { Ok(()) }))).with_links(links.clone()).with_fetch_limits(local));
+    let relay = Arc::new(astroportd::p2p_relay::P2pRelayClient::new(astro_sync::WsClient::new(Duration::from_secs(1)), None));
+    let outbox = Arc::new(astroportd::mesh_outbox::MeshOutbox::new(db.clone(), relay, Vec::new(), None));
+    let sharing = Arc::new(astroportd::sharing::Sharing::new(db.clone(), Arc::new(astro_crypto::FileKeySource::new(dir.join("nostr"))), outbox, None, Some("12D3KooWTest".into())));
+    let invites = Arc::new(astroportd::invites::Invites::new(db.clone(), dav.blobs.clone(), Arc::new(astro_crypto::FileKeySource::new(dir.join("nostr"))), registrar.clone(), Arc::new(|_| Box::pin(async { Ok(()) }))).with_links(links.clone()).with_remote(sharing).with_fetch_limits(local));
     let circle = Arc::new(DbCircle::new());
     circle.refresh(&db).await.unwrap();
     let relay = Relay::new(db.clone(), circle, RelayConfig::default());
@@ -1151,6 +1154,15 @@ async fn an_invitation_from_another_station_is_accepted_with_a_signature_made_by
     put(&a.app, &alice, "/Photos/a.png", &png_bytes()).await;
     let (_, made) = a.post("/api/v1/invites", &alice, json!({ "paths": ["/Photos"], "label": "Bob" })).await;
     let token = made["token"].as_str().unwrap().to_owned();
+    // 130 photos en tout (entrées et clés, sans leurs blobs) : trois pages, la dernière en tâche de fond.
+    a.db.writer().transaction(|tx| {
+        for i in 0..129 {
+            let cid = format!("bafkreib{}", format!("{i:03}").chars().map(|c| char::from(b'a' + c as u8 - b'0')).collect::<String>().repeat(17));
+            tx.execute("INSERT INTO ucloud_entries(owner_hex, path, parent, type, cid, mime, size, sha_plain, data) SELECT owner_hex, '/Photos/' || ?1 || '.png', parent, type, ?1, mime, size, sha_plain, data FROM ucloud_entries WHERE path = '/Photos/a.png'", [&cid])?;
+            tx.execute("INSERT INTO ucloud_keyring(owner_hex, cid, key_hex, enc) SELECT owner_hex, ?1, key_hex, enc FROM ucloud_keyring LIMIT 1", [&cid])?;
+        }
+        Ok(())
+    }).await.unwrap();
     let origin = serve_local(a.app.clone()).await;
 
     // L'aperçu public ne donne pas la clé de l'expéditeur ; la station de Bob la reçoit, en signant sa demande.
@@ -1165,6 +1177,14 @@ async fn an_invitation_from_another_station_is_accepted_with_a_signature_made_by
 
     let (s, ok) = go(json!({ "origin": origin, "token": token })).await;
     assert_eq!((s, ok["from"].as_str()), (StatusCode::OK, Some("alice")), "{ok}");
+    assert_eq!((ok["count"].as_u64(), ok["sent"].as_u64(), ok["later"].as_u64(), ok["warnings"].as_array().map(Vec::len)), (Some(130), Some(100), Some(30), Some(0)), "{ok}");
+    // Toutes les enveloppes sont chez Bob, chacune une fois : le relai (dix enveloppes d'inconnu par minute) n'est pas sur le chemin.
+    let wraps = || async { b.db.readers().read(|c| Ok(c.query_row("SELECT COUNT(*) FROM nostr_events WHERE kind = 1059", [], |r| r.get::<_, i64>(0))?)).await.unwrap() };
+    for _ in 0..100 {
+        if wraps().await >= 130 { break; }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(wraps().await, 130);
 
     // Station A : le lien est utilisé par Bob ; Alice le suit et détient sa liste de contacts signée.
     let (claimed_by, follows): (Option<String>, i64) = a.db.readers().read({ let (t, bob_hex) = (token.clone(), hex(&BOB)); move |c| Ok((
@@ -1197,8 +1217,10 @@ async fn an_invitation_from_another_station_is_accepted_with_a_signature_made_by
     let h = sign(&BOB, &url, "{}");
     let (s, _) = post(url.clone(), h.clone(), "{\"x\":1}".into()).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED, "le corps ne correspond pas à la signature");
-    // Signature valide de celui qui a accepté : autorisé (ici, sans maillage configuré, la station le dit) ; rejouée : refusée.
-    assert_eq!(post(url.clone(), h.clone(), "{}".into()).await.0, StatusCode::NOT_IMPLEMENTED);
+    // Signature valide de celui qui a accepté : autorisé (corps vide d'une station ancienne : la station pousse, ici sans relai joignable) ;
+    // rejouée : refusée.
+    let (s, old) = post(url.clone(), h.clone(), "{}".into()).await;
+    assert_eq!((s, old["sent"].as_u64(), old["error"].is_string()), (StatusCode::OK, Some(0), true), "{old}");
     assert_eq!(post(url, h, "{}".into()).await.0, StatusCode::UNAUTHORIZED, "une signature ne sert qu'une fois");
 }
 

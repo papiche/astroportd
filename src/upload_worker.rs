@@ -1,5 +1,5 @@
 //! Traitement des tâches `bro.upload` : rapatrier un document demandé par `#upload`, le chiffrer (UENC v2) et
-//! l'ajouter à l'uCloud du demandeur, dans `/Uploads`.
+//! l'ajouter à l'uCloud du demandeur, dans `/Imports/BRO`.
 //!
 //! La file est la table `tasks` (`kind = 'bro.upload'`, `payload = {owner, source, name}`). Une tâche réclamée passe
 //! à `running` (`not_before` y porte l'instant de la réclamation) ; un échec **passager** (réseau) la remet en file
@@ -30,7 +30,7 @@ const STUCK_SECS: i64 = 600;
 /// Durée maximale du rapatriement et du dépôt d'un document.
 const JOB_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Dossier d'accueil des documents rapatriés.
-pub const UPLOAD_DIR: &str = "/Uploads";
+pub const UPLOAD_DIR: &str = "/Imports/BRO";
 
 /// Prévient un titulaire (message privé de la station) : `(propriétaire, texte)`.
 pub type Notify = Arc<dyn Fn(String, String) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;

@@ -40,8 +40,8 @@ function labelOf(el) {
 }
 
 export function start(ctx) {
-  // ctx : { api, h, shadow, name: () => nom de l'accompagnant, onPrivate(bool), onMedia(kind, on) }
-  const { api, h, shadow } = ctx;
+  // ctx : { api, h, t, shadow, name: () => nom de l'accompagnant, onPrivate(bool), onMedia(kind, on) }
+  const { api, h, t, shadow } = ctx;
   let guiding = false, timer = 0, last = '', priv = false;
   const pcs = {}; // media → { pc, stream, video }
 
@@ -88,7 +88,7 @@ export function start(ctx) {
       if (r.bottom > ctx.free()) ctx.shrink();
     } else r = { left: d.x * innerWidth - 24, top: d.y * innerHeight - 24, width: 48, height: 48 };
     place(r);
-    ring.firstChild.textContent = (d.name || ctx.name()) + ' montre ici';
+    ring.firstChild.textContent = t('{0} montre ici', d.name || ctx.name());
     ring.hidden = false;
     ringTimer = setTimeout(() => { ring.hidden = true; }, RING_MS);
   }
@@ -100,7 +100,7 @@ export function start(ctx) {
   // ── ③ Montrer mon écran, 📹 visio : le visiteur fait l'offre, l'accompagnant répond ──
   async function media(kind) {
     if (pcs[kind]) return stop(kind, true);
-    if (!window.isSecureContext || !navigator.mediaDevices) throw new Error('Il faut une adresse sécurisée (https) pour cela.');
+    if (!window.isSecureContext || !navigator.mediaDevices) throw new Error(t('Il faut une adresse sécurisée (https) pour cela.'));
     const stream = kind === 'screen'
       ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false, preferCurrentTab: true, selfBrowserSurface: 'include' })
       : await navigator.mediaDevices.getUserMedia({ audio: true, video: true }).catch(() => navigator.mediaDevices.getUserMedia({ audio: true }));
@@ -113,7 +113,7 @@ export function start(ctx) {
       m.video = h('video', { class: 'remote', autoplay: true, playsinline: true });
       pc.ontrack = ev => { m.video.srcObject = ev.streams[0]; };
     }
-    pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') stop(kind, true, 'La connexion n’a pas pu s’établir entre vos deux réseaux.'); };
+    pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') stop(kind, true, t('La connexion n’a pas pu s’établir entre vos deux réseaux.')); };
     pcs[kind] = m;
     if (kind === 'screen' && priv) stream.getVideoTracks().forEach(tr => { tr.enabled = false; });
     ctx.onMedia(kind, true, m.video);
@@ -133,7 +133,7 @@ export function start(ctx) {
   async function rtc(d) {
     const kind = d.media || 'visio';
     if (d.type === 'answer' && pcs[kind]) await pcs[kind].pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }).catch(() => stop(kind, true));
-    else if (d.type === 'hangup' || d.type === 'refuse') stop(kind, false, d.type === 'refuse' ? 'Votre accompagnant ne peut pas pour l’instant.' : '');
+    else if (d.type === 'hangup' || d.type === 'refuse') stop(kind, false, d.type === 'refuse' ? t('Votre accompagnant ne peut pas pour l’instant.') : '');
   }
 
   return {
@@ -150,14 +150,14 @@ export function start(ctx) {
 // ── Fenêtre de guide (côté accompagnant) : la même page, ouverte par l'écran Accueillir avec `#hello-guide=<salle>`. ──
 // Un toucher montre l'endroit au visiteur (rien n'est cliqué, aucun formulaire n'est envoyé) ; le contour suit le champ où il
 // en est et la page suit son défilement. Tout passe par l'écran Accueillir qui l'a ouverte (postMessage, même origine).
-export function guideMode({ h, shadow, room }) {
+export function guideMode({ h, t, shadow, room }) {
   const opener = window.opener;
-  const bar = h('div', { class: 'guidebar', role: 'status' }, h('strong', {}, '👉 Mode guide'), h('span', {}, ' Touchez un endroit de la page pour le montrer au visiteur.'),
-    h('button', { type: 'button', class: 'ghost', onclick: () => window.close() }, 'Quitter'));
-  const box = h('div', { class: 'ring them', hidden: true, 'aria-hidden': 'true' }, h('span', { class: 'ring-name' }, 'Le visiteur est ici'));
-  const priv = h('p', { class: 'priv', hidden: true }, '🔒 Moment privé chez le visiteur : vous ne voyez rien, c’est normal.');
+  const bar = h('div', { class: 'guidebar', role: 'status' }, h('strong', {}, t('👉 Mode guide')), h('span', {}, ' ' + t('Touchez un endroit de la page pour le montrer au visiteur.')),
+    h('button', { type: 'button', class: 'ghost', onclick: () => window.close() }, t('Quitter')));
+  const box = h('div', { class: 'ring them', hidden: true, 'aria-hidden': 'true' }, h('span', { class: 'ring-name' }, t('Le visiteur est ici')));
+  const priv = h('p', { class: 'priv', hidden: true }, t('🔒 Moment privé chez le visiteur : vous ne voyez rien, c’est normal.'));
   shadow.append(bar, box, priv);
-  if (!opener || opener.closed) { bar.lastChild.previousSibling.textContent = ' Ouvrez cette page depuis l’écran Accueillir de votre application.'; return; }
+  if (!opener || opener.closed) { bar.lastChild.previousSibling.textContent = ' ' + t('Ouvrez cette page depuis l’écran Accueillir de votre application.'); return; }
   let el = null;
   const place = () => {
     if (!el) { box.hidden = true; return; }

@@ -7,12 +7,12 @@ Chromium (Playwright) pilote l'application : sélection par groupe, rangement, g
 
 Hors de la CI (Playwright et Chromium requis) : à lancer avant de publier une modification de `crates/astro-ui/web/`.
 """
-import sys
+import sys, tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from mock_station import *  # noqa: F403 (données et gestionnaire simulés)
 
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else '.')
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix='astroportd-captures-'))
 
 srv, port = start()
 errors, failures = [], []
@@ -460,7 +460,7 @@ with sync_playwright() as pw:
     # Ranger : le uCloud par type, avec aperçu, lancement et annulation.
     page.goto(f'http://127.0.0.1:{port}/#/cloud?m=organize'); page.wait_for_selector('#og-scope'); page.wait_for_timeout(300)
     page.click('button:text-is("Voir ce qui serait rangé")'); page.wait_for_selector('text=seraient rangés'); txt = page.inner_text('main')
-    check('7 fichier(s) seraient rangés' in txt and 'Images' in txt and '/Images/p.jpg' in txt and '4 protégé(s)' in txt, "l'aperçu dit combien, par type, avec des exemples et ce qui reste en place")
+    check('7 fichier(s) seraient rangés' in txt and 'Photos' in txt and '/Photos/p.jpg' in txt and '4 protégé(s)' in txt, "l'aperçu dit combien, par type, avec des exemples et ce qui reste en place")
     page.uncheck('input[name=archives]'); page.select_option('#og-date', 'month'); page.click('button:text-is("Ranger maintenant")'); page.wait_for_timeout(400)
     sent = [b for p_, b in STATE['posts'] if p_ == '/api/v1/organize/run']
     check(len(sent) == 1 and sent[0]['by_date'] == 'month' and 'archives' not in sent[0]['kinds'] and len(sent[0]['kinds']) == 4 and sent[0]['scope'] == '/', 'le rangement part avec le dossier, les types et les sous-dossiers par date choisis')

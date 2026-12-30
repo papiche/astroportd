@@ -19,7 +19,6 @@ export default {
 "Enregistrer le brouillon": "Save draft",
 "Gras": "Bold",
 "Image": "Image",
-"Images": "Images",
 "Intertitre": "Heading",
 "Italique": "Italic",
 "Liste": "List",

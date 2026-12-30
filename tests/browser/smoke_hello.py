@@ -7,12 +7,12 @@ Téléphone (400 px) et ordinateur, sombre, anglais pour l'écran du membre.
 
     ~/.astro/bin/python tests/browser/smoke_hello.py [dossier-des-captures]
 """
-import json, sys
+import json, sys, tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from mock_station import *  # noqa: F403
 
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else '.')
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix='astroportd-captures-'))
 srv, port = start()
 errors, failures = [], []
 def check(cond, msg):
@@ -23,9 +23,9 @@ base = f'http://127.0.0.1:{port}'
 
 with sync_playwright() as pw:
     br = pw.chromium.launch()
-    def open_page(width, height, member=False, lang=None, dark=False, sandboxed=False):
+    def open_page(width, height, member=False, lang=None, dark=False, sandboxed=False, locale='fr-FR'):
         # Page en bac à sable (blog) : Playwright ne peut pas y bloquer les service workers (il lirait navigator.serviceWorker, interdit).
-        ctx = br.new_context(viewport=dict(width=width, height=height), service_workers='allow' if sandboxed else 'block', color_scheme='dark' if dark else 'light')
+        ctx = br.new_context(viewport=dict(width=width, height=height), locale=locale, service_workers='allow' if sandboxed else 'block', color_scheme='dark' if dark else 'light')
         if member: ctx.add_init_script("localStorage.setItem('basic', btoa('alice@example.org:jeton'))" + (f";localStorage.setItem('lang', '{lang}')" if lang else ''))
         page = ctx.new_page()
         # 503 « personne n'est disponible » est une réponse voulue, pas une erreur de la page.
@@ -220,6 +220,17 @@ with sync_playwright() as pw:
     v5.wait_for_function("document.querySelector('astro-hello')?.shadowRoot?.querySelector('.log .auto')", timeout=8000)
     check('BRO · réponse automatique' in v5.locator('astro-hello .log').inner_text(), 'le visiteur voit « réponse automatique »')
     v5.screenshot(path=str(OUT / 'hello-bro-visiteur-telephone.png'))
+    # Un visiteur étranger lit la bulle dans sa langue, sujets compris ; sa langue part avec la demande.
+    for loc, help_, topic, coming in [('en-GB', 'Marie can help you', 'What is the PASS code?', 'Someone is coming'), ('es-ES', 'Marie puede ayudarle', '¿Qué es el código PASS?', 'Alguien viene')]:
+        f = open_page(400, 860, locale=loc)
+        f.goto(base + '/register'); f.wait_for_selector('astro-hello .bubble:not([hidden])', timeout=5000)
+        check(help_ in f.locator('astro-hello .bubble').inner_text(), f'{loc} : la bulle est traduite')
+        f.locator('astro-hello .bubble').click()
+        f.screenshot(path=str(OUT / f'hello-demander-{loc[:2]}.png'))
+        check('Envoyer' not in f.locator('astro-hello .panel').inner_text(), f'{loc} : rien n\'est resté en français')
+        f.locator('astro-hello .chip', has_text=topic).click(); f.wait_for_selector('astro-hello .wait:not([hidden])', timeout=5000)
+        check(coming in f.locator('astro-hello .wait').inner_text() and posts('/api/v1/hello/knock')[-1]['lang'] == loc[:2], f'{loc} : attente traduite, langue transmise')
+        f.context.close()
     br.close()
 
 srv.shutdown()

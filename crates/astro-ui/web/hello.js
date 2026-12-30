@@ -6,6 +6,7 @@
 // - La bulle n'apparaît que si un membre est disponible (GET /api/v1/hello/status) : jamais de bouton qui ne mène nulle part.
 // - Le jeton de la conversation reste dans sessionStorage (la conversation suit le visiteur de page en page) et passe en en-tête,
 //   jamais dans une adresse : le flux est lu par fetch, pas par EventSource.
+// - Le visiteur la lit dans la langue de son navigateur : le français du code sert de clé, hello-lang.js traduit hors du français.
 // - Shadow DOM (styles isolés, /ui/hello.css), aucun innerHTML, aucun style en ligne : compatible avec la CSP de la station.
 (() => {
   const me = document.currentScript;
@@ -14,6 +15,9 @@
   const topics = (me.dataset.topics || '').split('|').map(s => s.trim()).filter(Boolean).slice(0, 6);
   const owner = /^[0-9a-f]{64}$/.test(me.dataset.for || '') ? me.dataset.for : null, LAST = KEY + '-last';
   const api = (path, opts = {}) => fetch(base + '/api/v1/hello/' + path, { cache: 'no-store', ...opts, headers: { 'Content-Type': 'application/json', ...(sess && { Authorization: 'Bearer ' + sess.room + '.' + sess.token }), ...opts.headers } });
+  const lang = (() => { const l = (navigator.language || 'fr').slice(0, 2); return ['fr', 'en', 'es'].includes(l) ? l : 'en'; })();
+  let dict = {};
+  const t = (s, ...a) => (dict[s] || s).replace(/\{(\d)\}/g, (_, i) => a[i]);
   let sess = null;
   try { sess = JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch { /* stockage refusé : pas de reprise */ }
 
@@ -27,34 +31,36 @@
     return e;
   }
 
-  const fail = j => (j.error ? j.error.charAt(0).toUpperCase() + j.error.slice(1) + '.' : 'La station ne répond pas. Réessayez dans un instant.');
+  const DOWN = 'La station ne répond pas. Réessayez dans un instant.';
+  // Refus de la station (en français) : traduit s'il est connu, sinon dit tel quel aux francophones et en général aux autres.
+  const fail = j => { const e = j.error && j.error.charAt(0).toUpperCase() + j.error.slice(1) + '.'; return !e || (lang !== 'fr' && !dict[e]) ? t(DOWN) : t(e); };
   const store = (k, v) => { try { if (v) sessionStorage.setItem(k, JSON.stringify(v)); else sessionStorage.removeItem(k); } catch { /* stockage refusé */ } };
 
   // « Marie peut vous aider », « Marie et Paul peuvent… », « Marie, Paul et d’autres peuvent… », « Un membre peut… ».
   const helpers = s => {
     const n = (s.names || []).slice(0, 2), more = s.helpers > n.length;
-    if (!n.length) return s.helpers > 1 ? 'Des membres peuvent vous aider' : 'Un membre peut vous aider';
-    if (n.length === 1 && !more) return n[0] + ' peut vous aider';
-    return (more ? n.join(', ') + ' et d’autres' : n.join(' et ')) + ' peuvent vous aider';
+    if (!n.length) return s.helpers > 1 ? t('Des membres peuvent vous aider') : t('Un membre peut vous aider');
+    if (!more) return n.length === 1 ? t('{0} peut vous aider', n[0]) : t('{0} et {1} peuvent vous aider', ...n);
+    return t('{0} et d’autres peuvent vous aider', n.join(', '));
   };
 
   class AstroHello extends HTMLElement {
     connectedCallback() {
       const root = this.attachShadow({ mode: 'open' });
       root.append(h('link', { rel: 'stylesheet', href: base + '/ui/hello.css' }));
-      this.bubble = h('button', { type: 'button', class: 'bubble', hidden: true, 'aria-expanded': 'false', onclick: () => this.open() }, h('span', { 'aria-hidden': 'true' }, '🙋'), ' ', h('span', { class: 'bt' }, 'Un coup de main ?'), h('span', { class: 'dot', hidden: true }));
+      this.bubble = h('button', { type: 'button', class: 'bubble', hidden: true, 'aria-expanded': 'false', onclick: () => this.open() }, h('span', { 'aria-hidden': 'true' }, '🙋'), ' ', h('span', { class: 'bt' }, t('Un coup de main ?')), h('span', { class: 'dot', hidden: true }));
       this.who = h('small', { class: 'who' });
       this.bubble.append(this.who);
       this.body = h('div', { class: 'body' });
       this.say = h('p', { class: 'sr', role: 'status', 'aria-live': 'polite' });
-      this.heading = h('h2', { id: 'hello-t' }, 'Un coup de main');
+      this.heading = h('h2', { id: 'hello-t' }, t('Un coup de main'));
       this.panel = h('section', { class: 'panel', hidden: true, role: 'dialog', 'aria-labelledby': 'hello-t' },
-        h('header', {}, this.heading, h('button', { type: 'button', class: 'x', 'aria-label': 'Réduire', onclick: () => this.close() }, '–')), this.body, this.say);
+        h('header', {}, this.heading, h('button', { type: 'button', class: 'x', 'aria-label': t('Réduire'), onclick: () => this.close() }, '–')), this.body, this.say);
       root.append(this.bubble, this.panel);
       this.addEventListener('keydown', ev => { if (ev.key === 'Escape') this.close(); });
       // Fenêtre de guide de l'accompagnant (ouverte par son écran Accueillir) : pas de bulle, le mode guide.
       const g = /^#hello-guide=([0-9a-f]{16})$/.exec(location.hash);
-      if (g) { import(base + '/ui/hello-live.js').then(m => m.guideMode({ h, shadow: root, room: g[1] }), () => {}); return; }
+      if (g) { import(base + '/ui/hello-live.js').then(m => m.guideMode({ h, t, shadow: root, room: g[1] }), () => {}); return; }
       if (sess) { this.open(); this.listen(); } else { this.poll(); }
       // « Garder le contact » : la page d'inscription annonce le compte créé (register.js).
       document.addEventListener('astro:registered', ev => this.keep(ev.detail));
@@ -67,7 +73,7 @@
       try {
         const s = await (await api('status' + (owner ? '?for=' + owner : ''))).json();
         this.bubble.hidden = !s.open && !s.notes && this.panel.hidden;
-        this.bubble.querySelector('.bt').textContent = s.open ? 'Un coup de main ?' : 'Laisser un mot';
+        this.bubble.querySelector('.bt').textContent = s.open ? t('Un coup de main ?') : t('Laisser un mot');
         this.who.textContent = s.open ? helpers(s) : '';
         this.status = s;
       } catch { this.bubble.hidden = this.panel.hidden; }
@@ -91,73 +97,73 @@
     // ── 1. Demander ──
     ask(error) {
       if (!this.status?.open && this.status?.notes) { this.note(); return; }
-      this.heading.textContent = 'Un coup de main';
-      const text = h('textarea', { rows: 3, maxlength: 1000, 'aria-label': 'Votre question', placeholder: 'Dites-nous ce qui vous bloque…' });
+      this.heading.textContent = t('Un coup de main');
+      const text = h('textarea', { rows: 3, maxlength: 1000, 'aria-label': t('Votre question'), placeholder: t('Dites-nous ce qui vous bloque…') });
       const err = h('p', { class: 'err', role: 'alert' }, error || '');
       const send = async topic => {
-        if (!topic && !text.value.trim()) { err.textContent = 'Choisissez un sujet ou écrivez quelques mots.'; text.focus(); return; }
+        if (!topic && !text.value.trim()) { err.textContent = t('Choisissez un sujet ou écrivez quelques mots.'); text.focus(); return; }
         this.body.querySelectorAll('button').forEach(b => { b.disabled = true; });
         try {
-          const r = await api('knock', { method: 'POST', body: JSON.stringify({ topic: topic || '', text: text.value, page: location.pathname, lang: document.documentElement.lang || 'fr', for: owner || undefined }) });
+          const r = await api('knock', { method: 'POST', body: JSON.stringify({ topic: topic || '', text: text.value, page: location.pathname, lang: (navigator.language || 'fr').slice(0, 2), for: owner || undefined }) });
           const j = await r.json().catch(() => ({}));
           if (!r.ok) { if (r.status === 503) this.status = { ...this.status, open: false }; this.ask(fail(j)); return; }
           sess = { room: j.room, token: j.token, since: Date.now() };
           try { sessionStorage.setItem(KEY, JSON.stringify(sess)); } catch { /* la conversation ne suivra pas d'une page à l'autre */ }
           this.listen();
-        } catch { this.ask('La station ne répond pas. Réessayez dans un instant.'); }
+        } catch { this.ask(t(DOWN)); }
       };
       this.body.replaceChildren(
-        h('p', { class: 'lead' }, owner ? (this.status?.names?.[0] || 'L’auteur du site') + ' est là et peut vous répondre en direct.'
-          : this.status?.names?.length ? this.status.names[0] + ', membre de cette station, peut vous répondre en direct.' : 'Un membre de cette station peut vous répondre en direct.'),
-        ...(topics.length ? [h('div', { class: 'chips', role: 'group', 'aria-label': 'Sujets fréquents' }, topics.map(tp => h('button', { type: 'button', class: 'chip', onclick: () => send(tp) }, tp)))] : []),
+        h('p', { class: 'lead' }, owner ? t('{0} est là et peut vous répondre en direct.', this.status?.names?.[0] || t('L’auteur du site'))
+          : this.status?.names?.length ? t('{0}, membre de cette station, peut vous répondre en direct.', this.status.names[0]) : t('Un membre de cette station peut vous répondre en direct.')),
+        ...(topics.length ? [h('div', { class: 'chips', role: 'group', 'aria-label': t('Sujets fréquents') }, topics.map(tp => h('button', { type: 'button', class: 'chip', onclick: () => send(t(tp)) }, t(tp))))] : []),
         text,
-        h('button', { type: 'button', class: 'go', onclick: () => send('') }, 'Envoyer'),
+        h('button', { type: 'button', class: 'go', onclick: () => send('') }, t('Envoyer')),
         err,
-        h('p', { class: 'fine' }, 'Pas besoin de compte. La personne qui vous aide voit seulement ce que vous écrivez ici, jamais ce que vous tapez dans la page.'));
+        h('p', { class: 'fine' }, t('Pas besoin de compte. La personne qui vous aide voit seulement ce que vous écrivez ici, jamais ce que vous tapez dans la page.')));
     }
 
     // ── 1 bis. Laisser un mot (site d'un membre absent) ──
     note(error) {
-      this.heading.textContent = 'Laisser un mot';
-      const text = h('textarea', { rows: 4, maxlength: 1000, 'aria-label': 'Votre mot', placeholder: 'Votre message à l’auteur du site…' });
-      const contact = h('input', { type: 'text', maxlength: 120, autocomplete: 'email', 'aria-label': 'Comment vous répondre (facultatif)', placeholder: 'E-mail ou téléphone, si vous voulez une réponse' });
+      this.heading.textContent = t('Laisser un mot');
+      const text = h('textarea', { rows: 4, maxlength: 1000, 'aria-label': t('Votre mot'), placeholder: t('Votre message à l’auteur du site…') });
+      const contact = h('input', { type: 'text', maxlength: 120, autocomplete: 'email', 'aria-label': t('Comment vous répondre (facultatif)'), placeholder: t('E-mail ou téléphone, si vous voulez une réponse') });
       const err = h('p', { class: 'err', role: 'alert' }, error || '');
       const go = h('button', { type: 'button', class: 'go', onclick: async () => {
-        if (!text.value.trim()) { err.textContent = 'Écrivez quelques mots.'; text.focus(); return; }
+        if (!text.value.trim()) { err.textContent = t('Écrivez quelques mots.'); text.focus(); return; }
         go.disabled = true;
         try {
           const r = await api('note', { method: 'POST', body: JSON.stringify({ for: owner, text: text.value, contact: contact.value, page: location.pathname }) });
           if (!r.ok) { this.note(fail(await r.json().catch(() => ({})))); return; }
-          this.body.replaceChildren(h('p', { class: 'lead' }, 'Merci ! Votre mot est arrivé.'), h('p', { class: 'fine' }, contact.value.trim() ? 'L’auteur du site vous répondra s’il le souhaite.' : 'Vous n’avez pas laissé de contact : l’auteur ne pourra pas vous répondre.'),
-            h('button', { type: 'button', class: 'go', onclick: () => { this.body.replaceChildren(); this.close(); } }, 'Fermer'));
-        } catch { this.note('La station ne répond pas. Réessayez dans un instant.'); }
-      } }, 'Envoyer');
-      this.body.replaceChildren(h('p', { class: 'lead' }, 'L’auteur du site n’est pas là en ce moment. Laissez-lui un mot : il le lira dans son application.'), text, contact, go, err,
-        h('p', { class: 'fine' }, 'Pas besoin de compte. Votre contact n’est donné qu’à l’auteur du site.'));
+          this.body.replaceChildren(h('p', { class: 'lead' }, t('Merci ! Votre mot est arrivé.')), h('p', { class: 'fine' }, contact.value.trim() ? t('L’auteur du site vous répondra s’il le souhaite.') : t('Vous n’avez pas laissé de contact : l’auteur ne pourra pas vous répondre.')),
+            h('button', { type: 'button', class: 'go', onclick: () => { this.body.replaceChildren(); this.close(); } }, t('Fermer')));
+        } catch { this.note(t(DOWN)); }
+      } }, t('Envoyer'));
+      this.body.replaceChildren(h('p', { class: 'lead' }, t('L’auteur du site n’est pas là en ce moment. Laissez-lui un mot : il le lira dans son application.')), text, contact, go, err,
+        h('p', { class: 'fine' }, t('Pas besoin de compte. Votre contact n’est donné qu’à l’auteur du site.')));
     }
 
     // ── 2. La conversation ──
     room() {
       this.log = h('ol', { class: 'log', role: 'log', 'aria-live': 'polite' });
       this.wait = h('p', { class: 'wait' });
-      const text = h('textarea', { rows: 2, maxlength: 1000, 'aria-label': 'Votre message', placeholder: 'Votre message…' });
-      const form = h('form', { class: 'say' }, text, h('button', { type: 'submit', class: 'go' }, 'Envoyer'));
+      const text = h('textarea', { rows: 2, maxlength: 1000, 'aria-label': t('Votre message'), placeholder: t('Votre message…') });
+      const form = h('form', { class: 'say' }, text, h('button', { type: 'submit', class: 'go' }, t('Envoyer')));
       text.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); form.requestSubmit(); } });
       form.addEventListener('submit', async ev => {
         ev.preventDefault();
         const v = text.value.trim(); if (!v) return;
         const r = await api('say', { method: 'POST', body: JSON.stringify({ text: v }) }).catch(() => null);
-        if (r?.ok) text.value = ''; else this.say.textContent = 'Message non envoyé : réessayez.';
+        if (r?.ok) text.value = ''; else this.say.textContent = t('Message non envoyé : réessayez.');
       });
-      this.live = h('span', { class: 'live' }, 'En attente');
+      this.live = h('span', { class: 'live' }, t('En attente'));
       // Outils, une fois quelqu'un là : montrer son écran, visio ; l'accord pour le guidage s'affiche ici.
-      this.screenBtn = h('button', { type: 'button', class: 'ghost', onclick: () => this.media('screen') }, '🖥 Montrer mon écran');
-      this.visioBtn = h('button', { type: 'button', class: 'ghost', onclick: () => this.media('visio') }, '📹 Visio');
+      this.screenBtn = h('button', { type: 'button', class: 'ghost', onclick: () => this.media('screen') }, t('🖥 Montrer mon écran'));
+      this.visioBtn = h('button', { type: 'button', class: 'ghost', onclick: () => this.media('visio') }, t('📹 Visio'));
       this.tools = h('div', { class: 'tools', hidden: true }, this.screenBtn, this.visioBtn);
       this.ask2 = h('div', { class: 'consent', hidden: true });
       this.media$ = h('div', { class: 'media' });
-      this.priv = h('p', { class: 'priv', hidden: true, role: 'status' }, '🔒 Moment privé : votre accompagnant ne voit pas cet écran.');
-      this.body.replaceChildren(h('p', { class: 'bar' }, this.live, h('button', { type: 'button', class: 'ghost', onclick: () => this.leave() }, 'Terminer')), this.wait, this.ask2, this.priv, this.media$, this.log, this.tools, form);
+      this.priv = h('p', { class: 'priv', hidden: true, role: 'status' }, t('🔒 Moment privé : votre accompagnant ne voit pas cet écran.'));
+      this.body.replaceChildren(h('p', { class: 'bar' }, this.live, h('button', { type: 'button', class: 'ghost', onclick: () => this.leave() }, t('Terminer'))), this.wait, this.ask2, this.priv, this.media$, this.log, this.tools, form);
       text.focus();
     }
 
@@ -198,7 +204,7 @@
         this.state = d;
         if (d.state === 'ended') { this.ended(d.reason); return; }
         if (d.state === 'joined') {
-          this.heading.textContent = d.helper; this.live.textContent = 'En direct'; this.live.classList.add('on'); this.wait.hidden = true; this.tools.hidden = false; this.say.textContent = d.helper + ' vous répond.';
+          this.heading.textContent = d.helper; this.live.textContent = t('En direct'); this.live.classList.add('on'); this.wait.hidden = true; this.tools.hidden = false; this.say.textContent = t('{0} vous répond.', d.helper);
           store(LAST, { token: sess.token, helper: d.helper });
           this.guide(d.guide);
         } else this.waiting();
@@ -210,22 +216,24 @@
       if (kind !== 'msg') return;
       const mine = d.from === 'visitor';
       // Réponse automatique (BRO pendant l'attente, ou l'agent d'un membre) : toujours dite comme telle au visiteur.
-      this.log.append(h('li', { class: mine ? 'me' : d.auto ? 'them auto' : 'them' }, mine ? null : h('b', {}, (d.name || 'Accompagnant') + (d.auto ? ' · réponse automatique' : '')), h('span', {}, d.text)));
+      this.log.append(h('li', { class: mine ? 'me' : d.auto ? 'them auto' : 'them' }, mine ? null : h('b', {}, (d.name || t('Accompagnant')) + (d.auto ? ' · ' + t('réponse automatique') : '')), h('span', {}, d.text)));
       this.log.lastChild.scrollIntoView({ block: 'nearest' });
       if (!mine && this.panel.hidden) this.bubble.querySelector('.dot').hidden = false;
     }
 
+    helper() { return this.state?.helper || t('Votre accompagnant'); }
+
     // ── ② ③ : le module en direct, chargé à la demande ──
     livePart() {
       this.lp ??= import(base + '/ui/hello-live.js').then(m => m.start({
-        api, h, base, shadow: this.shadowRoot, name: () => this.state?.helper || 'Votre accompagnant',
+        api, h, t, base, shadow: this.shadowRoot, name: () => this.helper(),
         free: () => (this.panel.hidden ? innerHeight : this.panel.getBoundingClientRect().top),
         shrink: () => { if (!this.panel.hidden) { this.panel.hidden = true; this.bubble.hidden = false; this.bubble.setAttribute('aria-expanded', 'false'); } },
         onPrivate: p => { this.priv.hidden = !p; },
         onMedia: (kind, on, video, why) => {
-          (kind === 'screen' ? this.screenBtn : this.visioBtn).textContent = kind === 'screen' ? (on ? '⏹ Arrêter le partage' : '🖥 Montrer mon écran') : (on ? '⏹ Couper la visio' : '📹 Visio');
+          (kind === 'screen' ? this.screenBtn : this.visioBtn).textContent = kind === 'screen' ? (on ? t('⏹ Arrêter le partage') : t('🖥 Montrer mon écran')) : (on ? t('⏹ Couper la visio') : t('📹 Visio'));
           if (video) this.media$.replaceChildren(video); else if (kind === 'visio' && !on) this.media$.replaceChildren();
-          if (on && kind === 'screen') this.say.textContent = 'Vous montrez votre écran. Il passe au noir pendant les moments privés.';
+          if (on && kind === 'screen') this.say.textContent = t('Vous montrez votre écran. Il passe au noir pendant les moments privés.');
           if (why) this.say.textContent = why;
         },
       }));
@@ -233,15 +241,14 @@
     }
 
     async media(kind) {
-      try { const l = await this.livePart(); await l.media(kind); } catch (e) { this.say.textContent = e?.name === 'NotAllowedError' ? 'Partage annulé.' : (e?.message || 'Impossible pour l’instant.'); }
+      try { const l = await this.livePart(); await l.media(kind); } catch (e) { this.say.textContent = e?.name === 'NotAllowedError' ? t('Partage annulé.') : (e?.message || t('Impossible pour l’instant.')); }
     }
 
     // L'accompagnant propose : visio ou écran (rien ne démarre sans un geste du visiteur).
     offerMedia(kind) {
-      const what = kind === 'screen' ? 'de voir votre écran' : 'une visio';
-      this.ask2.replaceChildren(h('p', {}, (this.state?.helper || 'Votre accompagnant') + ' vous propose ' + what + '.'),
-        h('button', { type: 'button', class: 'go', onclick: () => { this.ask2.hidden = true; this.media(kind); } }, kind === 'screen' ? '🖥 Montrer mon écran' : '📹 Ouvrir la visio'),
-        h('button', { type: 'button', class: 'ghost', onclick: () => { this.ask2.hidden = true; api('signal', { method: 'POST', body: JSON.stringify({ type: 'refuse', media: kind }) }).catch(() => {}); } }, 'Non merci'));
+      this.ask2.replaceChildren(h('p', {}, kind === 'screen' ? t('{0} vous propose de voir votre écran.', this.helper()) : t('{0} vous propose une visio.', this.helper())),
+        h('button', { type: 'button', class: 'go', onclick: () => { this.ask2.hidden = true; this.media(kind); } }, kind === 'screen' ? t('🖥 Montrer mon écran') : t('📹 Ouvrir la visio')),
+        h('button', { type: 'button', class: 'ghost', onclick: () => { this.ask2.hidden = true; api('signal', { method: 'POST', body: JSON.stringify({ type: 'refuse', media: kind }) }).catch(() => {}); } }, t('Non merci')));
       this.ask2.hidden = false; if (this.panel.hidden) this.bubble.querySelector('.dot').hidden = false;
     }
 
@@ -249,15 +256,15 @@
     guide(g) {
       if (g === 'asked') {
         const yes = ok => api('consent', { method: 'POST', body: JSON.stringify({ on: ok }) }).catch(() => {});
-        this.ask2.replaceChildren(h('p', {}, (this.state?.helper || 'Votre accompagnant') + ' propose de vous guider sur cette page : il verra où vous en êtes et pourra vous montrer où cliquer, jamais ce que vous tapez.'),
-          h('button', { type: 'button', class: 'go', onclick: () => yes(true) }, '👉 D’accord'), h('button', { type: 'button', class: 'ghost', onclick: () => yes(false) }, 'Non merci'));
+        this.ask2.replaceChildren(h('p', {}, t('{0} propose de vous guider sur cette page : votre accompagnant verra où vous en êtes et pourra vous montrer où cliquer, jamais ce que vous tapez.', this.helper())),
+          h('button', { type: 'button', class: 'go', onclick: () => yes(true) }, t('👉 D’accord')), h('button', { type: 'button', class: 'ghost', onclick: () => yes(false) }, t('Non merci')));
         this.ask2.hidden = false; if (this.panel.hidden) this.bubble.querySelector('.dot').hidden = false;
         return;
       }
       if (g === 'on') {
-        this.ask2.replaceChildren(h('p', {}, '👉 ' + (this.state?.helper || 'Votre accompagnant') + ' vous guide sur cette page.'), h('button', { type: 'button', class: 'ghost', onclick: () => api('consent', { method: 'POST', body: JSON.stringify({ on: false }) }).catch(() => {}) }, 'Arrêter le guidage'));
+        this.ask2.replaceChildren(h('p', {}, t('👉 {0} vous guide sur cette page.', this.helper())), h('button', { type: 'button', class: 'ghost', onclick: () => api('consent', { method: 'POST', body: JSON.stringify({ on: false }) }).catch(() => {}) }, t('Arrêter le guidage')));
         this.ask2.hidden = false;
-        this.livePart().then(l => l.guide(true), () => { this.say.textContent = 'Le guidage n’a pas pu démarrer.'; });
+        this.livePart().then(l => l.guide(true), () => { this.say.textContent = t('Le guidage n’a pas pu démarrer.'); });
         return;
       }
       this.ask2.hidden = true;
@@ -277,14 +284,14 @@
           const j = await r.json().catch(() => ({}));
           if (!r.ok) { card.replaceChildren(h('p', { class: 'err' }, fail(j))); return; }
           store(LAST, null);
-          card.replaceChildren(h('p', { class: 'lead' }, '🤝 Vous êtes maintenant amis avec ' + j.name + '.'),
-            h('p', { class: 'fine' }, 'Retrouvez-le dans votre application, rubrique Proches : vous pourrez lui écrire, l’appeler, ou naviguer ensemble.'),
-            h('a', { class: 'go link', href: base + '/#/people' }, 'Ouvrir mon application'));
-        } catch { card.replaceChildren(h('p', { class: 'err' }, 'La station ne répond pas. Réessayez dans un instant.')); }
-      } }, '🤝 Garder le contact');
-      card.append(h('p', { class: 'lead' }, last.helper + ' vous a aidé. Garder le contact ?'), h('p', { class: 'fine' }, 'Vous deviendrez amis : votre premier contact dans le réseau.'), go,
-        h('button', { type: 'button', class: 'ghost', onclick: () => { store(LAST, null); card.remove(); } }, 'Non merci'));
-      this.heading.textContent = 'Bienvenue !';
+          card.replaceChildren(h('p', { class: 'lead' }, t('🤝 Vous êtes maintenant amis avec {0}.', j.name)),
+            h('p', { class: 'fine' }, t('Cette personne est dans votre application, rubrique Proches : vous pourrez lui écrire, l’appeler, ou naviguer ensemble.')),
+            h('a', { class: 'go link', href: base + '/#/people' }, t('Ouvrir mon application')));
+        } catch { card.replaceChildren(h('p', { class: 'err' }, t(DOWN))); }
+      } }, t('🤝 Garder le contact'));
+      card.append(h('p', { class: 'lead' }, t('{0} vous a aidé. Garder le contact ?', last.helper)), h('p', { class: 'fine' }, t('Vous deviendrez amis : votre premier contact dans le réseau.')), go,
+        h('button', { type: 'button', class: 'ghost', onclick: () => { store(LAST, null); card.remove(); } }, t('Non merci')));
+      this.heading.textContent = t('Bienvenue !');
       if (this.log) this.body.prepend(card); else this.body.replaceChildren(card);
       this.panel.hidden = false; this.bubble.hidden = true;
     }
@@ -293,8 +300,8 @@
       if (!this.wait || this.state?.state === 'joined') return;
       const s = Math.round((Date.now() - (sess?.since || Date.now())) / 1000);
       this.wait.hidden = false;
-      this.wait.textContent = s < SLOW ? 'Quelqu’un arrive : en général, en moins de deux minutes. Vous pouvez continuer sur la page en attendant.'
-        : 'Personne n’a encore répondu. Vous pouvez attendre encore, ou revenir plus tard : votre question reste là tant que la page est ouverte.';
+      this.wait.textContent = s < SLOW ? t('Quelqu’un arrive : en général, en moins de deux minutes. Vous pouvez continuer sur la page en attendant.')
+        : t('Personne n’a encore répondu. Vous pouvez attendre encore, ou revenir plus tard : votre question reste là tant que la page est ouverte.');
     }
 
     async leave() {
@@ -307,15 +314,17 @@
       this.lp?.then(l => l.stop(), () => {}); this.lp = null;
       sess = null; this.log = null; this.state = null;
       try { sessionStorage.removeItem(KEY); } catch { /* rien à effacer */ }
-      this.heading.textContent = 'Conversation terminée';
+      this.heading.textContent = t('Conversation terminée');
       this.body.replaceChildren(
-        h('p', { class: 'lead' }, reason === 'gone' || reason === 'idle' || reason === 'expired' ? 'Cette conversation n’est plus ouverte.' : 'Merci, et bonne continuation !'),
-        h('button', { type: 'button', class: 'go', onclick: () => { this.body.replaceChildren(); this.close(); this.poll(); } }, 'Fermer'));
-      this.say.textContent = 'Conversation terminée.';
+        h('p', { class: 'lead' }, reason === 'gone' || reason === 'idle' || reason === 'expired' ? t('Cette conversation n’est plus ouverte.') : t('Merci, et bonne continuation !')),
+        h('button', { type: 'button', class: 'go', onclick: () => { this.body.replaceChildren(); this.close(); this.poll(); } }, t('Fermer')));
+      this.say.textContent = t('Conversation terminée') + '.';
     }
   }
 
   customElements.define('astro-hello', AstroHello);
-  const mount = () => document.body.append(document.createElement('astro-hello'));
-  if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
+  const mount = () => { const e = document.createElement('astro-hello'); e.lang = Object.keys(dict).length ? lang : 'fr'; document.body.append(e); };
+  const start = () => { if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount); };
+  if (lang === 'fr') start();
+  else import(base + '/ui/hello-lang.js').then(m => { dict = m.default[lang]; }, () => { /* la bulle reste en français */ }).then(start);
 })();

@@ -503,7 +503,7 @@ Déposez vos photos par WebDAV, par exemple avec `curl` :
 curl -u vous@exemple.org:JETON -T photo.jpg https://votre-domaine/dav/Photos/photo.jpg
 ```
 
-> **Détails techniques.** **Partages entre stations.** Les partages vers un ami d'**une autre station** partent seuls : la station lit sa station d'accueil dans son DID et la joint par le maillage (message chiffré, enveloppé NIP-59). `--relay ws://…` n'est qu'un repli facultatif. Sans `--face-engine` ni `--face-models`, uCloud fonctionne mais sans reconnaissance.
+> **Détails techniques.** **Partages entre stations.** Les partages vers un ami d'**une autre station** partent seuls : la station lit sa station d'accueil dans son DID et la joint par le maillage (message chiffré, enveloppé NIP-59). Un relai n'admet que dix enveloppes d'une même station, puis dix par minute : au-delà de quelques fichiers, la suite attend dans une file (table `outbox_later`, illisible ici) et part une à une toutes les huit secondes, même après un redémarrage ; une enveloppe non prise en sept jours est abandonnée. Messages, appels, présence et assistance ne passent jamais par cette file. `--relay ws://…` n'est qu'un repli facultatif. Sans `--face-engine` ni `--face-models`, uCloud fonctionne mais sans reconnaissance.
 >
 > **Inférence locale.** Une station autonome exécute SCRFD (détection) et ArcFace (empreinte 512D) dans le binaire, par ONNX Runtime. `face-check` vérifie la fonction compilée, les modèles, la bibliothèque et le chargement. Si les deux modèles sont dans `~/.zen/astroportd/models` (ou `~/.insightface/models/buffalo_l`) et la bibliothèque aux emplacements habituels (dont le `onnxruntime` d'un venv pip), `serve` active l'inférence locale **tout seul**, sans option. Les deux modèles ne sont **pas** fournis avec astroportd : ce sont ceux du paquet InsightFace `buffalo_l`. Leurs poids sont publiés pour la **recherche non commerciale** : vérifiez la licence avant tout usage commercial, ou utilisez des modèles compatibles dont la licence vous convient (mêmes noms de fichiers, mêmes entrées et sorties). Mesure sur un PC de bureau (build de développement, 2 fils) : environ 0,5 s par photo ; le binaire optimisé est nettement plus rapide.
 >
@@ -692,7 +692,7 @@ Sur la page du lien, **« Mon compte est sur une autre station »** : la personn
 > 1. `GET /api/v1/invite/<jeton>` signé NIP-98 : l'aperçu public ne contient jamais la clé de l'expéditeur, la réponse signée la donne.
 > 2. Le destinataire suit l'expéditeur (liste de contacts signée avec sa clé, qui ne quitte pas sa station).
 > 3. `POST /api/v1/invite/<jeton>/accept` signé NIP-98 (le corps est lié à la signature) : la station d'origine vérifie, marque le lien utilisé par cette clé, suit le destinataire, relie la fiche de contact et rend la liste de contacts de l'expéditeur, que la station du destinataire range **avant** toute photo (un fichier n'est accepté que d'un proche réciproque ; une enveloppe arrivée trop tôt est écartée).
-> 4. `POST /api/v1/invite/<jeton>/deliver` : les photos partent par le maillage (NIP-17 emballé en NIP-59, puis rapatriement du blob chiffré par `/astro/blob/1.1.0`) vers `/Partages/De_<expéditeur>/`.
+> 4. `POST /api/v1/invite/<jeton>/deliver` : la station du destinataire demande les photos par pages de 50 (`after` : la dernière reçue ; sans `after`, une station plus ancienne les reçoit par le maillage, à son rythme). Chacune est une enveloppe NIP-17/NIP-59, suivie du rapatriement du blob chiffré par `/astro/blob/1.1.0`, vers `/Partages/De_<expéditeur>/`.
 >
 > **Nouveau venu qui choisit une autre station.** « Choisir une station près de chez moi » ouvre `/stations#invite=<jeton>` ; chaque station y mène à son `/claim`, dont **Créer le mien sur cette station** garde l'invitation dans l'onglet (`sessionStorage`) pendant l'inscription, puis y revient connecté. Il faut une version récente d'astroportd sur la station choisie ; sur une plus ancienne, `/claim` ne propose que la connexion.
 >
@@ -1055,14 +1055,14 @@ Le uCloud peut **tirer** un dossier d'un autre serveur WebDAV (Nextcloud, ownClo
 
 ## Ranger son uCloud par type
 
-**Fichiers › Ranger** réorganise le uCloud **comme un ordinateur de bureau** : Documents, Images, Musique, Vidéos, Archives.
+**Fichiers › Ranger** réorganise le uCloud **comme un ordinateur de bureau** : Documents, Photos, Musique, Vidéos, Archives.
 
 1. **Voir ce qui serait rangé** : un aperçu, sans rien écrire.
 2. **Réglages** : le dossier à ranger, des sous-dossiers par date, les types à ranger.
 3. **Ranger maintenant**.
 4. **Annuler ce rangement** remet chaque fichier à sa place d'avant.
 
-> **Détails techniques.** Le uCloud est alimenté par de nombreuses sources (dépôts, reprises WebDAV, téléphones). L'aperçu donne, par type, le nombre de fichiers, la taille, des exemples de destination, et ce qui reste en place. Dossier à ranger : `/` pour tout le uCloud, ou par exemple `/Imports` ; sous-dossiers par date : aucun, par année, par année et mois (la date de prise de vue, sinon de modification). Le rangement tourne en arrière-plan, avec une barre de progression et un bouton **Arrêter**. Les dossiers laissés vides disparaissent. Chaque passage est journalisé ; l'annulation recrée les dossiers, et si une place a été reprise entre-temps, le fichier revient sous un numéro.
+> **Détails techniques.** Le uCloud est alimenté par de nombreuses sources (dépôts, reprises WebDAV, téléphones). L'aperçu donne, par type, le nombre de fichiers, la taille, des exemples de destination, et ce qui reste en place. Dossier à ranger : `/` pour tout le uCloud, ou par exemple `/Imports` ; sous-dossiers par date : aucun, par année, par année et mois (la date de prise de vue, sinon de modification). Le rangement tourne en arrière-plan, avec une barre de progression et un bouton **Arrêter**. Les dossiers laissés vides disparaissent. Les photos vont dans `/Photos`, le dossier des téléphones et du déménagement ; celles qu'un rangement d'avant la 3.14.1592653 a mises dans `/Images` sont proposées vers `/Photos`, sous-dossiers gardés. Chaque passage est journalisé ; l'annulation recrée les dossiers, et si une place a été reprise entre-temps, le fichier revient sous un numéro.
 >
 > Seuls les **chemins** changent : aucun fichier n'est recopié ni re-chiffré (le rangement de 30 000 photos est donc quasi instantané), vos **visages** et vos **partages** suivent leur photo. Jamais touchés : le coffre, les contacts, l'agenda, les partages reçus, les sauvegardes et tous les dossiers cachés. Un fichier de type inconnu reste où il est, un fichier déjà dans un dossier de type aussi, et un nom déjà pris reçoit un numéro (jamais d'écrasement).
 

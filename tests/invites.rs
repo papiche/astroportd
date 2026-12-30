@@ -282,3 +282,33 @@ async fn a_namesake_linked_to_another_card_is_never_sent() {
     b.db.writer().execute("INSERT INTO faces(owner_hex, name, embed_hash, ts, ucloud_path, contact_uid) VALUES (?1, 'Léa', 'h8', 8, '/Photos/autre-lea.png', 'uid-autre-lea')", vec![V::Text(alice.clone())]).await.unwrap();
     assert_eq!(b.invites.create(&alice, req(&contact)).await.unwrap()["count"], 2, "les photos de cette Léa-ci seulement");
 }
+
+#[tokio::test]
+async fn hundreds_of_photos_of_a_person_all_leave_and_the_list_follows_the_current_number() {
+    let b = bench("many").await;
+    let alice = hex(&ALICE);
+    let contact = alice_has_lea(&b).await;
+    // 450 photos de Léa en tout : des copies de la première (même blob, autre chemin), un visage chacune.
+    b.db.writer()
+        .transaction(move |tx| {
+            for i in 0..448 {
+                let path = format!("/Photos/lot-{i:04}.png");
+                tx.execute("INSERT INTO ucloud_entries(owner_hex, path, parent, type, cid, mime, size, sha_plain, data) SELECT owner_hex, ?1, parent, type, cid, mime, size, sha_plain, data FROM ucloud_entries WHERE path = '/Photos/a.png'", [&path])?;
+                tx.execute("INSERT INTO faces(owner_hex, name, embed_hash, ts, ucloud_path) SELECT owner_hex, 'Léa', ?1, 100, ?2 FROM faces WHERE embed_hash = 'h0'", [&format!("lot{i}"), &path])?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let inv = b.invites.create(&alice, req(&contact)).await.unwrap();
+    assert_eq!((inv["count"].as_u64(), inv["total"].as_u64()), (Some(450), Some(450)), "plus de plafond muet à 200");
+    // Une photo supprimée ensuite : la liste des invitations dit le nombre de maintenant, celui qui partira.
+    b.db.writer().execute("DELETE FROM ucloud_entries WHERE path = '/Photos/lot-0000.png'", vec![]).await.unwrap();
+    assert_eq!(b.invites.list(&alice).await.unwrap()["invites"][0]["count"], 449);
+    let token = inv["token"].as_str().unwrap();
+    assert_eq!(b.invites.preview(token, false).await.unwrap()["count"], 449);
+    let t0 = std::time::Instant::now();
+    let done = b.invites.claim(token, None, "lea@example.org", "fr").await.unwrap();
+    eprintln!("449 photos rangées en {:?}", t0.elapsed());
+    assert_eq!((done.shared, done.warnings), (449, vec![]));
+}

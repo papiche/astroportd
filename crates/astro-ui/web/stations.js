@@ -58,6 +58,15 @@ export function inviteOf(hash) {
   return (/^#invite=([0-9a-f]{32})$/.exec(hash) || [])[1] || null;
 }
 
+/** La station sait-elle accueillir une invitation venue d'ailleurs (création du compte, puis retour aux photos) ? Son logiciel l'annonce
+ * dans sa balise (`astroportd/x.y.z`) ; plus ancien, l'invité y perdrait le fil. */
+const INVITE_SINCE = [3, 14, 159265];
+export function takesInvites(s) {
+  if (s.self) return true;
+  const v = (/^astroportd\/(\d+)\.(\d+)\.(\d+)/.exec(s.software || '') || []).slice(1).map(Number), i = INVITE_SINCE.findIndex((n, k) => v[k] !== n);
+  return v.length === 3 && /^https:/.test(s.url || '') && (i < 0 || v[i] > INVITE_SINCE[i]);
+}
+
 /** Où mène le choix d'une station : l'inscription ; avec une invitation, sa page ici, ou `/claim` là-bas (jeton dans le fragment). */
 export function joinHref(s, token, origin) {
   if (!token) return s.self ? '/register' : s.join;
@@ -203,8 +212,7 @@ if (typeof document !== 'undefined') {
       const r = await fetch('/api/v1/stations', { cache: 'no-store' });
       const j = await r.json();
       if (!r.ok) { $('#info').textContent = j.error || t('down'); return; }
-      // Une invitation ne s'accepte que sur une station astroportd en https (l'ancien logiciel ne la connaît pas).
-      stations = (j.stations || []).filter(s => !invite || s.self || (s.astroportd && /^https:/.test(s.url || '')));
+      stations = (j.stations || []).filter(s => !invite || takesInvites(s));
       await render();
       // Position déjà autorisée pour ce site : tri par distance sans clic.
       const perm = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null);

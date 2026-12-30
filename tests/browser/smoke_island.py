@@ -6,12 +6,12 @@ Vérifie : le membre voit que le réseau Ğ1 est coupé, ce qu'il peut encore pr
 inconnue est signalée) ; « Envoyer des Ẑen » garde le même geste mais avertit avant, dans le récapitulatif et après ; le Capitaine
 voit l'état, la panne, les stations voisines en île, règle l'ouverture automatique, ferme et rouvre l'île. Aucune erreur de console.
 """
-import sys
+import sys, tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from mock_station import *  # noqa: F403 (données et gestionnaire simulés)
 
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else '.')
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix='astroportd-captures-'))
 srv, port = start()
 failures, errors = [], []
 def check(cond, msg):

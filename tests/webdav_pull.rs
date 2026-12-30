@@ -228,7 +228,7 @@ async fn a_source_can_keep_only_some_types_and_file_each_one_in_its_type_folder(
     let r = pull::pull(&b.dav, &owner, &src, &PullOptions::default(), |_| {}).await.unwrap();
     assert_eq!((r.imported, r.filtered), (2, 1), "le texte est écarté : {r:?}");
 
-    // Avec rangement : /Images, et un type inconnu resterait sous le dossier de dépôt.
+    // Avec rangement : /Photos, et un type inconnu resterait sous le dossier de dépôt.
     let mut src = source(&url, "Photos", "/Imports/Rangees");
     src.id = "src3".into();
     src.sort = true;

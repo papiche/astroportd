@@ -1214,3 +1214,16 @@ CREATE TABLE IF NOT EXISTS room_messages (
   relayed INTEGER NOT NULL DEFAULT 0   -- 1 : venu d'une station sœur de la même UPlanet (jamais renvoyé ailleurs)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS room_messages_plane ON room_messages(plane, n);
+
+-- Enveloppes NIP-59 en attente d'une autre station (ÉTAT LOCAL) : son relai n'en admet que quelques-unes par minute. Elles
+-- partent une à une, dans l'ordre `n`, et sont effacées dès qu'elles sont prises, refusées ou vieilles de sept jours.
+-- Contenu illisible ici comme en chemin. Voir `src/mesh_outbox.rs`.
+CREATE TABLE IF NOT EXISTS outbox_later (
+  n          INTEGER PRIMARY KEY,
+  id         TEXT NOT NULL UNIQUE,     -- identifiant de l'enveloppe
+  target     TEXT NOT NULL,            -- station qui héberge le destinataire (`p2p://<PeerID>` ou adresse de relai)
+  recipient  TEXT NOT NULL,
+  wrap       TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS outbox_later_target ON outbox_later(target, n);

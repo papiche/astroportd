@@ -1035,6 +1035,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
     let services = Arc::new(StationServices::new(StationDeps { db: db.clone(), info, nostr_dir: station.nostr_dir.clone(), chain, hardware, p2p: p2p_handle.clone(), weekly_rent_cents: a.weekly_rent, activity: activity.clone(), swarm_dir: a.swarm_dir.clone().or_else(default_swarm_dir), origin: a.lat.zip(a.lon), exposed: exposed_names.clone(), weekly_costs_cents: a.weekly_costs, uplanet_name: uplanet_name.to_string() }));
     println!("matériel : {}", station::hardware_text(&hardware, None));
     let mut background: Vec<tokio::task::JoinHandle<()>> = vec![tokio::spawn(watch_relay(relay.subscribe(), activity.clone(), stop_watch.clone()))];
+    background.push(tokio::spawn(mesh_outbox.clone().run(stop_watch.clone())));
     {
         let (links, mut stop) = (links.clone(), stop_watch.clone());
         background.push(tokio::spawn(async move {
@@ -1231,13 +1232,13 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
         tasks::exif_backfill(&parts, &mut background);
         tasks::life_packs(&parts, &mut background);
     }
-    // Documents demandés par `#upload` : rapatriés, chiffrés et déposés dans /Uploads (le demandeur est prévenu).
+    // Documents demandés par `#upload` : rapatriés, chiffrés et déposés dans /Imports/BRO (le demandeur est prévenu).
     tasks::crawl(&parts, &relay_client, &mut background);
     tasks::funds(&parts, funds_chain, &squid_urls, &mut background);
     if !economy {
         background.push(tokio::spawn(Arc::new(UploadWorker::new(dav.clone(), activity.clone(), notify)).run(Duration::from_secs(10), stop_watch.clone())));
     }
-    println!("BRO : traitement des #upload actif (dépôt dans /Uploads)");
+    println!("BRO : traitement des #upload actif (dépôt dans /Imports/BRO)");
     if !economy {
         tasks::bro_sweep(&parts, &memory, &mut background);
     }
@@ -1599,7 +1600,7 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
                 if hosted {
                     local_pub(ev).await
                 } else {
-                    astro_facecloud::Outbox::send(&*mesh, &to, ev).await.map_err(|e| e.to_string())
+                    astro_facecloud::Outbox::send_now(&*mesh, &to, ev).await.map_err(|e| e.to_string())
                 }
             })
         });

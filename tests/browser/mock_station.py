@@ -558,7 +558,7 @@ class H(BaseHTTPRequestHandler):
         # Présentation de la constellation (look.js) : ORIGIN par défaut ; `?look=zen` dans STATE pour une UPlanet privée renommée.
         if p == '/api/v1/look': return self.send(200, STATE.get('look') or dict(origin=True, name='ORIGIN', currency='Ẑen', symbol='Ẑ', style='kraft'))
         if p == '/stations': return self.send(200, (WEB / 'stations.html').read_bytes(), 'text/html')
-        if p == '/api/v1/stations': return self.send(200, dict(stations=[dict(station='ici', name='Station ici', self=True, open=True, used=1, total=500, at=1790000000, lat=43.6, lon=1.44), dict(station='tls', name='Toulouse', open=True, used=3, total=50, url='https://toulouse.invalid', join='https://toulouse.invalid/register', at=1790000000, lat=43.61, lon=1.45)]))
+        if p == '/api/v1/stations': return self.send(200, dict(stations=[dict(station='ici', name='Station ici', self=True, open=True, used=1, total=500, at=1790000000, lat=43.6, lon=1.44), dict(station='tls', name='Toulouse', software='astroportd/3.14.159265', open=True, used=3, total=50, url='https://toulouse.invalid', join='https://toulouse.invalid/register', at=1790000000, lat=43.61, lon=1.45), dict(station='anc', name='Ancienne', software='astroportd/3.14.15926', astroportd=True, open=True, used=3, total=50, url='https://ancienne.invalid', join='https://ancienne.invalid/register', at=1790000000, lat=43.62, lon=1.45)]))
         if p == '/api/v1/locate':
             q = self.path.split('q=', 1)[1] if 'q=' in self.path else ''; here = f'http://127.0.0.1:{self.server.server_address[1]}'
             STATE.setdefault('locate', []).append(q)
@@ -682,7 +682,7 @@ class H(BaseHTTPRequestHandler):
         if p == '/api/v1/station/constellation': return self.send(200, CONSTELLATION)
         if p == '/api/v1/station/admin/tunnels': return self.send(200, tunnels_view())
         if p.startswith('/api/v1/station/admin/'): k = p.rsplit('/', 1)[1]; return self.send(200, ADMIN[k]) if k in ADMIN else self.send(404, dict(error='non simulé'))
-        if p == '/api/v1/faces/folders': return self.send(200, dict(folders=[dict(dir='/Images/2026/10', faces=12, todo=9), dict(dir='/Images/2026/09', faces=4, todo=0)]))
+        if p == '/api/v1/faces/folders': return self.send(200, dict(folders=[dict(dir='/Photos/2026/10', faces=12, todo=9), dict(dir='/Photos/2026/09', faces=4, todo=0)]))
         if p == '/api/v1/faces/board' and 'Ensemble' in self.path:  # deux visages par photo du dossier commun, tant qu'ils ne sont pas nommés
             fs = [dict(id=9000 + 2 * i + k, name=None, pubkey=None, contact=None, named=False, path=path, bbox=None, x=0, y=0, group_id=None, group_size=None, suggest=None)
                   for i, path in enumerate(q for q in STATE.setdefault('dav', {}) if q.startswith('/Ensemble/')) for k in (0, 1)]
@@ -1124,7 +1124,7 @@ class H(BaseHTTPRequestHandler):
             if p == '/api/v1/agents/ready': r.update(state='granted', until=int(time.time()) + r.get('secs', 900)); return self.send(200, r)
             if p == '/api/v1/agents/stop': AGENTS['requests'].remove(r); return self.send(200, dict(r, state='revoked'))
         if p == '/api/v1/devices/revoke': return self.send(200, dict(revoked=body['id']))
-        if p == '/api/v1/organize/preview': return self.send(200, dict(total=7, placed=1, protected=4, unknown=1, capped=False, by_kind=[dict(kind='images', folder='Images', files=2, bytes=3000, sample=[dict(**{'from': '/Imports/A/p.jpg', 'to': '/Images/p.jpg'})]), dict(kind='documents', folder='Documents', files=5, bytes=900, sample=[])]))
+        if p == '/api/v1/organize/preview': return self.send(200, dict(total=7, placed=1, protected=4, unknown=1, capped=False, by_kind=[dict(kind='images', folder='Photos', files=2, bytes=3000, sample=[dict(**{'from': '/Imports/A/p.jpg', 'to': '/Photos/p.jpg'})]), dict(kind='documents', folder='Documents', files=5, bytes=900, sample=[])]))
         if p == '/api/v1/organize/undo': return self.send(200, dict(restored=7))
         if p == '/api/v1/pull/browse':  # explorateur : un faux Nextcloud de trois niveaux
             tree = {'': ['Documents', 'Musique', 'Photos'], 'Photos': ['2019', '2020', 'Vacances'], 'Photos/Vacances': ['Été', 'Hiver']}

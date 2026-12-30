@@ -8,12 +8,12 @@ second, retire un lien ; la fiche d'une personne y mène ; « Se rencontrer » a
 qu'il a rejoint ; ✨ mène à la personne, jamais à « Mon code » ; la page du lien propose une autre station, qui garde l'invitation
 jusqu'à l'acceptation. Aucune erreur de console, pas de défilement horizontal.
 """
-import sys
+import sys, tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from mock_station import *  # noqa: F403
 
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else '.')
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix='astroportd-captures-'))
 srv, port = start()
 failures, errors = [], []
 def check(cond, msg):
@@ -59,6 +59,12 @@ with sync_playwright() as pw:
         p.click('main a[href^="#/inviter?c="]'); p.wait_for_selector('main input[readonly]')
         check(len(posts('/api/v1/invites')) == n and p.input_value('main input[readonly]').endswith(TOKEN), f'{name} : le lien en attente est rouvert, pas doublé')
 
+        # Un ancien lien sans photo ne tient pas lieu d'envoi : la personne reconnue depuis reçoit un nouveau lien, avec ses photos.
+        STATE['invites'] = dict(invites=[row(count=0)])
+        p.goto(U + '/#/people'); p.wait_for_selector('main a[href="#/inviter"]'); p.click('main a[href="#/inviter"]')
+        p.wait_for_selector('.iv-list li:has-text("Paul") button:has-text("Envoyer ses photos")'); p.click('.iv-list li:has-text("Paul") button:has-text("Envoyer ses photos")'); p.wait_for_selector('.iv-qr')
+        check(len(posts('/api/v1/invites')) == n + 1 and posts('/api/v1/invites')[-1].get('person') == 'Paul', f'{name} : un lien vide en attente n’empêche pas d’envoyer les photos')
+
         # Face à face, quelqu'un sans MULTIPASS : son lien, puis sa fiche dès qu'il a rejoint.
         p.goto(U + '/#/rencontre'); p.wait_for_selector('.pay-qr img'); p.click('main button:has-text("Pas encore de MULTIPASS")')
         p.fill('#iv-name', 'Léa'); p.click('main button:has-text("Créer son lien")'); p.wait_for_selector('.iv-qr')
@@ -82,13 +88,24 @@ with sync_playwright() as pw:
         p.goto(f'{U}/i/{TOKEN}'); p.wait_for_selector('#f:not([hidden])'); p.click('#pick'); p.wait_for_selector('#list li')
         check(p.url.endswith('/stations#invite=' + TOKEN) and p.is_visible('#new'), f'{name} : l’annuaire garde l’invitation')
         links = p.evaluate("[...document.querySelectorAll('#list a')].map(a => a.getAttribute('href'))")
-        check('/i/' + TOKEN in links and all(x.startswith('/i/') or '/claim#origin=' in x for x in links), f'{name} : chaque station mène à l’invitation ({links})')
+        check('/i/' + TOKEN in links and all(x.startswith('/i/') or '/claim#origin=' in x for x in links) and any('toulouse' in x for x in links) and not any('ancienne' in x for x in links), f'{name} : chaque station (assez récente) mène à l’invitation ({links})')
         p.goto(f'http://localhost:{port}/claim#origin=http%3A%2F%2Flocalhost%3A9&token={TOKEN}'); p.wait_for_selector('#signup')
         p.screenshot(path=str(OUT / f'invite-claim-{name}.png'), full_page=True)
         p.click('#signup'); p.wait_for_selector('#f:not([hidden])'); p.fill('#email', 'lea@example.org'); p.click('#go'); p.wait_for_selector('#done:not([hidden])')
         check(p.inner_text('#open') == 'Accepter l’invitation', f'{name} : une fois inscrit, l’invitation est proposée')
         p.click('#open'); p.wait_for_selector('#ask:not([hidden])'); p.click('#yes'); p.wait_for_selector('#done:not([hidden])')
         check(posts('/api/v1/invites/remote-accept')[-1:] == [dict(origin='http://localhost:9', token=TOKEN)], f'{name} : acceptée depuis sa nouvelle station')
+        c.close()
+    # Un invité étranger garde sa langue jusqu'au bout de l'inscription.
+    for loc, title, ready in [('en-GB', 'Create my MULTIPASS', 'Your MULTIPASS is ready'), ('es-ES', 'Crear mi MULTIPASS', 'Su MULTIPASS está listo')]:
+        c = br.new_context(viewport=dict(width=400, height=860), locale=loc, service_workers='block'); p = c.new_page()
+        p.on('pageerror', lambda e: errors.append(str(e))); p.on('console', lambda m: m.type == 'error' and errors.append(m.text))
+        p.goto(U + '/register'); p.wait_for_selector('#f:not([hidden])')
+        check(p.inner_text('h1') == title and p.title() == title and p.input_value('#lang') == loc[:2], f'{loc} : la page d’inscription est traduite')
+        p.screenshot(path=str(OUT / f'register-{loc[:2]}.png'), full_page=True)
+        p.fill('#email', 'lea@example.org'); p.click('#go'); p.wait_for_selector('#done:not([hidden])')
+        check(p.inner_text('#done-t') == ready and 'Votre' not in p.inner_text('#main') and posts('/api/v1/register')[-1]['lang'] == loc[:2], f'{loc} : jusqu’à la carte de secours')
+        check(not p.evaluate('document.documentElement.scrollWidth > window.innerWidth'), f'{loc} : pas de défilement horizontal')
         c.close()
     br.close()
 srv.shutdown()

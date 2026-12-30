@@ -95,7 +95,7 @@ impl<O: Outbox> Assist<O> {
         let at = u64::try_from(now()).unwrap_or(0);
         let rumor = Rumor { pubkey: from.to_owned(), created_at: at, kind: kind::CHAT, tags, content: "assistance".into() };
         let wrap = gift_wrap(&secret, to, &rumor, at).map_err(|_| "emballage NIP-59 impossible".to_owned())?;
-        self.outbox.send(to, wrap).await.map_err(|e| e.to_string())
+        self.outbox.send_now(to, wrap).await.map_err(|e| e.to_string())
     }
 
     /// Demande de l'aide pour `service` pendant `hours` heures à tous les Capitaines amis, ou au seul `to`.

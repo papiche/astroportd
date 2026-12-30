@@ -330,7 +330,14 @@ impl<B: BlobStore> OnboardApi for OnboardBackend<B> {
     }
     async fn invite_deliver(&self, headers: &HeaderMap, method: &str, uri: &Uri, token: String, body: Vec<u8>) -> Result<Value, ApiError> {
         let pubkey = self.nostr_caller(headers, method, uri, &body).await?;
-        self.invites_service()?.deliver_remote(&token, &pubkey).await.map_err(invite_error)
+        // `{ "after": "<cid>" }` : la station de l'invité demande les enveloppes par pages ; sans lui (plus ancienne), on les lui pousse.
+        let page = serde_json::from_slice::<Value>(&body).ok().and_then(|v| v["after"].as_str().map(str::to_owned));
+        let svc = self.invites_service()?;
+        match page {
+            Some(after) => svc.deliver_page(&token, &pubkey, &after).await,
+            None => svc.deliver_remote(&token, &pubkey).await,
+        }
+        .map_err(invite_error)
     }
     async fn invite_accept_elsewhere(&self, who: &Principal, origin: String, token: String) -> Result<Value, ApiError> {
         self.invites_service()?.accept_elsewhere(&who.hex, &origin, &token).await.map_err(invite_error)

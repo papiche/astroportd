@@ -6,17 +6,19 @@ interrupteurs de la station, du défaut et de chaque MULTIPASS. Ordinateur et t�
 
     ~/.astro/bin/python tests/browser/smoke_reading.py [dossier-des-captures]
 """
-import sys
+import sys, tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from mock_station import *  # noqa: F403
 
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else '.')
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix='astroportd-captures-'))
 srv, port = start()
 errors, failures = [], []
 def check(cond, msg):
     print(('OK   ' if cond else 'FAIL ') + msg)
     if not cond: failures.append(msg)
+# Une section garde l'état choisi (m-fold.js) : on ne la touche que si elle est repliée.
+UNFOLD = "(t) => { const d = [...document.querySelectorAll('details.fold')].find(d => d.querySelector('summary').textContent.includes(t)); if (!d.open) d.querySelector('summary').click(); }"
 posts = lambda path: [b for p_, b in STATE['posts'] if p_ == path]
 
 with sync_playwright() as pw:
@@ -26,6 +28,7 @@ with sync_playwright() as pw:
         ctx = br.new_context(viewport=dict(width=width, height=900), service_workers='block'); page = ctx.new_page()
         page.on('console', lambda m: errors.append(m.text) if m.type == 'error' and 'simulé' not in m.text else None); page.on('pageerror', lambda e: errors.append(str(e))); page.on('response', lambda r: errors.append(f'{r.status} {r.url}') if r.status >= 400 else None)
         ctx.add_init_script("localStorage.setItem('basic', btoa('alice@example.org:jeton'))")
+        unfold = lambda title: (page.evaluate(UNFOLD, title), page.wait_for_selector('#ix-on'))
         noscroll = lambda what: check(not page.evaluate('document.documentElement.scrollWidth > document.documentElement.clientWidth'), f'{tag} : pas de défilement horizontal ({what})')
 
         # Incitation depuis la recherche : personne ne lit encore.
@@ -98,7 +101,7 @@ with sync_playwright() as pw:
 
         # Capitaine : Membres.
         page.goto(f'http://127.0.0.1:{port}/#/members'); page.wait_for_selector('table.mb-list')
-        page.locator('details.fold summary', has_text='Analyse des documents').click(); page.wait_for_selector('#ix-on')  # réglages généraux repliés
+        unfold('Analyse des documents')  # réglages généraux repliés
         check(page.locator('#ix-on').is_checked() and page.locator('#ix-def').is_checked(), f'{tag} : station et défaut activés')
         row = lambda who: page.locator('tr', has_text=who).inner_text()
         check('Lecture activée' in row('bob@example.org') and 'Lecture désactivée' in row('chloe@example.org'), f'{tag} : la liste résume : Bob activé (par défaut), Chloé désactivée (réglée)')
@@ -112,13 +115,13 @@ with sync_playwright() as pw:
         page.locator('.mb-sec button', has_text='Par défaut').click(); page.wait_for_timeout(300)
         check(posts('/api/v1/station/admin/index')[-1] == {'member': {'hex': 'bb' * 32, 'enabled': None}} and page.locator('#ix-m-' + 'bb' * 6).is_checked(), f'{tag} : Bob revient au défaut')
         page.goto(f'http://127.0.0.1:{port}/#/members'); page.wait_for_selector('table.mb-list')
-        page.locator('details.fold summary', has_text='Analyse des documents').click(); page.wait_for_selector('#ix-on')
+        unfold('Analyse des documents')
         page.locator('label[for=ix-on]').click(); page.wait_for_timeout(300)
         check(page.locator('#ix-def').is_disabled() and 'Coupée' in page.inner_text('table'), f'{tag} : station coupée : le défaut grisé, la liste le dit')
         page.goto(f'http://127.0.0.1:{port}/#/members?m=' + 'bb' * 32); page.wait_for_selector('#ix-m-' + 'bb' * 6)
         check(page.locator('#ix-m-' + 'bb' * 6).is_disabled() and 'Coupée' in sec(), f'{tag} : station coupée : grisé et dit sur la fiche')
         page.goto(f'http://127.0.0.1:{port}/#/members'); page.wait_for_selector('table.mb-list')
-        page.locator('details.fold summary', has_text='Analyse des documents').click(); page.wait_for_selector('#ix-on')
+        unfold('Analyse des documents')
         page.locator('label[for=ix-on]').click(); page.wait_for_timeout(300)
         noscroll('Membres')
         ctx.close()

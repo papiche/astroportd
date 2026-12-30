@@ -721,6 +721,7 @@ export default {
 "Aucun proche réciproque pour le moment : suivez quelqu'un qui vous suit aussi (double suivi) pour lui envoyer des fichiers.": "Ningún allegado recíproco por ahora: siga a alguien que también le siga para enviarle archivos.",
 "Envoyer les fichiers": "Enviar los archivos",
 "{0} confié(s) à sa station, qui les rapatrie si vous pouvez lui envoyer des fichiers": "{0} confiado(s) a su estación, que los recupera si usted puede enviarle archivos",
+"Ils partent peu à peu : vous pouvez fermer cette page.": "Salen poco a poco: puede cerrar esta página.",
 "{0} déposé(s) dans ses Partages": "{0} entregado(s) en sus Compartidos",
 "{0} fichier(s) :": "{0} archivo(s):",
 "Vous retrouvez ces envois sur la fiche de chaque proche (Proches › sa fiche).": "Encontrará estos envíos en la ficha de cada allegado (Allegados › su ficha).",

@@ -3,7 +3,7 @@
 // et on coche les dossiers à reprendre ; on compte d'abord (rien n'est copié), puis on copie. La copie tourne en arrière-plan
 // et se rejoue sans rien écraser ni dupliquer. Les fichiers arrivent tels quels sous le dossier de dépôt, sans tri.
 
-const KINDS = [['images', 'Images'], ['music', 'Musique'], ['videos', 'Vidéos'], ['documents', 'Documents'], ['archives', 'Archives']];
+const KINDS = [['images', 'Photos'], ['music', 'Musique'], ['videos', 'Vidéos'], ['documents', 'Documents'], ['archives', 'Archives']];
 const STATE = { running: 'En cours', done: 'Terminée', failed: 'Échec' };
 
 export default async function sources(root, K, tabs) {

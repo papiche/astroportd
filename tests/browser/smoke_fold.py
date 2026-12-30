@@ -4,12 +4,12 @@ les cartes sans titre et les dialogues ne sont pas touchés. Aucune erreur de co
 
     ~/.astro/bin/python tests/browser/smoke_fold.py [dossier-des-captures]
 """
-import sys
+import sys, tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from mock_station import *  # noqa: F403
 
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else '.')
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix='astroportd-captures-'))
 srv, port = start()
 errors, failures = [], []
 def check(cond, msg):
@@ -42,11 +42,11 @@ with sync_playwright() as pw:
         check(page.evaluate(FOLDED) == [], f'{w} : Entrée déplie la carte')
         # Un autre écran ne partage pas l'état (clé = écran + titre).
         page.goto(f'http://127.0.0.1:{port}/#/options'); page.wait_for_selector('main details.fold'); page.wait_for_timeout(300)
-        d = page.locator('main details.fold', has_text='Reconnaissance des visages')
+        d = page.locator('main details.fold:has(> summary:has-text("Reconnaissance des visages"))')
         check(not d.evaluate('d => d.open'), f'{w} : un <details> replié par l’écran le reste par défaut')
         d.locator('summary').click(); page.wait_for_timeout(200)
         page.reload(); page.wait_for_selector('main details.fold'); page.wait_for_timeout(300)
-        check(page.locator('main details.fold', has_text='Reconnaissance des visages').evaluate('d => d.open'), f'{w} : le <details> ouvert par le membre l’est encore après rechargement')
+        check(page.locator('main details.fold:has(> summary:has-text("Reconnaissance des visages"))').evaluate('d => d.open'), f'{w} : le <details> ouvert par le membre l’est encore après rechargement')
         check(page.locator('dialog .fold-t').count() == 0, f'{w} : aucun dialogue n’est plié')
         ctx.close()
     br.close()

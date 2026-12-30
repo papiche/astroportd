@@ -231,7 +231,7 @@ fn asset(path: &str, headers_in: &HeaderMap) -> Response {
     put(&mut headers, header::REFERRER_POLICY, "no-referrer");
     put(&mut headers, header::CONTENT_SECURITY_POLICY, CSP);
     // Les modules de la bulle d'accueil sont importés depuis les sites des membres (`import()` : requête CORS) ; publics, sans cookie.
-    if matches!(path, "hello-live.js" | "call-core.js") {
+    if matches!(path, "hello-live.js" | "hello-lang.js" | "call-core.js") {
         put(&mut headers, header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
     }
     // Le service worker pilote tout le site (scope `/`) bien qu'il vive sous `/ui/` ; la page `/` varie selon `Accept`.
@@ -479,6 +479,8 @@ mod tests {
         // Bulle « 🙋 Un coup de main ? » (hello.js + hello.css) : chargée par les pages publiques qui l'incluent, jamais par la coque.
         let (hello_raw, hello_gz) = scan(|p| p.starts_with("hello."));
         assert!(hello_raw > 0 && hello_raw < 32 * 1024 && hello_gz < 10 * 1024, "bulle d'accueil : {hello_raw} o bruts (budget 32 Ko), {hello_gz} o en gzip (budget 10 Ko)");
+        let (lang_raw, lang_gz) = scan(|p| p == "hello-lang.js");
+        assert!(lang_raw > 0 && lang_raw < 16 * 1024 && lang_gz < 6 * 1024, "traductions de la bulle : {lang_raw} o bruts (budget 16 Ko), {lang_gz} o en gzip (budget 6 Ko), chargées hors du français seulement");
         // Guidage, écran partagé et visio du visiteur (hello-live.js + call-core.js) : chargés seulement s'il les accepte.
         let (live_raw, live_gz) = scan(|p| p == "hello-live.js" || p == "call-core.js");
         assert!(live_raw > 0 && live_raw < 16 * 1024 && live_gz < 6 * 1024, "accueil en direct : {live_raw} o bruts (budget 16 Ko), {live_gz} o en gzip (budget 6 Ko)");

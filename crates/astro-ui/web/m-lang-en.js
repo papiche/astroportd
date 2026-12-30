@@ -720,6 +720,7 @@ export default {
 "Aucun proche réciproque pour le moment : suivez quelqu'un qui vous suit aussi (double suivi) pour lui envoyer des fichiers.": "No mutual loved ones yet: follow someone who follows you back to send them files.",
 "Envoyer les fichiers": "Send the files",
 "{0} confié(s) à sa station, qui les rapatrie si vous pouvez lui envoyer des fichiers": "{0} handed to their station, which fetches them if you may send them files",
+"Ils partent peu à peu : vous pouvez fermer cette page.": "They leave little by little: you can close this page.",
 "{0} déposé(s) dans ses Partages": "{0} delivered to their Shares",
 "{0} fichier(s) :": "{0} file(s):",
 "Vous retrouvez ces envois sur la fiche de chaque proche (Proches › sa fiche).": "You will find these sends on each loved one's card (Loved ones › their card).",

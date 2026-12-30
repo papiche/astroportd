@@ -11,12 +11,12 @@ compte technique. Premier écran guidé (exemple chiffré, préréglages en un c
 d'enregistrer, règle du compte technique repliée tant qu'elle est vide, UPlanet choisie au-dessus des sous-onglets (niveaux, règle
 et monnaie du plan, rien ne se mélange). Aucune erreur de console, aucun « null », pas de défilement horizontal.
 """
-import sys
+import sys, tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from mock_station import *  # noqa: F403 (données et gestionnaire simulés)
 
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else '.')
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix='astroportd-captures-'))
 srv, port = start()
 failures, errors = [], []
 LEA, MARC = 'ab' * 32, 'cd' * 32

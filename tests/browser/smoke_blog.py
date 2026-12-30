@@ -5,11 +5,11 @@ adresse Nostr (« Répondre » d'un blog ami) qui ouvre l'éditeur en mode répo
 
 Hors de la CI (Playwright et Chromium requis) : à lancer avant de publier une modification de m-write.js ou m-favs.js.
 """
-import sys
+import sys, tempfile
 from pathlib import Path
 from mock_station import *  # noqa: F403 (données et gestionnaire simulés)
 
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else '.')
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix='astroportd-captures-'))
 srv, port = start()
 errors, failures = [], []
 def check(cond, msg):

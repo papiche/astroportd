@@ -19,7 +19,6 @@ export default {
 "Enregistrer le brouillon": "Guardar borrador",
 "Gras": "Negrita",
 "Image": "Imagen",
-"Images": "Imágenes",
 "Intertitre": "Intertítulo",
 "Italique": "Cursiva",
 "Liste": "Lista",

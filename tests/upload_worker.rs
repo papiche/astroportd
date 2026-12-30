@@ -1,5 +1,5 @@
 //! `#upload` de bout en bout : la tâche `bro.upload` est traitée par le travailleur — rapatriement d'une URL (HTTP,
-//! HTTPS, redirections) ou d'un CID, chiffrement UENC v2, dépôt dans `/Uploads` — avec les garde-fous SSRF, taille,
+//! HTTPS, redirections) ou d'un CID, chiffrement UENC v2, dépôt dans `/Imports/BRO` — avec les garde-fous SSRF, taille,
 //! quota, reprises et notification du demandeur.
 
 #![allow(clippy::unwrap_used)]
@@ -143,22 +143,22 @@ async fn a_url_is_fetched_encrypted_and_filed_under_uploads_without_overwriting(
     let w = b.worker(vec![], true);
     let id = b.enqueue(&format!("{base}/docs/rapport%20annuel.pdf"), None).await;
     let out = w.run_once(T).await;
-    assert_eq!(out, vec![(id, Outcome::Done("/Uploads/rapport annuel.pdf".into()))]);
-    assert_eq!(b.read("/Uploads/rapport annuel.pdf").await, b"contenu de rapport annuel.pdf");
+    assert_eq!(out, vec![(id, Outcome::Done("/Imports/BRO/rapport annuel.pdf".into()))]);
+    assert_eq!(b.read("/Imports/BRO/rapport annuel.pdf").await, b"contenu de rapport annuel.pdf");
     assert_eq!(b.status(id).await, ("done".into(), 1));
-    assert!(b.last_note().starts_with("✅ Document ajouté à votre uCloud : /Uploads/rapport annuel.pdf"), "{}", b.last_note());
+    assert!(b.last_note().starts_with("✅ Document ajouté à votre uCloud : /Imports/BRO/rapport annuel.pdf"), "{}", b.last_note());
     // Le fichier est bien chiffré sur disque : aucun octet du clair dans les blobs.
     let on_disk: Vec<u8> = std::fs::read_dir(b.dir.join("blobs")).unwrap().flatten().flat_map(|e| std::fs::read(e.path()).unwrap_or_default()).collect();
     assert!(!on_disk.windows(10).any(|w| w == b"contenu de"), "clair retrouvé sur le disque");
     // Mime déduit du Content-Type ; même URL redemandée : le nom est numéroté.
-    let mime: String = b.db.readers().read(|c| Ok(c.query_row("SELECT mime FROM ucloud_entries WHERE path = '/Uploads/rapport annuel.pdf'", [], |r| r.get(0))?)).await.unwrap();
+    let mime: String = b.db.readers().read(|c| Ok(c.query_row("SELECT mime FROM ucloud_entries WHERE path = '/Imports/BRO/rapport annuel.pdf'", [], |r| r.get(0))?)).await.unwrap();
     assert_eq!(mime, "application/pdf");
     b.enqueue(&format!("{base}/docs/rapport%20annuel.pdf"), None).await;
-    assert_eq!(w.run_once(T).await[0].1, Outcome::Done("/Uploads/rapport annuel (2).pdf".into()));
+    assert_eq!(w.run_once(T).await[0].1, Outcome::Done("/Imports/BRO/rapport annuel (2).pdf".into()));
     // Un nom demandé est assaini ; une redirection est suivie.
     b.enqueue(&format!("{base}/r"), Some("../../évasion.txt")).await;
-    assert_eq!(w.run_once(T).await[0].1, Outcome::Done("/Uploads/_.._évasion.txt".into()));
-    assert_eq!(b.read("/Uploads/_.._évasion.txt").await, b"contenu de x.txt");
+    assert_eq!(w.run_once(T).await[0].1, Outcome::Done("/Imports/BRO/_.._évasion.txt".into()));
+    assert_eq!(b.read("/Imports/BRO/_.._évasion.txt").await, b"contenu de x.txt");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -215,7 +215,7 @@ async fn transient_failures_are_retried_with_a_delay_then_abandoned_after_three_
     assert_eq!(b.status(id).await, ("pending".into(), 1));
     assert!(w.run_once(T + 30).await.is_empty(), "pas avant le délai (60 s)");
     assert_eq!(hits.0.load(Ordering::SeqCst), 1);
-    assert_eq!(w.run_once(T + 61).await[0].1, Outcome::Done("/Uploads/peu-fiable.txt".into()));
+    assert_eq!(w.run_once(T + 61).await[0].1, Outcome::Done("/Imports/BRO/peu-fiable.txt".into()));
     assert_eq!(b.status(id).await, ("done".into(), 2));
 
     let down = b.enqueue(&format!("{base}/down"), None).await;
@@ -241,10 +241,10 @@ async fn a_cid_is_pulled_from_the_blob_store_but_station_ciphertext_is_refused()
     assert_eq!(cid, cid_raw_sha256(&Sha256::digest(data).into()));
     let worker = b.worker(vec![], false);
     b.enqueue(&cid, Some("contrat.pdf")).await;
-    assert_eq!(worker.run_once(T).await[0].1, Outcome::Done("/Uploads/contrat.pdf".into()));
-    assert_eq!(b.read("/Uploads/contrat.pdf").await, data);
+    assert_eq!(worker.run_once(T).await[0].1, Outcome::Done("/Imports/BRO/contrat.pdf".into()));
+    assert_eq!(b.read("/Imports/BRO/contrat.pdf").await, data);
     // Le blob chiffré de ce fichier (UENC) n'est pas un document : refus explicite.
-    let encrypted: String = b.db.readers().read(|c| Ok(c.query_row("SELECT cid FROM ucloud_entries WHERE path = '/Uploads/contrat.pdf'", [], |r| r.get(0))?)).await.unwrap();
+    let encrypted: String = b.db.readers().read(|c| Ok(c.query_row("SELECT cid FROM ucloud_entries WHERE path = '/Imports/BRO/contrat.pdf'", [], |r| r.get(0))?)).await.unwrap();
     b.enqueue(&encrypted, None).await;
     assert!(matches!(&worker.run_once(T).await[0].1, Outcome::Failed(why) if why.contains("UENC")));
     // CID inconnu : introuvable, définitif.
@@ -293,6 +293,6 @@ async fn interrupted_tasks_are_recovered_and_https_is_really_validated() {
     // Avec la racine : le document arrive.
     let trusting = b.worker(vec![cert_der], true);
     b.enqueue(&url, None).await;
-    assert_eq!(trusting.run_once(T).await[0].1, Outcome::Done("/Uploads/doc.txt".into()));
-    assert_eq!(b.read("/Uploads/doc.txt").await, b"document en HTTPS");
+    assert_eq!(trusting.run_once(T).await[0].1, Outcome::Done("/Imports/BRO/doc.txt".into()));
+    assert_eq!(b.read("/Imports/BRO/doc.txt").await, b"document en HTTPS");
 }

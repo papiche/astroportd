@@ -53,6 +53,12 @@ pub trait Outbox: Send + Sync + 'static {
     /// Publie `wrap` pour `recipient_hex`.
     fn send(&self, recipient_hex: &str, wrap: Event) -> impl Future<Output = Result<(), OutboxError>> + Send;
 
+    /// Comme [`Outbox::send`], pour ce qui n'a de sens que tout de suite (message, appel, présence, assistance) : remis ou en
+    /// échec, jamais mis en attente derrière des fichiers.
+    fn send_now(&self, recipient_hex: &str, wrap: Event) -> impl Future<Output = Result<(), OutboxError>> + Send {
+        self.send(recipient_hex, wrap)
+    }
+
     /// Publie `wrap` pour `recipient_hex` chez la station `home` (`<PeerID>:<NODE_HEX>`) d'abord, puis aux cibles habituelles :
     /// pour un message qui doit atteindre une station précise, quoi que dise la base sur le domicile actuel du destinataire
     /// (le message `moved` va à l'**ancienne** station d'un compte rétabli ailleurs).

@@ -236,13 +236,36 @@ impl<O: Outbox> Sharing<O> {
         gift_wrap(secret, friend, &rumor, rumor.created_at).map_err(|_| "emballage NIP-59 impossible".to_owned())
     }
 
+    /// Enveloppes de `files` pour `friend`, **remises à sa station** qui les demande (invitation acceptée, page par page) plutôt que
+    /// poussées sur son relai : il n'admet que quelques enveloppes d'inconnu par minute. Rend aussi la première erreur.
+    pub async fn wraps(&self, owner: &str, friend: &str, files: &[SharedFile]) -> (Vec<astro_nostr_proto::Event>, Option<String>) {
+        let Some(secret) = self.keys.secret(owner) else { return (Vec::new(), Some("clé du compte indisponible : envoi impossible".into())) };
+        let (mut out, mut first) = (Vec::new(), None);
+        let ts = now();
+        for file in files {
+            let chain_json = crate::cascade_share::extend_for_send(&self.db, owner, &secret, friend, file, None, ts).await.and_then(|c| serde_json::to_string(&c).ok());
+            match self.wrap_for(&secret, owner, friend, file, None, chain_json) {
+                Ok(wrap) => {
+                    out.push(wrap);
+                    record_sent(&self.db, owner, friend, file, "maillage", ts).await;
+                }
+                Err(e) => first = first.or(Some(e)),
+            }
+        }
+        (out, first)
+    }
+
     /// Envoie `files` de `owner` à `friend`, hébergé **ailleurs**, sans vérifier le suivi réciproque : l'appelant (une invitation
     /// acceptée) vient de l'établir. Rend `(envoyés, première erreur)`.
     pub async fn deliver_remote(&self, owner: &str, friend: &str, files: &[SharedFile]) -> (usize, Option<String>) {
         let Some(secret) = self.keys.secret(owner) else { return (0, Some("clé du compte indisponible : envoi impossible".into())) };
-        let (mut sent, mut first) = (0usize, None);
+        let (mut sent, mut first, mut failed) = (0usize, None, 0);
         let ts = now();
         for file in files {
+            // Station injoignable : inutile d'attendre un délai par fichier.
+            if failed >= 3 {
+                break;
+            }
             let chain_json = crate::cascade_share::extend_for_send(&self.db, owner, &secret, friend, file, None, ts)
                 .await
                 .and_then(|c| serde_json::to_string(&c).ok());
@@ -253,9 +276,13 @@ impl<O: Outbox> Sharing<O> {
             match result {
                 Ok(()) => {
                     sent += 1;
+                    failed = 0;
                     record_sent(&self.db, owner, friend, file, "maillage", ts).await;
                 }
-                Err(e) => first = first.or(Some(e)),
+                Err(e) => {
+                    failed += 1;
+                    first = first.or(Some(e));
+                }
             }
         }
         (sent, first)

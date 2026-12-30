@@ -1,6 +1,7 @@
 'use strict';
 // Dictionnaire es, écran m-invite.js.
 export default {
+"Ce sont les plus récentes, sur {0}.": "Son las más recientes, de un total de {0}.",
 "Photos pour vous": "Fotos para usted",
 "Lien retiré": "Enlace retirado",
 "Lien pour {0}": "Enlace para {0}",

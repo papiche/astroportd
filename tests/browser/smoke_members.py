@@ -6,12 +6,12 @@ jours en deux temps ; réglages généraux repliés. Ordinateur et téléphone (
 
     ~/.astro/bin/python tests/browser/smoke_members.py [dossier-des-captures]
 """
-import copy, re, sys
+import copy, re, sys, tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from mock_station import *  # noqa: F403
 
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else '.')
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix='astroportd-captures-'))
 srv, port = start()
 errors, failures = [], []
 def check(cond, msg):

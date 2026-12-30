@@ -112,17 +112,9 @@ ul.files input { width: auto; }
 .tile .badge { position: absolute; right: .3rem; bottom: .3rem; background: #000a; color: #fff; border-radius: .3rem; padding: 0 .35rem; font-size: .75rem; }
 .tile .badge.txt { right: auto; left: .3rem; }
 .hits { padding-left: 1.2rem; overflow-wrap: anywhere; }
-.ix-sw { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; cursor: pointer; }
-.ix-sw input { width: 1.2rem; height: 1.2rem; accent-color: var(--ok); }
-.ix-cell { display: flex; flex-direction: column; align-items: flex-start; gap: .1rem; }
-.ix-reset { font-size: .8rem; padding: .15rem .55rem; min-height: 32px; }
 .people { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); }
 .person { text-align: center; font-size: .9rem; }
 .person .tile { cursor: default; margin-bottom: .3rem; }
-.sugg { display: flex; gap: 1rem; align-items: center; padding: .6rem 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
-.sugg .tile { width: 5.5rem; flex: none; }
-.sugg div { flex: 1; min-width: 12rem; }
-.sugg form { display: flex; gap: .4rem; margin-top: .4rem; }
 #log { list-style: none; margin: 0; padding: 0; height: 22rem; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--rc); font-size: .92rem; }
 #log li { padding: .3rem .8rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 #log .k { font-size: .72rem; color: var(--accent); margin-right: .4rem; text-transform: uppercase; font-weight: 700; }

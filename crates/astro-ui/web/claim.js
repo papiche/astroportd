@@ -93,7 +93,7 @@ $('#yes').onclick = async ev => {
     const r = await fetch('/api/v1/invites/remote-accept', { method: 'POST', cache: 'no-store', headers: { Authorization: 'Basic ' + basic, 'Content-Type': 'application/json' }, body: JSON.stringify({ origin, token }) }), j = await r.json().catch(() => ({}));
     if (!r.ok) { $('#err').textContent = why(r, j); ev.target.disabled = false; return; }
     $('#ask').hidden = true; $('#lead').hidden = true; $('#title').textContent = '';
-    $('#done').hidden = false; $('#done-t').textContent = j.count === 0 ? t('done0', j.from) : t('done', j.from, j.sent); $('#done-t').focus();
+    $('#done').hidden = false; $('#done-t').textContent = j.count === 0 ? t('done0', j.from) : t('done', j.from, j.sent + (j.later || 0)); $('#done-t').focus();
     if (j.warnings && j.warnings.length) $('#warns').textContent = t('warn', j.warnings.join(' ; '));
   } catch { $('#err').textContent = t('down'); ev.target.disabled = false; }
 };

@@ -218,7 +218,7 @@ export default async function write(root, K) {
   // ── Ranger en privé ce que le téléphone a partagé : liens en favoris (.url), photos et textes dans un dossier du uCloud. ──
   function privateSave(sh) {
     const url = sh.url || (sh.text || '').match(/https?:\/\/\S+/)?.[0] || '', text = [sh.title, sh.text].filter(Boolean).join('\n').trim();
-    const folder = h('input', { value: url && !sh.list.length ? '/Favoris' : '/Partagés', 'aria-label': t('Dossier') });
+    const folder = h('input', { value: sh.list.length ? '/Photos' : url ? '/Favoris' : '/Documents', 'aria-label': t('Dossier') });
     folder.setAttribute('list', 'wr-dirs'); // `list` n'a qu'un accesseur : seul l'attribut le règle
     const name = h('input', { value: (sh.title || (url ? new URL(url).hostname : '') || t('Partage')).slice(0, 80), 'aria-label': t('Nom') });
     // PUT brut (K.req encode en JSON) : même authentification que l'application.
@@ -240,7 +240,7 @@ export default async function write(root, K) {
     } }, '🔒 ', t('Ranger'));
     return h('section', { class: 'card wide' }, h('p', { class: 'muted' }, t('Seul vous le voyez : chiffré dans votre uCloud, rien n’est publié.')),
       url ? h('p', {}, '🔖 ', h('b', {}, t('Lien')), ' ', h('code', {}, url)) : null, sh.list.length ? h('p', {}, '🖼️ ', t('{0} image(s)', sh.list.length)) : null,
-      h('label', {}, t('Nom')), name, h('label', {}, t('Dossier')), folder, h('datalist', { id: 'wr-dirs' }, ['/Favoris', '/Partagés', '/Photos/Partagés', '/Documents'].map(v => h('option', { value: v }))),
+      h('label', {}, t('Nom')), name, h('label', {}, t('Dossier')), folder, h('datalist', { id: 'wr-dirs' }, ['/Favoris', '/Photos', '/Documents'].map(v => h('option', { value: v }))),
       h('div', { class: 'wr-bar' }, h('span', { class: 'sp' }), go));
   }
 

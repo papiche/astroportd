@@ -50,4 +50,10 @@ assert.equal(door('#invite=' + tok, { url: 'https://x.org' }), 'new', 'une invit
 assert.equal(joinHref({ self: true }, tok, 'https://a.org'), '/i/' + tok);
 assert.equal(joinHref({ url: 'https://b.org/', join: 'https://b.org/register' }, tok, 'https://a.org'), 'https://b.org/claim#origin=https%3A%2F%2Fa.org&token=' + tok);
 assert.equal(joinHref({ join: 'https://b.org/register' }, null, 'https://a.org'), 'https://b.org/register');
+// Seules les stations qui savent ramener l'invité à ses photos sont proposées.
+import { takesInvites } from '../web/stations.js';
+const at = (software, url = 'https://b.org') => takesInvites({ software, url });
+assert.deepEqual([at('astroportd/3.14.159265'), at('astroportd/3.14.1592653'), at('astroportd/3.15.0'), at('astroportd/4.0.0')], [true, true, true, true]);
+assert.deepEqual([at('astroportd/3.14.15926'), at('astroportd/3.9.999999'), at('Astroport.ONE'), at(undefined), at('astroportd/3.14.159265', 'http://b.org')], [false, false, false, false, false]);
+assert.equal(takesInvites({ self: true }), true, 'la station de l’invitation, toujours');
 console.log('annuaire : invitation emportée OK');

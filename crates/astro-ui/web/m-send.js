@@ -36,7 +36,7 @@ export default async function send(paths, K) {
         // Ce qui est fait (déposé ici) et ce qui reste à faire (sa station décide) se disent différemment : jamais « reçu » trop tôt.
         const line = x => h('li', { class: x.error ? 'degraded' : 'ok' }, h('strong', {}, x.label || x.friend.slice(0, 8)), ' : ',
           !x.sent && x.error ? t(x.error) : [x.via === 'maillage' ? t('{0} confié(s) à sa station, qui les rapatrie si vous pouvez lui envoyer des fichiers', x.sent) : t('{0} déposé(s) dans ses Partages', x.sent),
-            x.error ? ' — ' + t(x.error) : '']);
+            x.sent > 6 && x.via === 'maillage' ? ' ' + t('Ils partent peu à peu : vous pouvez fermer cette page.') : '', x.error ? ' — ' + t(x.error) : '']);
         body.replaceChildren(h('p', {}, t('{0} fichier(s) :', r.files)), h('ul', {}, r.results.map(line)),
           h('p', { class: 'muted' }, t('Vous retrouvez ces envois sur la fiche de chaque proche (Proches › sa fiche).')));
         K.toast(t('{0} envoi(s) effectué(s)', r.results.reduce((n, x) => n + x.sent, 0)), 1);
