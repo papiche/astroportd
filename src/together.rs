@@ -176,9 +176,22 @@ mod tests {
         let d = open(&db, B, A, "Alice").await.unwrap();
         let p = astro_dav::adopt::adopt_shared_file(&db, B, A, "alice", &file("cid2"), "friend-share").await.unwrap();
         assert_eq!(p, format!("{d}/photo.jpg"));
-        // Une copie de médiathèque garde sa place, même avec un dossier commun.
+        // Une copie de médiathèque va sous /Media, à la même place que chez l'ami, même avec un dossier commun.
         let p = astro_dav::adopt::adopt_shared_file_into(&db, B, A, "alice", &file("cid3"), "friend-share", Some("/Vidéos/Films")).await.unwrap();
-        assert!(p.starts_with("/Vidéos/Films/"), "{p}");
+        assert!(p.starts_with("/Media/Films/"), "{p}");
+        // Un film ou un morceau reçu par un partage ordinaire va aussi sous /Media, même avec un dossier commun ; une photo non.
+        let media = |cid: &str, name: &str, mime: &str| astro_dav::adopt::SharedFile { cid: cid.into(), key_hex: "00".repeat(32), mime: mime.into(), size: 3, sha_plain: format!("{cid:0>64}"), name: name.into() };
+        let p = astro_dav::adopt::adopt_shared_file(&db, B, A, "alice", &media("cid4", "film.mp4", "video/mp4"), "friend-share").await.unwrap();
+        assert_eq!(p, "/Media/Videos/film.mp4");
+        let p = astro_dav::adopt::adopt_shared_file(&db, B, A, "alice", &media("cid5", "a.mp3", "audio/mpeg"), "friend-share").await.unwrap();
+        assert_eq!(p, "/Media/Music/a.mp3");
+        // Migration : une ancienne copie rangée dans /Vidéos/Films passe sous /Media/Films, une seule fois.
+        db.writer().execute("INSERT INTO ucloud_entries(owner_hex, path, parent, type, cid, mime, size, mtime, origin, data) VALUES (?1, '/Vidéos/Films/vieux.mp4', '/Vidéos/Films', 'file', 'cid6', 'video/mp4', 3, 1, 'friend-share', '{}')", vec![B.to_owned().into()]).await.unwrap();
+        db.writer().execute("INSERT INTO ucloud_entries(owner_hex, path, parent, type, cid, mime, size, mtime, origin, data) VALUES (?1, '/Vidéos/Films/perso.mp4', '/Vidéos/Films', 'file', 'cid7', 'video/mp4', 3, 1, NULL, '{}')", vec![B.to_owned().into()]).await.unwrap();
+        assert_eq!(astro_dav::adopt::migrate_media_copies(&db).await.unwrap(), vec![B.to_owned()]);
+        assert!(astro_dav::adopt::migrate_media_copies(&db).await.unwrap().is_empty(), "rejouable");
+        let paths: Vec<String> = db.readers().read(|c| Ok(c.prepare("SELECT path FROM ucloud_entries WHERE cid IN ('cid6','cid7') ORDER BY path")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)).await.unwrap();
+        assert_eq!(paths, vec!["/Media/Films/vieux.mp4".to_owned(), "/Vidéos/Films/perso.mp4".to_owned()], "seule la copie d'ami bouge");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -195,7 +195,8 @@ fn numbered(name: &str, n: u32) -> String {
 
 fn is_protected(path: &str) -> bool {
     // Dossiers que le rangement ne touche jamais : tiroir système, copies reçues, sauvegardes (liste unique de `vfs`), cachés.
-    astro_dav::vfs::is_reserved_root(path) || path.split('/').any(|s| s.starts_with('.'))
+    // `/Media` : copies de médiathèque d'amis, qui restent où elles sont (jamais mêlées aux fichiers personnels de `/Vidéos`).
+    astro_dav::vfs::is_reserved_root(path) || astro_dav::adopt::is_media_copy(path) || path.split('/').any(|s| s.starts_with('.'))
 }
 
 fn validate(opts: &Options) -> Result<(String, Vec<Kind>), OrganizeError> {

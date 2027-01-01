@@ -42,13 +42,86 @@ fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
 
-/// Dossier de bibliothèque où une copie de média peut être rangée telle que chez l'ami : sous `/Vidéos/` ou `/Musique/`,
-/// normalisé, sans segment caché ni plus de 6 niveaux. Tout autre chemin (tiroir système, `/Public`…) : `None`.
+/// Racine des **copies de médiathèque** : ce qu'un proche a déjà et dont le membre reçoit le même fichier (même blob, même
+/// clé). Séparée de `/Vidéos` et `/Musique`, qui ne contiennent que les fichiers **personnels** du membre : une copie ne
+/// se réencode pas, se supprime librement, et ne peut pas être publiée en commun (voir `origin = 'friend-share'`).
+pub const MEDIA_ROOT: &str = "/Media";
+
+/// Vrai si `path` est dans [`MEDIA_ROOT`] (une copie, jamais un fichier personnel).
+pub fn is_media_copy(path: &str) -> bool {
+    path == MEDIA_ROOT || path.strip_prefix(MEDIA_ROOT).is_some_and(|r| r.starts_with('/'))
+}
+
+/// Dossier où une copie de média est rangée, sous [`MEDIA_ROOT`] et sans accent : `/Vidéos/Films` → `/Media/Films`,
+/// `/Vidéos/Séries/<série>/Saison NN` → `/Media/Series/<série>/Saison NN`, `/Musique/<artiste>/<album>` →
+/// `/Media/Music/<artiste>/<album>`, tout autre dossier de `/Vidéos` (`Autres`…) → `/Media/Videos/…`. Le dossier de l'ami
+/// doit être sous `/Vidéos/` ou `/Musique/` (ou déjà sous `/Media/`), normalisé, sans segment caché ni plus de 6 niveaux.
+/// Tout autre chemin (tiroir système, `/Public`…) : `None`.
 pub fn library_dir(dir: &str) -> Option<String> {
     let d = vfs::normalize_path(dir).ok()?;
     let segs: Vec<&str> = d.split('/').filter(|s| !s.is_empty()).collect();
-    let ok = matches!(segs.first(), Some(&"Vidéos") | Some(&"Musique")) && segs.len() <= 6 && segs.iter().all(|s| !s.starts_with('.') && s.chars().count() <= 120);
-    ok.then_some(d)
+    let ok = segs.len() <= 6 && segs.iter().all(|s| !s.starts_with('.') && s.chars().count() <= 120);
+    if !ok {
+        return None;
+    }
+    let rest = |from: usize| segs[from..].join("/");
+    let tail = |kind: &str, from: usize| if segs.len() > from { format!("{MEDIA_ROOT}/{kind}/{}", rest(from)) } else { format!("{MEDIA_ROOT}/{kind}") };
+    match segs.as_slice() {
+        ["Media", "Films" | "Series" | "Music" | "Videos", ..] => Some(format!("{MEDIA_ROOT}/{}", rest(1))),
+        ["Vidéos", "Films", ..] => Some(tail("Films", 2)),
+        ["Vidéos", "Séries", ..] => Some(tail("Series", 2)),
+        ["Vidéos", ..] => Some(tail("Videos", 1)),
+        ["Musique", ..] => Some(tail("Music", 1)),
+        _ => None,
+    }
+}
+
+/// Dossier d'un film, d'une vidéo ou d'un morceau reçu par un partage ordinaire (sans dossier de médiathèque indiqué) : il
+/// est rangé sous [`MEDIA_ROOT`] comme une copie d'ami, plutôt que dans `/Partages/De_<ami>/`. Le proche reste tracé par `shared_by`.
+pub fn plain_media_dir(mime: &str) -> Option<String> {
+    if mime.starts_with("video/") {
+        Some(format!("{MEDIA_ROOT}/Videos"))
+    } else if mime.starts_with("audio/") {
+        Some(format!("{MEDIA_ROOT}/Music"))
+    } else {
+        None
+    }
+}
+
+/// Migration du démarrage : les copies d'amis déjà reçues (`origin = 'friend-share'`) qui sont encore dans `/Vidéos` ou
+/// `/Musique` passent sous `/Media`, à la place que donne [`library_dir`]. Un fichier dont la place est prise reste où il est.
+/// Rejouable. Rend les comptes touchés (leur manifeste est à republier).
+pub async fn migrate_media_copies(db: &Db) -> Result<Vec<String>, VfsError> {
+    let rows: Vec<(String, String)> = db
+        .readers()
+        .read(|c| {
+            let mut st = c.prepare(
+                "SELECT owner_hex, path FROM ucloud_entries WHERE type = 'file' AND origin = 'friend-share' \
+                 AND ((path >= '/Vidéos/' AND path < '/Vidéos0') OR (path >= '/Musique/' AND path < '/Musique0')) ORDER BY owner_hex, path",
+            )?;
+            Ok(st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+        })
+        .await?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let mut touched: Vec<String> = Vec::new();
+    for (owner, path) in rows {
+        let (dir, name) = path.rsplit_once('/').map_or(("", path.as_str()), |(d, n)| (d, n));
+        let Some(to_dir) = library_dir(dir) else { continue };
+        let (o, from, to) = (owner.clone(), path.clone(), format!("{to_dir}/{name}"));
+        let moved = vfs_tx(db, move |tx| {
+            if vfs::get_entry(tx, &o, &to)?.is_some() {
+                return Ok(false);
+            }
+            vfs::mkdir_p_tx(tx, &o, &to_dir, now)?;
+            vfs::move_tx(tx, &o, &from, &to, false, now)?;
+            Ok(true)
+        })
+        .await?;
+        if moved && !touched.contains(&owner) {
+            touched.push(owner);
+        }
+    }
+    Ok(touched)
 }
 
 /// Portée `kv` des dossiers « Ensemble » : clé `<titulaire>:<proche>` → dossier commun du titulaire avec ce proche
@@ -66,7 +139,7 @@ pub async fn adopt_shared_file(db: &Db, recipient: &str, sender_hex: &str, label
 /// d'écrasement : un nom déjà pris par un autre contenu reçoit un suffixe.
 pub async fn adopt_shared_file_into(db: &Db, recipient: &str, sender_hex: &str, label: &str, file: &SharedFile, origin: &str, library: Option<&str>) -> Result<String, VfsError> {
     let (recipient, sender_hex, file, origin) = (recipient.to_owned(), sender_hex.to_owned(), file.clone(), origin.to_owned());
-    let library = library.and_then(library_dir);
+    let library = library.and_then(library_dir).or_else(|| plain_media_dir(&file.mime));
     let dir = library.clone().unwrap_or_else(|| format!("/Partages/De_{}", sender_label(Some(label), &sender_hex)));
     vfs_tx(db, move |tx| {
         // Un dossier « Ensemble » avec cet expéditeur : ce qu'il envoie y arrive (hors copie de médiathèque).
@@ -156,5 +229,19 @@ mod tests {
         assert_eq!(sender_label(Some("../../etc@x.org"), "ab12cd34ef"), "....etc");
         assert_eq!(sender_label(None, "ab12cd34ef56"), "ab12cd34");
         assert_eq!(sender_label(Some("..@x.org"), "ab12cd34ef56"), "ab12cd34");
+    }
+
+    #[test]
+    fn media_copies_live_under_media_and_never_in_the_personal_folders() {
+        assert_eq!(library_dir("/Vidéos/Films").as_deref(), Some("/Media/Films"));
+        assert_eq!(library_dir("/Vidéos/Séries/Ma Série/Saison 01").as_deref(), Some("/Media/Series/Ma Série/Saison 01"));
+        assert_eq!(library_dir("/Vidéos/Autres").as_deref(), Some("/Media/Videos/Autres"));
+        assert_eq!(library_dir("/Musique/Artiste/Album").as_deref(), Some("/Media/Music/Artiste/Album"));
+        assert_eq!(library_dir("/Media/Series/S/Saison 01").as_deref(), Some("/Media/Series/S/Saison 01"), "déjà sous /Media : inchangé");
+        for bad in ["/Public", "/Documents/x", "/_/Coffre", "/Vidéos/.cache", "/Media", "/Media/Documents", "/Vidéos/../Documents"] {
+            assert_eq!(library_dir(bad), None, "{bad}");
+        }
+        assert!(is_media_copy("/Media") && is_media_copy("/Media/Films/x.mp4"));
+        assert!(!is_media_copy("/Vidéos/Films/x.mp4") && !is_media_copy("/Mediathèque/x"));
     }
 }

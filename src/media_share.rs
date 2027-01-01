@@ -20,6 +20,56 @@ use serde_json::{Value, json};
 
 use crate::register::PublishFn;
 
+/// Texte de l'attestation affichée avant de déverrouiller le partage d'une copie d'ami.
+pub const UNLOCK_TEXT: &str = "J'atteste détenir l'original de cette œuvre (ou avoir le droit de la partager) et la partager avec mon cercle N¹ sous ma responsabilité.";
+
+/// Déverrouille (`on`) ou reverrouille le partage de la **copie** `path` de `owner` : le membre atteste qu'il possède l'original ou
+/// le droit de la diffuser. La marque (`share_unlock` : date) vit dans l'entrée, donc dans le manifeste (elle suit une restauration).
+/// Refuse un fichier qui n'est pas une copie confiée par un proche.
+pub async fn set_share_unlock(db: &astro_db::Db, owner: &str, path: &str, on: bool, at: i64) -> Result<(), String> {
+    let (o, p) = (owner.to_owned(), path.to_owned());
+    let is_copy: bool = db
+        .readers()
+        .read(move |c| Ok(c.query_row("SELECT json_extract(data, '$.shared_by') IS NOT NULL FROM ucloud_entries WHERE owner_hex = ?1 AND path = ?2 AND type = 'file'", params![o, p], |r| r.get::<_, bool>(0)).optional()?))
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("fichier introuvable")?;
+    if !is_copy {
+        return Err("ce fichier est le vôtre : rien à déverrouiller".into());
+    }
+    let sql = if on {
+        "UPDATE ucloud_entries SET data = json_set(data, '$.share_unlock', json_object('at', ?3, 'attest', 1)) WHERE owner_hex = ?1 AND path = ?2"
+    } else {
+        "UPDATE ucloud_entries SET data = json_remove(data, '$.share_unlock') WHERE owner_hex = ?1 AND path = ?2 AND ?3 IS NOT NULL"
+    };
+    db.writer().execute(sql, vec![owner.to_owned().into(), path.to_owned().into(), at.into()]).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Le fichier `path` de `owner` n'est-il **qu'une copie** confiée par un proche (`shared_by`) ? Rend la clé (hex) de ce proche.
+/// Si le membre possède aussi l'original (un autre fichier de même contenu ou du même blob, qui ne lui a pas été confié), c'est
+/// son fichier : il peut le partager, et propager ainsi l'œuvre à son propre cercle. Même règle que `cascade_share` (`own`).
+pub async fn friend_copy_of(db: &astro_db::Db, owner: &str, path: &str) -> Option<String> {
+    let (o, p) = (owner.to_owned(), path.to_owned());
+    db.readers()
+        .read(move |c| {
+            Ok(c.query_row(
+                "SELECT json_extract(e.data, '$.shared_by') FROM ucloud_entries e WHERE e.owner_hex = ?1 AND e.path = ?2 AND e.type = 'file' \
+                 AND NOT EXISTS (SELECT 1 FROM ucloud_entries x WHERE x.owner_hex = e.owner_hex AND x.type = 'file' AND x.path <> e.path \
+                                 AND (x.cid = e.cid OR (x.sha_plain IS NOT NULL AND x.sha_plain = e.sha_plain)) \
+                                 AND COALESCE(x.origin, '') <> 'friend-share' AND json_extract(x.data, '$.shared_by') IS NULL) \
+                 AND json_extract(e.data, '$.share_unlock') IS NULL",
+                params![o, p],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+        })
+        .await
+        .ok()
+        .flatten()
+}
+
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
@@ -60,6 +110,32 @@ fn display_title(f: &Value) -> String {
     }
 }
 
+/// Fixe le cercle minimum des proches qui peuvent copier l'œuvre décrite par `fiche_path` (`None` : le défaut selon les droits).
+/// Rend `true` si l'œuvre est partagée : ses événements doivent alors être republiés pour porter le nouveau cercle.
+pub async fn set_min_level<B: astro_dav::blob::BlobStore>(dav: &std::sync::Arc<astro_dav::DavState<B>>, owner: &str, fiche_path: &str, min: Option<u8>) -> Result<bool, String> {
+    if min.is_some_and(|n| !(1..=5).contains(&n)) {
+        return Err("cercle inconnu : de 1 (Contact) à 5 (Famille)".into());
+    }
+    let mut fiche = crate::media::read_fiche(dav, owner, fiche_path).await?;
+    if !fiche["sharing"].is_object() {
+        fiche["sharing"] = json!({ "level": "private" });
+    }
+    match min {
+        Some(n) => fiche["sharing"]["min_level"] = json!(n),
+        None => {
+            fiche["sharing"].as_object_mut().map(|o| o.remove("min_level"));
+        }
+    }
+    crate::media::write_fiche(dav, owner, fiche_path, &fiche).await?;
+    Ok(fiche["sharing"]["level"] == "circle")
+}
+
+/// Cercle minimum (1 Contact … 5 Famille) des proches qui peuvent **copier** l'œuvre : le choix de la fiche (`sharing.min_level`), sinon
+/// Famille pour une copie privée (elle ne sort pas du cercle le plus proche) et Ami (tout ami réciproque) pour une œuvre libre ou créée.
+pub fn audience_min(f: &Value) -> u8 {
+    f["sharing"]["min_level"].as_u64().and_then(|n| u8::try_from(n).ok()).filter(|n| (1..=5).contains(n)).unwrap_or(if f["source"]["rights"] == "private_copy" { 5 } else { 3 })
+}
+
 fn common_tags(f: &Value) -> Vec<Vec<String>> {
     let mut tags: Vec<Vec<String>> = Vec::new();
     let t = |a: &str, b: &str| vec![a.to_owned(), b.to_owned()];
@@ -69,6 +145,7 @@ fn common_tags(f: &Value) -> Vec<Vec<String>> {
     } else if let Some(l) = s(&f["source"]["licence"]) {
         tags.push(vec!["l".into(), l.to_owned(), "license".into()]);
     }
+    tags.push(t("min_level", &audience_min(f).to_string()));
     for g in f["genres"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         let slug = genre_slug(g);
         if !slug.is_empty() {
@@ -189,6 +266,7 @@ pub struct MediaShare<B: BlobStore> {
 /// Ce qu'il faut d'une fiche pour la partager : la fiche, le chemin du fichier, son blob, son empreinte, la pochette.
 struct Target {
     fiche_path: String,
+    file: String,
     fiche: Value,
     cid: String,
     x: String,
@@ -228,7 +306,12 @@ impl<B: BlobStore> MediaShare<B> {
         } else {
             sha.filter(|s| s.len() == 64).or_else(|| s(&fiche["technical"]["sha256"]).map(str::to_owned)).ok_or("empreinte du fichier inconnue")?
         };
-        Ok(Target { fiche_path: fiche_path.to_owned(), fiche, cid, x, cover })
+        Ok(Target { fiche_path: fiche_path.to_owned(), file, fiche, cid, x, cover })
+    }
+
+    /// Le fichier `path` de `owner` a-t-il été confié par un proche (copie de médiathèque, partage) ? Rend le proche (sa clé).
+    pub async fn friend_copy_of(&self, owner: &str, path: &str) -> Option<String> {
+        friend_copy_of(&self.dav.db, owner, path).await
     }
 
     async fn sign_publish(&self, owner: &str, k: u32, tags: Vec<Vec<String>>, content: String) -> Result<Event, String> {
@@ -254,7 +337,8 @@ impl<B: BlobStore> MediaShare<B> {
 
     async fn set_level(&self, owner: &str, t: &mut Target, level: &str) -> Result<(), String> {
         if t.fiche["sharing"]["level"] != level {
-            t.fiche["sharing"] = json!({ "level": level });
+            // Seul `level` change : le cercle minimum choisi (`min_level`) reste.
+            t.fiche["sharing"]["level"] = json!(level);
             crate::media::write_fiche(&self.dav, owner, &t.fiche_path, &t.fiche).await?;
         }
         Ok(())
@@ -269,6 +353,11 @@ impl<B: BlobStore> MediaShare<B> {
         let mut ids = Vec::new();
         for path in fiche_paths {
             let mut t = self.target(owner, path).await?;
+            // Une copie confiée par un proche reste sa copie privée : la publier à son propre cercle ferait sortir l'œuvre du cercle
+            // de son auteur (copie privée) et signerait du nom du destinataire un fichier qu'il n'a pas produit. Retirer reste permis.
+            if on && self.friend_copy_of(owner, &t.file).await.is_some() {
+                return Err("cette œuvre vous a été confiée par un proche : seul son auteur peut la partager, sauf si vous en possédez aussi l'original (déposez votre propre fichier avec media-add --own-copy). Vous pouvez la garder ou la supprimer".into());
+            }
             let old = self.my_events(owner, &t.x).await;
             if !old.is_empty() {
                 // Republier (fiche corrigée) ou retirer : les anciens événements sont supprimés (NIP-09), jamais doublés.
@@ -417,6 +506,50 @@ impl<B: BlobStore> MediaShare<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marking_a_work_as_shared_keeps_the_chosen_circle() {
+        let mut f = json!({ "sharing": { "level": "private", "min_level": 5 } });
+        f["sharing"]["level"] = json!("circle");
+        assert_eq!(f["sharing"]["min_level"], 5);
+    }
+
+    #[test]
+    fn the_audience_defaults_to_family_for_a_private_copy_and_to_friends_otherwise() {
+        assert_eq!(audience_min(&json!({ "source": { "rights": "private_copy" }, "sharing": { "level": "circle" } })), 5);
+        assert_eq!(audience_min(&json!({ "source": { "rights": "owner" } })), 3);
+        assert_eq!(audience_min(&json!({ "source": { "rights": "private_copy" }, "sharing": { "min_level": 3 } })), 3, "le choix du membre l'emporte");
+        assert_eq!(audience_min(&json!({ "sharing": { "min_level": 9 } })), 3, "hors bornes : le défaut");
+        let (_, tags) = event_tags(&json!({ "type": "film", "title": "T", "source": { "rights": "private_copy" } }), "bafkreix", &"aa".repeat(32), None, 1);
+        assert!(tags.iter().any(|t| t == &vec!["min_level".to_owned(), "5".to_owned()]));
+    }
+
+    #[tokio::test]
+    async fn a_file_a_friend_handed_over_is_recognised_unless_the_member_owns_the_original_too() {
+        let dir = std::env::temp_dir().join(format!("astroportd-mediashare-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = astro_db::Db::open(&dir.join("u.db"), 2).unwrap();
+        let (me, friend) = ("aa".repeat(32), "bb".repeat(32));
+        let file = astro_dav::adopt::SharedFile { cid: "bafkreix".into(), key_hex: "00".repeat(32), mime: "video/mp4".into(), size: 3, sha_plain: "11".repeat(32), name: "f.mp4".into() };
+        let copy = astro_dav::adopt::adopt_shared_file_into(&db, &me, &friend, "bob", &file, "friend-share", Some("/Vidéos/Films")).await.unwrap();
+        db.writer().execute("INSERT INTO ucloud_entries(owner_hex, path, parent, type, cid, mime, size, mtime, data) VALUES (?1, '/Vidéos/Films/perso.mp4', '/Vidéos/Films', 'file', 'cid2', 'video/mp4', 3, 1, '{}')", vec![me.clone().into()]).await.unwrap();
+        assert_eq!(friend_copy_of(&db, &me, &copy).await, Some(friend));
+        assert_eq!(friend_copy_of(&db, &me, "/Vidéos/Films/perso.mp4").await, None);
+        assert_eq!(friend_copy_of(&db, &me, "/absent.mp4").await, None);
+        // Le membre dépose ensuite l'original (même contenu, son propre fichier) : la copie n'est plus « que » une copie.
+        db.writer().execute("INSERT INTO ucloud_entries(owner_hex, path, parent, type, cid, mime, size, mtime, sha_plain, data) VALUES (?1, '/Vidéos/Films/original.mp4', '/Vidéos/Films', 'file', 'cid3', 'video/mp4', 3, 1, ?2, '{}')", vec![me.clone().into(), "11".repeat(32).into()]).await.unwrap();
+        assert_eq!(friend_copy_of(&db, &me, &copy).await, None, "il possède l'original : il peut le partager");
+        db.writer().execute("DELETE FROM ucloud_entries WHERE path = '/Vidéos/Films/original.mp4'", vec![]).await.unwrap();
+        assert!(friend_copy_of(&db, &me, &copy).await.is_some());
+        // Déverrouillage attesté depuis l'interface : la copie devient partageable ; reverrouiller la rebloque.
+        assert!(set_share_unlock(&db, &me, "/Vidéos/Films/perso.mp4", true, 5).await.is_err(), "un fichier perso n'est pas une copie");
+        set_share_unlock(&db, &me, &copy, true, 5).await.unwrap();
+        assert_eq!(friend_copy_of(&db, &me, &copy).await, None);
+        set_share_unlock(&db, &me, &copy, false, 6).await.unwrap();
+        assert!(friend_copy_of(&db, &me, &copy).await.is_some(), "reverrouillée");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn genres_become_the_same_slugs_as_in_the_plugin() {

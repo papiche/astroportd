@@ -226,8 +226,9 @@ pub fn summarize(fiche: &Value, fiche_path: &str) -> Option<Value> {
         "collection": clip(&fiche["collection"]["name"], 120),
         "rating": fiche["rating"]["value"].as_f64().filter(|v| (0.0..=10.0).contains(v)).map(|v| json!({ "value": (v * 10.0).round() / 10.0, "votes": fiche["rating"]["votes"].as_i64() })),
         "art": art, "subtitles": subtitles,
-        "duration_s": t["duration_s"].as_f64().map(|d| d.round() as i64), "mime": clip(&t["mime"], 60),
+        "duration_s": t["duration_s"].as_f64().map(|d| d.round() as i64), "mime": clip(&t["mime"], 60), "size": t["size"].as_i64().filter(|n| *n >= 0),
         "level": clip(&fiche["sharing"]["level"], 16).unwrap_or_else(|| "private".into()),
+        "min_level": crate::media_share::audience_min(fiche),
         "rights": clip(&fiche["source"]["rights"], 24), "added": fiche["generated_at"].as_i64(),
     });
     if is_recipe {
@@ -709,6 +710,36 @@ pub async fn library<B: BlobStore>(dav: &DavState<B>, owner: &str) -> Result<Val
         })
         .collect();
     items.extend(bare);
+    // Provenance : une copie d'un média d'ami (même blob, rangée sous `/Media`) porte `copy_of` (le proche) ; un fichier
+    // personnel n'a rien. C'est la trace du partage : l'interface n'a pas besoin d'un dossier `De_<ami>` pour la montrer.
+    let o = owner.to_owned();
+    let copies: HashMap<String, (String, bool)> = dav
+        .db
+        .readers()
+        .read(move |c| {
+            let who = "json_extract(e.data, '$.shared_by')";
+            let label = format!(
+                "COALESCE((SELECT json_extract(k.content, '$.name') FROM nostr_events k WHERE k.pubkey = {who} AND k.kind = 0 ORDER BY k.created_at DESC LIMIT 1), \
+                 (SELECT substr(i.email, 1, instr(i.email, '@') - 1) FROM identities i WHERE i.hex = {who}), substr({who}, 1, 8))"
+            );
+            let mut stmt = c.prepare(&format!("SELECT e.path, {label}, json_extract(e.data, '$.share_unlock') IS NOT NULL FROM ucloud_entries e WHERE e.owner_hex = ?1 AND e.type = 'file' AND {who} IS NOT NULL"))?;
+            let rows = stmt.query_map([&o], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, bool>(2)?))))?.collect::<Result<HashMap<_, _>, _>>()?;
+            Ok(rows)
+        })
+        .await?;
+    for item in &mut items {
+        let from = item["path"].as_str().and_then(|p| copies.get(p)).cloned();
+        if let Some((from, unlocked)) = from {
+            item["copy_of"] = json!(from);
+            // La fiche d'une copie est celle de l'ami (son niveau de partage y est `circle`) ; pour son destinataire, elle n'est partagée
+            // que s'il a déverrouillé le partage (attestation) puis partagé lui-même.
+            if unlocked {
+                item["share_unlocked"] = json!(true);
+            } else {
+                item["level"] = json!("private");
+            }
+        }
+    }
     Ok(json!({ "items": items, "pending": pending }))
 }
 

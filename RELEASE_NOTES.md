@@ -1,3 +1,31 @@
+## 3.14.15926535 — Ses films, ses copies, et qui peut les copier
+
+Huitième décimale de π. La médiathèque distingue ce qui est à vous de ce qu'un proche vous a confié, et chaque œuvre dit qui peut
+la copier.
+
+- **Un dossier `/Media` pour les copies d'amis** (`/Media/Films`, `/Media/Series`, `/Media/Music`, `/Media/Videos`) : le film ou le
+  morceau copié depuis la médiathèque d'un ami n'est plus mêlé à vos fichiers, et un simple partage de vidéo ou de musique y arrive
+  aussi. Une copie n'est jamais réencodée ; elle se garde ou se supprime, et « Ranger » n'y touche pas. Les copies déjà reçues sont
+  déplacées au démarrage (rejouable, sans rien écraser). Vos fichiers restent dans `/Vidéos` et `/Musique`.
+- **Une copie reste une copie** : son niveau de partage s'affiche « privé » quelle que soit la fiche de l'ami, et la republier est
+  refusée, sauf si vous possédez aussi l'original (même contenu) ou si vous attestez l'avoir (`POST /api/v1/ucloud/media/unlock`, depuis
+  la fiche de la PWA ou `media share --attest`). La provenance (`shared_by`) survit à une restauration de sauvegarde.
+- **Qui peut copier une œuvre** : `sharing.min_level` dans la fiche `media/v1` (1 Contact … 5 Famille), annoncé dans l'événement
+  vidéo (tag `min_level`) et contrôlé par la station de l'auteur au moment de la copie (« cette œuvre est réservée au cercle Famille »).
+  Par défaut : Famille pour une copie privée, tous les amis N¹ pour une œuvre libre ou créée par vous. `POST /api/v1/ucloud/media/audience`
+  change le cercle et republie une œuvre déjà partagée. Tous les amis N¹ voient toujours le titre (le relai réserve ces événements au N¹).
+- **Médiathèque de la PWA** : copies privées et œuvres libres ou créées séparées (puces de droits et deux sections sur l'accueil), repère
+  « Copie de X » et droits sur la fiche, choix « Qui peut le copier ? », suppression avec fichier, fiche, affiche et sous-titres, taille sur
+  les cartes, tri « Plus lourds », et « Libérer de la place » (les copies d'amis, les plus lourdes d'abord, avec « Annuler »). Les
+  tris Année, Mieux notés et Durée n'avaient aucun effet sur la grille des films : corrigé.
+- **Photos d'un article ou d'une note** : elles sont aussi copiées dans `/Public/Blog` (copie chiffrée séparée, comptée dans l'espace),
+  pour se voir et se supprimer depuis Fichiers.
+- **Fichiers** : `/Media` et `/Public/Blog` disent ce qu'ils contiennent.
+- **Budget des écrans** : 1 392 Ko bruts et 528 Ko en gzip (1 376 et 524 avant) ; le partage et l'espace de la médiathèque sont deux
+  modules à part (`m-media-share.js`, `m-media-space.js`).
+- **Plugin `media`** (dépôt `astroportd-plugins`) : un fichier sous 1 Go pour 2 h 30 (débit plafonné, retaillage), et la commande `media`
+  (`ls`, `rm`, `shrink`, `circles`, `share --to famille`).
+
 ## 3.14.1592653 — Toutes les photos arrivent, même chez une autre station
 
 Septième décimale de π. Les envois entre stations ne perdent plus rien au-delà d'une dizaine de fichiers, et chaque dossier du

@@ -373,14 +373,14 @@ def _wav(seconds=2, rate=8000):
     return b'RIFF' + struct.pack('<I', 36 + len(data)) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 1, rate, rate * 2, 2, 16) + b'data' + struct.pack('<I', len(data)) + data
 WAV = _wav()
 def _m(path, typ, title, **kw):
-    base = dict(path=path, fiche=path.rsplit('.', 1)[0] + '.media.json', type=typ, title=title, genres=[], keywords=[], cast=[], directors=[], art={}, subtitles=[], level='private', duration_s=245, mime='audio/mpeg' if typ == 'music' else 'video/mp4')
+    base = dict(path=path, fiche=path.rsplit('.', 1)[0] + '.media.json', type=typ, title=title, genres=[], keywords=[], cast=[], directors=[], art={}, subtitles=[], level='private', rights='private_copy', min_level=5, size=800_000_000, duration_s=245, mime='audio/mpeg' if typ == 'music' else 'video/mp4')
     return {**base, **kw}
 MEDIA = [
     _m('/Vidéos/Films/Le Voyage de Chihiro (2001).mp4', 'film', 'Le Voyage de Chihiro', year=2001, duration_s=7500, genres=['Animation', 'Fantastique'], directors=['Hayao Miyazaki'], cast=['Rumi Hiiragi', 'Miyu Irino'], keywords=['esprits'], overview="Chihiro, dix ans, découvre un monde peuplé d'esprits.", **{'art_': 1},
        tagline='Un voyage au pays des esprits', rating=dict(value=8.5, votes=16000), runtime_min=125, certification='TP', countries=['JP'], original_language='ja', release_date='2001-07-20', companies=['Studio Ghibli'],
        roles=[dict(name='Rumi Hiiragi', character='Chihiro', tmdb=1), dict(name='Miyu Irino', character='Haku', tmdb=2)], crew=[dict(name='Hayao Miyazaki', job='Director', tmdb=608)], audio=[dict(lang='ja', codec='aac', channels=2), dict(lang='fr', codec='aac', channels=2)], video=dict(width=1920, height=1080)),
-    _m('/Vidéos/Films/Princesse Mononoké (1997).mp4', 'film', 'Princesse Mononoké', year=1997, duration_s=8000, genres=['Animation', 'Fantastique'], directors=['Hayao Miyazaki'], crew=[dict(name='Hayao Miyazaki', job='Director', tmdb=608)], roles=[dict(name='Yōji Matsuda', character='Ashitaka', tmdb=3)], rating=dict(value=8.3, votes=9000), audio=[dict(lang='fr', codec='aac', channels=6)]),
-    _m('/Vidéos/Autres/Atelier vélo (2024).mp4', 'video', 'Atelier vélo', year=2024, duration_s=600, level='circle'),
+    _m('/Vidéos/Films/Princesse Mononoké (1997).mp4', 'film', 'Princesse Mononoké', year=1997, copy_of='Léa', size=1_400_000_000, duration_s=8000, genres=['Animation', 'Fantastique'], directors=['Hayao Miyazaki'], crew=[dict(name='Hayao Miyazaki', job='Director', tmdb=608)], roles=[dict(name='Yōji Matsuda', character='Ashitaka', tmdb=3)], rating=dict(value=8.3, votes=9000), audio=[dict(lang='fr', codec='aac', channels=6)]),
+    _m('/Vidéos/Autres/Atelier vélo (2024).mp4', 'video', 'Atelier vélo', year=2024, duration_s=600, level='circle', rights='owner', min_level=3),
     _m('/Vidéos/Séries/Kaamelott/Saison 01/Kaamelott S01E01.mp4', 'episode', 'Heat', series=dict(name='Kaamelott', season=1, episode=1), duration_s=210),
     _m('/Vidéos/Séries/Kaamelott/Saison 01/Kaamelott S01E02.mp4', 'episode', 'Les Tartes aux myrtilles', series=dict(name='Kaamelott', season=1, episode=2), duration_s=212),
 ] + [_m(f'/Musique/DJ Test/Mon Mix/0{i} - {a} - {t}.mp3', 'music', t, music=dict(artist=a, album='Mon Mix', album_artist='DJ Test', track=i, mix_start_s=(i - 1) * 200), level='circle' if i == 1 else 'private')
@@ -1023,6 +1023,15 @@ class H(BaseHTTPRequestHandler):
             for it in MEDIA:
                 if it['fiche'] in body['paths']: it['level'] = 'circle' if body['on'] else 'private'
             return self.send(200, dict(shared=body['on'], events=len(body['paths']), list=(body.get('list') or {}).get('kind')))
+        if p == '/api/v1/ucloud/media/audience':
+            it = next(i for i in MEDIA if i['fiche'] == body['path'])
+            it['min_level'] = body.get('min_level') or (5 if it.get('rights') == 'private_copy' else 3)
+            return self.send(200, dict(path=body['path'], min_level=it['min_level'], shared=it['level'] == 'circle'))
+        if p == '/api/v1/ucloud/media/unlock':
+            it = next(i for i in MEDIA if i['path'] == body['path'])
+            if body['on'] and not body.get('attest'): return self.send(400, dict(error="l'attestation est nécessaire pour déverrouiller le partage"))
+            it['share_unlocked'] = bool(body['on'])
+            return self.send(200, dict(path=body['path'], unlocked=bool(body['on'])))
         if p == '/api/v1/ucloud/media/friends/request':
             it = next(i for i in FRIENDS['items'] if i['event_id'] == body['event_id'])
             if it['copied']: return self.send(200, dict(state='copied', path=it['copied']))

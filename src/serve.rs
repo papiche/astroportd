@@ -792,6 +792,20 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
             activity.publish("system", "uCloud", format!("tiroir système « _ » : migration impossible ({e})"), None);
         }
     }
+    // Copies de médiathèque d'amis déjà reçues : de `/Vidéos` et `/Musique` (fichiers personnels) vers `/Media`.
+    match astro_dav::adopt::migrate_media_copies(&db).await {
+        Ok(owners) => {
+            for owner in &owners {
+                publisher.notify(owner);
+            }
+            if !owners.is_empty() {
+                activity.publish("system", "uCloud", format!("copies de médias d'amis rangées sous /Media ({} compte(s))", owners.len()), None);
+            }
+        }
+        Err(e) => {
+            activity.publish("system", "uCloud", format!("copies de médias : migration impossible ({e})"), None);
+        }
+    }
     let circle = Arc::new(DbCircle::new());
     circle.refresh(&db).await?;
     // La clé de la coopérative est signée par cette station : ses témoins (Ğ1Billets…) doivent passer le pare-feu social.

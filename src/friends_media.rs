@@ -10,7 +10,7 @@
 //! - **Service, chez l'ami** : la station vérifie que le demandeur est un **proche réciproque** et que l'ami a **lui-même publié**
 //!   ce fichier pour son cercle (un événement 21/22 de sa main porte cette empreinte), puis envoie le fichier, sa fiche, son
 //!   affiche, sa pochette et ses sous-titres par le partage ordinaire ([`crate::sharing`]). Un refus est dit au demandeur.
-//! - **Arrivée** : [`crate::share_inbox`] range la copie dans `/Partages/De_<ami>/` et rapatrie le blob par le maillage ; la
+//! - **Arrivée** : [`crate::share_inbox`] range la copie sous `/Media/` (même place que chez l'ami : `/Media/Films`, `/Media/Series`, `/Media/Music`, jamais dans `/Vidéos` qui reste personnel) et rapatrie le blob par le maillage ; la
 //!   médiathèque la reconnaît à son empreinte et la lit comme un fichier du membre.
 
 use std::collections::HashMap;
@@ -61,6 +61,17 @@ fn clip(s: Option<&str>, max: usize) -> Option<String> {
     s.map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(max).collect())
 }
 
+/// Cercle minimum demandé par un événement vidéo (tag `min_level`), s'il en porte un valide.
+pub fn min_level_of(tags: &[Vec<String>]) -> Option<u8> {
+    tag(tags, "min_level").and_then(|v| v.parse::<u8>().ok()).filter(|n| (1..=5).contains(n))
+}
+
+/// Refus motivé si le cercle `level` du demandeur (chez l'auteur) est sous le minimum de l'œuvre ; `tags` : JSON des tags de l'événement.
+pub fn audience_refusal(tags: Option<&str>, level: u8) -> Option<String> {
+    let min = min_level_of(&serde_json::from_str::<Vec<Vec<String>>>(tags?).ok()?)?;
+    (level < min).then(|| format!("cette œuvre est réservée au cercle « {} » (et au-delà) de votre ami", crate::proximity::LEVELS.iter().find(|l| l.0 == min).map_or("?", |l| l.1)))
+}
+
 /// Blob chiffré désigné par l'événement (`url /ipfs/<cid>`), s'il est échangeable.
 pub fn cid_of(e: &Event) -> Option<String> {
     tag(&e.tags, "url").and_then(|u| u.strip_prefix("/ipfs/")).filter(|c| astro_dav::blob::is_cid(c)).map(str::to_owned)
@@ -81,6 +92,7 @@ pub fn item_of(e: &Event) -> Option<(String, Value)> {
     let mut item = json!({
         "event_id": e.id, "type": typ, "title": title, "mime": clip(tag(&e.tags, "m"), 60), "duration_s": num("duration"),
         "size": num("size"), "year": num("year"), "genres": genres, "published_at": e.created_at,
+        "min_level": num("min_level").filter(|n| (1..=5).contains(n)),
     });
     if typ == "music" {
         item["music"] = json!({ "artist": clip(tag(&e.tags, "artist"), 200), "album": clip(tag(&e.tags, "album"), 200), "album_artist": clip(tag(&e.tags, "album_artist"), 200), "track": num("track_number") });
@@ -398,7 +410,7 @@ impl<O: Outbox + 'static> FriendsMedia<O> {
             return Err("vous n'êtes pas un proche réciproque de cette personne".into());
         }
         let (a, r, xx) = (author.to_owned(), requester.to_owned(), x.to_owned());
-        let (published, path, served): (bool, Option<String>, Option<i64>) = self
+        let (published, path, served, tags): (bool, Option<String>, Option<i64>, Option<String>) = self
             .db
             .readers()
             .read(move |c| {
@@ -409,12 +421,22 @@ impl<O: Outbox + 'static> FriendsMedia<O> {
                 )?;
                 let path = c.query_row("SELECT path FROM ucloud_entries WHERE owner_hex = ?1 AND sha_plain = ?2 AND type = 'file' AND cid IS NOT NULL ORDER BY path LIMIT 1", params![a, xx], |r| r.get(0)).optional()?;
                 let served = c.query_row("SELECT at FROM media_requests WHERE side = 'served' AND owner_hex = ?1 AND peer = ?2 AND x = ?3", params![a, r, xx], |r| r.get(0)).optional()?;
-                Ok((published, path, served))
+                let tags = c
+                    .query_row("SELECT e.tags FROM nostr_events e JOIN nostr_tags t ON t.event_id = e.seq AND t.name = 'x' AND t.value = ?2 WHERE e.pubkey = ?1 AND e.kind IN (21, 22) ORDER BY e.created_at DESC LIMIT 1", params![a, xx], |r| r.get::<_, String>(0))
+                    .optional()?;
+                Ok((published, path, served, tags))
             })
             .await
             .map_err(|e| e.to_string())?;
         if !published {
             return Err("ce fichier n'est pas partagé avec le cercle de son propriétaire".into());
+        }
+        // Le cercle minimum choisi par l'ami pour cette œuvre (tag `min_level` de son événement ; absent : tout proche réciproque).
+        // Le cercle du demandeur est connu de l'auteur seul (événement privé des niveaux) ; non rangé : Ami, le défaut d'un réciproque.
+        let (ranks, _) = crate::proximity::load(&self.db, self.keys.as_ref(), author).await?;
+        let level = ranks.get(requester).copied().unwrap_or_else(|| crate::proximity::default_level(true));
+        if let Some(refusal) = audience_refusal(tags.as_deref(), level) {
+            return Err(refusal);
         }
         let path = match path {
             Some(p) => p,
@@ -526,6 +548,18 @@ impl<O: Outbox + 'static> FriendsMedia<O> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_artwork_can_be_reserved_for_a_circle() {
+        let tags = |n: &str| serde_json::to_string(&vec![vec!["min_level".to_owned(), n.to_owned()]]).unwrap();
+        assert!(audience_refusal(Some(&tags("5")), 5).is_none(), "Famille : ouvert");
+        let why = audience_refusal(Some(&tags("5")), 3).expect("un Ami n'entre pas dans Famille");
+        assert!(why.contains("Famille"), "{why}");
+        assert!(audience_refusal(Some(&tags("3")), 3).is_none(), "Ami : ouvert à un Ami");
+        assert!(audience_refusal(Some(&tags("4")), 3).unwrap().contains("Proche"));
+        assert!(audience_refusal(None, 1).is_none(), "ancien événement sans min_level : tout réciproque, comme avant");
+        assert!(audience_refusal(Some(&tags("9")), 1).is_none(), "valeur hors bornes ignorée");
+    }
+
     use astro_nostr_proto::UnsignedEvent;
 
     use super::*;
@@ -554,7 +588,7 @@ mod tests {
         // La copie déjà chez le membre d'abord, puis le blob le plus répandu.
         let items = vec![json!({"type": "film", "ids": {"tmdb": 1}, "sources": 1, "copied": null, "n": 1}), json!({"type": "film", "ids": {"tmdb": 1}, "sources": 3, "copied": null, "n": 2})];
         assert_eq!(best_copy(&items, &Work { tmdb: Some(1), ..Work::default() }).unwrap()["n"], 2);
-        let items = [items, vec![json!({"type": "film", "ids": {"tmdb": 1}, "sources": 1, "copied": "/Vidéos/Films/x.mp4", "n": 3})]].concat();
+        let items = [items, vec![json!({"type": "film", "ids": {"tmdb": 1}, "sources": 1, "copied": "/Media/Films/x.mp4", "n": 3})]].concat();
         assert_eq!(best_copy(&items, &Work { tmdb: Some(1), ..Work::default() }).unwrap()["n"], 3);
     }
 

@@ -299,7 +299,7 @@ impl<O: Outbox> Sharing<O> {
     }
 
     /// Comme [`Self::send`], pour une copie de médiathèque : chaque fichier est rangé chez l'ami dans le **même dossier** que chez
-    /// soi (`/Vidéos/Films`, `/Musique/<artiste>/<album>`…), pas dans `/Partages`.
+    /// soi mais sous `/Media` (`/Media/Films`, `/Media/Series`, `/Media/Music/<artiste>/<album>`…), pas dans `/Partages`.
     pub async fn send_to_library(&self, owner: &str, paths: &[String], friends: &[String]) -> Result<Value, String> {
         self.send_with(owner, paths, friends, true).await
     }

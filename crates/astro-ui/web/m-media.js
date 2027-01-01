@@ -4,6 +4,8 @@
 // et enrichies ici (titre, genres, mots-clés, distribution, album…), recherche sur tout ce qu'elles disent.
 
 import { makeCascadeUi } from './m-media-cascade.js';
+import { makeShareBox } from './m-media-share.js';
+import { makeSpaceUi } from './m-media-space.js';
 import { richUi, peopleIndex } from './m-media-tmdb.js';
 
 const A = '/api/v1/ucloud/media';
@@ -79,14 +81,23 @@ export default async function media(root, K, q) {
   const KINDS = [['', 'Tout'], ['film', 'Films'], ['episode', 'Séries'], ['video', 'Vidéos'], ['music', 'Musique'], ['people', 'Personnes'], ['friends', 'Chez mes amis'], ['earnings', 'Mes retombées']];
   let items = [], kind = q.get('k') || '', open = null, friends = null, polling = false, safety = {};
   const filt = { genre: '', audio: '', sort: '' };
+  // Copies privées d'un côté, œuvres libres ou créées par le membre de l'autre : ce qu'on peut en faire n'est pas la même chose.
+  const FREE = ['free_licence', 'public_domain', 'owner', 'licensed'];
+  const bucket = it => (it.rights === 'private_copy' ? 'private' : FREE.includes(it.rights) ? 'free' : '');
+  let rt = q.get('r') || '';
+  const RBUCKETS = [['', 'Tous les droits'], ['private', '🔒 Copies privées'], ['free', '🌍 Libres et créations']];
+  const SAYS = { private: 'Copies privées : pour vous et votre cercle seulement, jamais en public.', free: 'Licence libre, domaine public, ou vos propres créations.' };
   const LICENCES = [['', 'Aucune licence'], ['CC-BY-4.0', 'CC BY'], ['CC-BY-SA-4.0', 'CC BY-SA'], ['CC-BY-NC-4.0', 'CC BY-NC'], ['CC-BY-NC-SA-4.0', 'CC BY-NC-SA'], ['CC0-1.0', 'CC0 (domaine public)']];
   const art = it => it.art?.poster || it.art?.cover || it.art?.still || it.art?.backdrop || (it.type === 'photo' ? it.path : null);
   const cascade = makeCascadeUi(root, K, { licences: LICENCES, art, load: () => load(), detail: it => detail(it) });
+  const shareBox = makeShareBox(K, { reopen: () => open && open() });
   const find = h('input', { type: 'search', placeholder: t('Titre, artiste, genre, acteur, mot-clé…'), 'aria-label': t('Rechercher dans la médiathèque'), maxlength: 120, oninput: () => draw() });
   find.value = q.get('q') || '';
   const kinds = h('div', { class: 'bar mm-kinds', role: 'group', 'aria-label': t('Type') }, KINDS.map(([k, l]) => h('button', { class: 'ghost', 'data-k': k, onclick: () => { kind = k; open = null; draw(); } }, t(l))));
+  const spaceBox = h('div');
+  const rbar = h('div', { class: 'bar mm-rights', role: 'group', 'aria-label': t('Droits') }), rsays = h('small', { class: 'muted', role: 'note' });
   const fbar = h('div'), body = h('div', { class: 'mm-body' }), note = h('p', { class: 'muted', role: 'status' });
-  root.replaceChildren(h('div', { class: 'bar' }, find, cascade.slateBtn), kinds, fbar, note, body);
+  root.replaceChildren(h('div', { class: 'bar' }, find, cascade.slateBtn), spaceBox, kinds, rbar, rsays, fbar, note, body);
 
   const thumb = (path, emoji) => {
     const img = h('img', { alt: '', loading: 'lazy' });
@@ -95,7 +106,24 @@ export default async function media(root, K, q) {
   };
   // Copies vérifiées chez des amis d'un fichier partagé : pastille discrète dans la liste, phrase dans la fiche.
   const sfOf = it => (it.level === 'circle' ? safety[it.path] : null);
-  const dot = it => { const f = sfOf(it); return !f ? '' : f.safe ? '🟢 ' : f.copies || f.packed ? '🟡 ' : '⏳ '; };
+  const dot = it => { const f = sfOf(it); return (it.copy_of ? '📥 ' : '') + (!f ? '' : f.safe ? '🟢 ' : f.copies || f.packed ? '🟡 ' : '⏳ '); };
+  // Origine et droits, dits en clair : d'où vient l'œuvre, et ce qu'on peut en faire.
+  const copyPill = it => (it.copy_of ? h('span', { class: 'pill', title: t('Copie reçue d\'un proche : elle peut être redemandée tant qu\'il la partage.') }, '📥 ' + t('Copie de {0}', it.copy_of)) : '');
+  const RIGHTS = { private_copy: 'Droits : copie privée, partageable avec votre cercle seulement (Famille par défaut), jamais en public.', free_licence: 'Droits : licence libre.', public_domain: 'Droits : domaine public.', owner: 'Droits : vous en êtes l\'auteur.', licensed: 'Droits : vous détenez une licence de diffusion.' };
+  const rightsLine = it => (RIGHTS[it.rights] ? h('p', { class: 'muted' }, '⚖ ' + t(RIGHTS[it.rights])) : '');
+  const files = it => [...new Set([it.path, it.fiche, ...Object.values(it.art || {}), ...(it.subtitles || []).map(x => x.path)].filter(Boolean))];
+  const space = makeSpaceUi(K, { files, reload: () => load() });
+  // Supprimer : le fichier, sa fiche, son affiche et ses sous-titres vont ensemble à la corbeille (30 jours, « Annuler » dans le message) ;
+  // un partage en cours est d'abord retiré, pour que vos amis ne voient pas un film disparu.
+  const removeBtn = it => h('button', { class: 'ghost danger mm-rm', title: it.copy_of ? t('Une copie peut être redemandée tant que votre ami la partage.') : '', onclick: async ev => {
+    if (!confirm(t('Supprimer « {0} » et ses fichiers associés (fiche, affiche, sous-titres) ?', it.title))) return;
+    ev.target.disabled = true;
+    try {
+      if (it.level === 'circle' && it.fiche) await api(A + '/share', { method: 'POST', body: { paths: [it.fiche], on: false } });
+      await K.trash(files(it), () => load());
+      open = null; await load();
+    } catch (e) { ev.target.disabled = false; toast(e.message, 0); }
+  } }, '🗑 ' + t('Supprimer ce média'));
   const ago = s => { const hrs = Math.max(1, Math.round((Date.now() / 1000 - s) / 3600)); return hrs < 48 ? t('vérifié il y a {0} h', hrs) : t('vérifié il y a {0} j', Math.round(hrs / 24)); };
   const safeLine = it => {
     const f = sfOf(it);
@@ -118,7 +146,7 @@ export default async function media(root, K, q) {
 
   async function load() {
     try {
-      const [r, sf] = await Promise.all([api(A), api(A + '/safety').catch(() => null), cascade.refreshSlate()]);
+      const [r, sf] = await Promise.all([api(A), api(A + '/safety').catch(() => null), cascade.refreshSlate(), space.refresh()]);
       items = r.items.filter(i => i.type !== 'plant'); safety = sf?.files || {};
       note.textContent = r.pending ? t('{0} fiche(s) en cours de lecture…', r.pending) : '';
       if (r.pending) setTimeout(() => root.isConnected && load(), 1500);
@@ -127,46 +155,68 @@ export default async function media(root, K, q) {
   }
 
   // Liste filtrée : type choisi, puis chaque mot de la recherche retrouvé quelque part dans la fiche.
-  const shown = () => { const words = norm(find.value).split(/\s+/).filter(Boolean); return items.filter(it => (!kind || it.type === kind) && (!filt.genre || it.genres?.includes(filt.genre)) && (!filt.audio || it.audio?.some(a => a.lang === filt.audio)) && words.every(w => hay(it).includes(w))).sort(rich.order(filt.sort)); };
+  const shown = () => { const words = norm(find.value).split(/\s+/).filter(Boolean); return items.filter(it => (!kind || it.type === kind) && (!rt || bucket(it) === rt) && (!filt.genre || it.genres?.includes(filt.genre)) && (!filt.audio || it.audio?.some(a => a.lang === filt.audio)) && words.every(w => hay(it).includes(w))).sort(rich.order(filt.sort)); };
 
   function draw() {
     kinds.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === kind)));
     fbar.hidden = !!open;
+    spaceBox.replaceChildren(open || ['people', 'friends', 'earnings'].includes(kind) ? '' : space.bar(items));
+    // Puces de droits (avec leur nombre) : seulement pour la bibliothèque, pas pour Personnes, Chez mes amis ni Mes retombées.
+    const lib = items.filter(i => (!kind || i.type === kind) && i.type !== 'plant');
+    rbar.hidden = rsays.hidden = !!open || ['people', 'friends', 'earnings'].includes(kind) || !lib.some(bucket);
+    rbar.replaceChildren(...RBUCKETS.map(([r, l]) => h('button', { class: 'ghost', 'data-r': r, 'aria-pressed': String(r === rt), onclick: () => { rt = r; open = null; draw(); } },
+      t(l), ' ', h('small', { class: 'muted' }, String(r ? lib.filter(i => bucket(i) === r).length : lib.length)))));
+    rsays.textContent = rt ? t(SAYS[rt]) : '';
     if (open) return open();
     if (kind === 'people') return body.replaceChildren(rich.peopleList(peopleIndex(items), norm(find.value).split(/\s+/).filter(Boolean)));
     if (kind === 'friends') return drawFriends();
     if (kind === 'earnings') return cascade.drawEarnings(body);
     const list = shown();
-    const home = !kind && !find.value.trim() && !filt.genre && !filt.audio && !filt.sort;
+    const home = !kind && !rt && !find.value.trim() && !filt.genre && !filt.audio && !filt.sort;
     fbar.replaceChildren(items.length && kind !== 'music' && kind !== 'people' ? rich.filters(items, filt, draw) : '');
     if (!items.length) return body.replaceChildren(h('div', { class: 'card' }, h('h2', {}, t('Votre médiathèque est vide')),
       h('p', {}, t('Les films, séries, vidéos et morceaux ajoutés avec leur fiche (outil « media » de la station, ou « Ouvrir avec » depuis Firefox) apparaissent ici, prêts à être lus.'))));
     if (!list.length) return body.replaceChildren(h('p', { class: 'muted' }, t('Rien ne correspond à cette recherche.')));
-    const films = list.filter(i => i.type === 'film' || i.type === 'video').sort(byTitle), eps = list.filter(i => i.type === 'episode'), songs = list.filter(i => i.type === 'music'), commons = list.filter(i => ['photo', 'document', 'article'].includes(i.type)).sort(byTitle);
+    const films = list.filter(i => i.type === 'film' || i.type === 'video').sort(filt.sort ? () => 0 : byTitle), eps = list.filter(i => i.type === 'episode'), songs = list.filter(i => i.type === 'music'), commons = list.filter(i => ['photo', 'document', 'article'].includes(i.type)).sort(byTitle);
     const series = [...new Set(eps.map(i => i.series?.name || i.title))].sort();
     const albums = [...new Set(songs.map(albumKey))].sort();
     const grid = (title, cards) => cards.length ? h('section', {}, h('h2', {}, title, ' ', h('small', { class: 'muted' }, String(cards.length))), h('div', { class: 'mm-grid' }, cards)) : '';
-    if (home) return body.replaceChildren(...homeShelves(list, films, series, eps, albums, songs));
+    if (home) return body.replaceChildren(...(homeSections(list) || homeShelves(list, films, series, eps, albums, songs)));
     body.replaceChildren(
-      grid(t('Films et vidéos'), films.map(it => card(it.title, dot(it) + [it.year, dur(it.duration_s)].filter(Boolean).join(' · '), art(it), '🎬', () => detail(it)))),
+      grid(t('Films et vidéos'), films.map(it => card(it.title, dot(it) + [it.year, dur(it.duration_s), it.size ? K.bytes(it.size) : ''].filter(Boolean).join(' · '), art(it), '🎬', () => detail(it)))),
       grid(t('Séries'), series.map(n => { const e = eps.filter(i => (i.series?.name || i.title) === n); return card(n, t('{0} épisode(s)', e.length), e.map(art).find(Boolean), '📺', () => show(n, e)); })),
       grid(t('Musique'), albums.map(k => { const s = songs.filter(i => albumKey(i) === k), [who, alb] = k.split('\n'); return card(alb || t('Morceaux'), who, s.map(art).find(Boolean), '🎵', () => album(k, s)); })),
       grid(t('Communs'), commons.map(it => card(it.title, it.commons?.spdx || '', art(it), emojiOf(it.type), () => detail(it)))));
   }
 
   // Accueil : bandeau du soir, puis étagères (récents, mieux notés, un genre à la fois, séries, musique).
-  function homeShelves(list, films, series, eps, albums, songs) {
-    const seen = it => rich.poster(it, dot(it) + [it.year, dur(it.duration_s)].filter(Boolean).join(' · '), () => detail(it));
+  // Accueil en deux sections quand la médiathèque mêle les deux familles : copies privées d'un côté, œuvres libres ou créées de l'autre
+  // (et, s'il y en a, celles dont les droits ne sont pas précisés). Chaque section a ses propres étagères ; une seule famille : pas de titre.
+  function homeSections(list) {
+    const SECT = [['private', '🔒 Copies privées'], ['free', '🌍 Libres et créations'], ['', 'Droits non précisés']];
+    const parts = SECT.map(([b, title]) => [b, title, list.filter(i => bucket(i) === b)]).filter(([, , l]) => l.some(i => ['film', 'video', 'episode', 'music'].includes(i.type)));
+    if (parts.length < 2) return null;
+    return parts.flatMap(([b, title, l], n) => {
+      const films = l.filter(i => i.type === 'film' || i.type === 'video').sort(byTitle), eps = l.filter(i => i.type === 'episode'), songs = l.filter(i => i.type === 'music');
+      const series = [...new Set(eps.map(i => i.series?.name || i.title))].sort(), albums = [...new Set(songs.map(albumKey))].sort();
+      return [h('header', { class: 'mm-sect', 'data-b': b }, h('h2', {}, t(title), ' ', h('small', { class: 'muted' }, String(l.length))),
+          b ? h('button', { class: 'ghost', onclick: () => { rt = b; open = null; draw(); } }, t('Voir seulement')) : ''),
+        b ? h('small', { class: 'muted' }, t(SAYS[b])) : '', ...homeShelves(l, films, series, eps, albums, songs, n === 0)];
+    });
+  }
+
+  function homeShelves(list, films, series, eps, albums, songs, banner = true) {
+    const seen = it => rich.poster(it, dot(it) + [it.year, dur(it.duration_s), it.size ? K.bytes(it.size) : ''].filter(Boolean).join(' · '), () => detail(it));
     const recent = [...films].sort((a, b) => (b.added || 0) - (a.added || 0)).slice(0, 20), rated = films.filter(f => f.rating).sort((a, b) => b.rating.value - a.rating.value).slice(0, 20);
     const genres = Object.entries(films.flatMap(f => f.genres || []).reduce((m, g) => ({ ...m, [g]: (m[g] || 0) + 1 }), {})).filter(([, n]) => n >= 3).sort((a, b) => b[1] - a[1]).slice(0, 5);
     const sh = (title, cards, n) => rich.shelf(title, cards, n);
-    return [rich.banner(films), sh(t('Ajoutés récemment'), recent.map(seen)), rated.length > 2 ? sh(t('Les mieux notés'), rated.map(seen)) : '',
+    return [banner ? rich.banner(films) : '', sh(t('Ajoutés récemment'), recent.map(seen)), rated.length > 2 ? sh(t('Les mieux notés'), rated.map(seen)) : '',
       ...genres.map(([g, n]) => sh(g, films.filter(f => f.genres.includes(g)).map(seen), String(n))),
       sh(t('Séries'), series.map(n => { const e = eps.filter(i => (i.series?.name || i.title) === n); return card(n, t('{0} épisode(s)', e.length), e.map(art).find(Boolean), '📺', () => show(n, e)); })),
       sh(t('Musique'), albums.map(k => { const s = songs.filter(i => albumKey(i) === k), [who, alb] = k.split('\n'); return card(alb || t('Morceaux'), who, s.map(art).find(Boolean), '🎵', () => album(k, s)); }))].filter(Boolean);
   }
 
-  const meta = it => [it.year, dur(it.duration_s), ...(it.genres || []), it.plant?.scientific, it.commons?.spdx].filter(Boolean).join(' · ');
+  const meta = it => [it.year, dur(it.duration_s), it.size ? K.bytes(it.size) : '', ...(it.genres || []), it.plant?.scientific, it.commons?.spdx].filter(Boolean).join(' · ');
   const shared = it => (it.level === 'circle' ? h('span', { class: 'pill ok' }, t('Partagé avec mes amis')) : '');
   const play = it => (it.type === 'music' ? listen(K, [it]) : watch(K, root, it));
   const make = it => {
@@ -182,39 +232,15 @@ export default async function media(root, K, q) {
 
   // « Partager avec mes amis » (un film, ou une série / un album comme liste) et la trace : qui l'a copié, de qui je le tiens,
   // qui le repartage. Le fichier circule sous le même blob : rien n'est rechiffré, aucun nouveau CID.
-  function shareBox(list, group) {
-    const fiches = list.map(i => i.fiche), sw = h('input', { type: 'checkbox', id: 'mm-sh', checked: list.every(i => i.level === 'circle') }), tr = h('div', { class: 'muted' });
-    const trace = async () => {
-      try {
-        const rs = await Promise.all(fiches.slice(0, 20).map(f => api(A + '/trace?path=' + encodeURIComponent(f))));
-        const copies = [...new Map(rs.flatMap(r => r.copies).map(c => [c.label, c])).values()], from = [...new Set(rs.map(r => r.from).filter(Boolean))], again = [...new Set(rs.flatMap(r => r.reshared))];
-        tr.replaceChildren(...[from.length && h('p', {}, t('Reçu de {0}', from.join(', '))),
-          copies.length ? h('p', {}, t('Copié par : {0}', copies.map(c => `${c.label} (${K.when(c.at)})`).join(', '))) : sw.checked && h('p', {}, t('Personne ne l\'a encore copié.')),
-          again.length && h('p', {}, t('Repartagé par : {0}', again.join(', ')))].filter(Boolean));
-      } catch (e) { tr.textContent = e.message; }
-    };
-    sw.onchange = async () => {
-      sw.disabled = true;
-      try {
-        await api(A + '/share', { method: 'POST', body: { paths: fiches, on: sw.checked, ...(group && { list: group }) } });
-        list.forEach(i => { i.level = sw.checked ? 'circle' : 'private'; });
-        toast(sw.checked ? t('Partagé avec vos amis') : t('Partage retiré : les copies déjà faites restent chez vos amis'), 1);
-        trace();
-      } catch (e) { sw.checked = !sw.checked; toast(e.message, 0); }
-      sw.disabled = false;
-    };
-    trace();
-    return h('div', { class: 'mm-share' }, h('label', { for: 'mm-sh' }, sw, ' ', t(!group ? 'Partager avec mes amis' : group.kind === 'series' ? 'Partager la série avec mes amis' : 'Partager l\'album avec mes amis')), tr);
-  }
-
   function detail(it) {
     const canPlay = it.path && !it.recipe && !['photo', 'plant', 'document', 'article'].includes(it.type);
     const openDoc = it.type === 'document' && it.path ? h('button', { onclick: async () => { try { window.open(await K.blob(it.path, false), '_blank'); } catch (e) { toast(e.message, 0); } } }, '📄 ' + t('Ouvrir le document')) : '';
     open = () => {
       const visual = thumb(art(it), emojiOf(it.type));
       const plain = ['plant', 'photo', 'document', 'article'].includes(it.type) || it.recipe;
-      const actions = [h('p', {}, canPlay ? h('button', { onclick: () => play(it) }, '▶ ' + t('Lire')) : openDoc, (canPlay || openDoc) ? ' ' : '', edit(it), ' ', shared(it)),
-        it.bare ? h('p', { class: 'muted' }, t('Créez la fiche de cette vidéo pour la corriger et la partager avec vos amis.')) : [shareBox([it]), cascade.commonsBox(it, visual)], safeLine(it),
+      const actions = [h('p', {}, canPlay ? h('button', { onclick: () => play(it) }, '▶ ' + t('Lire')) : openDoc, (canPlay || openDoc) ? ' ' : '', edit(it), ' ', shared(it), ' ', copyPill(it)),
+        rightsLine(it),
+        it.bare ? h('p', { class: 'muted' }, t('Créez la fiche de cette vidéo pour la corriger et la partager avec vos amis.')) : [shareBox([it]), cascade.commonsBox(it, visual)], safeLine(it), h('p', {}, removeBtn(it)),
         it.plant ? [line('Famille', it.plant.family), line('Comestible', it.plant.edible), line('Dangers', it.plant.dangers)] : ''];
       body.replaceChildren(back(), plain ? h('article', { class: 'card mm-detail' }, visual, h('div', {}, h('h2', {}, it.title), h('p', { class: 'muted' }, meta(it)), ...actions.flat(Infinity), it.overview ? h('p', {}, it.overview) : '', line('Mots-clés', it.keywords)))
         : rich.page(it, visual, actions, items));

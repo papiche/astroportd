@@ -163,10 +163,10 @@ export function richUi(K, X) {
     return h('div', { class: 'bar mm-filters' },
       pick(t('Tous les genres'), state.genre, uniq(i => i.genres || []).map(g => [g, g]), v => { state.genre = v; }),
       pick(t('Toutes les langues audio'), state.audio, uniq(i => (i.audio || []).map(a => a.lang)).map(c => [c, lang(c)]), v => { state.audio = v; }),
-      pick(t('Plus récents d\'abord'), state.sort, [['title', t('Titre')], ['year', t('Année')], ['rating', t('Mieux notés')], ['length', t('Durée')]], v => { state.sort = v; }));
+      pick(t('Plus récents d\'abord'), state.sort, [['title', t('Titre')], ['year', t('Année')], ['rating', t('Mieux notés')], ['length', t('Durée')], ['size', t('Plus lourds')]], v => { state.sort = v; }));
   };
   const order = sort => ({ title: (a, b) => a.title.localeCompare(b.title), year: (a, b) => (b.year || 0) - (a.year || 0), rating: (a, b) => (b.rating?.value || 0) - (a.rating?.value || 0),
-    length: (a, b) => (b.duration_s || 0) - (a.duration_s || 0) }[sort] || ((a, b) => (b.added || 0) - (a.added || 0)));
+    length: (a, b) => (b.duration_s || 0) - (a.duration_s || 0), size: (a, b) => (b.size || 0) - (a.size || 0) }[sort] || ((a, b) => (b.added || 0) - (a.added || 0)));
 
   return { banner, shelf, poster, page, filters, order, lang, quality, hours, personPage, peopleList };
 }

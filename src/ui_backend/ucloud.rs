@@ -196,6 +196,13 @@ impl<B: BlobStore> UcloudApi for UcloudBackend<B> {
         let quota = self.dav.config.limits_for(&account).quota_total;
         let cid = astro_dav::public::put(&self.dav.db, self.dav.blobs.as_ref(), &prepared.data, prepared.mime, Some(astro_dav::public::Owner { hex: &who.hex, quota })).await.map_err(ApiError::bad_request)?;
         let size = prepared.data.len();
+        // Option A : la photo est aussi un fichier du membre, sous `/Public/Blog/`, qu'il voit et supprime depuis Fichiers. Copie
+        // chiffrée à part (l'uCloud chiffre tout) : ses octets entament le quota en plus du blob public. Un échec (quota, disque)
+        // ne défait pas l'envoi : l'adresse `/ipfs/<cid>` de l'article reste valable.
+        let name = format!("photo-{}.{}", &prepared.sha256[..prepared.sha256.len().min(12)], prepared.ext);
+        if let Err(e) = astro_dav::ingest::replace(&self.dav, &who.hex, "/Public/Blog", &name, Some(prepared.mime), std::io::Cursor::new(prepared.data.clone())).await {
+            eprintln!("interface : photo du blog non copiée dans /Public/Blog : {e}");
+        }
         let url = format!("{}/ipfs/{cid}", self.public_origin(&host));
         // Réponse NIP-96 (`nip94_event`), plus `url` à la racine : c'est ce que lisent les clients historiques.
         Ok(json!({
@@ -263,6 +270,23 @@ impl<B: BlobStore> UcloudApi for UcloudBackend<B> {
         let f = self.media_friends.as_ref().ok_or_else(|| ApiError::unavailable("partage depuis la médiathèque non disponible sur cette station"))?;
         let paths = paths.iter().map(|p| astro_dav::vfs::normalize_path(p).map_err(|_| ApiError::bad_request("chemin invalide"))).collect::<Result<Vec<_>, _>>()?;
         (f.share)(who.hex.clone(), paths, on, list).await.map_err(ApiError::bad_request)
+    }
+    async fn media_audience(&self, who: &Principal, path: String, min: Option<u8>) -> Result<Value, ApiError> {
+        let f = self.media_friends.as_ref().ok_or_else(|| ApiError::unavailable("partage depuis la médiathèque non disponible sur cette station"))?;
+        let path = astro_dav::vfs::normalize_path(&path).map_err(|_| ApiError::bad_request("chemin invalide"))?;
+        let fiche = if path.ends_with(".media.json") { path.clone() } else { format!("{}.media.json", path.rsplit_once('.').map_or(path.as_str(), |(b, _)| b)) };
+        let shared = crate::media_share::set_min_level(&self.dav, &who.hex, &fiche, min).await.map_err(ApiError::bad_request)?;
+        if shared {
+            (f.share)(who.hex.clone(), vec![fiche.clone()], true, None).await.map_err(ApiError::bad_request)?;
+        }
+        Ok(json!({ "path": fiche, "min_level": min, "shared": shared }))
+    }
+    async fn media_unlock(&self, who: &Principal, path: String, on: bool) -> Result<Value, ApiError> {
+        let path = astro_dav::vfs::normalize_path(&path).map_err(|_| ApiError::bad_request("chemin invalide"))?;
+        let at = Self::now();
+        crate::media_share::set_share_unlock(&self.services.db, &who.hex, &path, on, at).await.map_err(ApiError::bad_request)?;
+        self.dav.publisher.as_ref().inspect(|p| p.notify(&who.hex));
+        Ok(json!({ "path": path, "unlocked": on, "attestation": crate::media_share::UNLOCK_TEXT }))
     }
     async fn media_safety(&self, who: &Principal) -> Result<Value, ApiError> {
         let b = self.backup.as_ref().ok_or_else(|| ApiError::unavailable("sauvegarde privée non activée"))?;

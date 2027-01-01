@@ -174,6 +174,16 @@ pub trait UcloudApi: Auth {
     fn media_share(&self, _who: &Principal, _paths: Vec<String>, _on: bool, _list: Option<(String, String)>) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("partage depuis la médiathèque non disponible sur cette station")) }
     }
+    /// Déverrouille (`on`, avec attestation) ou reverrouille le partage d'une **copie d'ami** (`path` : son fichier). Le membre atteste
+    /// détenir l'original ou le droit de le diffuser ; sans cela une copie ne se partage pas.
+    fn media_unlock(&self, _who: &Principal, _path: String, _on: bool) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("partage depuis la médiathèque non disponible sur cette station")) }
+    }
+    /// Cercle minimum (1 Contact … 5 Famille ; `None` : le défaut selon les droits) des proches qui peuvent copier l'œuvre `path`.
+    /// Rend `{ path, min_level, shared }` ; si l'œuvre est partagée, elle est republiée avec son nouveau cercle.
+    fn media_audience(&self, _who: &Principal, _path: String, _min: Option<u8>) -> impl Future<Output = Result<Value, ApiError>> + Send {
+        async { Err(ApiError::unavailable("partage depuis la médiathèque non disponible sur cette station")) }
+    }
     /// Trace du partage d'une fiche : `{ shared, from, copies, reshared, chain, official }`.
     fn media_trace(&self, _who: &Principal, _path: String) -> impl Future<Output = Result<Value, ApiError>> + Send {
         async { Err(ApiError::unavailable("partage depuis la médiathèque non disponible sur cette station")) }
@@ -311,6 +321,8 @@ pub(super) fn routes<B: UcloudApi>() -> Router<Arc<UiState<B>>> {
         .route("/api/v1/ucloud/media/make", post(media_make::<B>))
         .route("/api/v1/ucloud/media/friends", get(media_friends::<B>))
         .route("/api/v1/ucloud/media/share", post(media_share::<B>))
+        .route("/api/v1/ucloud/media/unlock", post(media_unlock::<B>))
+        .route("/api/v1/ucloud/media/audience", post(media_audience::<B>))
         .route("/api/v1/ucloud/media/trace", get(media_trace::<B>))
         .route("/api/v1/ucloud/media/chain", get(media_chain::<B>))
         .route("/api/v1/ucloud/media/chain/register", post(media_chain_register::<B>))
@@ -469,6 +481,40 @@ async fn media_share<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p):
         return reply(Err(ApiError::bad_request("liste : series ou album, avec un titre")));
     }
     reply(st.backend.media_share(&p, b.paths, b.on, b.list.map(|l| (l.kind, l.title))).await)
+}
+
+#[derive(Deserialize)]
+struct UnlockBody {
+    path: String,
+    on: bool,
+    /// Attestation : obligatoire pour déverrouiller.
+    #[serde(default)]
+    attest: bool,
+}
+
+async fn media_unlock<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<UnlockBody>) -> Response {
+    if b.path.is_empty() || b.path.len() > 1024 {
+        return reply(Err(ApiError::bad_request("chemin invalide")));
+    }
+    if b.on && !b.attest {
+        return reply(Err(ApiError::bad_request("l'attestation est nécessaire pour déverrouiller le partage")));
+    }
+    reply(st.backend.media_unlock(&p, b.path, b.on).await)
+}
+
+#[derive(Deserialize)]
+struct AudienceBody {
+    /// Fiche (`<nom>.media.json`) ou fichier de l'œuvre.
+    path: String,
+    /// 1 Contact … 5 Famille ; absent : le défaut selon les droits.
+    min_level: Option<u8>,
+}
+
+async fn media_audience<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed, Json(b): Json<AudienceBody>) -> Response {
+    if b.path.is_empty() || b.path.len() > 1024 || b.min_level.is_some_and(|n| !(1..=5).contains(&n)) {
+        return reply(Err(ApiError::bad_request("chemin ou cercle invalide")));
+    }
+    reply(st.backend.media_audience(&p, b.path, b.min_level).await)
 }
 
 async fn media_safety<B: UcloudApi>(State(st): State<Arc<UiState<B>>>, Authed(p): Authed) -> Response {

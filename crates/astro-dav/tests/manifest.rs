@@ -237,3 +237,33 @@ async fn a_late_manifest_is_merged_without_overwriting_and_replays_to_the_same_s
     assert_eq!((again.added, again.renamed, again.already), (0, 0, 3));
     assert_eq!(dump_vfs(&b).await, after);
 }
+
+#[tokio::test]
+async fn a_friend_copy_keeps_its_origin_and_its_sender_after_a_restore() {
+    // Vérifié : la provenance (`origin`, `shared_by`) voyage dans le manifeste, donc une copie d'ami reste une copie
+    // (ni publiable en commun, ni réencodable par `media shrink`) après la restauration d'un compte.
+    let b = bench("copy-origin").await;
+    let (owner, sender) = (hex(&ALICE), hex(&BOB));
+    let file = astro_dav::adopt::SharedFile { cid: "bafkreicopy".into(), key_hex: "11".repeat(32), mime: "video/mp4".into(), size: 7, sha_plain: "22".repeat(32), name: "film.mp4".into() };
+    let path = astro_dav::adopt::adopt_shared_file_into(&b.db, &owner, &sender, "bob", &file, "friend-share", Some("/Vidéos/Films")).await.unwrap();
+    assert_eq!(path, "/Media/Films/film.mp4");
+    b.publisher.notify(&owner);
+    assert!(b.publisher.flush().await.is_empty());
+
+    let provenance = |b: &Bench| {
+        let db = b.db.clone();
+        async move {
+            db.readers()
+                .read(|c| Ok(c.query_row("SELECT origin, json_extract(data, '$.shared_by') FROM ucloud_entries WHERE path = '/Media/Films/film.mp4'", [], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)))?))
+                .await
+                .unwrap()
+        }
+    };
+    let before = provenance(&b).await;
+    assert_eq!(before, (Some("friend-share".into()), Some(sender.clone())));
+
+    b.db.writer().batch(vec![astro_db::Statement::new("DELETE FROM ucloud_entries", vec![]), astro_db::Statement::new("DELETE FROM ucloud_keyring", vec![])]).await.unwrap();
+    let ev = manifest_events(&b, &owner).await.pop().unwrap();
+    manifest::restore_from_event(&b.db, b.blobs.as_ref(), keys().as_ref(), &ev).await.unwrap();
+    assert_eq!(provenance(&b).await, before, "la copie reste une copie d'ami après restauration");
+}
