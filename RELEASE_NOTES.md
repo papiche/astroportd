@@ -1,4 +1,6 @@
-## À venir
+## 3.14.1592653589 — Une photo, comptée une fois
+
+Dixième décimale de π.
 
 - **Une photo de blog ne compte qu'une fois** dans le quota, bien qu'elle soit publiée et gardée dans `/Public/Blog` ; les photos
   déjà envoyées sont reconnues au démarrage. Supprimer l'une des deux copies laisse l'autre compter.
