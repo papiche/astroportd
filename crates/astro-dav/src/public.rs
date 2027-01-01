@@ -61,7 +61,8 @@ pub async fn register(db: &Db, cid: &str, mime: &str, size: u64, owner: Option<O
             "INSERT OR IGNORE INTO public_blobs(cid, mime, size, owner, added_at) \
              SELECT ?1, ?2, ?3, ?4, ?5 WHERE ?4 IS NULL OR \
                (SELECT COALESCE(SUM(size), 0) FROM ucloud_entries WHERE owner_hex = ?4 AND type = 'file') \
-             + (SELECT COALESCE(SUM(size), 0) FROM public_blobs WHERE owner = ?4) + ?3 <= ?6",
+             + (SELECT COALESCE(SUM(size), 0) FROM public_blobs WHERE owner = ?4) \
+             - (SELECT COALESCE(SUM(size), 0) FROM public_twins WHERE owner = ?4) + ?3 <= ?6",
             vec![cid.to_owned().into(), mime.to_owned().into(), size_i.into(), owner.map(|o| o.hex.to_owned()).into(), at_i.into(), quota.into()],
         )
         .await
@@ -82,7 +83,29 @@ pub async fn put<S: BlobStore>(db: &Db, store: &S, data: &[u8], mime: &str, owne
     w.write_all(data).await.map_err(|e| e.to_string())?;
     let meta = crate::blob::BlobWriter::commit(w).await.map_err(|e| e.to_string())?;
     register(db, &meta.cid, mime, meta.size, owner).await?;
+    let sha = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(data));
+    db.writer().execute("UPDATE public_blobs SET sha = ?1 WHERE cid = ?2", vec![sha.into(), meta.cid.clone().into()]).await.map_err(|e| e.to_string())?;
     Ok(meta.cid)
+}
+
+/// Images publiées avant la colonne `sha` et déjà copiées en fichier : leur empreinte est retrouvée (le CID brut est celui du
+/// clair), pour qu'elles ne comptent qu'une fois. Rejouable ; rend le nombre d'images reconnues.
+pub async fn backfill_twins(db: &Db) -> Result<usize, String> {
+    let files: Vec<String> = db
+        .readers()
+        .read(|c| {
+            let mut st = c.prepare("SELECT DISTINCT e.sha_plain FROM ucloud_entries e JOIN public_blobs p ON p.owner = e.owner_hex AND p.size = e.size AND p.sha IS NULL WHERE e.type = 'file' AND e.sha_plain IS NOT NULL")?;
+            Ok(st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut done = 0;
+    for sha in files {
+        let Some(digest) = hex::decode(&sha).ok().and_then(|d| <[u8; 32]>::try_from(d).ok()) else { continue };
+        let cid = crate::blob::cid_raw_sha256(&digest);
+        done += db.writer().execute("UPDATE public_blobs SET sha = ?1 WHERE cid = ?2 AND sha IS NULL", vec![sha.into(), cid.into()]).await.map_err(|e| e.to_string())?.changes;
+    }
+    Ok(done)
 }
 
 /// Type MIME du blob public `cid`, s'il est inscrit.

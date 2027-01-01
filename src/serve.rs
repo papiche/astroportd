@@ -806,6 +806,10 @@ pub async fn run_until(mut a: ServeArgs, shutdown: impl std::future::Future<Outp
             activity.publish("system", "uCloud", format!("copies de médias : migration impossible ({e})"), None);
         }
     }
+    // Photos d'articles déjà copiées dans `/Public/Blog` : reconnues pour ne compter qu'une fois dans le quota.
+    if let Err(e) = astro_dav::public::backfill_twins(&db).await {
+        activity.publish("system", "uCloud", format!("photos en double : reprise impossible ({e})"), None);
+    }
     let circle = Arc::new(DbCircle::new());
     circle.refresh(&db).await?;
     // La clé de la coopérative est signée par cette station : ses témoins (Ğ1Billets…) doivent passer le pare-feu social.

@@ -83,7 +83,6 @@ export default {
 "Partagé depuis votre téléphone": "Compartido desde su teléfono",
 "Articles de {0}": "Artículos de {0}",
 "Une seule personne": "Una sola persona",
-"Tous mes amis": "Todos mis amigos",
 "Cette personne n’a encore rien publié pour vous.": "Esta persona aún no ha publicado nada para ti.",
 "Lui écrire": "Escribirle",
 "À la carte": "A la carta",

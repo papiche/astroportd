@@ -41,6 +41,9 @@ with sync_playwright() as pw:
         who = page.locator('tr', has_text='bob@example.org').locator('td').first
         loaded = lambda sel: who.locator(sel).evaluate('i => i.complete && i.naturalWidth > 0')
         site = who.locator('a.mb-site')
+        # Images en chargement différé : les amener à l'écran et attendre qu'elles soient là avant de juger.
+        who.scroll_into_view_if_needed()
+        page.wait_for_function("() => ['img.mb-ban', 'img.mb-av'].every(s => { const i = document.querySelector(s); return i && i.complete && i.naturalWidth > 0; })", timeout=10000)
         check('Bob Martin' in who.inner_text() and loaded('img.mb-ban') and loaded('img.mb-av'), f'{tag} : nom, bandeau et logo de Bob (images de la station)')
         check(site.get_attribute('href') == 'https://bob.example.org/atelier/' and 'noopener' in site.get_attribute('rel') and site.get_attribute('target') == '_blank' and 'bob.example.org/atelier' in site.inner_text(), f'{tag} : son site en lien externe, adresse courte')
         check(page.locator('tr', has_text='chloe@example.org').locator('span.mb-av').inner_text() == 'C', f'{tag} : sans logo, l’initiale')

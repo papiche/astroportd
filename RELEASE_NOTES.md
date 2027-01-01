@@ -1,3 +1,10 @@
+## À venir
+
+- **Une photo de blog ne compte qu'une fois** dans le quota, bien qu'elle soit publiée et gardée dans `/Public/Blog` ; les photos
+  déjà envoyées sont reconnues au démarrage. Supprimer l'une des deux copies laisse l'autre compter.
+- Plugin `media` 0.4.1 : il écrit le tag `min_level`, comme la station.
+- Tests et CI remis en état.
+
 ## 3.14.159265358 — Noter ses achats, dire d'où l'on écrit
 
 Neuvième décimale de π. Une note peut enregistrer un achat, et porter le quartier de son auteur quand il le demande.

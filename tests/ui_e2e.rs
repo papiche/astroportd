@@ -2176,8 +2176,16 @@ async fn a_member_lists_and_removes_her_public_images_and_frees_her_quota() {
     assert_eq!(del(&c2, &alice).await, StatusCode::OK);
     assert_eq!(get_status(&b, &format!("/ipfs/{c2}")).await, StatusCode::NOT_FOUND, "la passerelle ne la sert plus");
     assert_eq!(get_status(&b, &format!("/ipfs/{theirs}")).await, StatusCode::OK);
+    // Sa copie dans `/Public/Blog` reste un fichier d'Alice : elle compte encore, une fois ; supprimée à son tour, la place est libre.
     let l = list(&alice).await;
-    assert!(l["used"].as_u64().unwrap() < used_before && l["images"].as_array().unwrap().len() == 1, "{l}");
+    assert!(l["used"].as_u64().unwrap() == used_before && l["images"].as_array().unwrap().len() == 1, "{l}");
+    let (p, o) = (format!("/Public/Blog/%{}%", "photo-"), hex(&ALICE));
+    let twins: Vec<(String, String)> = b.db.readers().read({ let o = o.clone(); move |c| Ok(c.prepare("SELECT path, sha_plain FROM ucloud_entries WHERE owner_hex = ?1 AND path LIKE ?2")?.query_map([o, p], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?) }).await.unwrap();
+    let kept: Vec<String> = b.db.readers().read({ let o = o.clone(); move |c| Ok(c.prepare("SELECT sha FROM public_blobs WHERE owner = ?1")?.query_map([o], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?) }).await.unwrap();
+    for (path, _) in twins.iter().filter(|(_, sha)| !kept.contains(sha)) {
+        b.db.writer().execute("DELETE FROM ucloud_entries WHERE owner_hex = ?1 AND path = ?2", vec![o.clone().into(), path.clone().into()]).await.unwrap();
+    }
+    assert!(list(&alice).await["used"].as_u64().unwrap() < used_before, "plus de copie : la place est libre");
     assert_eq!(del(&c2, &alice).await, StatusCode::NOT_FOUND, "déjà retirée");
 }
 
@@ -2218,6 +2226,10 @@ async fn a_member_uploads_an_image_to_her_public_folder_and_nothing_else_gets_in
     let used = b.db.readers().read({ let h = hex(&ALICE); move |c| astro_dav::vfs::used_bytes(c, &h).map_err(|_| astro_db::DbError::Aborted) }).await.unwrap();
     assert_eq!(used, tag("size").unwrap().parse::<u64>().unwrap(), "l'image compte dans le quota du compte");
     assert_eq!(astro_dav::public::mime_of(&b.db, cid).await.as_deref(), Some("image/jpeg"), "copie publique en clair inscrite");
+    // Supprimer la copie en fichier ne fait pas un volume caché : l'image publiée compte toujours, une fois.
+    b.db.writer().execute("DELETE FROM ucloud_entries WHERE owner_hex = ?1 AND type = 'file'", vec![hex(&ALICE).into()]).await.unwrap();
+    let after = b.db.readers().read({ let h = hex(&ALICE); move |c| astro_dav::vfs::used_bytes(c, &h).map_err(|_| astro_db::DbError::Aborted) }).await.unwrap();
+    assert_eq!(after, used, "sans la copie, l'image compte encore");
     // L'adresse rendue sert bien l'image, sans mot de passe, même passerelle chiffrée coupée.
     let (status, h, served) = call(&b.app, Method::GET, url.strip_prefix("https://station.test").unwrap(), None, &[], Vec::new()).await;
     assert_eq!((status, h["content-type"].to_str().unwrap()), (StatusCode::OK, "image/jpeg"), "{}", String::from_utf8_lossy(&served[..served.len().min(120)]));

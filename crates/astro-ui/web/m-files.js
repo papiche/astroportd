@@ -246,7 +246,7 @@ export default async function files(root, K, q) {
 
   // ── Accueil de Fichiers (racine) : récents, reçus, favoris ; et ce que dit le dossier ouvert.
   const intro = path === '/' ? h('p', { class: 'muted fm-intro' }, '🔒 ', t('Tout ici est chiffré et privé, sauf ce que vous partagez.'))
-    : path === '/Public/Blog' || path.startsWith('/Public/Blog/') ? h('p', { class: 'degraded fm-intro' }, '🌍 ', t('Photos de vos articles et notes, publiques : tout le monde peut les lire. Cette copie compte dans votre espace ; la photo de l\'article reste en ligne si vous la supprimez ici.'))
+    : path === '/Public/Blog' || path.startsWith('/Public/Blog/') ? h('p', { class: 'degraded fm-intro' }, '🌍 ', t('Photos de vos articles et notes, publiques : tout le monde peut les lire. Chaque photo ne compte qu’une fois dans votre espace ; la photo de l\'article reste en ligne si vous la supprimez ici.'))
     : path === '/Public' || path.startsWith('/Public/') ? h('p', { class: 'degraded fm-intro' }, '🌍 ', t('Ce dossier est public : tout le monde peut le lire, sans mot de passe.'))
       : /^\/Partages(\/|$)/.test(path) ? h('p', { class: 'muted fm-intro' }, '📥 ', t('Fichiers reçus de vos proches : cette copie est à vous.'))
         : /^\/Media(\/|$)/.test(path) ? h('p', { class: 'muted fm-intro' }, '📥 ', t('Films, séries et musiques copiés de vos proches : ils ne sont jamais réencodés et se redemandent au clic « Lire ». Gérez-les depuis la Médiathèque ; vos propres fichiers sont dans Vidéos et Musique.')) : null;

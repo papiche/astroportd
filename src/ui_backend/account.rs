@@ -273,7 +273,7 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
             .db
             .readers()
             .read(move |c| {
-                Ok(c.query_row("SELECT COALESCE(SUM(size), 0) + COALESCE((SELECT SUM(size) FROM public_blobs WHERE owner = ?1), 0), COUNT(*) FROM ucloud_entries WHERE owner_hex = ?1 AND type = 'file'", [&owner], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?)
+                Ok(c.query_row("SELECT COALESCE(SUM(size), 0) + COALESCE((SELECT SUM(size) FROM public_blobs WHERE owner = ?1), 0) - COALESCE((SELECT SUM(size) FROM public_twins WHERE owner = ?1 AND live), 0), COUNT(*) FROM ucloud_entries WHERE owner_hex = ?1 AND type = 'file'", [&owner], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?)
             })
             .await
             .map_err(db_err)?;
@@ -299,7 +299,7 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
                         let (k, public, n) = row?;
                         out[if public == 1 { "public" } else { "ucloud" }][k] = json!(n);
                     }
-                    let pics: i64 = c.query_row("SELECT COALESCE(SUM(size), 0) FROM public_blobs WHERE owner = ?1", [&owner], |r| r.get(0))?;
+                    let pics: i64 = c.query_row("SELECT COALESCE(SUM(size), 0) - COALESCE((SELECT SUM(size) FROM public_twins WHERE owner = ?1 AND live), 0) FROM public_blobs WHERE owner = ?1", [&owner], |r| r.get(0))?;
                     if pics > 0 {
                         let prev = out["public"]["photo"].as_i64().unwrap_or(0);
                         out["public"]["photo"] = json!(prev + pics);
@@ -947,7 +947,7 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
             .readers()
             .read(|c| {
                 let mut stmt = c.prepare(
-                    "SELECT i.hex, i.role, i.email, i.contract, (SELECT value FROM kv WHERE scope = 'lifecycle' AND key = i.hex),                             COALESCE((SELECT SUM(size) FROM ucloud_entries e WHERE e.owner_hex = i.hex AND e.type = 'file'), 0) + COALESCE((SELECT SUM(size) FROM public_blobs p WHERE p.owner = i.hex), 0),                             (SELECT COUNT(*) FROM ucloud_entries e WHERE e.owner_hex = i.hex AND e.type = 'file')                      FROM identities i WHERE (i.hosted = 1 OR (i.role = 'multipass' AND EXISTS (SELECT 1 FROM kv WHERE scope = 'member_removed' AND key = i.hex))) AND i.role IN ('multipass', 'captain', 'zencard') ORDER BY i.email, i.hex",
+                    "SELECT i.hex, i.role, i.email, i.contract, (SELECT value FROM kv WHERE scope = 'lifecycle' AND key = i.hex),                             COALESCE((SELECT SUM(size) FROM ucloud_entries e WHERE e.owner_hex = i.hex AND e.type = 'file'), 0) + COALESCE((SELECT SUM(size) FROM public_blobs p WHERE p.owner = i.hex), 0) - COALESCE((SELECT SUM(size) FROM public_twins t WHERE t.owner = i.hex AND t.live), 0),                             (SELECT COUNT(*) FROM ucloud_entries e WHERE e.owner_hex = i.hex AND e.type = 'file')                      FROM identities i WHERE (i.hosted = 1 OR (i.role = 'multipass' AND EXISTS (SELECT 1 FROM kv WHERE scope = 'member_removed' AND key = i.hex))) AND i.role IN ('multipass', 'captain', 'zencard') ORDER BY i.email, i.hex",
                 )?;
                 let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?.collect::<Result<Vec<_>, _>>()?;
                 Ok(rows)

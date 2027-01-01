@@ -868,4 +868,6 @@ export default {
 "{0} promesse(s) refusée(s).": "{0} promesa(s) rechazada(s).",
 "MULTIPASS de la station": "MULTIPASS de la estación",
 "Clé Nostr": "Clave Nostr",
+"Tous mes amis": "Todos mis amigos",
+"Droits": "Derechos",
 };

@@ -26,7 +26,6 @@ export default {
 "Mon téléphone": "Mi teléfono",
 "Ajouter un appareil": "Añadir un aparato",
 "Dossier du uCloud (créé s'il manque)": "Carpeta del uCloud (se crea si falta)",
-"Droits": "Permisos",
 "Mot de passe (jeton)": "Contraseña (token)",
 "Dossier du uCloud": "Carpeta del uCloud",
 "Ajouter cet appareil": "Añadir este aparato",

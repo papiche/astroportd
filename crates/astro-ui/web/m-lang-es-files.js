@@ -38,7 +38,7 @@ export default {
 "copies de vos proches": "copias de tus cercanos",
 "vos fichiers": "tus archivos",
 "Films, séries et musiques copiés de vos proches : ils ne sont jamais réencodés et se redemandent au clic « Lire ». Gérez-les depuis la Médiathèque ; vos propres fichiers sont dans Vidéos et Musique.": "Películas, series y música copiadas de tus cercanos: nunca se recodifican y puedes volver a pedirlas con «Reproducir». Gestiónalas desde la Mediateca; tus propios archivos están en Vidéos y Musique.",
-"Photos de vos articles et notes, publiques : tout le monde peut les lire. Cette copie compte dans votre espace ; la photo de l'article reste en ligne si vous la supprimez ici.": "Fotos de tus artículos y notas, públicas: cualquiera puede leerlas. Esta copia cuenta en tu espacio; la foto del artículo sigue en línea si la eliminas aquí.",
+"Photos de vos articles et notes, publiques : tout le monde peut les lire. Chaque photo ne compte qu’une fois dans votre espace ; la photo de l'article reste en ligne si vous la supprimez ici.": "Fotos de tus artículos y notas, públicas: cualquiera puede leerlas. Cada foto cuenta una sola vez en tu espacio; la foto del artículo sigue en línea si la eliminas aquí.",
 "reçus de vos proches": "recibidos de sus allegados",
 "confiées par vos amis": "confiadas por sus amigos",
 "Qui voit ce fichier ?": "¿Quién ve este archivo?",

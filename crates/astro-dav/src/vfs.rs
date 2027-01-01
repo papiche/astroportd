@@ -329,7 +329,8 @@ pub fn used_bytes(conn: &Connection, owner: &str) -> Result<u64, VfsError> {
     let n: i64 = conn.query_row(
         "SELECT COALESCE((SELECT SUM(size) FROM ucloud_entries WHERE owner_hex = ?1 AND type = 'file'), 0) \
          + COALESCE((SELECT SUM(size) FROM ucloud_entries WHERE owner_hex = ?2 AND type = 'file'), 0) \
-         + COALESCE((SELECT SUM(size) FROM public_blobs WHERE owner = ?1), 0)",
+         + COALESCE((SELECT SUM(size) FROM public_blobs WHERE owner = ?1), 0) \
+         - COALESCE((SELECT SUM(size) FROM public_twins WHERE owner = ?1), 0)",
         params![owner, crate::trash::owner_of(owner)],
         |r| r.get(0),
     )?;
@@ -450,10 +451,6 @@ fn commit_inner(tx: &Transaction<'_>, owner: &str, path: &str, f: &NewFile, limi
         .query_row("SELECT json_extract(data, '$.thumb.cid') FROM ucloud_entries WHERE owner_hex = ?1 AND path = ?2", params![owner, path], |r| r.get(0))
         .optional()?
         .flatten();
-    let used_without_old = used_bytes(tx, owner)?.saturating_sub(old.as_ref().map_or(0, |e| e.size));
-    if used_without_old.saturating_add(f.size_plain) > limits.quota_total {
-        return Err(VfsError::QuotaExceeded);
-    }
     let data = serde_json::json!({
         "type": "file", "cid": f.cid, "enc": "uenc2", "mime": f.mime,
         "size_plain": f.size_plain, "size_cid": f.size_cid, "sha256_plain": f.sha_plain, "mtime": f.now,
@@ -464,6 +461,10 @@ fn commit_inner(tx: &Transaction<'_>, owner: &str, path: &str, f: &NewFile, limi
          VALUES (?1, ?2, ?3, 'file', ?4, ?5, ?6, ?7, ?8, ?8, 'webdav', ?9)",
         params![owner, path, parent_of(path), f.cid, f.mime, f.size_plain as i64, f.now, f.sha_plain, data],
     )?;
+    // Quota vérifié **après** l'écriture (l'erreur annule la transaction) : la copie d'une image déjà publiée ne coûte rien de plus.
+    if used_bytes(tx, owner)? > limits.quota_total {
+        return Err(VfsError::QuotaExceeded);
+    }
     tx.execute("INSERT OR REPLACE INTO ucloud_keyring(owner_hex, cid, key_hex, enc) VALUES (?1, ?2, ?3, 'uenc2')", params![owner, f.cid, f.key_hex])?;
     if let Some(prev) = old.as_ref().and_then(|e| e.cid.as_deref()) {
         if prev != f.cid {

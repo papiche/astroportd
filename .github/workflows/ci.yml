@@ -46,7 +46,7 @@ jobs:
   # Écrans dans un vrai navigateur, sur la station simulée (tests/browser/mock_station.py) : rien à compiler, à part des tests Rust.
   navigateur:
     name: écrans (navigateur)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright 1.60 ne connaît pas encore ubuntu 26.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4

@@ -867,4 +867,6 @@ export default {
 "{0} promesse(s) refusée(s).": "{0} promise(s) refused.",
 "MULTIPASS de la station": "Station MULTIPASS",
 "Clé Nostr": "Nostr key",
+"Tous mes amis": "All my friends",
+"Droits": "Rights",
 };

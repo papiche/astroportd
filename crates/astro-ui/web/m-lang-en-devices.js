@@ -26,7 +26,6 @@ export default {
 "Mon téléphone": "My phone",
 "Ajouter un appareil": "Add a device",
 "Dossier du uCloud (créé s'il manque)": "uCloud folder (created if missing)",
-"Droits": "Rights",
 "Mot de passe (jeton)": "Password (token)",
 "Dossier du uCloud": "uCloud folder",
 "Ajouter cet appareil": "Add this device",

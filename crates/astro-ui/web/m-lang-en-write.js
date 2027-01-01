@@ -83,7 +83,6 @@ export default {
 "Partagé depuis votre téléphone": "Shared from your phone",
 "Articles de {0}": "Articles by {0}",
 "Une seule personne": "One person",
-"Tous mes amis": "All my friends",
 "Cette personne n’a encore rien publié pour vous.": "This person has not published anything for you yet.",
 "Lui écrire": "Message them",
 "À la carte": "Pick and choose",

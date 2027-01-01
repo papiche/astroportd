@@ -197,7 +197,7 @@ impl<B: BlobStore> UcloudApi for UcloudBackend<B> {
         let cid = astro_dav::public::put(&self.dav.db, self.dav.blobs.as_ref(), &prepared.data, prepared.mime, Some(astro_dav::public::Owner { hex: &who.hex, quota })).await.map_err(ApiError::bad_request)?;
         let size = prepared.data.len();
         // Option A : la photo est aussi un fichier du membre, sous `/Public/Blog/`, qu'il voit et supprime depuis Fichiers. Copie
-        // chiffrée à part (l'uCloud chiffre tout) : ses octets entament le quota en plus du blob public. Un échec (quota, disque)
+        // chiffrée à part (l'uCloud chiffre tout), **comptée une seule fois** avec le blob public (vue `public_twins`). Un échec (quota, disque)
         // ne défait pas l'envoi : l'adresse `/ipfs/<cid>` de l'article reste valable.
         let name = format!("photo-{}.{}", &prepared.sha256[..prepared.sha256.len().min(12)], prepared.ext);
         if let Err(e) = astro_dav::ingest::replace(&self.dav, &who.hex, "/Public/Blog", &name, Some(prepared.mime), std::io::Cursor::new(prepared.data.clone())).await {

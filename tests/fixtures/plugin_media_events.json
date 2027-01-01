@@ -1,6 +1,6 @@
 {
   "video": {
-    "pubkey": "7e7e9c42a91bfef19fa929e5fda1b72e0ebc1a4c1141673e2794234d86addf4e",
+    "pubkey": "b9aea0bf6be18d3ed48d1cc3495e9af5e499ad90a84930990ba58b198ee81b5e",
     "created_at": 1794000000,
     "kind": 21,
     "tags": [
@@ -84,6 +84,10 @@
         "license"
       ],
       [
+        "min_level",
+        "5"
+      ],
+      [
         "l",
         "Science-Fiction",
         "genre"
@@ -118,11 +122,11 @@
       ]
     ],
     "content": "Un résumé é",
-    "id": "3870793358fb58a2686d4aa9f5adf3044aaffbcaa8d7c0fc2bac5f4c07c32112",
-    "sig": "6e9a07adb028b7494f00cd07d39e4fb1b1a9b700b91b86cf824f3f593a2b66e05d249495faac5cafdc29dfa0602c4f2accc5d0c62220bb0145cc6dbbdaad813c"
+    "id": "5f0da7d14fb0442caa9c2e486201bab83673f1e344794c5957fa3910b3934918",
+    "sig": "3529d34ef8cc769c1ea605cd545ccd33f5fe70ccb9f0f53dbb68ec0e4424efcc4332466795387fa0e867c39ab4bc87091a407249351f5200d93b0debad0354bf"
   },
   "music": {
-    "pubkey": "7e7e9c42a91bfef19fa929e5fda1b72e0ebc1a4c1141673e2794234d86addf4e",
+    "pubkey": "b9aea0bf6be18d3ed48d1cc3495e9af5e499ad90a84930990ba58b198ee81b5e",
     "created_at": 1794000000,
     "kind": 21,
     "tags": [
@@ -218,16 +222,20 @@
         "license"
       ],
       [
+        "min_level",
+        "5"
+      ],
+      [
         "i",
         "youtube:bbbbbbbbbbb"
       ]
     ],
     "content": "",
-    "id": "bbb8ddd7b2e16ae1fc00edf9e061f8ab48b8f5cbdd4cafa78c74ea4d3af3761a",
-    "sig": "5f0094e3c15e3b3d688fed6ab01d9abea9b463686fa1c0a62afb3438311d0446c681786bf20d185433f787272037cd9ae72bd3b75901ffda30575a271b7dab7c"
+    "id": "6c70a3f39bc11fc423c64c4c7afbd75e64d2dbdf864f2fb934b175724df65f1e",
+    "sig": "bcaf7d4a88bc63eaeca484c8dbc20defdd3ca3c9b259f183248e9eef310fc99d6e2d33be5433e460de51daae846df6eddfc8ce50c1a5033a3d15771e1900ae64"
   },
   "playlist": {
-    "pubkey": "7e7e9c42a91bfef19fa929e5fda1b72e0ebc1a4c1141673e2794234d86addf4e",
+    "pubkey": "b9aea0bf6be18d3ed48d1cc3495e9af5e499ad90a84930990ba58b198ee81b5e",
     "created_at": 1794000001,
     "kind": 30005,
     "tags": [
@@ -260,11 +268,11 @@
       ],
       [
         "e",
-        "bbb8ddd7b2e16ae1fc00edf9e061f8ab48b8f5cbdd4cafa78c74ea4d3af3761a"
+        "6c70a3f39bc11fc423c64c4c7afbd75e64d2dbdf864f2fb934b175724df65f1e"
       ]
     ],
     "content": "",
-    "id": "5d4752128dcff4ad83c098b8f5b0f477e5358f92f0a02efbdffa27c4b1e75a2d",
-    "sig": "0b89a5f980b5682beb5ee1c5b1a6d8cf53b56c514d43274dbe38de11002d56f41793f2de75dc11aeeef347eae89e9d03e073c60662f3c7a6bb49a2a63f4ff2e4"
+    "id": "12bd4dcce4afd4b13c393d34d108227f7fdc0e937d630132253d6fb42cd8d7cb",
+    "sig": "e323c9e979df940d677890dd45bd1a19056b9215d78b9ffce0a0c3ee993cfe241df7589ea62f994b94042facb60f80b9d47ed8db7cfbb3bf43ad865a89f6daf6"
   }
 }

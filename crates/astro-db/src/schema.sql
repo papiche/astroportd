@@ -1020,7 +1020,8 @@ CREATE TABLE IF NOT EXISTS public_blobs (
   mime     TEXT NOT NULL CHECK (mime IN ('image/jpeg','image/png','image/webp')),
   size     INTEGER NOT NULL,
   owner    TEXT,              -- compte (hex) qui l'a déposé ici : ses octets comptent dans son quota (vfs::used_bytes) ; NULL pour un blob rapatrié
-  added_at INTEGER NOT NULL
+  added_at INTEGER NOT NULL,
+  sha      TEXT               -- SHA-256 du clair (hex) : reconnaît la copie du même fichier dans l'uCloud, comptée une seule fois (vue public_twins)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS public_blobs_owner ON public_blobs(owner) WHERE owner IS NOT NULL;
 

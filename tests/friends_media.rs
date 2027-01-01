@@ -105,13 +105,13 @@ async fn a_friends_film_is_listed_then_copied_on_play_into_the_same_folder_with_
 
     // « Lire » : la copie est faite (Bob est hébergé ici), rangée comme chez lui, fiche et affiche comprises.
     assert_eq!(r.fm.request(&hex(&ALICE), &event).await.unwrap()["state"], "sent");
-    assert_eq!(paths(&r, &ALICE).await, ["/Vidéos/Films/Chihiro (2001).media.json", "/Vidéos/Films/Chihiro (2001).mp4", "/Vidéos/Films/Chihiro (2001).poster.jpg"]);
+    assert_eq!(paths(&r, &ALICE).await, ["/Media/Films/Chihiro (2001).media.json", "/Media/Films/Chihiro (2001).mp4", "/Media/Films/Chihiro (2001).poster.jpg"]);
     let list = r.fm.list(&hex(&ALICE), false).await.unwrap();
-    assert_eq!(list["items"][0]["copied"], "/Vidéos/Films/Chihiro (2001).mp4");
+    assert_eq!(list["items"][0]["copied"], "/Media/Films/Chihiro (2001).mp4");
     assert_eq!(r.fm.request(&hex(&ALICE), &event).await.unwrap()["state"], "copied", "déjà là : rien n'est redemandé");
     // La copie entre dans la médiathèque d'Alice comme un film à elle, et se lit.
     let mine = astroportd::media::library(&r.dav, &hex(&ALICE)).await.unwrap();
-    assert_eq!(mine["items"][0]["path"], "/Vidéos/Films/Chihiro (2001).mp4");
+    assert_eq!(mine["items"][0]["path"], "/Media/Films/Chihiro (2001).mp4");
     // La fiche entre dans la recherche multimédia, rattachée au film par son empreinte ; elle en sort avec la fiche.
     let found = |q: &'static str| {
         let (db, me) = (r.db.clone(), hex(&ALICE));
@@ -122,7 +122,7 @@ async fn a_friends_film_is_listed_then_copied_on_play_into_the_same_folder_with_
     r.db.writer().execute("DELETE FROM ucloud_entries WHERE owner_hex = ?1 AND path GLOB '*.media.json'", vec![me.into()]).await.unwrap();
     astroportd::media::library(&r.dav, &hex(&ALICE)).await.unwrap();
     assert!(found("chihiro").await.is_empty(), "fiche retirée : plus trouvée");
-    assert_eq!(astro_dav::carddav::read_file(&r.dav, &hex(&ALICE), "/Vidéos/Films/Chihiro (2001).mp4").await.unwrap(), film);
+    assert_eq!(astro_dav::carddav::read_file(&r.dav, &hex(&ALICE), "/Media/Films/Chihiro (2001).mp4").await.unwrap(), film);
 
     // Refus : un fichier que Bob n'a pas publié pour son cercle, une personne hors de son cercle.
     let secret = hex::encode(Sha256::digest(b"pas pour les amis"));
@@ -154,8 +154,8 @@ async fn before_a_deposit_the_same_work_is_found_at_a_friends_by_its_catalogue_i
     // La copie demandée est le même fichier ; ensuite, l'œuvre est « déjà chez vous ».
     assert_eq!(r.fm.request(&hex(&ALICE), &event).await.unwrap()["state"], "sent");
     let alice = items(r.fm.list(&hex(&ALICE), false).await.unwrap());
-    assert_eq!(best_copy(&alice, &chihiro).unwrap()["copied"], "/Vidéos/Films/Chihiro (2001).mp4");
-    assert_eq!(cid_of(&r, &ALICE, "/Vidéos/Films/Chihiro (2001).mp4").await, cid_of(&r, &BOB, "/Vidéos/Films/Chihiro (2001).mp4").await, "un seul blob sur le disque");
+    assert_eq!(best_copy(&alice, &chihiro).unwrap()["copied"], "/Media/Films/Chihiro (2001).mp4");
+    assert_eq!(cid_of(&r, &ALICE, "/Media/Films/Chihiro (2001).mp4").await, cid_of(&r, &BOB, "/Vidéos/Films/Chihiro (2001).mp4").await, "un seul blob sur le disque");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -176,7 +176,7 @@ async fn a_request_from_another_station_is_served_by_the_inbox_and_an_unshared_f
     }
     let now = now as i64;
     assert_eq!(r.fm.poll_once(now).await, 2, "les deux demandes sont lues");
-    assert_eq!(paths(&r, &ALICE).await, ["/Vidéos/Autres/Court.mp4"], "la demande valable est servie, au même endroit");
+    assert_eq!(paths(&r, &ALICE).await, ["/Media/Videos/Autres/Court.mp4"], "la demande valable est servie, au même endroit");
     assert_eq!(r.fm.poll_once(now).await, 0, "chaque enveloppe n'est lue qu'une fois");
 }
 
@@ -250,7 +250,7 @@ async fn shared_from_the_library_a_film_travels_friend_to_friend_under_one_blob_
     let r = rig("trace").await;
     let ms = share_svc(&r);
     let film: Vec<u8> = (0..30_000u32).map(|i| (i % 241) as u8).collect();
-    let fiche = json!({ "schema": "media/v1", "generated_at": 1, "type": "film", "file": "Totoro (1988).mp4", "title": "Totoro", "year": 1988, "technical": { "duration_s": 5160.0, "size": 30000, "mime": "video/mp4" }, "source": { "kind": "disc", "rights": "private_copy" }, "sharing": { "level": "private" } });
+    let fiche = json!({ "schema": "media/v1", "generated_at": 1, "type": "film", "file": "Totoro (1988).mp4", "title": "Totoro", "year": 1988, "technical": { "duration_s": 5160.0, "size": 30000, "mime": "video/mp4" }, "source": { "kind": "disc", "rights": "private_copy" }, "sharing": { "level": "private", "min_level": 1 } });
     put(&r, &BOB, "/Vidéos/Films", "Totoro (1988).mp4", &film).await;
     put(&r, &BOB, "/Vidéos/Films", "Totoro (1988).media.json", fiche.to_string().as_bytes()).await;
     let bob_fiche = "/Vidéos/Films/Totoro (1988).media.json".to_owned();
@@ -262,22 +262,16 @@ async fn shared_from_the_library_a_film_travels_friend_to_friend_under_one_blob_
     let item = &list["items"][0];
     let bob_cid = cid_of(&r, &BOB, "/Vidéos/Films/Totoro (1988).mp4").await;
 
-    // Alice le copie : même blob, aucun nouveau CID. Puis elle le partage à son tour, sous ce même blob.
+    // Alice le copie : même blob, aucun nouveau CID. Sa copie reste privée : elle ne peut pas la republier.
     r.fm.request(&hex(&ALICE), item["event_id"].as_str().unwrap()).await.unwrap();
-    assert_eq!(cid_of(&r, &ALICE, "/Vidéos/Films/Totoro (1988).mp4").await, bob_cid, "la copie n'est pas rechiffrée");
-    ms.set(&hex(&ALICE), &["/Vidéos/Films/Totoro (1988).media.json".to_owned()], true, None).await.unwrap();
-    // La liste de Bob se relit : c'est là qu'il apprend qu'Alice partage le film à son tour.
-    r.fm.list(&hex(&BOB), true).await.unwrap();
-    let alice_cid_in_event = r.db.readers().read({
-        let a = hex(&ALICE);
-        move |c| Ok(c.query_row("SELECT json_extract(j.value, '$[1]') FROM nostr_events e, json_each(e.tags) j WHERE e.pubkey = ?1 AND e.kind IN (21, 22) AND json_extract(j.value, '$[0]') = 'url'", [a], |r| r.get::<_, String>(0))?)
-    }).await.unwrap();
-    assert_eq!(alice_cid_in_event, format!("/ipfs/{bob_cid}"), "le repartage désigne le même blob");
+    assert_eq!(cid_of(&r, &ALICE, "/Media/Films/Totoro (1988).mp4").await, bob_cid, "la copie n'est pas rechiffrée");
+    let refused = ms.set(&hex(&ALICE), &["/Media/Films/Totoro (1988).media.json".to_owned()], true, None).await.unwrap_err();
+    assert!(refused.contains("seul son auteur peut la partager"), "{refused}");
 
-    // La trace de Bob : Alice l'a copié, et le partage à son tour. Celle d'Alice : reçu de Bob.
+    // La trace de Bob : Alice l'a copié, personne ne le repartage. Celle d'Alice : reçu de Bob.
     let trace = ms.trace(&hex(&BOB), &bob_fiche).await.unwrap();
-    assert_eq!((trace["shared"].as_bool(), trace["copies"][0]["label"].as_str(), trace["reshared"][0].as_str()), (Some(true), Some("alice"), Some("alice")), "{trace}");
-    let mine = ms.trace(&hex(&ALICE), "/Vidéos/Films/Totoro (1988).media.json").await.unwrap();
+    assert_eq!((trace["shared"].as_bool(), trace["copies"][0]["label"].as_str(), trace["reshared"].as_array().map(Vec::len)), (Some(true), Some("alice"), Some(0)), "{trace}");
+    let mine = ms.trace(&hex(&ALICE), "/Media/Films/Totoro (1988).media.json").await.unwrap();
     assert_eq!(mine["from"], "bob");
 
     // Bob retire son partage : son événement est supprimé (NIP-09), Alice ne le voit plus chez lui.

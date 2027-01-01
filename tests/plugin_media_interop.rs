@@ -34,7 +34,7 @@ fn the_video_event_carries_the_tags_the_station_side_used_to_write() {
     let mut keys: Vec<String> = video.tags.iter().map(|t| if t[0] == "t" || t[0] == "l" { format!("{}:{}", t[0], t[1]) } else { t[0].clone() }).collect();
     keys.sort();
     keys.dedup();
-    let expected = ["-", "L", "dim", "duration", "encrypted", "episode_name", "episode_number", "i", "imeta", "l:Science-Fiction", "l:private-copy-cpi-l122-5", "m", "published_at", "season_number", "series_name", "size", "t:private-copy", "t:regular", "t:science-fiction", "t:series", "t:tv-show", "title", "url", "x", "year"];
+    let expected = ["-", "L", "dim", "duration", "encrypted", "episode_name", "episode_number", "i", "imeta", "l:Science-Fiction", "l:private-copy-cpi-l122-5", "m", "min_level", "published_at", "season_number", "series_name", "size", "t:private-copy", "t:regular", "t:science-fiction", "t:series", "t:tv-show", "title", "url", "x", "year"];
     assert_eq!(keys, expected);
 }
 

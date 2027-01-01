@@ -124,7 +124,7 @@ async fn a_file_sent_to_a_friend_on_another_station_arrives_through_the_mesh_wit
         .read(|c| Ok(c.query_row("SELECT e.path, k.key_hex FROM ucloud_entries e JOIN ucloud_keyring k ON k.cid = e.cid AND k.owner_hex = e.owner_hex WHERE e.owner_hex = ?1", [hex(&CAROL)], |r| Ok((r.get(0)?, r.get(1)?)))?))
         .await
         .unwrap();
-    assert_eq!((path.as_str(), key.as_str()), ("/Partages/De_Alice/fete.mp4", "ab".repeat(32).as_str()));
+    assert_eq!((path.as_str(), key.as_str()), ("/Media/Videos/fete.mp4", "ab".repeat(32).as_str()));
     let (mut r, len) = blobs_b.open(&cid).await.unwrap();
     let mut got = Vec::new();
     r.read_to_end(&mut got).await.unwrap();

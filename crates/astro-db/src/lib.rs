@@ -239,7 +239,7 @@ fn apply_schema(conn: &Connection) -> Result<(), DbError> {
 
 /// Colonnes ajoutées après la première version du schéma : `(table, colonne, définition)`.
 /// `CREATE TABLE IF NOT EXISTS` ne modifie pas une table existante ; une base créée avant l'ajout reçoit la colonne ici.
-const ADDED_COLUMNS: [(&str, &str, &str); 20] = [
+const ADDED_COLUMNS: [(&str, &str, &str); 21] = [
     ("chat_messages", "edited", "INTEGER NOT NULL DEFAULT 0"),
     ("chat_messages", "author", "TEXT"),
     ("chat_messages", "reply", "TEXT"),
@@ -260,6 +260,7 @@ const ADDED_COLUMNS: [(&str, &str, &str); 20] = [
     ("room_messages", "event", "TEXT"),
     ("room_messages", "name", "TEXT"),
     ("room_messages", "relayed", "INTEGER NOT NULL DEFAULT 0"),
+    ("public_blobs", "sha", "TEXT"),
 ];
 
 /// Ajoute à une base ancienne les colonnes apparues depuis (idempotent).
@@ -278,6 +279,14 @@ fn migrate(conn: &Connection) -> Result<(), DbError> {
          CREATE INDEX IF NOT EXISTS identity_links_uid ON identity_links(owner_hex, uid) WHERE uid IS NOT NULL; \
          CREATE INDEX IF NOT EXISTS rent_at ON rent_payments(at); \
          CREATE INDEX IF NOT EXISTS journal_at ON journal(at);",
+    )?;
+    // Une image publiée **et** gardée en fichier (photo d'article dans `/Public/Blog`) n'occupe le quota qu'une fois : la vue donne
+    // ce qu'il faut retrancher, tant que les deux existent. `live` : le fichier n'est pas seulement à la corbeille.
+    conn.execute_batch(
+        "CREATE VIEW IF NOT EXISTS public_twins AS SELECT p.owner AS owner, p.size AS size, \
+           EXISTS(SELECT 1 FROM ucloud_entries e WHERE e.owner_hex = p.owner AND e.sha_plain = p.sha AND e.type = 'file') AS live \
+         FROM public_blobs p WHERE p.owner IS NOT NULL AND p.sha IS NOT NULL AND EXISTS(SELECT 1 FROM ucloud_entries e \
+           WHERE e.owner_hex IN (p.owner, 'corbeille:' || p.owner) AND e.sha_plain = p.sha AND e.type = 'file');",
     )?;
     // Base antérieure à la recherche multimédia : les fiches de la Médiathèque déjà résumées sont relues une fois (le cache
     // `media_index` est rejouable), pour entrer dans `search_text` avec les nouvelles.

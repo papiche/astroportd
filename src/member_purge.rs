@@ -95,7 +95,7 @@ pub struct Loss {
 pub fn loss(c: &rusqlite::Connection, hex: &str) -> rusqlite::Result<Loss> {
     c.query_row(
         "SELECT (SELECT COUNT(*) FROM ucloud_entries WHERE owner_hex = ?1 AND type = 'file'), \
-                COALESCE((SELECT SUM(size) FROM ucloud_entries WHERE owner_hex = ?1 AND type = 'file'), 0) + COALESCE((SELECT SUM(size) FROM public_blobs WHERE owner = ?1), 0), \
+                COALESCE((SELECT SUM(size) FROM ucloud_entries WHERE owner_hex = ?1 AND type = 'file'), 0) + COALESCE((SELECT SUM(size) FROM public_blobs WHERE owner = ?1), 0) - COALESCE((SELECT SUM(size) FROM public_twins WHERE owner = ?1 AND live), 0), \
                 (SELECT COUNT(*) FROM nostr_events WHERE pubkey = ?1 AND kind <> 5)",
         [hex],
         |r| Ok(Loss { files: r.get(0)?, bytes: r.get(1)?, events: r.get(2)? }),
