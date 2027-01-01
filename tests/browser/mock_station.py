@@ -8,6 +8,10 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright
 
+# Les tests lisent l'interface en français : le navigateur suit la langue du système, anglaise sur les machines de la CI.
+import os
+os.environ.update(LANG='fr_FR.UTF-8', LANGUAGE='fr', LC_ALL='fr_FR.UTF-8')
+
 WEB = Path(__file__).resolve().parents[2] / 'crates' / 'astro-ui' / 'web'
 random.seed(7)
 MIME = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json'}
