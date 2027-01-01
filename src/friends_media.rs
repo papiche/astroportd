@@ -552,7 +552,8 @@ mod tests {
     fn an_artwork_can_be_reserved_for_a_circle() {
         let tags = |n: &str| serde_json::to_string(&vec![vec!["min_level".to_owned(), n.to_owned()]]).unwrap();
         assert!(audience_refusal(Some(&tags("5")), 5).is_none(), "Famille : ouvert");
-        let why = audience_refusal(Some(&tags("5")), 3).expect("un Ami n'entre pas dans Famille");
+        let why = audience_refusal(Some(&tags("5")), 3).unwrap_or_default();
+        assert!(!why.is_empty(), "un Ami n'entre pas dans Famille");
         assert!(why.contains("Famille"), "{why}");
         assert!(audience_refusal(Some(&tags("3")), 3).is_none(), "Ami : ouvert à un Ami");
         assert!(audience_refusal(Some(&tags("4")), 3).unwrap().contains("Proche"));
