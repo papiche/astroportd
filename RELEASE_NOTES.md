@@ -1,3 +1,13 @@
+## 3.14.159265358 — Noter ses achats, dire d'où l'on écrit
+
+Neuvième décimale de π. Une note peut enregistrer un achat, et porter le quartier de son auteur quand il le demande.
+
+- **Modèle « achat »** dans l'éditeur de note : objet, lieu, montant, monnaie (€, XCD, Ğ1). La note reste un texte lisible ; les
+  tags `t achat` et `price` permettent de la compter sans deviner.
+- **« Ajouter mon quartier »** (issue #2) : décochée à chaque note. La station ajoute elle-même `g` (geohash du centre de la case) et
+  `t UMAP_…`, `SECTOR_…`, `REGION_…`, depuis la position déclarée, arrondie à environ 1 km. Notes publiques seulement.
+- **`blog.json`** donne les tags `t`, `g` et `price` de chaque note, et rien d'autre.
+
 ## 3.14.15926535 — Ses films, ses copies, et qui peut les copier
 
 Huitième décimale de π. La médiathèque distingue ce qui est à vous de ce qu'un proche vous a confié, et chaque œuvre dit qui peut

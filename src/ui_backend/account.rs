@@ -792,7 +792,11 @@ impl<B: BlobStore> AccountApi for AccountBackend<B> {
                         near.push(json!({ "hex": hex, "label": inv.display_name(&hex).await }));
                     }
                 }
-                Ok(json!({ "posts": posts, "groups": groups, "near": near, "theme": site.theme(&who.hex).await, "listed": site.listed(&who.hex).await, "site": format!("/site/{name}/"), "hex": who.hex }))
+                let umap = match self.account_service() {
+                    Ok(a) => a.umap(&who.hex).await,
+                    Err(_) => None,
+                };
+                Ok(json!({ "umap": umap, "posts": posts, "groups": groups, "near": near, "theme": site.theme(&who.hex).await, "listed": site.listed(&who.hex).await, "site": format!("/site/{name}/"), "hex": who.hex }))
             }
         }
     }

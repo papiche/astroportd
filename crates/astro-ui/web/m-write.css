@@ -78,3 +78,7 @@
 .wr-favs .t a { color: var(--ink); text-decoration: none; } .wr-favs .t a:hover { color: var(--accent); }
 form.wr-bar input { flex: 1 1 12rem; width: auto; }
 @media (max-width: 520px) { .wr-choice { grid-template-columns: 1fr; } }
+/* Achat et quartier (notes). */
+.wr-buy { margin-bottom: .6rem; } .wr-buy summary { min-height: 44px; display: flex; align-items: center; gap: .4rem; cursor: pointer; font-weight: 600; }
+.wr-price { display: grid; grid-template-columns: 2fr 1fr; gap: .6rem; }
+.wr-here { min-height: 44px; cursor: pointer; }

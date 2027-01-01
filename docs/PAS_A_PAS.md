@@ -255,6 +255,10 @@ Pour comprendre le « pourquoi » (constellations, Ẑen, sauvegarde), lisez le 
 
    ![La note : le texte, les images, « Publier la note »](img/pas/pas-blog-1.webp)
 
+   **Noter un achat** : touchez **🛒 Noter un achat**, indiquez l'objet, le lieu, le montant et la monnaie (€, XCD ou Ğ1), puis publiez. La note reste un texte lisible, et les applications du lieu peuvent la compter.
+
+   **📍 Ajouter mon quartier** : décochée à chaque note. Cochée, la note porte votre case d'environ 1 km, visible de tous. Votre appareil demande alors la position si vous ne l'avez jamais déclarée ; la station l'arrondit avant de la garder. Seulement sur les notes publiques.
+
 3. **Un article.** Touchez **📰 Article**. Donnez un titre et un chapeau (une ou deux phrases qui donnent envie de lire), puis le texte : `**gras**`, `*italique*`, `## intertitre`, `> citation`, `- liste`. L'aperçu montre l'article tel que vos lecteurs le verront. **Enregistrer le brouillon** le garde ; **Publier** le met en ligne ; une date de publication future le programme.
 4. **Pour qui ?** Un article peut être réservé à vos amis ou à un groupe : seuls eux le lisent, dans leur application, et il n'apparaît jamais sur votre site public.
 5. **Le look du site** se choisit en haut (Aurore, Sobre, Kraft). **Voir mon site ↗** l'ouvre tel qu'un visiteur le voit.

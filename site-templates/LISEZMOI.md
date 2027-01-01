@@ -73,13 +73,15 @@ Réponse (format `astroport-blog/1` ; un champ peut s'ajouter un jour, aucun ne 
       "published": 1790000000, "updated": 1790000000, "tags": ["pain"], "minutes": 3,
       "url": "/site/alice/blog/le-levain", "json": "/site/alice/blog/le-levain.json" }
   ],
-  "notes": [ { "id": "…", "created": 1792000000, "text": "Four allumé", "html": "<p>Four allumé</p>" } ],
+  "notes": [ { "id": "…", "created": 1792000000, "text": "Four allumé", "html": "<p>Four allumé</p>", "tags": [["t", "achat"], ["price", "4.90", "EUR"]] } ],
   "files": [ { "name": "tarifs.pdf", "dir": false, "size": 1234, "mime": "application/pdf", "url": "/site/alice/tarifs.pdf" } ],
   "hello": { "src": "https://station/ui/hello.js", "for": "<clé du membre>" }
 }
 ```
 
 - **Le texte d'un article** est dans `articles[].json` (`blog/<slug>.json`) : les mêmes champs, plus `markdown` et `html`.
+- **`tags`** d'une note : seulement `t` (thèmes, dont `achat` et les cases `UMAP_…`), `g` (geohash du quartier, présent
+  seulement si le membre l'a ajouté) et `price` (`["price", "4.90", "EUR"]`, monnaies `EUR`, `XCD`, `G1`).
 - **`html`** (articles et notes) est déjà **nettoyé par la station** : aucun script, aucun HTML brut écrit par le membre.
   Insérez-le tel quel.
 - **Rien de réservé** : un article ou une note réservé à des amis n'apparaît jamais dans `blog.json`, comme sur le blog.

@@ -61,6 +61,41 @@ pub fn cells_of(lat: f64, lon: f64) -> [String; 3] {
     [format!("_{la}_{lo}"), format!("_{}_{}", sector(&la), sector(&lo)), format!("_{}_{}", region(&la), region(&lo))]
 }
 
+/// Geohash d'un point (tag Nostr `g`), sur `len` caractères.
+pub fn geohash(lat: f64, lon: f64, len: usize) -> String {
+    const B32: &[u8] = b"0123456789bcdefghjkmnpqrstuvwxyz";
+    let mut ranges = [(-180.0_f64, 180.0_f64), (-90.0, 90.0)];
+    let (mut out, mut bits, mut n, mut axis) = (String::new(), 0_usize, 0, 0);
+    while out.len() < len {
+        let value = if axis == 0 { lon } else { lat };
+        let mid = (ranges[axis].0 + ranges[axis].1) / 2.0;
+        bits <<= 1;
+        if value >= mid {
+            bits |= 1;
+            ranges[axis].0 = mid;
+        } else {
+            ranges[axis].1 = mid;
+        }
+        axis ^= 1;
+        n += 1;
+        if n == 5 {
+            out.push(char::from(B32[bits]));
+            (bits, n) = (0, 0);
+        }
+    }
+    out
+}
+
+/// Tags de lieu d'une note, depuis le **nom** d'une case UMAP : `g` (geohash du centre, environ 5 km) puis `t` UMAP, SECTOR et
+/// REGION. Jamais plus fin que la case (0,01°). `None` si le nom n'est pas une case.
+pub fn place_tags(umap: &str) -> Option<Vec<Vec<String>>> {
+    let (lat, lon) = center(umap)?;
+    let cells = cells_of(lat, lon);
+    let mut tags = vec![vec!["g".to_owned(), geohash(lat, lon, 5)]];
+    tags.extend(["UMAP", "SECTOR", "REGION"].iter().zip(cells.iter()).map(|(kind, cell)| vec!["t".to_owned(), format!("{kind}{cell}")]));
+    Some(tags)
+}
+
 /// Centre d'une case (`_43.61_1.44`, `_43.6_1.4` ou `_43_1`).
 pub fn center(cell: &str) -> Option<(f64, f64)> {
     let mut it = cell.strip_prefix('_')?.split('_');
@@ -252,6 +287,18 @@ impl GeoLease {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn place_tags_never_go_finer_than_the_umap() {
+        assert_eq!(super::geohash(57.649_11, 10.407_44, 5), "u4pru");
+        let tags = super::place_tags("_15.30_-61.30").unwrap_or_default();
+        let t: Vec<&str> = tags.iter().skip(1).map(|t| t[1].as_str()).collect();
+        assert_eq!(t, ["UMAP_15.30_-61.30", "SECTOR_15.3_-61.3", "REGION_15_-61"]);
+        assert_eq!((tags[0][0].as_str(), tags[0][1].len()), ("g", 5));
+        for bad in ["", "_a_b", "_91.00_0.00", "UMAP_1_1", "_1_2_3"] {
+            assert!(super::place_tags(bad).is_none(), "{bad}");
+        }
+    }
+
     use super::*;
 
     fn claim(peer: &str, pos: (f64, f64), cells: &[String]) -> Claim {

@@ -64,6 +64,14 @@ pub struct Note {
     pub created: i64,
     /// Texte brut.
     pub content: String,
+    /// Tags donnés au public : thèmes (`t`), case (`g`) et montant d'un achat (`price`).
+    pub tags: Vec<Vec<String>>,
+}
+
+/// Les tags d'une note que les applications peuvent lire (`blog.json`) : rien d'autre ne sort.
+fn open_tags(json: &str) -> Vec<Vec<String>> {
+    let all: Vec<Vec<String>> = serde_json::from_str(json).unwrap_or_default();
+    all.into_iter().filter(|t| matches!(t.first().map(String::as_str), Some("t" | "g" | "price"))).take(20).collect()
 }
 
 /// Une réponse (kind 1 qui cite une note par `e` ou un article par `a`), avec ce qu'on sait de son auteur.
@@ -253,10 +261,10 @@ pub async fn notes(db: &astro_db::Db, hex: &str, limit: usize, offset: usize) ->
         .readers()
         .read(move |c| {
             let mut st = c.prepare(
-                "SELECT id, content, created_at FROM nostr_events e WHERE pubkey = ?1 AND kind = 1 AND instr(tags, '[\"-\"]') = 0 AND (expires_at IS NULL OR expires_at > ?2) \
+                "SELECT id, content, created_at, tags FROM nostr_events e WHERE pubkey = ?1 AND kind = 1 AND instr(tags, '[\"-\"]') = 0 AND (expires_at IS NULL OR expires_at > ?2) \
                  AND NOT EXISTS (SELECT 1 FROM nostr_tags t WHERE t.event_id = e.seq AND t.name = 'e') ORDER BY created_at DESC LIMIT ?3 OFFSET ?4",
             )?;
-            let rows = st.query_map(rusqlite::params![h, t, lim, off], |r| Ok(Note { id: r.get(0)?, content: r.get(1)?, created: r.get(2)? }))?.collect::<Result<Vec<_>, _>>()?;
+            let rows = st.query_map(rusqlite::params![h, t, lim, off], |r| Ok(Note { id: r.get(0)?, content: r.get(1)?, created: r.get(2)?, tags: open_tags(&r.get::<_, String>(3)?) }))?.collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         })
         .await
@@ -545,7 +553,7 @@ pub fn blog_json(ctx: &Ctx<'_>, arts: &[Article], ns: &[Note], fs: &[Entry]) -> 
         "profile": { "name": name(ctx), "about": text("about"), "picture": link("picture"), "banner": link("banner"), "website": link("website") },
         "links": { "site": format!("{b}/"), "feed": format!("{b}/feed.xml"), "files": format!("{b}/files/"), "app": format!("{app}/"), "register": format!("{app}/register") },
         "articles": arts.iter().map(|a| article_json(ctx, a, false)).collect::<Vec<_>>(),
-        "notes": ns.iter().map(|n| serde_json::json!({ "id": n.id, "created": n.created, "text": n.content, "html": note_html(&n.content) })).collect::<Vec<_>>(),
+        "notes": ns.iter().map(|n| serde_json::json!({ "id": n.id, "created": n.created, "text": n.content, "html": note_html(&n.content), "tags": n.tags })).collect::<Vec<_>>(),
         "files": fs.iter().map(|e| { let n = vfs::name_of(&e.path); serde_json::json!({ "name": n, "dir": e.kind == EntryKind::Dir, "size": e.size, "mime": e.mime, "url": format!("{b}/{}{}", seg(n), if e.kind == EntryKind::Dir { "/" } else { "" }) }) }).collect::<Vec<_>>(),
         "hello": ctx.hello.map(|o| serde_json::json!({ "src": format!("{o}/ui/hello.js"), "for": ctx.hex })),
     })
@@ -1232,10 +1240,17 @@ mod tests {
         rp.insert("n1".to_owned(), vec![Reply { id: "r1".into(), target: "n1".into(), author: "cd".into(), created: 5, content: "<b>Bravo</b>".into(), name: "Paul".into(), picture: None, site: Some("paul.ex".into()) }]);
         let fr = [Friend { name: "Paul".into(), picture: None, site: "paul.ex".into() }];
         let c = Ctx { replies: &rp, friends: &fr, ..ctx(&p) };
-        let page = home(&c, &[], &[Note { id: "n1".into(), created: 1, content: "Salut".into() }], &[]);
+        let page = home(&c, &[], &[Note { id: "n1".into(), created: 1, content: "Salut".into(), tags: Vec::new() }], &[]);
         assert!(page.contains("<details class=\"thread\"><summary>1 réponse</summary>"), "replié par défaut");
         assert!(page.contains("href=\"/site/paul.ex/\"") && page.contains("&lt;b&gt;Bravo"));
         assert!(page.contains("Les blogs de mes amis"));
+    }
+
+    #[test]
+    fn blog_json_gives_only_the_open_tags_of_a_note() {
+        let t = open_tags(r#"[["t","achat"],["price","4.90","EUR"],["g","ddk3q"],["p","aa"],["e","bb"],["-"]]"#);
+        assert_eq!(t.iter().map(|t| t[0].as_str()).collect::<Vec<_>>(), ["t", "price", "g"]);
+        assert!(open_tags("pas du JSON").is_empty());
     }
 
     #[test]

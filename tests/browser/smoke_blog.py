@@ -36,6 +36,14 @@ with sync_playwright() as pw:
         p.click('.wr-note button:has-text("Écrire")')
         check(p.is_visible('.wr-note textarea') and not p.is_visible('.wr-notepv') and p.input_value('.wr-note textarea').startswith('Ticket'), f'{name} : retour à l’écriture, texte gardé')
         p.fill('textarea', 'Four allumé.'); p.click('button:text-is("Publier la note")'); p.wait_for_timeout(300)
+        # Achat noté avec le quartier : texte lisible, tags comptables, et la coche repart décochée.
+        p.click('.wr-buy summary'); p.fill('input[aria-label="Objet acheté"]', 'Gants'); p.fill('input[aria-label="Lieu d’achat"]', 'Marché')
+        p.click('button:text-is("Publier la note")'); p.wait_for_timeout(200)
+        check(len([1 for u, x in STATE['posts'] if u == '/api/v1/me/blog/publish']) == 1, f'{name} : achat sans montant, rien n’est publié')
+        p.fill('input[aria-label="Montant"]', '4.9'); p.check('.wr-here input'); p.click('button:text-is("Publier la note")'); p.wait_for_timeout(400)
+        buy = [x for u, x in STATE['posts'] if u == '/api/v1/me/blog/publish'][-1]
+        check(buy['content'] == 'Gants\nMarché\n4.90 €' and buy['tags'] == [['t', 'achat'], ['price', '4.90', 'EUR']] and buy.get('here') is True, f'{name} : achat publié : {buy}')
+        check(not p.is_checked('.wr-here input') and p.input_value('input[aria-label="Montant"]') == '', f'{name} : formulaire et quartier remis à zéro')
         p.goto(f'http://127.0.0.1:{port}/#/write?tab=article'); p.wait_for_selector('.wr-title')
         p.fill('.wr-title', 'Pourquoi une coopérative ?'); p.fill('.wr-md', '## Trois tiers\nTexte.'); p.wait_for_timeout(700)
         check(p.inner_text('.wr-preview').startswith('Trois tiers'), f'{name} : aperçu en direct')

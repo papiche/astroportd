@@ -413,10 +413,28 @@ impl AccountService {
         if kind == 5 && tags.iter().any(|t| t.first().map(String::as_str) == Some("a") && t.get(1).is_some_and(|a| a.split(':').nth(1) != Some(hex))) {
             return Err(AccountError::Invalid("suppression : seulement vos propres articles".into()));
         }
-        let v = self.sign(hex, ev).await?;
+        // « Ajouter mon quartier » (`here`) : la station pose elle-même les tags, depuis la case UMAP déclarée par le membre — le
+        // navigateur ne voit ni n'envoie de position. Notes publiques seulement, et seulement quand le membre le coche.
+        let mut ev = ev.clone();
+        if ev["here"].as_bool() == Some(true) {
+            if kind != 1 || tags.iter().any(|t| t.first().map(String::as_str) == Some("-")) {
+                return Err(AccountError::Invalid("quartier : sur les notes publiques seulement".into()));
+            }
+            let place = self.umap(hex).await.and_then(|u| crate::geo_lease::place_tags(&u)).ok_or_else(|| AccountError::Invalid("quartier : déclarez d’abord votre position".into()))?;
+            let mut all = tags.clone();
+            all.extend(place);
+            ev["tags"] = json!(all);
+        }
+        let v = self.sign(hex, &ev).await?;
         let event: astro_nostr_proto::Event = serde_json::from_value(v.clone()).map_err(internal)?;
         (self.publish)(event).await.map_err(|e| AccountError::Internal(format!("publication : {e}")))?;
         Ok(v)
+    }
+
+    /// Case UMAP déclarée par un membre hébergé (`_43.60_1.44`).
+    pub async fn umap(&self, hex: &str) -> Option<String> {
+        let h = hex.to_owned();
+        self.db.readers().read(move |c| Ok(c.query_row("SELECT umap FROM identities WHERE hex = ?1 AND hosted = 1", [h], |r| r.get::<_, Option<String>>(0)).optional()?)).await.ok().flatten().flatten()
     }
 
     /// Reçoit l'image `kind` (`picture` ou `banner`) du compte : `data` en base64 (le navigateur l'a déjà réduite), relue et réencodée ici,

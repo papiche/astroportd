@@ -100,4 +100,11 @@ export default {
 "texte chiffré : seules ces personnes peuvent le lire ; jamais sur votre site public.": "encrypted: only these people can read it; never on your public site.",
 "Personne n'est coché : cochez un étage, nommez quelqu'un ou choisissez un groupe.": "Nobody is ticked: tick a floor, name someone or pick a group.",
 "1 personne lira": "1 person will read it",
+"Objet acheté": "Item bought",
+"Lieu d’achat": "Place of purchase",
+"Monnaie": "Currency",
+"Noter un achat": "Record a purchase",
+"Indiquez l’objet et le montant.": "Enter the item and the amount.",
+"Position indisponible : la note partira sans quartier.": "Location unavailable: the note will go without a neighbourhood.",
+"Ajouter mon quartier (environ 1 km, visible de tous)": "Add my neighbourhood (about 1 km, visible to everyone)",
 };

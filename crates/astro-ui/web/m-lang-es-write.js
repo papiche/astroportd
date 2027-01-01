@@ -100,4 +100,11 @@ export default {
 "texte chiffré : seules ces personnes peuvent le lire ; jamais sur votre site public.": "cifrado: solo estas personas pueden leerlo; nunca en su sitio público.",
 "Personne n'est coché : cochez un étage, nommez quelqu'un ou choisissez un groupe.": "No hay nadie marcado: marque una planta, nombre a alguien o elija un grupo.",
 "1 personne lira": "1 persona lo leerá",
+"Objet acheté": "Artículo comprado",
+"Lieu d’achat": "Lugar de compra",
+"Monnaie": "Moneda",
+"Noter un achat": "Anotar una compra",
+"Indiquez l’objet et le montant.": "Indique el artículo y el importe.",
+"Position indisponible : la note partira sans quartier.": "Ubicación no disponible: la nota saldrá sin barrio.",
+"Ajouter mon quartier (environ 1 km, visible de tous)": "Añadir mi barrio (aprox. 1 km, visible para todos)",
 };

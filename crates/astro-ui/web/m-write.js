@@ -80,23 +80,70 @@ export default async function write(root, K) {
       if (on) draw(); else ta.focus();
     } }, '👁 ', t('Aperçu'));
     const who = reply || coord ? null : audiencePicker(K, me, {});
+    const buy = reply || coord ? null : purchaseForm();
+    const place = reply || coord ? null : placeBox();
     const go = h('button', { type: 'button', onclick: async () => {
-      const text = ta.value.trim();
+      const bought = buy?.read();
+      if (bought === false) return;
+      const text = [bought?.text, ta.value.trim()].filter(Boolean).join('\n');
       if (!text) return ta.focus();
       go.disabled = true;
       // NIP-10 (réponse à une note : marqueur « root » en 4e place) ; NIP-23 (commentaire d'article : son adresse en `a`).
       const tags = (reply ? [['e', reply, '', 'root'], ['p', to || '']] : coord ? [['a', coord], ['p', to || '']] : []).filter(x => x[1]);
+      tags.push(...(bought?.tags || []));
       try {
-        await publish({ kind: 1, content: text, tags, ...(who ? who.get() : {}) });
-        K.toast(reply || coord ? t('Réponse publiée') : t('Note publiée'), 1); ta.value = ''; thumbs.replaceChildren(); tick();
+        await publish({ kind: 1, content: text, tags, ...(who ? who.get() : {}), ...(place?.checked() ? { here: true } : {}) });
+        K.toast(reply || coord ? t('Réponse publiée') : t('Note publiée'), 1); ta.value = ''; thumbs.replaceChildren(); tick(); buy?.reset(); place?.reset();
         if (reply || coord) history.length > 1 ? history.back() : (location.hash = '#/write');
       } catch (e) { K.toast(e.message); }
       go.disabled = false;
     } }, reply || coord ? t('Répondre') : t('Publier la note'));
     return h('section', { class: 'card wide wr-note' },
       reply || coord ? h('p', { class: 'wr-ctx' }, '💬 ', coord ? t('Vous commentez un article.') : t('Vous répondez à une note.'), ' ', t('Votre réponse est publique et signée de votre nom.')) : null,
-      ta, view, thumbs, who ? h('div', { class: 'wr-aud' }, h('b', {}, '👁 ', t('Qui peut lire')), who) : null, h('div', { class: 'wr-bar' }, h('button', { type: 'button', class: 'ghost', onclick: () => pick.click() }, '📷 ', t('Images')), eye, count, h('span', { class: 'sp' }), go), pick,
+      buy?.node, ta, view, thumbs, place?.node, who ? h('div', { class: 'wr-aud' }, h('b', {}, '👁 ', t('Qui peut lire')), who) : null, h('div', { class: 'wr-bar' }, h('button', { type: 'button', class: 'ghost', onclick: () => pick.click() }, '📷 ', t('Images')), eye, count, h('span', { class: 'sp' }), go), pick,
       files.length ? (addImages(files), null) : null);
+  }
+
+  // Modèle « achat » : objet, lieu et montant. La note reste un texte lisible (objet, lieu, « 4.90 € ») ; les tags `t achat` et
+  // `price` permettent à une application de la compter sans deviner.
+  function purchaseForm() {
+    const item = h('input', { maxlength: 120, 'aria-label': t('Objet acheté') });
+    const shop = h('input', { maxlength: 120, 'aria-label': t('Lieu d’achat') });
+    const amount = h('input', { type: 'number', min: '0', step: '0.01', inputMode: 'decimal', 'aria-label': t('Montant') });
+    const unit = h('select', { 'aria-label': t('Monnaie') }, [['EUR', '€'], ['XCD', 'XCD'], ['G1', 'Ğ1']].map(([v, l]) => h('option', { value: v }, l)));
+    const node = h('details', { class: 'wr-buy' }, h('summary', {}, '🛒 ', t('Noter un achat')),
+      h('label', {}, t('Objet acheté'), item), h('label', {}, t('Lieu d’achat'), shop),
+      h('div', { class: 'wr-price' }, h('label', {}, t('Montant'), amount), h('label', {}, t('Monnaie'), unit)));
+    return {
+      node,
+      // `null` : pas d'achat ; `false` : formulaire commencé mais incomplet (on le montre).
+      read() {
+        if (![item, shop, amount].some(x => x.value.trim())) return null;
+        const value = Number(amount.value);
+        const missing = !item.value.trim() ? item : !(amount.value && value >= 0 && value < 1e9) ? amount : null;
+        if (missing) { node.open = true; missing.focus(); K.toast(t('Indiquez l’objet et le montant.')); return false; }
+        const price = value.toFixed(2);
+        return { text: [item.value.trim(), shop.value.trim(), `${price} ${unit.selectedOptions[0].textContent}`].filter(Boolean).join('\n'), tags: [['t', 'achat'], ['price', price, unit.value]] };
+      },
+      reset() { item.value = shop.value = amount.value = ''; node.open = false; },
+    };
+  }
+
+  // « Ajouter mon quartier » : décochée à chaque note. La station pose les tags depuis la case UMAP (≈ 1 km) ; sans position
+  // déclarée, on la demande à l'appareil au moment où le membre coche, et la station l'arrondit avant de la garder.
+  function placeBox() {
+    const box = h('input', { type: 'checkbox' });
+    const locate = () => new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(ok, no, { timeout: 15000 }) : no(new Error('geolocation')));
+    box.onchange = async () => {
+      if (!box.checked || me.umap) return;
+      box.disabled = true;
+      try {
+        const p = await locate();
+        me.umap = (await K.api('/api/v1/account/position', { method: 'POST', body: { lat: p.coords.latitude, lon: p.coords.longitude } })).umap;
+      } catch { box.checked = false; K.toast(t('Position indisponible : la note partira sans quartier.')); }
+      box.disabled = false;
+    };
+    return { node: h('label', { class: 'wr-here' }, box, '📍 ', t('Ajouter mon quartier (environ 1 km, visible de tous)')), checked: () => box.checked && !box.disabled, reset: () => { box.checked = false; } };
   }
 
   // ── Article ──
